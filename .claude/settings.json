@@ -10,7 +10,11 @@
       "Bash(grep:*)",
       "Bash(find:*)",
       "Bash(wc:*)",
-      "Bash(diff:*)"
+      "Bash(diff:*)",
+      "Bash(/bin/rm -rf .claude/worktrees/*/.t)",
+      "Bash(/bin/rm -rf .claude/worktrees/*/.tmp)",
+      "Bash(/bin/rm -rf /home/rayven/greybeard-ale/.claude/worktrees/*/.t)",
+      "Bash(/bin/rm -rf /home/rayven/greybeard-ale/.claude/worktrees/*/.tmp)"
     ],
     "deny": [
       "Read(./.env)",

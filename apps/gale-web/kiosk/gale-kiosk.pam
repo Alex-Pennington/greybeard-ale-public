@@ -1,0 +1,7 @@
+# gale-kiosk.service's session (PAMName=gale-kiosk): no password is asked (systemd runs the
+# account and session stacks only). pam_systemd registers the session with logind on the
+# unit's TTY, so logind hands cage the seat, and makes /run/user/UID for its Wayland socket.
+account  required  pam_unix.so
+session  required  pam_loginuid.so
+session  required  pam_unix.so
+session  required  pam_systemd.so

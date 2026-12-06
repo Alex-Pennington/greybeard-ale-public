@@ -1,0 +1,38 @@
+excluded_from_git/
+
+# Testing folder - temporary test work
+testing/
+
+# Generated files
+tx_pcm_out/
+rx_pcm_in/
+
+# Build artifacts
+*.exe
+*.o
+*.obj
+*.pdb
+src/melpe_core/build/
+
+# Release packages (these go to GitHub Releases, not the repo)
+M110A_Modem_*.zip
+M110A_Modem_*.zip.asc
+M110A_Modem_*.SHA256.txt
+
+# IDE
+.vscode/
+*.suo
+*.user
+
+# GPG signing (keep private key secret!)
+gpg/private_key.asc
+gpg/gnupg/
+gpg/*.exe
+gpg/GnuPG/
+
+# MELPe vocoder - ETSI/TI/Microsoft licensed, not for public distribution
+src/melpe_core/
+
+# CMake build tree (CMakeLists.txt)
+/build/
+/build-110d/

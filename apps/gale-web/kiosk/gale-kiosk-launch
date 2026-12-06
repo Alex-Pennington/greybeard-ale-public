@@ -1,0 +1,192 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The gale-web kiosk (unit gale-kiosk.service, written by scripts/install_gale_kiosk.sh):
+# cage, a one-window Wayland compositor, runs chromium full screen on the operator screen
+# the message core serves (apps/gale-web/README.md; the core's gale-web-screens.md v1.1,
+# section 6). It runs as gale-kiosk, a system user of its own, inside the PAM session the
+# unit opens on its VT, so logind hands cage the seat. gale-kiosk is not the station user
+# (the core, the scanner, gale-term), so no other user's program can open its Wayland
+# socket: a key typed into that socket is a trusted key (docs/gale-kiosk.md, Who can type
+# a trusted key). Installed as /opt/gale/kiosk/gale-kiosk-launch.
+#
+# Settings, from the unit's environment:
+#   GALE_KIOSK_URL      the core's screen, as the wait page opens it (default
+#                       http://127.0.0.1:4101/; the wait page itself accepts 4101 only)
+#   GALE_KIOSK_STATE    chromium's profile and caches (default /var/lib/gale-kiosk, the
+#                       unit's StateDirectory. The screen's settings live in the core)
+#   GALE_KIOSK_BROWSER  the chromium binary itself (default /usr/lib/chromium/chromium).
+#                       Never a wrapper script: the distribution wrappers add flags from
+#                       the environment and /etc, and this file must be the only source.
+#   GALE_KIOSK_CAGE     cage (default /usr/bin/cage)
+#   GALE_KIOSK_WAIT_PAGE the page chromium opens (default file:///opt/gale/kiosk/wait.html;
+#                       tests may add #state=file:///...)
+#   GALE_KIOSK_DRY_RUN  print the command, one word a line, and exit 0 (tests)
+#   GALE_KIOSK_WALK_USER the account a walk comes in as (tools/agent_walk.py t2 and t3, and the round
+#                       trip's relay adapter, apps/gale-web/e2e-roundtrip/relay.ts; ROADMAP.md 2026-11-29 21:56Z, "Drive the kiosk screen"). Set (the unit's
+#                       walk drop-in sets it), cage runs gale-kiosk-walk-relay, which runs chromium
+#                       with --remote-debugging-pipe and serves that pipe on GALE_KIOSK_WALK_SOCKET
+#                       to this account and root alone. Unset: no pipe, and the command is as before
+#   GALE_KIOSK_WALK_SOCKET the relay's socket (default /run/gale-kiosk-walk/walk.sock, in the
+#                       unit's RuntimeDirectory, mode 0750, group gale-kiosk)
+#   GALE_KIOSK_RELAY    the relay (default /opt/gale/kiosk/gale-kiosk-walk-relay)
+#   GALE_KIOSK_STOP_S   seconds each stop step waits (default 5). A stop takes at most
+#                       3 x GALE_KIOSK_STOP_S + 2 s: up to 2 x for chromium and cage, then up
+#                       to 1 x for a chromium left on the profile, and the rest for the work in
+#                       between. The unit's TimeoutStopSec is derived from it
+#                       (scripts/install_gale_kiosk.sh)
+#
+# A requested stop ends cleanly: the unit sends SIGTERM to this launcher only
+# (KillMode=mixed), and the launcher ends chromium first (cage ends when its app does),
+# then cage with SIGTERM, then SIGKILL, waiting GALE_KIOSK_STOP_S before each step, and
+# exits 0. So a cage that aborts or dumps core on SIGTERM does not fail the unit on a
+# stop or a restart. When cage ends by itself (chromium crashed), the launcher exits
+# with cage's status and the unit restarts it (Restart=always). The unit does not rely
+# on this: gale-kiosk-vt fallback gives the VT its getty only after the start limit.
+# Either way, before it exits it ends any process of its own user still running with this
+# kiosk's chromium profile (SIGTERM, then SIGKILL): chromium can move itself into a systemd
+# scope of its own (app-org.chromium.Chromium-PID.scope, measured on munin), out of the
+# unit's cgroup, where the unit's stop does not reach it, and a chromium left on the profile
+# would take the next start's window into itself. The same sweep runs once before cage starts,
+# for a chromium that a launcher killed with SIGKILL (or one that crashed) left behind.
+#
+# The page: chromium always opens the wait page, a local file (never served by the core). It
+# polls the core's port and opens gale-web the moment the port answers, within a second when
+# the core is up; while it is not, it says the message core is not answering, and why when
+# gale-kiosk-state.service knows (docs/gale-kiosk.md, The wait page). There is no probe here,
+# so no race between a probe and the core: tty1 shows the kiosk, never a blank screen, however
+# long the core is down. A 404 or 503 from the port is shown as the core serves it (a no-cors
+# fetch cannot read the status).
+#
+# The browser's flags are the spec's, plus:
+#   --ozone-platform=wayland     draw on cage directly, not through Xwayland
+#   --password-store=basic       no keyring daemon to ask
+#   --disable-component-update, --no-default-browser-check, --no-pings
+#                                nothing reaches out (the build's offline rule)
+# No DevTools port: never --remote-debugging-port, and this launcher refuses to start if one
+# appears in the command it built. With a walk account set, the one remote-debugging word is the
+# relay's --remote-debugging-pipe: the pipe is a pair of fds between the relay and chromium, served
+# on a Unix socket only (gale-kiosk-walk-relay), never on TCP. The managed policy
+# (/etc/chromium/policies/managed/gale-kiosk.json) allows remote debugging for that pipe, and
+# allows no URL but the core's and the wait page's: devtools:// is blocked, so the DevTools window
+# cannot open on the screen (docs/gale-kiosk.md, The walk's pipe).
+# cage -s keeps VT switching, so Ctrl+Alt+F1 reaches gale-term on Gangleri; cage -d asks
+# for no window decorations.
+set -u
+
+URL=${GALE_KIOSK_URL:-http://127.0.0.1:4101/}
+STATE=${GALE_KIOSK_STATE:-/var/lib/gale-kiosk}
+BROWSER=${GALE_KIOSK_BROWSER:-/usr/lib/chromium/chromium}
+CAGE=${GALE_KIOSK_CAGE:-/usr/bin/cage}
+
+die() { echo "gale-kiosk: $*" >&2; exit 1; }
+
+case $URL in
+  http://127.0.0.1:[0-9]*/) ;;
+  *) die "GALE_KIOSK_URL must be http://127.0.0.1:PORT/ (the core on loopback), not $URL" ;;
+esac
+WAIT_PAGE=${GALE_KIOSK_WAIT_PAGE:-file:///opt/gale/kiosk/wait.html}
+[[ $WAIT_PAGE =~ ^file:///[A-Za-z0-9._/-]+\.html(#state=file:///[A-Za-z0-9._/-]+/state\.js)?$ ]] \
+  || die "GALE_KIOSK_WAIT_PAGE must be a local .html file (file:///...), not $WAIT_PAGE"
+[ -x "$CAGE" ] || die "no cage at $CAGE"
+[ -x "$BROWSER" ] || die "no chromium at $BROWSER"
+# The binary, not a wrapper: an ELF file starts with 0x7f 'E' 'L' 'F'.
+[ "$(head -c 4 "$BROWSER" | od -An -c | tr -d ' ')" = '177ELF' ] \
+  || die "$BROWSER is not the chromium binary (a wrapper script adds flags this launcher does not control)"
+case $(readlink -f "$BROWSER") in
+  /snap/*) die "$BROWSER is a snap; the kiosk needs a chromium .deb" ;;
+esac
+
+PORT=${URL#http://127.0.0.1:}; PORT=${PORT%/}
+case $PORT in ''|*[!0-9]*) die "GALE_KIOSK_URL must be http://127.0.0.1:PORT/ (the core on loopback), not $URL" ;; esac
+PAGE=$WAIT_PAGE
+
+WALK_USER=${GALE_KIOSK_WALK_USER:-}
+WALK_SOCKET=${GALE_KIOSK_WALK_SOCKET:-/run/gale-kiosk-walk/walk.sock}
+RELAY=${GALE_KIOSK_RELAY:-/opt/gale/kiosk/gale-kiosk-walk-relay}
+APP=("$BROWSER")
+if [ -n "$WALK_USER" ]; then
+  [[ $WALK_USER =~ ^[a-z_][a-z0-9_-]*$ ]] || die "GALE_KIOSK_WALK_USER must be an account name, not $WALK_USER"
+  [[ $WALK_SOCKET =~ ^/run/[A-Za-z0-9._/-]+\.sock$ ]] || die "GALE_KIOSK_WALK_SOCKET must be a .sock under /run, not $WALK_SOCKET"
+  [ -x "$RELAY" ] || die "no walk relay at $RELAY"
+  [ -d "${WALK_SOCKET%/*}" ] || die "no ${WALK_SOCKET%/*} for the walk socket (the unit's RuntimeDirectory)"
+  APP=("$RELAY" --socket "$WALK_SOCKET" --allow-user "$WALK_USER" -- "$BROWSER")
+fi
+
+CMD=("$CAGE" -s -d -- "${APP[@]}"
+  --kiosk "--app=$PAGE"
+  --no-first-run --noerrdialogs --disable-translate
+  --disable-features=Translate,MediaRouter
+  --disable-pinch --overscroll-history-navigation=0
+  "--user-data-dir=$STATE/profile"
+  --ozone-platform=wayland --password-store=basic
+  --disable-component-update --no-default-browser-check --no-pings)
+
+# The relay adds --remote-debugging-pipe itself, so the command built here carries no
+# remote-debugging word at all, with or without a walk account.
+for w in "${CMD[@]}"; do
+  case $w in *remote-debugging*) die "refusing to start: the command carries $w (no DevTools port)" ;; esac
+done
+
+if [ -n "${GALE_KIOSK_DRY_RUN:-}" ]; then
+  printf '%s\n' "${CMD[@]}"
+  exit 0
+fi
+
+mkdir -p "$STATE/profile" "$STATE/config" "$STATE/cache" || die "cannot make $STATE"
+export XDG_CONFIG_HOME=$STATE/config XDG_CACHE_HOME=$STATE/cache XDG_SESSION_TYPE=wayland
+# Chromium's own environment hooks, cleared: only this file sets its flags.
+unset CHROMIUM_FLAGS CHROME_FLAGS DISPLAY WAYLAND_DISPLAY
+STOP_S=${GALE_KIOSK_STOP_S:-5}
+case $STOP_S in ''|*[!0-9]*) die "GALE_KIOSK_STOP_S must be a number of seconds" ;; esac
+echo "gale-kiosk: the wait page ($PAGE) in $BROWSER under cage; it opens $URL when the core answers"
+# profile_pids: this user's processes running with this kiosk's profile (one pgrep; the path
+# is matched literally, as one whole argument).
+# command -p: the system's tools from the system PATH, whatever PATH the caller gave.
+PROFILE_RE="--user-data-dir=$(printf '%s' "$STATE/profile" | command -p sed 's/[][\\.*^$+?(){}|]/\\&/g')( |\$)"
+profile_pids() { command -p pgrep -u "$(command -p id -u)" -f -- "$PROFILE_RE" | command -p grep -vx "$$"; }
+end_profile() {
+  local p end
+  p=$(profile_pids)
+  [ -n "$p" ] || return 0
+  echo "gale-kiosk: ending chromium left on its profile (pid $(echo $p))"
+  kill -TERM $p 2>/dev/null
+  end=$((SECONDS + STOP_S))
+  while [ "$SECONDS" -lt "$end" ]; do [ -n "$(profile_pids)" ] || return 0; sleep 0.1; done
+  p=$(profile_pids); [ -z "$p" ] || kill -KILL $p 2>/dev/null
+}
+CAGE= STOPPING= TIMER=
+on_stop() {
+  [ -z "$STOPPING" ] || return 0
+  STOPPING=1
+  # Asked to stop before cage's pid is known: exit, and the unit's stop kills the rest
+  # (KillMode=mixed sends SIGKILL to what remains once this launcher has gone).
+  [ -n "$CAGE" ] || exit 0
+  echo "gale-kiosk: stopping: chromium first, then cage"
+  command -p pkill -TERM -P "$CAGE" 2>/dev/null
+  # The escalation runs beside the wait below, which returns when cage ends.
+  ( sleep "$STOP_S"; kill -TERM "$CAGE" 2>/dev/null || exit 0
+    sleep "$STOP_S"; kill -KILL "$CAGE" 2>/dev/null ) &
+  TIMER=$!
+}
+trap on_stop TERM INT
+end_profile   # a chromium a SIGKILLed or crashed launcher left on the profile
+"${CMD[@]}" &
+CAGE=$!
+while :; do
+  wait "$CAGE"; rc=$?
+  [ -n "$STOPPING" ] && break
+  # wait returns early only for a trapped signal; cage still runs when it does.
+  [ -d "/proc/$CAGE" ] && [ "$(command -p awk '{print $3}' "/proc/$CAGE/stat" 2>/dev/null)" != Z ] || break
+done
+if [ -n "$STOPPING" ]; then
+  wait "$CAGE" 2>/dev/null; rc=$?
+  kill "$TIMER" 2>/dev/null; wait "$TIMER" 2>/dev/null
+  echo "gale-kiosk: stopped (cage's status $rc)"
+  end_profile
+  exit 0
+fi
+echo "gale-kiosk: cage ended by itself with status $rc"
+end_profile
+[ "$rc" != 0 ] || rc=1   # an unasked end is a failure; Restart=always starts it again
+exit "$rc"

@@ -1,0 +1,19 @@
+; gale-web: this station.
+PAGE GW-STATION
+TITLE This station
+KIND screen
+SCREENS GW-STATION STATION
+HELP ? guide
+SEE KEYS GW-BOOK START
+BEGIN_TEXT
+Your station's call and fingerprint, and the card that carries them.
+Read the fingerprint to your keymaster by voice or show it in person:
+that is how they know the card is yours.
+
+The calls this box answers to in each service that keys with a call of
+its own are set here too. Each service keeps its own, in its own file, and
+a call of one is never another's.
+
+Practice (training) checks the calls you type but never changes them:
+they belong to the whole box, not the practice station.
+END

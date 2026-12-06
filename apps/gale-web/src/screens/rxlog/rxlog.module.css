@@ -1,0 +1,109 @@
+/* RX LOG and MAIN's receiver strip: a line's colour by its event or result (rx.ts toneOf).
+   heard orange, real green, decoded with no check the screen's own colour, failed / content wrong / no decode / lost red; the
+   rest dim. Orange is the screen's own: the themes have no orange variable. */
+
+.heard {
+  color: #ff8c00;
+}
+
+:root[data-theme='green'] .heard {
+  color: #ff9a2e;
+}
+
+:root[data-theme='day'] .heard {
+  color: #c05000;
+}
+
+.real {
+  color: var(--green);
+}
+
+.bad {
+  color: var(--red);
+}
+
+.plain {
+  color: var(--dim);
+}
+
+/* The picked row is drawn inverse, whatever its colour. */
+tr[aria-selected='true'].heard,
+tr[aria-selected='true'].real,
+tr[aria-selected='true'].bad,
+tr[aria-selected='true'].plain {
+  color: var(--sel-fg);
+}
+
+.filters {
+  display: flex;
+  gap: 2ch;
+  flex-wrap: wrap;
+}
+
+.strip {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  padding: 0.2em 1ch;
+  margin-top: 0.3em;
+}
+
+.strip > div {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.burst {
+  border: 1px solid var(--fg);
+  padding: 0.4em 1ch;
+  margin: 0.5em 0;
+}
+
+/* The Why column takes what width is left and is cut with an ellipsis, so the table never runs
+   past the screen at 1280x720 (the burst view shows why in full). */
+.fillLast td:last-child,
+.fillLast th:last-child,
+.fillWhy td:nth-child(4),
+.fillWhy th:nth-child(4) {
+  max-width: 0;
+  width: 100%;
+}
+
+.fillLast td:last-child {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* RADIO's receivers table: its Why column wraps to the width left, never an ellipsis. */
+.fillWhy td:nth-child(4) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
+
+/* RADIO's radio table: a cell breaks at spaces only, never inside a word (State read "PARKE" and "D:"
+   at 1920 px when the Mode column took the width). The last column, Why, takes what is left and wraps
+   anywhere; the others keep their words whole. */
+table.radiosTable td {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+table.radiosTable td:last-child,
+table.radiosTable th:last-child {
+  max-width: 0;
+  width: 100%;
+}
+
+table.radiosTable td:last-child {
+  overflow-wrap: anywhere;
+}
+
+/* The burst view shows why in full: the last column takes what is left and wraps. */
+.burstLines td:last-child,
+.burstLines th:last-child {
+  width: 100%;
+  max-width: none;
+  white-space: normal;
+}

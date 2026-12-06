@@ -1,0 +1,148 @@
+// The stub core's ALE calls (the core's docs/api.md, "ALE calls"): ale_call_prepare,
+// ale_call_confirm, ale_call_cancel, ale_calls and ale_call_release, with the core's rules (an
+// individual address only, EMCON, the y's connection, its 0.5 s and 120 s, training) and a practice
+// controller behind them: a call links after linkMs, or fails with `answer`'s why. Practice values
+// only: nothing here keys anything.
+
+import type { CoreReply } from './types';
+
+export const ALE_TRAINING = 'training: no ALE call is placed in practice';
+/** A practice reply start for a call that linked, and Twr (10 Tw, MIL-STD-188-141B Appendix A). */
+export const STUB_REPLY_MS = 1043.5;
+export const STUB_TWR_MS = 1306.7;
+export const STUB_EARLY_MS = 4.0;
+const INDIVIDUAL = /^[A-Z0-9]{1,15}$/;
+/** The answer's phases an answers row carries (the core's AleAnswer), each null when the controller gave none. */
+const ANSWER_KEYS = ['answer_tx_ms', 'answer_order_ms', 'answer_gate_ms', 'answer_send_ms', 'answer_ptt_ms', 'answer_play_ms', 'answer_sum_ms', 'answer_rx_ms'] as const;
+const NOT_INDIVIDUAL = 'to is an individual ALE address: 1 to 15 of A-Z and 0-9; group calls, AllCall and AnyCall are not placed';
+
+export interface AleHost {
+  now(): number;
+  conn(): number;
+  emcon(): boolean;
+  training(): boolean;
+  /** The service's send channel, or '' when it has none; null: no table for the service. */
+  sendChannel(service: string): string | null;
+  /** The label of the service's channel the operator picked (by label or designator), or null when it is not one. */
+  channelOf?(service: string, channel: string): string | null;
+}
+
+interface Dialog { to: string; service: string; channel: string; conn: number; at: number; state: 'prepared' | 'spent' }
+interface Call { claim: string; to: string; service: string; channel: string; placed: number; state: 'calling' | 'linked' | 'failed' | 'ended'; why: string; since: number; at: number }
+
+export class StubAle {
+  /** The radio ALE link control runs on, or '' (with `none`, why there is none). */
+  radio = 'ft897d';
+  none = '';
+  /** How the next call ends after linkMs (tests): linked, or failed with this why. */
+  answer: 'linked' | string = 'linked';
+  linkMs = 1500;
+  /**
+   * Calls to this station, answered, ended or refused (tests put them here), newest first; channel the label it was
+   * answered on ('' when not given); answer_* the answer's phases, null when not given.
+   */
+  answers: ({ from: string; service: string; channel?: string; result: string; why: string; at: string } & Partial<Record<(typeof ANSWER_KEYS)[number], number | null>>)[] = [];
+  /** Links to this station that it answered, up now (tests put them here): ale_calls' linked rows with role called. */
+  answered: { to: string; service: string; channel: string; since: string }[] = [];
+  /** Every request the controller was sent, for tests. */
+  sent: Record<string, unknown>[] = [];
+  private dialogs = new Map<string, Dialog>();
+  private calls: Call[] = [];
+  private seq = 0;
+
+  constructor(private readonly h: AleHost) {}
+
+  handle(cmd: string, s: (k: string) => string): CoreReply {
+    if (this.h.training()) return { ok: false, error: ALE_TRAINING };
+    switch (cmd) {
+      case 'ale_call_prepare': return this.prepare(s('service'), s('to'), s('channel'));
+      case 'ale_call_confirm': return this.confirm(s('prepare_id'), s('confirm'));
+      case 'ale_call_cancel': return this.cancel(s('prepare_id'));
+      case 'ale_call_release': return this.release(s('claim'));
+      case 'ale_calls': return this.read();
+      default: return { ok: false, error: 'unknown cmd' };
+    }
+  }
+
+  private prepare(service: string, to: string, pick = ''): CoreReply {
+    if (!service) return { ok: false, error: 'give the service the ALE call is in (service)' };
+    if (!INDIVIDUAL.test(to)) return { ok: false, error: NOT_INDIVIDUAL };
+    if (this.h.emcon()) return { ok: false, error: 'EMCON is on: no ALE call is placed until it is off; nothing sent' };
+    const send = this.h.sendChannel(service);
+    if (send === null) return { ok: false, error: `refused: no table for service \`${service}\`` };
+    // The operator's pick (BOOK picks the channel; MIL-STD-188-141B A.5.5.2.3): a channel of the service, else refused.
+    const picked = pick ? this.h.channelOf?.(service, pick) ?? null : null;
+    if (pick && !picked) return { ok: false, error: `channel \`${pick}\` is not a channel of ${service} in the channel plan; not prepared` };
+    const channel = picked ?? send;
+    if (!this.radio) return { ok: false, error: `no ALE link control on this station: ${this.none || 'no reason given'}; not prepared` };
+    if (!channel) return { ok: false, error: `the station controller names no send channel for ${service}: no ALE call in it; not prepared` };
+    for (const d of this.dialogs.values()) if (d.conn === this.h.conn()) d.state = 'spent';
+    const id = `AC-${(++this.seq).toString(16).padStart(16, '0')}`;
+    this.dialogs.set(id, { to, service, channel, conn: this.h.conn(), at: this.h.now(), state: 'prepared' });
+    return { ok: true, prepare_id: id, expires_s: 120, confirm: { kind: 'ale_call', to, service, channel, control: 'local' } };
+  }
+
+  private confirm(id: string, y: string): CoreReply {
+    if (y !== 'Y' && y !== 'y') return { ok: false, error: "confirm=Y is the operator's y; nothing sent, the dialog is still held" };
+    if (this.h.emcon()) return { ok: false, error: 'EMCON is on: no ALE call is placed until it is off; nothing sent, still held' };
+    const d = this.dialogs.get(id);
+    if (!d || d.state !== 'prepared' || this.h.now() - d.at > 120_000) return { ok: false, error: 'no such y dialog held (cancelled, used or expired): open it again' };
+    if (d.conn !== this.h.conn()) return { ok: false, error: 'that y dialog was opened on another connection: confirm it there, or open it again here' };
+    if (this.h.now() - d.at < 500) return { ok: false, error: 'too soon after the prompt (under 0.5 s): gale-key would refuse it; still held' };
+    d.state = 'spent';
+    const claim = `C-${(this.seq * 4099).toString(16)}`;
+    this.sent.push({ cmd: 'claim', owner: 'core', service: d.service, kind: 'operator', to: d.to, channel: d.channel });
+    this.calls.unshift({ claim, to: d.to, service: d.service, channel: d.channel, placed: this.h.now(), state: 'calling', why: '', since: 0, at: 0 });
+    this.calls.splice(8);
+    return { ok: true, kind: 'ale_call', claim, to: d.to, service: d.service, channel: d.channel, granted: true };
+  }
+
+  private cancel(id: string): CoreReply {
+    const d = this.dialogs.get(id);
+    if (d && d.conn !== this.h.conn()) return { ok: false, error: 'that ALE call was prepared on another connection: cancel it there; nothing sent' };
+    const dropped = d !== undefined && d.state === 'prepared';
+    if (d) d.state = 'spent';
+    return { ok: true, prepare_id: id, dropped };
+  }
+
+  /** Each call's state as the controller's status gives it now. */
+  private tick(): void {
+    const now = this.h.now();
+    for (const c of this.calls) {
+      if (c.state !== 'calling' || now - c.placed < this.linkMs) continue;
+      if (this.answer === 'linked') Object.assign(c, { state: 'linked', since: now });
+      else Object.assign(c, { state: 'failed', why: this.answer, at: now });
+    }
+  }
+
+  private read(): CoreReply {
+    this.tick();
+    const iso = (t: number) => new Date(t).toISOString().replace(/\.\d+Z$/, 'Z');
+    return {
+      ok: true,
+      ale: { radio: this.radio, running: this.radio !== '', service: this.radio ? 'amateur' : '', why: this.radio ? '' : this.none },
+      // A call that linked carries a practice reply start beside Twr, as the core gives the controller's.
+      calls: this.calls.map((c) => ({
+        claim: c.claim, to: c.to, service: c.service, channel: c.channel, placed: iso(c.placed), state: c.state, why: c.why, since: c.state === 'linked' ? iso(c.since) : '',
+        at: c.at ? iso(c.at) : '',
+        ...(c.since ? { reply_ms: STUB_REPLY_MS, twr_ms: STUB_TWR_MS, reply_early_ms: STUB_EARLY_MS, reply_unmeasured: ['rx_path', 'tx_start'] }
+          : { reply_ms: null, twr_ms: null, reply_early_ms: null, reply_unmeasured: [] }),
+        // Practice measures nothing: no late term is measured.
+        reply_tx_start_ms: null, reply_rx_path_ms: null,
+      })),
+      linked: [
+        ...this.calls.filter((c) => c.state === 'linked').map((c) => ({ to: c.to, role: 'caller', service: c.service, channel: c.channel, since: iso(c.since) })),
+        ...this.answered.map((l) => ({ ...l, role: 'called' })),
+      ],
+      answers: this.answers.map((x) => ({ ...Object.fromEntries(ANSWER_KEYS.map((k) => [k, null])), channel: '', ...x })),
+    };
+  }
+
+  private release(claim: string): CoreReply {
+    const c = this.calls.find((x) => x.claim === claim);
+    if (!c) return { ok: false, error: `claim ${claim} is not an ALE call placed here: nothing sent` };
+    this.sent.push({ cmd: 'release', claim });
+    Object.assign(c, { state: 'ended', why: 'released', at: this.h.now() });
+    return { ok: true, claim, to: c.to, released: true, why: '' };
+  }
+}

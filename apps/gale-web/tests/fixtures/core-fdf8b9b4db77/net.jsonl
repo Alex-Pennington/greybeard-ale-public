@@ -1,0 +1,82 @@
+{"cmd":"status"}
+{"ok":true,"station":"NCS-A","modem":"loopback 600 bps","modem_ready":true,"modem_busy":false,"sending":"","queued":0,"sent":0,"acked":0,"failed":0,"received":0,"unacked":0,"held":0,"cancelled":0,"overheard":0,"garbled":0,"unverified":0,"written":0,"receipted":0,"unacked_not_receipted":0,"emcon":false,"acks_waiting":0,"frames_dropped":0,"cap":{"per_hour":12,"used":0,"room":12,"resets_at":0,"covers":["parts_resend","bbs_auto"],"sources":[{"source":"parts_resend","active":true,"per_hour":12,"used":0,"room":12,"resets_at":0},{"source":"bbs_auto","active":false,"per_hour":12,"used":0,"room":12,"resets_at":0}]},"advisor":"","services_unlocked":true,"link":{"fitted":true,"gate":false,"held":0,"source":"","socket":"","reachable":false,"error":"","polled_at":0,"scanner":"","plan":"","engine":false,"clock":"","last_wwv_at":0,"clock_note":"","hold_window":0,"links_reported":false,"links_note":"","stations":[]},"clock":{"fitted":true},"keying":{"controller":"none","gale_key":"none","gale_key_fitted":false,"fitted":false,"gale_key_why":"no gale-key: no station controller is set up for this station","why":"no station controller is set up for this station: nothing is keyed","standing":[],"held":0,"answers_written":0},"radio_channel":{"label":null,"service":null,"world":null,"since":null,"source":"controller"},"on_duty":"","net":"","next_net":null,"store_mode":"real"}
+{"cmd":"word_feed","limit":50}
+{"ok":true,"service":null,"world":null,"available":false,"why":"no word log at /tmp/mars-ui-net.rOKkXS/local/amateur/words/words; no word log at /tmp/mars-ui-net.rOKkXS/local/words","transmissions":[],"incoming":null,"last_word":null,"sources":[],"own_addresses":[{"service":null,"file":false,"addresses":[]}],"store_why":"no store-root is set: the core does not check that a data store is mounted","store_mode":"real"}
+{"cmd":"heard_stations","limit":200}
+{"ok":true,"available":false,"source":"","service":null,"world":null,"why":"no LQA database and no word log at /tmp/mars-ui-net.rOKkXS/local/amateur/words/words; no word log at /tmp/mars-ui-net.rOKkXS/local/words","sources":[],"favourites_file":false,"stations":[],"store_why":"no store-root is set: the core does not check that a data store is mounted","store_mode":"real"}
+{"cmd":"list","dir":"in","limit":8}
+{"ok":true,"dir":"in","messages":[],"more":false,"last_id":"","store_mode":"real"}
+{"cmd":"log","after":0,"limit":500}
+{"ok":true,"events":[{"seq":1,"ts":1796209406,"id":"","text":"station NCS-A starting on loopback 600 bps"}],"last":1,"store_mode":"real"}
+{"cmd":"rx_log","limit":100}
+{"ok":true,"available":false,"why":"no modem-rx folder at /tmp/mars-ui-net.rOKkXS/local/modem-rx","lines":[],"store_why":"no store-root is set: the core does not check that a data store is mounted","store_mode":"real"}
+{"cmd":"ale_calls"}
+{"ok":false,"error":"no station controller is set up for this station (controller-socket): no ALE call is placed","store_mode":"real"}
+{"cmd":"setup_status"}
+{"ok":true,"setup_needed":false,"call":"NCS-A","next":"The call is set. The station is running.","store_mode":"real"}
+{"cmd":"services_list"}
+{"ok":true,"services":[{"service":"amateur","display_name":"Amateur","worked":true,"can_turn_on":true,"transmit":true,"keys":false,"listen_only":true,"listen_only_without_call":true,"identity":false,"identity_found":false,"addresses":[],"own_error":null,"station_id":true,"id":{"interval_s":600,"margin_s":30,"form":"cw","wpm":20},"formats":["16L_P2P_FULL","16L_P2P_ABBR","16L_P2P_SIMPLE","16L_RI_FULL","16L_RI_ABBR","ACP127_PLAINDRESS","ACP126_PLAINDRESS","ACP126_SIMPLE","ACP201_CHAT","PLAIN"],"encryption":false,"acks":"none","automatic_modes":["ale"],"waveforms":["110a"],"trim":"auto_only","park_channel":null,"reference_old_s":259200,"names_private":false}],"worked":["amateur"],"store_mode":"real"}
+{"cmd":"scanner_status"}
+{"ok":true,"source":false,"view":"no scanner","why":"no scanner socket is set (link-socket)","scanner":null,"store_why":"no store-root is set: the core does not check that a data store is mounted","store_mode":"real"}
+{"cmd":"station_health"}
+{"ok":true,"clock":{"set_by":"none","wwv":{"fix":false,"fitted":true,"why":"no file","sync_running":false,"last_fix":null},"gps":{"available":false,"fitted":false,"why":"no GPS is read: no GPS status file"},"fitted":true},"health":{"available":false,"why":"no file"},"engine":{"available":false,"why":"no file"},"scanner_log":{"available":false,"why":"no scanner log at /tmp/mars-ui-net.rOKkXS/local/ale-scan.log"},"radio":{"available":false,"why":"no file"},"radio_table":{"radios":[],"status_at":null,"status_age_s":null,"status_ok":false,"radios_why":"no station controller is set up for this station (controller-socket)"},"stale_after":{"clock_s":28800,"gps_s":10,"health_s":900,"engine_s":60,"scanner_s":120},"send_queue":{"available":false,"why":"this station's link has no send queue folder"},"scan_plan":{"available":false,"why":"no file"},"words_last_hour":{"available":false,"sources":[],"why":"no word log at /tmp/mars-ui-net.rOKkXS/local/amateur/words/words; no word log at /tmp/mars-ui-net.rOKkXS/local/words"},"scanner":null,"sources":{"wwv_dir":"/tmp/mars-ui-net.rOKkXS/local/wwv","gps":"/tmp/mars-ui-net.rOKkXS/local/gps/status.json","health":"/tmp/mars-ui-net.rOKkXS/local/health.json","engine_status":"/tmp/mars-ui-net.rOKkXS/local/engine_status.json","scan_log":"/tmp/mars-ui-net.rOKkXS/local/ale-scan.log","words":"/tmp/mars-ui-net.rOKkXS/local/words","radio":"/tmp/mars-ui-net.rOKkXS/local/radio.json","send_queue":"","scan_plan":"/tmp/mars-ui-net.rOKkXS/local/plans/scan.plan"},"store_why":"no store-root is set: the core does not check that a data store is mounted","store_mode":"real"}
+{"cmd":"receivers_status"}
+{"ok":true,"radios":[],"status_at":null,"status_age_s":null,"status_ok":false,"radios_why":"no station controller is set up for this station (controller-socket)","receivers":[],"receivers_why":"no station controller is set up for this station (controller-socket); the radio table at /etc/greybeard-ale/radios.json: no file","store_why":"no store-root is set: the core does not check that a data store is mounted","store_mode":"real"}
+{"cmd":"tuner_status"}
+{"ok":true,"cmd":"tuner_status","result":{},"tuner":null,"fitted":false,"why":"no tuner is set up on this box (tuner-socket)","note":"no tuner is set up on this box (tuner-socket)","store_mode":"real"}
+{"cmd":"net_list","limit":20}
+{"ok":true,"nets":[],"store_mode":"real"}
+{"cmd":"channel_put","name":"CH01","service":"amateur"}
+{"ok":true,"name":"CH01","result":"added","use":"","ant_rx":1,"ant_tx":1,"service":"amateur","world":"amateur","label":"","store_mode":"real"}
+{"cmd":"net_open","name":"PRACTICE NET","channel":"CH01","roster":"STA-B,STA-C,STA-D","ncs":"NCS-A","note":"PRACTICE"}
+{"ok":true,"id":"NET-1","net":[{"id":"NET-1","name":"PRACTICE NET","ncs":"NCS-A","exercise":false,"open":true,"opened_at":1796209406,"closed_at":0,"checked_in":0,"channel":"CH01","sitting_end":0,"service":"amateur","world":"amateur","roster":["STA-B","STA-C","STA-D"],"missing":["STA-B","STA-C","STA-D"]}],"store_mode":"real"}
+{"cmd":"net_status","net":"NET-1"}
+{"ok":true,"net":[{"id":"NET-1","name":"PRACTICE NET","ncs":"NCS-A","exercise":false,"open":true,"opened_at":1796209406,"closed_at":0,"checked_in":0,"channel":"CH01","sitting_end":0,"service":"amateur","world":"amateur","roster":["STA-B","STA-C","STA-D"],"missing":["STA-B","STA-C","STA-D"],"note":"PRACTICE","checkins":[]}],"store_mode":"real"}
+{"cmd":"net_list","limit":20}
+{"ok":true,"nets":[{"id":"NET-1","name":"PRACTICE NET","ncs":"NCS-A","exercise":false,"open":true,"opened_at":1796209406,"closed_at":0,"checked_in":0,"channel":"CH01","sitting_end":0,"service":"amateur","world":"amateur","roster":["STA-B","STA-C","STA-D"],"missing":["STA-B","STA-C","STA-D"]}],"store_mode":"real"}
+{"cmd":"net_checkin","net":"NET-1","station":"STA-C","traffic":1,"remark":"READY"}
+{"ok":true,"store_mode":"real"}
+{"cmd":"net_status","net":"NET-1"}
+{"ok":true,"net":[{"id":"NET-1","name":"PRACTICE NET","ncs":"NCS-A","exercise":false,"open":true,"opened_at":1796209406,"closed_at":0,"checked_in":1,"channel":"CH01","sitting_end":0,"service":"amateur","world":"amateur","roster":["STA-B","STA-C","STA-D"],"missing":["STA-B","STA-D"],"note":"PRACTICE","checkins":[{"station":"STA-C","at":1796209406,"out_at":0,"via":"manual","traffic":1,"remark":"READY","in_roster":true}]}],"store_mode":"real"}
+{"cmd":"net_checkin","net":"NET-1","station":"STA-Z","traffic":0,"remark":""}
+{"ok":true,"store_mode":"real"}
+{"cmd":"net_status","net":"NET-1"}
+{"ok":true,"net":[{"id":"NET-1","name":"PRACTICE NET","ncs":"NCS-A","exercise":false,"open":true,"opened_at":1796209406,"closed_at":0,"checked_in":2,"channel":"CH01","sitting_end":0,"service":"amateur","world":"amateur","roster":["STA-B","STA-C","STA-D"],"missing":["STA-B","STA-D"],"note":"PRACTICE","checkins":[{"station":"STA-C","at":1796209406,"out_at":0,"via":"manual","traffic":1,"remark":"READY","in_roster":true},{"station":"STA-Z","at":1796209406,"out_at":0,"via":"manual","traffic":0,"remark":"","in_roster":false}]}],"store_mode":"real"}
+{"cmd":"net_list","limit":20}
+{"ok":true,"nets":[{"id":"NET-1","name":"PRACTICE NET","ncs":"NCS-A","exercise":false,"open":true,"opened_at":1796209406,"closed_at":0,"checked_in":2,"channel":"CH01","sitting_end":0,"service":"amateur","world":"amateur","roster":["STA-B","STA-C","STA-D"],"missing":["STA-B","STA-D"]}],"store_mode":"real"}
+{"cmd":"net_callup","net":"NET-1","who":"missing","channel":"CH01"}
+{"ok":false,"error":"format line 1: channel must be 3 letters","store_mode":"real"}
+{"cmd":"channel_put","name":"ABC","service":"amateur"}
+{"ok":true,"name":"ABC","result":"added","use":"","ant_rx":1,"ant_tx":1,"service":"amateur","world":"amateur","label":"","store_mode":"real"}
+{"cmd":"net_callup","net":"NET-1","who":"missing","channel":"ABC"}
+{"ok":true,"id":"NCS-A-1","net":"NET-1","to_station":"ALL","called":["STA-B","STA-D"],"message":"VZCZCABC001\r\r\nSTA-B STA-D DE NCS-A NR 001\r\r\nBT\r\r\nNET PRACTICE NET IS OPEN. NET CONTROL IS NCS-A.\r\r\nNOT YET CHECKED IN: STA-B STA-D\r\r\nCHECK IN WITH NET CONTROL.\r\r\nBT\r\r\n\n\n\n\n\n\n\nNNNN","store_mode":"real"}
+{"cmd":"net_callup","net":"NET-1","who":"missing","service":"amateur"}
+{"ok":true,"id":"NCS-A-2","net":"NET-1","to_station":"ALL","called":["STA-B","STA-D"],"message":"VZCZC\r\r\nSTA-B STA-D DE NCS-A NR 002\r\r\nBT\r\r\nNET PRACTICE NET IS OPEN. NET CONTROL IS NCS-A.\r\r\nNOT YET CHECKED IN: STA-B STA-D\r\r\nCHECK IN WITH NET CONTROL.\r\r\nBT\r\r\n\n\n\n\n\n\n\nNNNN","store_mode":"real"}
+{"cmd":"key_prepare","msg_id":"NCS-A-2"}
+{"ok":false,"error":"no station controller is set up for this station (controller-socket): nothing is keyed","store_mode":"real"}
+{"cmd":"net_checkout","net":"NET-1","station":"STA-C"}
+{"ok":true,"store_mode":"real"}
+{"cmd":"net_status","net":"NET-1"}
+{"ok":true,"net":[{"id":"NET-1","name":"PRACTICE NET","ncs":"NCS-A","exercise":false,"open":true,"opened_at":1796209406,"closed_at":0,"checked_in":2,"channel":"CH01","sitting_end":0,"service":"amateur","world":"amateur","roster":["STA-B","STA-C","STA-D"],"missing":["STA-B","STA-D"],"note":"PRACTICE","checkins":[{"station":"STA-C","at":1796209406,"out_at":1796209406,"via":"manual","traffic":1,"remark":"READY","in_roster":true},{"station":"STA-Z","at":1796209406,"out_at":0,"via":"manual","traffic":0,"remark":"","in_roster":false}]}],"store_mode":"real"}
+{"cmd":"net_close","net":"NET-1"}
+{"ok":true,"net":[{"id":"NET-1","name":"PRACTICE NET","ncs":"NCS-A","exercise":false,"open":false,"opened_at":1796209406,"closed_at":1796209406,"checked_in":2,"channel":"CH01","sitting_end":0,"service":"amateur","world":"amateur","roster":["STA-B","STA-C","STA-D"],"missing":["STA-B","STA-D"],"note":"PRACTICE","checkins":[{"station":"STA-C","at":1796209406,"out_at":1796209406,"via":"manual","traffic":1,"remark":"READY","in_roster":true},{"station":"STA-Z","at":1796209406,"out_at":1796209406,"via":"manual","traffic":0,"remark":"","in_roster":false}]}],"store_mode":"real"}
+{"cmd":"net_list","limit":20}
+{"ok":true,"nets":[{"id":"NET-1","name":"PRACTICE NET","ncs":"NCS-A","exercise":false,"open":false,"opened_at":1796209406,"closed_at":1796209406,"checked_in":2,"channel":"CH01","sitting_end":0,"service":"amateur","world":"amateur","roster":["STA-B","STA-C","STA-D"],"missing":["STA-B","STA-D"]}],"store_mode":"real"}
+{"cmd":"net_status","net":"NET-1"}
+{"ok":true,"net":[{"id":"NET-1","name":"PRACTICE NET","ncs":"NCS-A","exercise":false,"open":false,"opened_at":1796209406,"closed_at":1796209406,"checked_in":2,"channel":"CH01","sitting_end":0,"service":"amateur","world":"amateur","roster":["STA-B","STA-C","STA-D"],"missing":["STA-B","STA-D"],"note":"PRACTICE","checkins":[{"station":"STA-C","at":1796209406,"out_at":1796209406,"via":"manual","traffic":1,"remark":"READY","in_roster":true},{"station":"STA-Z","at":1796209406,"out_at":1796209406,"via":"manual","traffic":0,"remark":"","in_roster":false}]}],"store_mode":"real"}
+{"cmd":"net_status","net":"NET-999"}
+{"ok":false,"error":"no such net","store_mode":"real"}
+{"cmd":"net_checkin","net":"NET-1","station":"STA-D"}
+{"ok":false,"error":"that net is closed","store_mode":"real"}
+{"cmd":"sched_put","name":"SCHEDULED NET","roster":"STA-B,STA-C","channel":"CH01","days":"DAILY","time":"1103"}
+{"ok":true,"schedules":[{"name":"SCHEDULED NET","days":"SUN,MON,TUE,WED,THU,FRI,SAT","time":"1103","minutes":60,"roster":["STA-B","STA-C"],"exercise":false,"ncs":"","note":"","auto_open":false,"channel":"CH01","plan":"","service":"amateur","world":"amateur","index":null,"mode":"","state":"due","start":1796209380,"end":1796212980,"net":""}],"rx_file":"off","store_mode":"real"}
+{"cmd":"sched_list"}
+{"ok":true,"schedules":[{"name":"SCHEDULED NET","days":"SUN,MON,TUE,WED,THU,FRI,SAT","time":"1103","minutes":60,"roster":["STA-B","STA-C"],"exercise":false,"ncs":"","note":"","auto_open":false,"channel":"CH01","plan":"","service":"amateur","world":"amateur","index":null,"mode":"","state":"due","start":1796209380,"end":1796212980,"net":""}],"store_mode":"real"}
+{"cmd":"sched_open","name":"SCHEDULED NET"}
+{"ok":true,"id":"NET-2","net":[{"id":"NET-2","name":"SCHEDULED NET","ncs":"NCS-A","exercise":false,"open":true,"opened_at":1796209406,"closed_at":0,"checked_in":0,"channel":"CH01","sitting_end":1796212980,"service":"amateur","world":"amateur","roster":["STA-B","STA-C"],"missing":["STA-B","STA-C"]}],"store_mode":"real"}
+{"cmd":"net_status","net":"NET-2"}
+{"ok":true,"net":[{"id":"NET-2","name":"SCHEDULED NET","ncs":"NCS-A","exercise":false,"open":true,"opened_at":1796209406,"closed_at":0,"checked_in":0,"channel":"CH01","sitting_end":1796212980,"service":"amateur","world":"amateur","roster":["STA-B","STA-C"],"missing":["STA-B","STA-C"],"note":"from schedule SCHEDULED NET","checkins":[]}],"store_mode":"real"}
+{"cmd":"net_list","limit":20}
+{"ok":true,"nets":[{"id":"NET-2","name":"SCHEDULED NET","ncs":"NCS-A","exercise":false,"open":true,"opened_at":1796209406,"closed_at":0,"checked_in":0,"channel":"CH01","sitting_end":1796212980,"service":"amateur","world":"amateur","roster":["STA-B","STA-C"],"missing":["STA-B","STA-C"]},{"id":"NET-1","name":"PRACTICE NET","ncs":"NCS-A","exercise":false,"open":false,"opened_at":1796209406,"closed_at":1796209406,"checked_in":2,"channel":"CH01","sitting_end":0,"service":"amateur","world":"amateur","roster":["STA-B","STA-C","STA-D"],"missing":["STA-B","STA-D"]}],"store_mode":"real"}
+{"cmd":"net_close","net":"NET-2"}
+{"ok":true,"net":[{"id":"NET-2","name":"SCHEDULED NET","ncs":"NCS-A","exercise":false,"open":false,"opened_at":1796209406,"closed_at":1796209406,"checked_in":0,"channel":"CH01","sitting_end":1796212980,"service":"amateur","world":"amateur","roster":["STA-B","STA-C"],"missing":["STA-B","STA-C"],"note":"from schedule SCHEDULED NET","checkins":[]}],"store_mode":"real"}

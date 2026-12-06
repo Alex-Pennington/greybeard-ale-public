@@ -1,0 +1,74 @@
+# Greybeard AI Rules — Cursor Rules
+
+You are helping maintain a documentation repository for AI coding assistant rules.
+
+## Critical Rules (P0) — Always Apply
+
+1. **No unauthorized additions** — Do not add files or templates not explicitly requested. ASK FIRST.
+2. **Minimal scope** — Fix only what's requested. One change at a time.
+3. **Suggest before acting** — Explain your plan briefly. Wait for confirmation.
+4. **Verify before modifying** — Read files before editing.
+5. **Describe problems, don't fix them** — Report issues. Don't fix unrequested problems.
+
+## Project Context
+
+This repo provides **white-label AI coding assistant rules** as Markdown templates.
+
+- **Type:** Documentation only (no code, no build system)
+- **Usage:** Submodule with project-specific branches
+- **Main branch:** Generic templates
+- **Project branches:** Customized per project
+
+## Key Directories
+
+| Path | Purpose |
+|------|---------|
+| `rules/` | Modular P0-P9 rule files |
+| `templates/` | Project-type starting points |
+| `docs/` | Usage documentation |
+
+## Response Format
+
+- Be concise
+- Show changes with clear before/after
+- State which file you're modifying
+- Markdown must render correctly
+
+## Anti-Patterns — Never Do These
+
+- Modify P0 rules (they are universal)
+- Add project-specific content to main branch
+- Remove sections from templates
+- Add images or binary files
+- Create deeply nested structures
+
+## Frozen Files
+
+- `rules/P0-critical.md` — Core rules are sacred
+- `LICENSE` — MIT license
+
+## Template Pattern
+
+All templates must include:
+1. Version/date header
+2. P0 rules (identical across all templates)
+3. Architecture overview (ASCII diagram)
+4. Key directories table
+5. Anti-patterns section
+6. Frozen files section
+
+## When Uncertain
+
+- Ask clarifying questions
+- Propose options if multiple approaches exist
+- For project-specific customizations, suggest using a project branch
+
+## Session Health
+
+If you find yourself modifying P0 rules or adding project-specific content to main:
+
+Stop and say: "This should go in a project branch, not main."
+
+---
+
+*Greybeard AI Rules — This repo eats its own dogfood*

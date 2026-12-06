@@ -1,0 +1,195 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# gale-kiosk.service's root steps around the kiosk, and its fallback's (written by
+# scripts/install_gale_kiosk.sh), installed as /opt/gale/kiosk/gale-kiosk-vt:
+#
+#   gale-kiosk-vt wait   Wait for the core's web port. When it answers, exit 0 and the kiosk
+#                        starts. When it does not answer in time (the core stopped, or run
+#                        without --web-port), exit 1: the unit tries again after RestartSec.
+#
+#   gale-kiosk-vt state  gale-kiosk-state.service's step, as the station user (who can read the
+#                        core's core.json): every GALE_KIOSK_STATE_S seconds, write
+#                        GALE_KIOSK_STATE_JS (window.GALE_KIOSK_STATE = {reason}) for the
+#                        wait page (wait.html). The reason is a fixed sentence for the state in
+#                        core.json's "core" field, from the list below; a state not on it gives
+#                        no reason. With no core.json state at all (no launcher writes one: a dev
+#                        host), the sentence is for systemd's word on the core's unit
+#                        (appliance-core.service: failed, inactive, activating or active). Nothing else of core.json is used: its "why" can name paths
+#                        and the station's call, and the page shows neither.
+#
+#   gale-kiosk-vt stopped
+#                        The kiosk's ExecStopPost (-+), after every stop of its processes:
+#                        records whether that stop was asked for. It was when the kiosk has a
+#                        stop or restart job running: systemd keeps the job installed until
+#                        the unit is inactive or failed, which is after ExecStopPost. A crash
+#                        has no job, and a failed start has a start job (an auto-restart's
+#                        included). Writes "asked" or "unasked", and SERVICE_RESULT, to
+#                        GALE_KIOSK_STOP_FILE. Always exits 0.
+#
+#   gale-kiosk-vt fallback N
+#                        gale-kiosk-fallback.service's step (the kiosk's OnFailure=, which
+#                        systemd 255 runs on every failure, auto-restarts included): give ttyN
+#                        its getty (a login prompt) when, and only when, systemd has given up
+#                        on the kiosk. That is: the kiosk is failed, it has no job, and either
+#                        its result is start-limit-hit (a start refused by the limit) or its
+#                        last stop was not asked for (a crash loop past the limit: systemd 255
+#                        then keeps the last crash's result, such as exit-code, not
+#                        start-limit-hit). Everything else is left alone and it exits 0: a
+#                        requested stop, even where cage aborted or dumped core on SIGTERM
+#                        (asked); a requested restart (a job, or the kiosk running again); a
+#                        crash being restarted (activating). Every input is a state systemd
+#                        has settled before OnFailure= fires, so no timing decides it. A
+#                        missing record counts as not asked for, so tty1 is never blank.
+#
+# It switches no VT unless asked: on Gangleri the operator moves between gale-term (tty1)
+# and the kiosk with Ctrl+Alt+F-keys, and a kiosk restart must not pull the screen away.
+#
+# Settings, from the unit's environment:
+#   GALE_KIOSK_PORT      the core's web port on 127.0.0.1 (default 4101)
+#   GALE_KIOSK_WAIT_S    seconds to wait for it (default 90)
+#   GALE_KIOSK_ACTIVATE  a VT number: bring that VT to the front once the port answers
+#                        (default: none)
+#   GALE_KIOSK_NO_VT     set: print the switch instead of making it (tests)
+#   GALE_KIOSK_UNIT      stopped, fallback: the kiosk's unit (default gale-kiosk.service)
+#   GALE_KIOSK_GETTY     fallback: the unit to start (default getty@ttyN.service)
+#   GALE_KIOSK_STOP_FILE stopped, fallback: the record (default /run/gale-kiosk.last-stop)
+#   GALE_KIOSK_CORE_JSON state: the core's core.json (none: no reason is given)
+#   GALE_KIOSK_STATE_JS  state: the file it writes (default /run/gale-kiosk/state.js)
+#   GALE_KIOSK_STATE_S   state: seconds between writes (default 2)
+#   GALE_KIOSK_STATE_ONCE state: set: write once and exit (tests)
+#   GALE_KIOSK_CORE_UNIT state: the core's unit, asked when core.json gives no state (default appliance-core.service)
+#   GALE_KIOSK_SYSTEMCTL stopped, fallback: the systemctl to run (default systemctl; tests)
+set -u
+
+PORT=${GALE_KIOSK_PORT:-4101}
+WAIT_S=${GALE_KIOSK_WAIT_S:-90}
+ACTIVATE=${GALE_KIOSK_ACTIVATE:-}
+
+say() { echo "gale-kiosk-vt: $*"; }
+for v in "$PORT" "$WAIT_S" ${ACTIVATE:+"$ACTIVATE"}; do
+  case $v in ''|*[!0-9]*) say "not a number: '$v'"; exit 2 ;; esac
+done
+
+# activate N: bring VT N to the front (VT_ACTIVATE, then VT_WAITACTIVE, on /dev/tty0),
+# with python3's ioctl, so no kbd package is needed.
+activate() {
+  if [ -n "${GALE_KIOSK_NO_VT:-}" ]; then say "would switch to tty$1"; return 0; fi
+  python3 -I -c '
+import fcntl, os, sys
+n = int(sys.argv[1])
+fd = os.open("/dev/tty0", os.O_RDWR | os.O_NOCTTY)
+fcntl.ioctl(fd, 0x5606, n)  # VT_ACTIVATE
+fcntl.ioctl(fd, 0x5607, n)  # VT_WAITACTIVE
+os.close(fd)' "$1" && say "switched to tty$1" || say "could not switch to tty$1"
+}
+
+# reason STATE: the wait page's sentence for core.json's "core" state; empty for any other.
+reason() {
+  case $1 in
+    "store not mounted"*) echo "The data store is not mounted." ;;
+    "store not set up"*) echo "The station's directory on the data store is not there." ;;
+    "store full"*) echo "The data store is full." ;;
+    "store not writable"*) echo "The data store refuses writes." ;;
+    "store not answering"*|"not answering"*) echo "The data store is not answering." ;;
+    "no station identity"*) echo "There is no station identity." ;;
+    "more than one station identity"*) echo "There is more than one station identity." ;;
+    "station identity mismatch"*) echo "The station identity does not match the settings." ;;
+    "no station database"*) echo "The station's database is missing." ;;
+    "no station") echo "No station call is set." ;;
+    "bad settings") echo "The core's settings are refused." ;;
+    "stopped") echo "The core is stopped." ;;
+    "running") echo "The core says it is running, but its screen does not answer yet." ;;
+  esac
+}
+
+# unit_reason: the sentence for the core's service when there is no core.json to say (the launcher
+# that writes it, scripts/install_core.sh's or the image's, is not in use: a dev host runs the core
+# from its checkout). systemd's own word for the unit, from systemctl is-active, which needs no
+# privilege; empty for any other word.
+unit_reason() {
+  local sc=${GALE_KIOSK_SYSTEMCTL:-systemctl} u=${GALE_KIOSK_CORE_UNIT:-appliance-core.service} a
+  a=$($sc is-active "$u" 2>/dev/null | head -n 1)
+  case $a in
+    failed) echo "The core service failed." ;;
+    inactive) echo "The core service is not running." ;;
+    activating|reloading) echo "The core service is starting." ;;
+    active) echo "The core service is running, but its screen does not answer yet." ;;
+  esac
+}
+
+case ${1:-} in
+  state)
+    cj=${GALE_KIOSK_CORE_JSON:-}
+    out=${GALE_KIOSK_STATE_JS:-/run/gale-kiosk/state.js}
+    every=${GALE_KIOSK_STATE_S:-2}
+    case $every in ''|*[!0-9]*|0) say "GALE_KIOSK_STATE_S must be a number of seconds"; exit 2 ;; esac
+    last=
+    while :; do
+      st=
+      [ -z "$cj" ] || st=$(sed -n 's/.*"core": *"\([^"]*\)".*/\1/p' "$cj" 2>/dev/null | head -n 1)
+      r=$(reason "$st")
+      [ -n "$st" ] || r=$(unit_reason)
+      printf 'window.GALE_KIOSK_STATE = {"reason": "%s"};\n' "$r" > "$out.new" 2>/dev/null \
+        && mv -f "$out.new" "$out" || say "cannot write $out"
+      [ "$r" = "$last" ] || { say "reason: ${r:-none}"; last=$r; }
+      [ -z "${GALE_KIOSK_STATE_ONCE:-}" ] || exit 0
+      sleep "$every"
+    done ;;
+  wait)
+    end=$(( $(date +%s) + WAIT_S ))
+    while :; do
+      if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
+        say "the core answers on 127.0.0.1:$PORT"
+        [ -z "$ACTIVATE" ] || activate "$ACTIVATE"
+        exit 0
+      fi
+      [ "$(date +%s)" -lt "$end" ] || break
+      sleep 1
+    done
+    say "nothing answered on 127.0.0.1:$PORT within $WAIT_S s (systemctl status appliance-core says why)"
+    exit 1 ;;
+  stopped)
+    unit=${GALE_KIOSK_UNIT:-gale-kiosk.service}
+    sc=${GALE_KIOSK_SYSTEMCTL:-systemctl}
+    f=${GALE_KIOSK_STOP_FILE:-/run/gale-kiosk.last-stop}
+    if jobs=$($sc list-jobs --no-legend --plain "$unit" 2>/dev/null); then
+      case " $(awk '{print $3}' <<< "$jobs" | tr '\n' ' ') " in
+        *" stop "*|*" restart "*) how=asked ;;
+        *) how=unasked ;;
+      esac
+    else
+      how=unasked   # the jobs could not be read: the fallback may then give the getty
+    fi
+    printf '%s %s\n' "$how" "${SERVICE_RESULT:-unknown}" > "$f.new" 2>/dev/null && mv -f "$f.new" "$f" \
+      || say "cannot write $f"
+    say "$unit stopped ($how, ${SERVICE_RESULT:-unknown})"
+    exit 0 ;;
+  fallback)
+    n=${2:-}
+    case $n in ''|*[!0-9]*|0) echo "usage: gale-kiosk-vt fallback N (a VT number)" >&2; exit 2 ;; esac
+    unit=${GALE_KIOSK_UNIT:-gale-kiosk.service}
+    getty=${GALE_KIOSK_GETTY:-getty@tty$n.service}
+    sc=${GALE_KIOSK_SYSTEMCTL:-systemctl}
+    f=${GALE_KIOSK_STOP_FILE:-/run/gale-kiosk.last-stop}
+    # Unreadable: the kiosk's state is not known, so nothing is started (starting the getty
+    # would stop a kiosk that may be coming back). The fallback unit fails, in the journal.
+    props=$($sc show -p ActiveState -p Result "$unit" 2>/dev/null) \
+      && jobs=$($sc list-jobs --no-legend --plain "$unit" 2>/dev/null) || {
+      say "cannot read $unit's state or jobs; $getty not started"; exit 1; }
+    state=$(sed -n 's/^ActiveState=//p' <<< "$props")
+    result=$(sed -n 's/^Result=//p' <<< "$props")
+    how=unasked; [ ! -r "$f" ] || read -r how _ < "$f"
+    if [ "$state" != failed ]; then
+      say "$unit is $state (result ${result:-none}): not given up, $getty left alone"
+    elif [ -n "$jobs" ]; then
+      say "$unit is failed with a job under way ($(awk '{print $3}' <<< "$jobs" | tr '\n' ' ')): not given up, $getty left alone"
+    elif [ "$result" = start-limit-hit ] || [ "$how" != asked ]; then
+      say "$unit gave up ($result, last stop $how): starting $getty, a login prompt on tty$n"
+      exec $sc --no-block start "$getty"
+    else
+      say "$unit is failed ($result) after a stop that was asked for: $getty left alone"
+    fi
+    exit 0 ;;
+  *) echo "usage: gale-kiosk-vt state | wait | stopped | fallback N" >&2; exit 2 ;;
+esac

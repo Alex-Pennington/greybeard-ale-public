@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mockup: the title bar, screen code then plain name</title>
+<!-- UI review Phase 5 mockup (docs/ui-review/PLAN.md). Static: fake data, no request of any kind. Never imported by the app, never run by a test. -->
+<style>
+:root {
+  --amber: #ffb000;
+  --bg: #0b0906;
+  --bright: #ffd27a;
+  --dim: #a8740a;
+  --fg: #ffb000;
+  --font: 'IBM Plex Mono', monospace;
+  --green: #5bd16b;
+  --line: #4a3608;
+  --locked-border: dashed;
+  --magenta: #d24bd2;
+  --magenta-fg: #ffffff;
+  --panel: #16110a;
+  --red: #ff4a3a;
+  --sel-bg: #ffb000;
+  --sel-fg: #0b0906;
+}
+* { box-sizing: border-box; font-style: normal; }
+html, body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 16px; line-height: 1.4; }
+button { font: inherit; color: inherit; }
+.frame { display: flex; flex-direction: column; width: 1280px; height: 720px; overflow: hidden; border-bottom: 1px solid var(--line); }
+.title, .actions, .help, .strip, .fkeys { flex: 0 0 auto; display: flex; align-items: center; gap: 1ch; padding: 0.15em 1ch; white-space: nowrap; overflow: hidden; border-color: var(--line); border-style: solid; border-width: 0; }
+.title { background: var(--panel); border-bottom-width: 1px; }
+.screenId { color: var(--bright); font-weight: 700; }
+.screenLabel, .dim { color: var(--dim); }
+.screenIdQuiet { color: var(--dim); }
+.screenLabelLead { color: var(--bright); font-weight: 700; }
+.layerBadge { border: 1px solid var(--line); padding: 0 0.5ch; }
+.spacer { flex: 1 1 auto; }
+.station { color: var(--bright); font-weight: 700; }
+.stateWord { border: 1px solid var(--line); padding: 0 1ch; font-weight: 700; }
+.stIncoming { background: var(--red); color: var(--bg); }
+.headKey { border: 1px solid var(--line); color: var(--dim); padding: 0 0.5ch; }
+.main { flex: 1 1 auto; display: flex; min-height: 0; }
+.rail { flex: 0 0 34ch; border-right: 1px solid var(--line); overflow-y: auto; padding: 0.5em 0; }
+.rail ul { list-style: none; margin: 0; padding: 0; }
+.railHead { color: var(--dim); padding: 0.3em 1ch 0.1em; border-top: 1px solid var(--line); }
+.railHead:first-child { border-top: 0; }
+.railFoot { color: var(--dim); padding: 0.5em 1ch; border-top: 1px solid var(--line); }
+.railItem { display: flex; gap: 1ch; padding: 0.1em 1ch; }
+.current { background: var(--sel-bg); color: var(--sel-fg); }
+.railKey { flex: 0 0 3ch; font-weight: 700; }
+.screenWrap { flex: 1 1 auto; min-width: 0; overflow-y: auto; }
+.screen { padding: 0.5em 2ch; }
+.tight { line-height: 1.25; }
+.tight p { margin: 0.1em 0; }
+.h1 { font-size: 1.1em; font-weight: 700; margin: 0 0 0.6em; color: var(--bright); }
+.tight .h1, .tight .inline { display: inline-block; margin-right: 3ch; margin-bottom: 0.2em; }
+.actions { border-top-width: 1px; flex-wrap: wrap; white-space: normal; line-height: 1.2; row-gap: 0; gap: 0; }
+.action, .fkey, .counter { border: 1px solid transparent; padding: 0 0.5ch; white-space: nowrap; }
+.action b, .fkey b { color: var(--bright); }
+.help { color: var(--dim); min-height: 1.4em; }
+.strip { background: var(--panel); border-top-width: 1px; flex-wrap: wrap; row-gap: 0; column-gap: 0.5ch; }
+.fkeys { border-top-width: 1px; flex-wrap: wrap; white-space: normal; line-height: 1.2; row-gap: 0; column-gap: 0.5ch; }
+.failed { color: var(--red); font-weight: 700; }
+.accent { color: var(--bright); font-weight: 700; }
+.panel { border: 1px solid var(--fg); padding: 0.15em 1ch; margin: 0.15em 0; }
+.panelTitle { color: var(--bright); margin-bottom: 0.1em; }
+.panes { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0.5em 2ch; margin-top: 0.2em; }
+.signal { display: flex; gap: 2ch; border: 1px solid var(--line); padding: 0.2em 1ch; margin-top: 0.2em; white-space: nowrap; overflow: hidden; }
+.rx div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar { display: flex; gap: 1ch; align-items: center; margin-bottom: 0.4em; }
+.chip { border: 1px solid var(--line); padding: 0 0.5ch; }
+.chipOn { background: var(--sel-bg); color: var(--sel-fg); }
+.filter { font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--line); width: 20ch; }
+table.list { border-collapse: collapse; width: 100%; }
+table.list th { text-align: left; color: var(--dim); font-weight: 400; border-bottom: 1px solid var(--line); padding: 0 1ch; }
+table.list td { padding: 0 1ch; white-space: nowrap; }
+table.list tr.sel td { background: var(--sel-bg); color: var(--sel-fg); }
+.notes { width: 1280px; padding: 0.5em 1ch 2em; color: var(--fg); border-top: 3px double var(--line); }
+.notes h2 { font-size: 1em; color: var(--bright); margin: 0.6em 0 0.2em; }
+.notes p, .notes li { margin: 0.15em 0; }
+.notes code { color: var(--bright); }
+</style>
+</head>
+<body>
+<div id="frame" class="frame"></div>
+<section class="notes">
+<h2>About this mockup</h2>
+<p>The title bar (Task 5.8): each screen is named once. The screen code comes first, as its own element, in the dim colour. The plain name comes second, in bright bold, with the code in parentheses left off (as MAIN's action bar already writes it, src/screens/Main.tsx).</p><p>The frame is alternative A of Task 5.1 (the rail on MAIN only). Move between screens with the rail letters on MAIN, the F-keys, Shift+F1 and ?, and read the title bar.</p>
+<h2>Words written for this mockup (not yet in a sheet)</h2>
+<ul><li>none</li></ul>
+</section>
+<script>
+(function () {
+  'use strict';
+  // Copied by the build, as values: the new profile's words by sheet key, its key tables, its rail
+  // layout and its look (apps/gale-web/sheets/new/*.json). NEW holds the phrases this mockup wrote.
+  var W = {"call-inactive": "[ Call ]", "call-none": "no call in progress", "delivery-unconfirmed": "Unconfirmed", "do-mark.back": "{id} is back ({state})", "do-mark.done": "{id} marked {state}: u puts it back", "do-mark.state-processed": "processed", "do-qsl.done": "QSL {id}: marked (nothing sent; K sends the receipt)", "fmt.clock": "{hh}:{mm}:{ss}Z", "head-keys": "Shift+F1 Keys", "inbox-empty": "no messages received", "inbox-filter.aria-label": "Find in Received", "inbox-find-label": "Find", "inbox-title": "Received (INBOX)", "inc-call.answer": "Answer and Decline: not available. The station answers by itself while ALE answers is on (SETTINGS, a)", "layer.operate": "Operate", "layer.station": "Station setup", "main-ale-calling": "{lead} {peer} ({role}) {where}", "main-ale-calling.lead": "ALE calling", "main-ale-end.at": " at {time}", "main-ale-none.lead": "ALE link: none", "main-ale-role.called": "it called this station", "main-ale-role.caller": "this station called", "main-ale-where": "on {channel} ({service})", "main-ale-why": ": {why}", "main-call-stage": "from the Station book: F8, x, b, then l", "main-call-title": "Call", "main-contacts-title": "Contacts", "main-contacts-title.sinad": " · SINAD/141B", "main-contacts-title.source": " ({source})", "main-hint-operate.compose-fkey": "F2", "main-hint-operate.compose-key": "c", "main-hint-operate.details": ". Details: ", "main-hint-operate.details-key": "n", "main-hint-operate.end": ".", "main-hint-operate.or": " or ", "main-hint-operate.outbox": ". Waiting to send: ", "main-hint-operate.outbox-key": "o", "main-hint-operate.received": ". Received: ", "main-hint-operate.received-key": "m", "main-hint-operate.send": "To send a message, press ", "main-hint-station.key": "F8", "main-hint-station.lead": "Station setup. These change how the station runs. ", "main-hint-station.tail": " goes back to the operate keys.", "main-incoming-title": "Incoming", "main-log": "core log {line}", "main-received-title": "Received", "main-received-title.count": " ({n})", "main-services": "Services: ", "main-title.operate": "Start", "main-title.station": "Start", "msg-col-dtg": "DTG", "msg-col-from": "From", "msg-col-id": "Message (MSG ID)", "msg-col-prec": "Urgency (PREC)", "msg-col-record": "#", "msg-col-state": "State", "msg-col-to": "To", "msg.chip-on": ": on", "msg.empty-filtered": "no message holds that: / and empty it to see all", "msg.pick-first": "pick a message first: Up and Down move, a click selects", "rail-foot-operate": "F8: station setup", "rail-head-operate": "Keys", "rail-head-station": "Station setup", "rstate.word.Incoming": "Incoming", "s-f-processed": "Done (PROCESSED)", "screen-BBS-GUARD": "Calls we deliver for (GUARD LIST)", "screen-BBS-GUARD.help": "The guard list and the RI alias map.", "screen-BBS-ROUTES": "Pass traffic on (ROUTING)", "screen-BBS-ROUTES.help": "Routing rules: which received traffic is sent on, where, and how.", "screen-BBS-SETUP": "Answer by itself (MACHINE MODE)", "screen-BBS-SETUP.help": "Machine mode (BBS) settings: whether other stations can pull traffic from you.", "screen-BOOK": "Station book (BOOK)", "screen-BOOK.help": "The station book: names and calls. Add, change, remove; t adds calls heard by itself, or stops.", "screen-CALLS": "Calls heard (CALLS)", "screen-CALLS.help": "Every ALE call the radio decoded, newest first; a call to this station shows at the top as INCOMING.", "screen-CAPTURES": "Recordings (CAPTURES)", "screen-CAPTURES.help": "The recordings the radio made, newest first. A plays the picked recording in the browser, S stops it.", "screen-CHANNELS": "Channels (CHANNELS)", "screen-CHANNELS.help": "The channel plan: designators, labels, antenna ports, and the channel table of record's rows with their mode and source. No frequency; r reloads the table.", "screen-CHAT": "Plain chat (CHAT)", "screen-CHAT.help": "Read chat and send a plain line to another station.", "screen-DETAILS": "Details (DETAILS)", "screen-DETAILS.help": "The scanner at a glance: the clock, GPS and health, the newest calls, and the stations heard best.", "screen-DUTY": "Duty and station log (DUTY)", "screen-DUTY.help": "Take duty, leave a turnover, or write in the station log.", "screen-FORM-EDIT": "Fill in a form (FORM)", "screen-FORM-EDIT.help": "One form: fill in its fields; the core checks them; Ctrl+Enter runs it after one question.", "screen-FORMS": "Forms (FORMS)", "screen-FORMS.help": "Every form the core has: cards, book, channels, schedules, bundles, tapes, backups. Enter opens one.", "screen-HEALTH": "Station health (HEALTH)", "screen-HEALTH.help": "The scanner's health: the clock (WWV, GPS), the health check, the decoder and the scanner log.", "screen-HEARD": "Stations heard (HEARD)", "screen-HEARD.help": "Every station heard, the most recent first, with your favourites starred.", "screen-HELP": "Keys and states (HELP)", "screen-HELP.help": "Every key, and what the state words in the title bar mean. Shift+F1 on any screen.", "screen-KEYS": "Keymasters and cards (KEYS)", "screen-KEYS.help": "Whose key tapes this box takes, and the cards it holds: accept, refuse, check a card by voice.", "screen-MAIN": "Start (MAIN)", "screen-MAIN.help": "The start screen: pick what to do from the keys on the left.", "screen-MONTHLY": "Monthly station report (MONTHLY)", "screen-MONTHLY.help": "Read the monthly station report for a month in UTC.", "screen-MSG-ACTIVITY": "What happened (ACTIVITY)", "screen-MSG-ACTIVITY.help": "Every message in and out, the core log and per-message events, live.", "screen-MSG-COMPOSE": "New message (COMPOSE)", "screen-MSG-COMPOSE.help": "Write a message: fill in To, Subject and Text; the rest is filled in for you.", "screen-MSG-INBOX": "Received (INBOX)", "screen-MSG-INBOX.help": "Messages that came in, newest first.", "screen-MSG-OUTBOX": "Waiting to send (OUTBOX)", "screen-MSG-OUTBOX.help": "Messages waiting to go, on the air, sent or failed.", "screen-MSG-PENDING": "Needs action (PENDING)", "screen-MSG-PENDING.help": "Received messages not yet processed, and messages with format errors.", "screen-MSG-REPORTS": "Reports (REPORTS)", "screen-MSG-REPORTS.help": "Station log, COMTRAFSTAT and COMTRAFSUM for a date range.", "screen-MSG-SEARCH": "Find a message (SEARCH)", "screen-MSG-SEARCH.help": "Search the store by sender, serial, DTG, recipient and type.", "screen-MSG-VIEW": "Read a message (MSG-VIEW)", "screen-MSG-VIEW.help": "One message: its text, decoded text, events and properties.", "screen-NET": "Run a net (NET)", "screen-NET.help": "Open a net, take check-ins, see who is missing, send a call-up or close the net.", "screen-NO-DATA": "No data (NO DATA)", "screen-NO-DATA.help": "The store drive is not mounted: what the radio screens show is not the store.", "screen-RADIO": "The scanner (RADIO)", "screen-RADIO.help": "What the scanner is doing now: scanning, holding, recording or a WWV reading. Hold, release, record.", "screen-RESENDS": "Parts asked for again (RESENDS)", "screen-RESENDS.help": "Parts asked for again (RESENDS): parts of long tapes and bundles other stations asked for.", "screen-RX-LOG": "Modem receive log (RX LOG)", "screen-RX-LOG.help": "Every receive stream, live: what each modem heard, decoded or lost, its quality and result, and why. Enter opens a burst.", "screen-SCHEDULE": "Net schedule (SCHEDULE)", "screen-SCHEDULE.help": "The net schedule, the one schedule: add, change, remove a net. A channel goes by its designator.", "screen-SETTINGS": "Settings (SETTINGS)", "screen-SETTINGS.help": "The station's settings: operator ones changed with Enter, locked ones shown. Below, what this box runs with.", "screen-STATION": "This station (STATION)", "screen-STATION.help": "This station's call and fingerprint, to read to your keymaster; its settings, and each service's own calls (LISTEN ONLY until set).", "screen-STEPS": "Station steps (STEPS)", "screen-STEPS.help": "The dummy-load, first on-air and ALE ANSWER steps: each one question, its typed answer, then y. Attested by an agent, by walk.", "screen-TRAINING": "Practice traffic (TRAINING)", "screen-TRAINING.help": "Practice traffic: a practice store of made-up traffic where nothing goes on the air. Turn it on or off, or start the practice over.", "screen-TUNER": "Antenna tuner (TUNER)", "screen-TUNER.help": "The LDG AT-200PC antenna tuner, through the core: its relays, its meter, and a tune (a transmit).", "screen-guide": "Guide (GUIDE)", "screen-guide.help": "The guide page for the screen you came from.", "state-word": "* {word}", "strip.core-up": "connected", "strip.linked": "linked {stations}", "strip.no-link": "no link", "toggle-D": "Confirmed delivery hidden", "toggle-D.help": "Hide messages confirmed received by the addressee (D).", "toggle-M": "Mine only", "toggle-M.help": "Show only messages for this station (M).", "toggle-P": "Done shown", "toggle-P.help": "Show messages already marked processed or discarded (P).", "undo.nothing": "nothing to undo here"};
+  var K = {"fkeys": {"activity": {"help": "What happened (ACTIVITY).", "key": "F7", "label": "What happened"}, "compose": {"help": "New message (COMPOSE).", "key": "F2", "label": "New message"}, "guide": {"help": "The guide page for this screen.", "key": "F1", "label": "Guide"}, "inbox": {"help": "Received (INBOX).", "key": "F3", "label": "Received"}, "layer-operate": {"help": "Back to the operate keys: received, new message, waiting to send.", "key": "F8", "label": "Back to operate"}, "layer-station": {"help": "Station setup: machine mode, guard list, routing, reports, search, resends, the scanner, health, recordings.", "key": "F8", "label": "Station setup"}, "main": {"help": "The start screen (MAIN).", "key": "F10", "label": "Start"}, "outbox": {"help": "Waiting to send (OUTBOX).", "key": "F5", "label": "Waiting to send"}, "pending": {"help": "Needs action (PENDING).", "key": "F4", "label": "Needs action"}, "resends": {"help": "Parts asked for again (RESENDS).", "key": "F11", "label": "Parts asked for again"}, "routes": {"help": "Pass traffic on (ROUTING).", "key": "F9", "label": "Pass traffic on"}, "search": {"help": "Find a message (SEARCH).", "key": "F6", "label": "Find a message"}, "theme": {"help": "Next colour theme: amber, green, day.", "key": "F12", "label": "Theme"}}, "main": {"guide": {"help": "The guide page for this screen.", "key": "?", "label": "Guide"}, "trim-off": {"key": "T", "label": "Trim off"}, "trim-on": {"key": "T", "label": "Trim the scan"}}, "msg-inbox": {"back": {"help": "Back one screen.", "key": "Escape", "label": "Back", "show": "Esc"}, "doneProcessed": {"help": "Mark it dealt with, at once: it leaves this list (P shows it again; u puts it back).", "key": "x", "label": "Done (PROCESSED)"}, "export": {"help": "The core writes it to the station's export folder, at once.", "key": "e", "label": "Export"}, "find": {"help": "Show only the rows holding what you type. Esc leaves the box.", "key": "/", "label": "Find"}, "gotItQsl": {"help": "Mark it received by this station (QSL), at once. Nothing is sent.", "key": "k", "label": "Got it (QSL)"}, "gotItReceipt": {"help": "QSL, and queue the receipt to the sender: traffic, asks first (press y).", "key": "K", "label": "Got it + receipt"}, "hideDelivered": {"help": "Hide messages confirmed received by the addressee (D).", "key": "D", "label": "Hide confirmed delivery"}, "mineOnly": {"help": "Show only messages for this station (M).", "key": "M", "label": "Mine only"}, "new": {"help": "A new message (MSG-COMPOSE).", "key": "n", "label": "New"}, "read": {"help": "Open the selected message (MSG-VIEW). Opening it marks it read.", "key": "Enter", "label": "Read"}, "reply": {"help": "A reply to its sender, in New message (COMPOSE): To, Subject and Urgency (PRECEDENCE) filled in for you.", "key": "r", "label": "Reply"}, "showDone": {"help": "Show messages already marked processed or discarded (P).", "key": "P", "label": "Show done"}}, "msg-list": {"down": {"help": "Down", "key": "ArrowDown", "label": "Pick", "show": "Up/Down"}, "end": {"help": "Last", "key": "End", "label": "Last"}, "home": {"help": "First", "key": "Home", "label": "First"}, "pageDown": {"help": "Page down", "key": "PageDown", "label": "Page down"}, "pageUp": {"help": "Page up", "key": "PageUp", "label": "Page up"}, "undo": {"help": "Undo the last change made here (nothing to undo yet).", "key": "u", "label": "Undo"}, "up": {"help": "Up", "key": "ArrowUp", "label": "Up"}}, "screens": {"BBS-GUARD": {"key": "g"}, "BBS-ROUTES": {"fkey": "F9", "key": "u"}, "BBS-SETUP": {"key": "b"}, "CALLS": {"key": "k"}, "CAPTURES": {"key": "v"}, "CHAT": {"key": "2"}, "DETAILS": {"key": "n"}, "DUTY": {"key": "0"}, "FORMS": {"key": "f"}, "HEALTH": {"key": "h"}, "HEARD": {"key": "w"}, "KEYS": {"key": "j"}, "MAIN": {"fkey": "F10"}, "MONTHLY": {"key": "1"}, "MSG-ACTIVITY": {"fkey": "F7", "key": "a"}, "MSG-COMPOSE": {"fkey": "F2", "key": "c"}, "MSG-INBOX": {"fkey": "F3", "key": "m"}, "MSG-OUTBOX": {"fkey": "F5", "key": "o"}, "MSG-PENDING": {"fkey": "F4", "key": "p"}, "MSG-REPORTS": {"key": "r"}, "MSG-SEARCH": {"fkey": "F6", "key": "s"}, "NET": {"key": "z"}, "RADIO": {"key": "d"}, "RESENDS": {"fkey": "F11", "key": "e"}, "RX-LOG": {"key": "y"}, "SETTINGS": {"key": "x"}, "STATION": {"key": "i"}, "TRAINING": {"key": "t"}, "TUNER": {"key": "l"}, "guide": {"fkey": "F1"}}};
+  var RAIL = ["MAIN", "MSG-INBOX", "MSG-COMPOSE", "NET", "DUTY", "MONTHLY", "CHAT", "MSG-OUTBOX", "STATION", "MSG-PENDING", "MSG-SEARCH", "MSG-ACTIVITY", "MSG-REPORTS", "BBS-SETUP", "BBS-GUARD", "BBS-ROUTES", "TUNER", "RESENDS", "TRAINING", "CALLS", "HEARD", "RADIO", "HEALTH", "CAPTURES", "RX-LOG", "DETAILS", "SETTINGS", "SCHEDULE", "CHANNELS", "BOOK", "STEPS", "FORMS", "KEYS"];
+  var LOOK = {"amber": {"--amber": "#ffb000", "--bg": "#0b0906", "--bright": "#ffd27a", "--dim": "#a8740a", "--fg": "#ffb000", "--font": "'IBM Plex Mono', monospace", "--green": "#5bd16b", "--line": "#4a3608", "--locked-border": "dashed", "--magenta": "#d24bd2", "--magenta-fg": "#ffffff", "--panel": "#16110a", "--red": "#ff4a3a", "--sel-bg": "#ffb000", "--sel-fg": "#0b0906"}, "day": {"--amber": "#8a5a00", "--bg": "#f4f1e8", "--bright": "#000000", "--dim": "#555046", "--fg": "#141414", "--font": "'IBM Plex Mono', monospace", "--green": "#0a6a1e", "--line": "#9a9384", "--locked-border": "dashed", "--magenta": "#8a1a8a", "--magenta-fg": "#ffffff", "--panel": "#e6e1d2", "--red": "#b00000", "--sel-bg": "#141414", "--sel-fg": "#f4f1e8"}, "green": {"--amber": "#ffb000", "--bg": "#050a06", "--bright": "#b6ffc8", "--dim": "#1c9a3c", "--fg": "#33ff66", "--font": "'IBM Plex Mono', monospace", "--green": "#33ff66", "--line": "#10401c", "--locked-border": "dashed", "--magenta": "#d24bd2", "--magenta-fg": "#ffffff", "--panel": "#0b160d", "--red": "#ff4a3a", "--sel-bg": "#33ff66", "--sel-fg": "#050a06"}};
+  var NEW = {};
+  var CFG = {"call": "today", "qKey": "q", "rail": "main", "title": "code-then-plain"};
+  // src/screens.ts SCREENS: id and layer, in its order (MAIN's action bar follows this order).
+  var ORDER = [["MAIN", "both"], ["MSG-INBOX", "operate"], ["MSG-VIEW", "operate"], ["MSG-COMPOSE", "operate"], ["NET", "operate"], ["DUTY", "operate"], ["MONTHLY", "operate"], ["CHAT", "operate"], ["MSG-OUTBOX", "operate"], ["STATION", "both"], ["MSG-PENDING", "station"], ["MSG-SEARCH", "station"], ["MSG-ACTIVITY", "station"], ["MSG-REPORTS", "station"], ["BBS-SETUP", "station"], ["BBS-GUARD", "station"], ["BBS-ROUTES", "station"], ["TUNER", "station"], ["RESENDS", "station"], ["TRAINING", "station"], ["CALLS", "station"], ["HEARD", "station"], ["RADIO", "station"], ["HEALTH", "station"], ["CAPTURES", "station"], ["RX-LOG", "station"], ["DETAILS", "both"], ["SETTINGS", "station"], ["SCHEDULE", "station"], ["CHANNELS", "station"], ["BOOK", "station"], ["STEPS", "station"], ["FORMS", "station"], ["FORM-EDIT", "station"], ["KEYS", "station"], ["HELP", "both"], ["NO-DATA", "both"], ["guide", "both"]];
+
+  // What the app draws on the stub today (?stub=1&profile=new), read as page text: fixtures only.
+  var STUB = {
+    station: 'AAM491', clock: '01:56:56Z',
+    rx: [
+      ['RSP2', '06-0156Z rsp2:scan:1 failed 110A 300L 3.1 dB no decode - preamble found; lost sync in block 2'],
+      ['FT897D', '06-0011Z ft897d:PRAC-NET lost not checked - no traffic for 120 s: back to the arbiter'],
+    ],
+    incoming: ['INCOMING CALL AAM492 -> AAM491', '01:56:30Z PRAC-A, 16.0/24, 22 s ago Net Control'],
+    received: [
+      ['01:46Z AAM492 ', 'AMD', ' PRACTICE NET AT 1900Z'],
+      ['04:01Z AAM495 ', 'MSG', ' R GENADMIN AAM495-11'],
+      ['03:51Z AAM494 ', 'MSG', ' P GENADMIN AAM494-2'],
+      ['03:41Z AAM493 ', 'MSG', ' R GENADMIN AAM493-7'],
+    ],
+    log: '04:06Z AAM494-2 tagged by the operator',
+    contacts: [
+      ['* ', 'AAM492', ' 01:56Z 16.0/27 Net Control'],
+      ['  ', 'AAM493', ' 01:41Z 14.1/?'],
+      ['  ', 'AAM494', ' 01:06Z 11.2/?'],
+      ['  ', 'AAM495', ' 05 22:56Z 9.5/?'],
+      ['* ', 'AAM499', ' - -/? Alternate NCS'],
+    ],
+    contactsSource: 'word log',
+    signal: ['CH PRAC-A +1 w1/3', 'SINAD 16.0/24', 'SYNC WWV 10 min ago'],
+    services: 'MARS',
+    stripBefore: ['waiting 0', 'on air -', 'FAILED 0'],
+    stripAfter: ['EMCON off', 'Keying: answering', 'MARS', 'auto room 12 of 12 this hour', 'in 3 acked 0 no frame ACK 0',
+      'next net PRACTICE NET 05:11Z', 'scanning', 'clock set, WWV 10 min', 'GPS fix 9 sats', 'health ok',
+      '3 overload/restart', '2 lost-sample words/h', 'tuner ready, TX locked'],
+    stripLinked: 'AAM492',
+    inbox: [
+      { n: 3, dtg: '3290411', prec: 'Routine (R)', from: 'AAM493', to: 'AAM491', id: 'AAM493-7', state: 'New (NEW)' },
+      { n: 2, dtg: '3290411', prec: 'Priority (P)', from: 'AAM494', to: 'AAM491', id: 'AAM494-2', state: 'Read (READ)' },
+      { n: 1, dtg: '3290411', prec: 'Routine (R)', from: 'AAM495', to: 'AAM491', id: 'AAM495-11', state: 'Got it (QSL)' },
+    ],
+  };
+
+  // MAIN, alternative B: the ALE calls the Call panel and the strip are drawn from, in ale_calls' shape
+  // (src/core/stub-ale.ts read). ] and [ step through them; they are the mockup's, never the app's.
+  var CALLS = [
+    { name: 'no call placed or answered yet', calls: [], linked: [], answers: [] },
+    { name: 'a call placed here, calling', calls: [{ to: 'AAM492', service: 'MARS', channel: 'PRAC-A', placed: '2026-12-06T01:52:10Z', state: 'calling', why: '' }], linked: [], answers: [] },
+    { name: 'the call linked', calls: [{ to: 'AAM492', service: 'MARS', channel: 'PRAC-A', placed: '2026-12-06T01:52:10Z', state: 'linked', why: '' }],
+      linked: [{ to: 'AAM492', role: 'caller', service: 'MARS', channel: 'PRAC-A', since: '2026-12-06T01:52:12Z' }], answers: [] },
+    { name: 'the link released', calls: [{ to: 'AAM492', service: 'MARS', channel: 'PRAC-A', placed: '2026-12-06T01:52:10Z', state: 'ended', why: 'released' }], linked: [], answers: [] },
+    { name: 'a call to this station, answered', calls: [{ to: 'AAM492', service: 'MARS', channel: 'PRAC-A', placed: '2026-12-06T01:52:10Z', state: 'ended', why: 'released' }],
+      linked: [{ to: 'AAM493', role: 'called', service: 'MARS', channel: 'PRAC-A', since: '2026-12-06T01:57:02Z' }],
+      answers: [{ from: 'AAM493', service: 'MARS', channel: 'PRAC-A', result: 'linked', why: '', at: '2026-12-06T01:57:02Z' }] },
+  ];
+
+  var THEMES = ['amber', 'green', 'day'];
+  var S = {
+    layer: 'operate', screen: 'MAIN', stack: [], theme: 0, note: null, call: 0,
+    inbox: { rows: STUB.inbox.map(function (r) { return Object.assign({ done: false }, r); }), sel: 0, find: '', finding: false, undo: null, tg: { M: false, D: false, P: false } },
+  };
+
+  function fmt(s, v) { return String(s).replace(/\{(\w+)\}/g, function (_, k) { return v && v[k] !== undefined ? String(v[k]) : '{' + k + '}'; }); }
+  function w(key, v) { if (!(key in W)) throw new Error('no word ' + key); return fmt(W[key], v); }
+  function n(key, v) { if (!(key in NEW)) throw new Error('no new phrase ' + key); return fmt(NEW[key], v); }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function clock(iso) { var m = /T(\d\d):(\d\d):(\d\d)Z$/.exec(iso); return m ? fmt(W['fmt.clock'], { hh: m[1], mm: m[2], ss: m[3] }) : iso; }
+
+  function def(id) {
+    var o = ORDER.filter(function (x) { return x[0] === id; })[0];
+    var k = K.screens[id] || {};
+    return { id: id, layer: o ? o[1] : 'both', label: W['screen-' + id], help: W['screen-' + id + '.help'], key: k.key, fkey: k.fkey };
+  }
+  function inLayer(d, layer) { return d.layer === 'both' || d.layer === layer || (layer === 'station' && d.layer === 'operate'); }
+  function plain(label) { return label.replace(/\s*\(.*\)$/, ''); }
+
+  // Navigation, as src/state/frame.ts does it.
+  function open(id) {
+    var d = def(id);
+    if (!inLayer(d, S.layer) || id === S.screen) return;
+    S.stack.push(S.screen); S.screen = id; S.note = null;
+  }
+  function back() {
+    var st = S.stack.filter(function (id) { return inLayer(def(id), S.layer); });
+    if (!st.length) { S.screen = 'MAIN'; S.stack = []; } else { S.screen = st.pop(); S.stack = st; }
+    S.note = null;
+  }
+  function home() { S.screen = 'MAIN'; S.stack = []; S.note = null; }
+  function layer() {
+    if (S.layer === 'operate') { S.layer = 'station'; return; }
+    S.layer = 'operate';
+    S.stack = S.stack.filter(function (id) { return id !== 'guide' && inLayer(def(id), 'operate'); });
+    if (S.screen === 'guide' || !inLayer(def(S.screen), 'operate')) { S.screen = 'MAIN'; S.stack = []; }
+  }
+
+  // ---- drawing ----
+  function titleBar() {
+    var d = def(S.screen);
+    var parts = CFG.title === 'code-then-plain'
+      ? '<span class="screenIdQuiet" data-part="screen-id">' + esc(d.id) + '</span><span class="screenLabelLead" data-part="screen-label">' + esc(plain(d.label)) + '</span>'
+      : '<span class="screenId" data-part="screen-id">' + esc(d.id) + '</span><span class="screenLabel" data-part="screen-label">' + esc(d.label) + '</span>';
+    return '<header class="title" data-part="title-bar">' + parts +
+      '<span class="layerBadge" data-part="layer">' + esc(w(S.layer === 'operate' ? 'layer.operate' : 'layer.station')) + '</span><span class="spacer"></span>' +
+      '<span class="stateWord stIncoming" data-part="state-word">' + esc(w('state-word', { word: W['rstate.word.Incoming'].toUpperCase() })) + '</span>' +
+      '<span class="headKey" data-part="head-keys">' + esc(w('head-keys')) + '</span>' +
+      '<span class="station">' + STUB.station + '</span><span>' + STUB.clock + '</span></header>';
+  }
+
+  function rail() {
+    var es = RAIL.map(def).filter(function (d) { return inLayer(d, S.layer); });
+    var item = function (d) {
+      return '<li class="railItem' + (d.id === S.screen ? ' current' : '') + '" data-part="rail-' + esc(d.id) + '"><span class="railKey">' + esc(d.key || d.fkey || '') + '</span><span>' + esc(d.label) + '</span></li>';
+    };
+    var op = es.filter(function (d) { return d.layer !== 'station'; });
+    var st = es.filter(function (d) { return d.layer === 'station'; });
+    return '<nav class="rail" data-part="rail"><div class="railHead">' + esc(w('rail-head-operate')) + '</div><ul>' + op.map(item).join('') + '</ul>' +
+      (st.length ? '<div class="railHead">' + esc(w('rail-head-station')) + '</div><ul>' + st.map(item).join('') + '</ul>' : '') +
+      (S.layer === 'operate' ? '<div class="railFoot">' + esc(w('rail-foot-operate')) + '</div>' : '') + '</nav>';
+  }
+
+  function linkedNow() {
+    if (CFG.call !== 'b') return [STUB.stripLinked];
+    return CALLS[S.call].linked.map(function (l) { return l.to; });
+  }
+
+  function callPanel() {
+    var route = '<div><span class="dim" data-part="call-inactive">' + esc(w('call-inactive')) + '</span> <span class="dim" data-part="call-route">' + esc(w('main-call-stage')) + '</span></div>';
+    if (CFG.call !== 'b') {
+      return '<div class="panel" data-part="main-call"><div class="panelTitle">' + esc(w('main-call-title')) + '</div>' + route +
+        '<div class="dim">' + esc(w('call-none')) + '</div><div class="dim" data-part="main-ale-none">' + esc(w('main-ale-none.lead')) + '</div></div>';
+    }
+    // Alternative B: the call route, then the last call; the link itself is on the strip only.
+    var v = CALLS[S.call];
+    var lines = [];
+    var where = function (c) { return w('main-ale-where', { channel: c.channel, service: c.service }); };
+    var calling = v.calls.filter(function (c) { return c.state === 'calling'; });
+    calling.forEach(function (c) {
+      lines.push('<div data-part="main-ale-calling">' + esc(w('main-ale-calling', { lead: w('main-ale-calling.lead'), peer: c.to, role: w('main-ale-role.caller'), where: where(c) })) + '</div>');
+    });
+    // The newest call, placed here or to this station, by its time.
+    var last = null;
+    v.calls.forEach(function (c) { if (c.state !== 'calling' && (!last || c.placed > last.at)) last = { peer: c.to, role: 'caller', c: c, at: c.placed, why: c.why }; });
+    v.answers.forEach(function (x) { if (!last || x.at > last.at) last = { peer: x.from, role: 'called', c: x, at: x.at, why: x.why }; });
+    if (!calling.length) {
+      lines.push(last
+        ? '<div data-part="main-last-call">' + esc(n('main-last-call', {
+          peer: last.peer, role: w(last.role === 'called' ? 'main-ale-role.called' : 'main-ale-role.caller'), where: where(last.c),
+          at: w('main-ale-end.at', { time: clock(last.at) }), why: last.why ? w('main-ale-why', { why: last.why }) : '',
+        })) + '</div>'
+        : '<div class="dim" data-part="main-last-call">' + esc(n('main-last-call.none')) + '</div>');
+    }
+    return '<div class="panel" data-part="main-call"><div class="panelTitle">' + esc(w('main-call-title')) + '</div>' + route + lines.join('') + '</div>';
+  }
+
+  function mainBody() {
+    var hint = S.layer === 'operate'
+      ? '<p>' + esc(w('main-hint-operate.send')) + '<b>' + esc(w('main-hint-operate.compose-key')) + '</b>' + esc(w('main-hint-operate.or')) + '<b>' + esc(w('main-hint-operate.compose-fkey')) + '</b>' +
+        esc(w('main-hint-operate.received')) + '<b>' + esc(w('main-hint-operate.received-key')) + '</b>' + esc(w('main-hint-operate.outbox')) + '<b>' + esc(w('main-hint-operate.outbox-key')) + '</b>' +
+        esc(w('main-hint-operate.details')) + '<b>' + esc(w('main-hint-operate.details-key')) + '</b>' + esc(w('main-hint-operate.end')) + '</p>'
+      : '<p>' + esc(w('main-hint-station.lead')) + '<b>' + esc(w('main-hint-station.key')) + '</b>' + esc(w('main-hint-station.tail')) + '</p>';
+    var rx = '<div class="rx">' + STUB.rx.map(function (r) { return '<div><b>' + r[0] + '</b> ' + esc(r[1]) + '</div>'; }).join('') + '</div>';
+    var incoming = '<div class="panel"><div class="panelTitle">' + esc(w('main-incoming-title')) + '</div><div class="failed">' + esc(STUB.incoming[0]) + '</div><div>' + esc(STUB.incoming[1]) + '</div><div>' + esc(w('inc-call.answer')) + '</div></div>';
+    var received = '<div class="panel"><div class="panelTitle">' + esc(w('main-received-title')) + esc(w('main-received-title.count', { n: STUB.received.length })) + '</div>' +
+      STUB.received.map(function (r) { return '<div>' + esc(r[0]) + '<b>' + r[1] + '</b>' + esc(r[2]) + '</div>'; }).join('') +
+      '<div class="dim">' + esc(w('main-log', { line: STUB.log })) + '</div></div>';
+    var contacts = '<div class="panel"><div class="panelTitle">' + esc(w('main-contacts-title')) + esc(w('main-contacts-title.source', { source: STUB.contactsSource })) + esc(w('main-contacts-title.sinad')) + '</div>' +
+      STUB.contacts.map(function (c) { return '<div>' + esc(c[0]) + '<b>' + c[1] + '</b>' + esc(c[2]) + '</div>'; }).join('') + '</div>';
+    return '<section class="screen tight" data-part="screen-MAIN"><h1 class="h1">' + esc(w(S.layer === 'operate' ? 'main-title.operate' : 'main-title.station')) + '</h1>' +
+      '<p class="inline">' + esc(w('main-services')) + '<b>' + STUB.services + '</b></p>' + hint + rx +
+      '<div class="panes"><div>' + incoming + received + '</div><div>' + contacts + callPanel() + '</div></div>' +
+      '<div class="signal">' + STUB.signal.map(function (s) { return '<span>' + esc(s) + '</span>'; }).join('') + '</div></section>';
+  }
+
+  function inboxShown() {
+    var b = S.inbox;
+    return b.rows.filter(function (r) {
+      if (r.done && !b.tg.P) return false;
+      if (!b.find) return true;
+      return [r.dtg, r.prec, r.from, r.to, r.id, r.state].join(' ').toLowerCase().indexOf(b.find.toLowerCase()) >= 0;
+    });
+  }
+
+  function inboxBody() {
+    var b = S.inbox;
+    var chip = function (letter) {
+      return '<span class="chip' + (b.tg[letter] ? ' chipOn' : '') + '" data-part="toggle-' + letter + '"><b>' + letter + '</b> ' + esc(w('toggle-' + letter)) + (b.tg[letter] ? esc(w('msg.chip-on')) : '') + '</span>';
+    };
+    var shown = inboxShown();
+    var cols = ['msg-col-record', 'msg-col-dtg', 'msg-col-prec', 'msg-col-from', 'msg-col-to', 'msg-col-id', 'msg-col-state'];
+    var rows = shown.map(function (r, i) {
+      var st = (r.done ? w('s-f-processed') : r.state) + ' · ' + w('delivery-unconfirmed');
+      return '<tr class="' + (i === b.sel ? 'sel' : '') + '" data-part="inbox-row"><td>' + r.n + '</td><td>' + r.dtg + '</td><td>' + esc(r.prec) + '</td><td>' + r.from + '</td><td>' + r.to + '</td><td>' + r.id + '</td><td>' + esc(st) + '</td></tr>';
+    }).join('');
+    return '<section class="screen" data-part="screen-MSG-INBOX"><h1 class="h1">' + esc(w('inbox-title')) + '</h1>' +
+      '<div class="bar">' + chip('M') + chip('D') + chip('P') + '<label><b>' + esc(K['msg-inbox'].find.key) + '</b> ' + esc(w('inbox-find-label')) + ' <input id="find" class="filter" aria-label="' + esc(w('inbox-filter.aria-label')) + '" value="' + esc(b.find) + '" spellcheck="false" autocomplete="off"></label></div>' +
+      (shown.length ? '<table class="list"><thead><tr>' + cols.map(function (c) { return '<th>' + esc(w(c)) + '</th>'; }).join('') + '</tr></thead><tbody>' + rows + '</tbody></table>'
+        : '<p class="dim">' + esc(w(b.find ? 'msg.empty-filtered' : 'inbox-empty')) + '</p>') + '</section>';
+  }
+
+  function otherBody() {
+    var d = def(S.screen);
+    return '<section class="screen" data-part="screen-' + esc(d.id) + '"><h1 class="h1">' + esc(d.label) + '</h1><p class="dim">' + esc(d.help) + '</p></section>';
+  }
+
+  // The action bar: [key shown, label]. MAIN's letters, as src/screens/Main.tsx builds them.
+  function actions() {
+    var q = [CFG.qKey, K.fkeys.main.label];
+    var escB = [K['msg-inbox'].back.show, K['msg-inbox'].back.label];
+    if (S.screen === 'MAIN') {
+      var a = ORDER.map(function (o) { return def(o[0]); }).filter(function (d) { return d.key && inLayer(d, S.layer); })
+        .map(function (d) { return [d.key, plain(d.label)]; });
+      a.push([K.main.guide.key, K.main.guide.label]);
+      return a;
+    }
+    if (S.screen === 'MSG-INBOX') {
+      var I = K['msg-inbox'];
+      return [[I.read.key, I.read.label], [I.gotItQsl.key, I.gotItQsl.label], [I.gotItReceipt.key, I.gotItReceipt.label], [I.doneProcessed.key, I.doneProcessed.label],
+        [I.export.key, I.export.label], [K['msg-list'].undo.key, K['msg-list'].undo.label], [I.reply.key, I.reply.label], [I['new'].key, I['new'].label],
+        [I.find.key, I.find.label], escB, [K['msg-list'].down.show, K['msg-list'].down.label], q];
+    }
+    return [escB, q];
+  }
+
+  function fkeys() {
+    var order = [['guide', 'both'], ['compose', 'both'], ['inbox', 'both'], ['pending', 'station'], ['outbox', 'both'], ['search', 'station'], ['activity', 'station'],
+      ['layer', 'both'], ['routes', 'station'], ['main', 'both'], ['resends', 'station'], ['theme', 'both']];
+    return order.filter(function (o) { return o[1] === 'both' || o[1] === S.layer; }).map(function (o) {
+      var e = K.fkeys[o[0] === 'layer' ? (S.layer === 'operate' ? 'layer-station' : 'layer-operate') : o[0]];
+      return '<span class="fkey" data-part="fkey-' + e.key + '"><b>' + e.key + '</b> ' + esc(e.label) + '</span>';
+    }).join('');
+  }
+
+  function strip() {
+    var linked = linkedNow();
+    var items = STUB.stripBefore.map(function (s) { return '<span class="counter">' + esc(s) + '</span>'; });
+    items.push('<span class="counter" data-part="st-link">' + esc(linked.length ? w('strip.linked', { stations: linked.join(', ') }) : w('strip.no-link')) + '</span>');
+    STUB.stripAfter.forEach(function (s) { items.push('<span class="counter">' + esc(s) + '</span>'); });
+    items.push('<span class="spacer"></span><span class="counter">' + esc(w('strip.core-up')) + '</span>');
+    return '<div class="strip" data-part="status-strip">' + items.join('') + '</div>';
+  }
+
+  function draw() {
+    var t = LOOK[THEMES[S.theme]];
+    Object.keys(t).forEach(function (k) { document.documentElement.style.setProperty(k, t[k]); });
+    var onMain = S.screen === 'MAIN';
+    var body = onMain ? mainBody() : S.screen === 'MSG-INBOX' ? inboxBody() : otherBody();
+    var help = S.note !== null ? S.note : def(S.screen).help;
+    document.getElementById('frame').innerHTML = titleBar() +
+      '<div class="main">' + (onMain || CFG.rail === 'all' ? rail() : '') + '<div class="screenWrap">' + body + '</div></div>' +
+      '<div class="actions" data-part="action-bar">' + actions().map(function (a) { return '<span class="action" data-part="action-' + esc(a[0]) + '"><b>' + esc(a[0]) + '</b> ' + esc(a[1]) + '</span>'; }).join('') + '</div>' +
+      '<div class="help" data-part="help-line">' + esc(help) + '</div>' + strip() + '<div class="fkeys" data-part="fkey-bar">' + fkeys() + '</div>';
+    var st = document.getElementById('mock-state');
+    if (st) st.textContent = CFG.call === 'b' ? CALLS[S.call].name : '';
+    var f = document.getElementById('find');
+    if (f && S.inbox.finding) {
+      f.focus(); f.setSelectionRange(f.value.length, f.value.length);
+      f.addEventListener('input', function () { S.inbox.find = f.value; S.inbox.sel = 0; draw(); });
+    }
+  }
+
+  // ---- keys ----
+  function inboxKey(key) {
+    var b = S.inbox; var I = K['msg-inbox'];
+    var shown = inboxShown(); var m = shown[b.sel];
+    var pick = function (f) { if (!m) { S.note = w('msg.pick-first'); return true; } f(m); return true; };
+    switch (key) {
+      case 'ArrowDown': if (b.sel < shown.length - 1) b.sel++; S.note = null; return true;
+      case 'ArrowUp': if (b.sel > 0) b.sel--; S.note = null; return true;
+      case I.read.key: return pick(function (r) { if (r.state === 'New (NEW)') r.state = 'Read (READ)'; open('MSG-VIEW'); });
+      case I.gotItQsl.key: return pick(function (r) { b.undo = { r: r, state: r.state, done: r.done }; r.state = 'Got it (QSL)'; S.note = w('do-qsl.done', { id: r.id }); });
+      case I.gotItReceipt.key: return pick(function () { S.note = I.gotItReceipt.help; });
+      case I.doneProcessed.key: return pick(function (r) {
+        b.undo = { r: r, state: r.state, done: r.done }; r.done = true; S.note = w('do-mark.done', { id: r.id, state: w('do-mark.state-processed') });
+        if (b.sel >= inboxShown().length) b.sel = Math.max(0, inboxShown().length - 1);
+      });
+      case I.export.key: return pick(function () { S.note = I.export.help; });
+      case K['msg-list'].undo.key:
+        if (!b.undo) { S.note = w('undo.nothing'); return true; }
+        b.undo.r.state = b.undo.state; b.undo.r.done = b.undo.done; S.note = w('do-mark.back', { id: b.undo.r.id, state: b.undo.state }); b.undo = null; return true;
+      case I.reply.key: return pick(function () { open('MSG-COMPOSE'); });
+      case I['new'].key: open('MSG-COMPOSE'); return true;
+      case I.find.key: b.finding = true; S.note = I.find.help; return true;
+      case I.mineOnly.key: b.tg.M = !b.tg.M; S.note = w('toggle-M.help'); return true;
+      case I.hideDelivered.key: b.tg.D = !b.tg.D; S.note = w('toggle-D.help'); return true;
+      case I.showDone.key: b.tg.P = !b.tg.P; S.note = w('toggle-P.help'); return true;
+      default: return false;
+    }
+  }
+
+  function onKey(e) {
+    var key = e.key;
+    if (e.target && e.target.id === 'find') {
+      if (key === 'Escape' || key === 'Enter') { S.inbox.finding = false; e.target.blur(); e.preventDefault(); S.note = null; draw(); }
+      return;
+    }
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    var done = true;
+    if (CFG.call === 'b' && key === ']') S.call = (S.call + 1) % CALLS.length;
+    else if (CFG.call === 'b' && key === '[') S.call = (S.call + CALLS.length - 1) % CALLS.length;
+    else if (key === 'F1' && e.shiftKey) open('HELP');
+    else if (key === 'F1') open('guide');
+    else if (key === 'F2') open('MSG-COMPOSE');
+    else if (key === 'F3') open('MSG-INBOX');
+    else if (key === 'F5') open('MSG-OUTBOX');
+    else if (key === 'F8') layer();
+    else if (key === 'F10') home();
+    else if (key === 'F12') S.theme = (S.theme + 1) % THEMES.length;
+    else if (S.layer === 'station' && key === 'F4') open('MSG-PENDING');
+    else if (S.layer === 'station' && key === 'F6') open('MSG-SEARCH');
+    else if (S.layer === 'station' && key === 'F7') open('MSG-ACTIVITY');
+    else if (S.layer === 'station' && key === 'F9') open('BBS-ROUTES');
+    else if (S.layer === 'station' && key === 'F11') open('RESENDS');
+    else if (S.screen === 'MSG-INBOX' && inboxKey(key)) { /* the screen's own key */ }
+    else if (key === 'Escape') back();
+    else if (key === '?') open('guide');
+    else if (key === CFG.qKey) home();
+    else if (S.screen === 'MAIN' && key.length === 1) {
+      var d = ORDER.map(function (o) { return def(o[0]); }).filter(function (x) { return x.key === key && inLayer(x, S.layer); })[0];
+      if (d) open(d.id); else done = false;
+    } else done = false;
+    if (done) { e.preventDefault(); draw(); }
+  }
+
+  document.addEventListener('keydown', onKey);
+  draw();
+})();
+</script>
+</body>
+</html>

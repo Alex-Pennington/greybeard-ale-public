@@ -1,0 +1,262 @@
+<title>Tutorial Storyboard Viewer</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600&display=swap">
+<style>
+/* Layout: the storyboard, one frame per beat: a terminal-style screen sketch beside its notes. */
+:root{
+  --bg:#f3f4f1; --fg:#1d2420; --muted:#5d6862; --line:#d3d8d2; --panel:#ffffff;
+  --accent:#1f6f55; --screen-bg:#14201b; --screen-fg:#cfe6d8; --screen-dim:#7d9a8a;
+  --screen-key:#f0b866; --screen-bar:#1f6f55; --screen-bar-fg:#f3fbf6;
+  --sans:"IBM Plex Sans",system-ui,sans-serif; --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0d1411; --fg:#dbe6df; --muted:#8aa093; --line:#26332c; --panel:#141d18;
+  --accent:#5fc79e; --screen-bg:#08100c; --screen-fg:#cfe6d8; --screen-dim:#6f8b7c;
+  --screen-key:#f0b866; --screen-bar:#245e49; --screen-bar-fg:#eaf7ef; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0d1411; --fg:#dbe6df; --muted:#8aa093; --line:#26332c; --panel:#141d18;
+  --accent:#5fc79e; --screen-bg:#08100c; --screen-fg:#cfe6d8; --screen-dim:#6f8b7c;
+  --screen-key:#f0b866; --screen-bar:#245e49; --screen-bar-fg:#eaf7ef; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:15px/1.5 var(--sans);
+  padding-block:20px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1100px;margin:0 auto}
+h1{font-size:1.25rem;margin:0 0 4px;text-wrap:balance}
+.sub{color:var(--muted);margin:0 0 18px;max-width:65ch}
+.screen{background:var(--screen-bg);color:var(--screen-fg);font-family:var(--mono);font-size:13.5px;line-height:1.5;
+  border-radius:6px;overflow:hidden;border:1px solid var(--line)}
+.bar{background:var(--screen-bar);color:var(--screen-bar-fg);padding:6px 14px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-weight:600}
+.bar span:last-child{font-weight:400;opacity:.85}
+.body{padding:14px;overflow-x:auto}
+.body pre{margin:0;white-space:pre;font:inherit}
+.help{background:var(--screen-bar);color:var(--screen-bar-fg);padding:5px 14px;font-size:12.5px}
+dl{margin:0;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px;font-size:13px}
+dt{color:var(--muted)} dd{margin:0;font-family:var(--mono);font-size:12px;overflow-wrap:anywhere}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:0 0 18px;flex-wrap:wrap}
+.tabs button{font:inherit;font-weight:600;color:var(--muted);background:none;border:0;border-bottom:2px solid transparent;padding:8px 12px;cursor:pointer;margin-bottom:-1px}
+.tabs button[aria-selected="true"]{color:var(--accent);border-bottom-color:var(--accent)}
+.tabs button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.cast{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:13.5px;margin:0 0 6px}
+.cast b{font-family:var(--mono)}
+.legend{font-size:13px;color:var(--muted);margin:0 0 20px;max-width:75ch}
+.frames{display:flex;flex-direction:column;gap:18px}
+.frame{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:14px}
+.frame.alt{border-style:dashed}
+@media (max-width:760px){.frame{grid-template-columns:minmax(0,1fr)}}
+.frame .screen{font-size:12.5px}
+.frame .body{min-height:150px}
+.fhead{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.fno{font-family:var(--mono);font-weight:600;color:var(--accent);font-size:13px;letter-spacing:.04em}
+.fhead h3{margin:0;font-size:1.02rem;text-wrap:balance}
+.chip{font-size:11px;letter-spacing:.06em;text-transform:uppercase;border:1px solid var(--line);border-radius:3px;padding:1px 6px;color:var(--muted)}
+.chip.air{border-color:var(--screen-key);color:var(--fg)}
+.frame.cross{background:var(--bg)}
+.track{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+.track button{font:inherit;font-weight:600;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:8px 14px;cursor:pointer}
+.track button small{font-weight:400;color:var(--muted);margin-left:6px}
+.track button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
+.track button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.fbody dl{grid-template-columns:76px minmax(0,1fr);font-size:13.5px;gap:6px 10px}
+.fbody dd{font-family:var(--sans);font-size:13.5px}
+.fbody dd.src{font-family:var(--mono);font-size:11.5px;color:var(--muted)}
+kbd{font-family:var(--mono);font-size:12px;border:1px solid var(--line);border-bottom-width:2px;border-radius:3px;padding:0 4px;background:var(--bg)}
+</style>
+<div class="wrap">
+  <h1>Tutorial Storyboard Viewer</h1>
+  <div class="tabs" role="tablist">
+    <button role="tab" id="tab-gz" aria-selected="true" data-tab="ground-zero">Ground zero key exchange</button>
+  </div>
+  <section id="view-gz">
+    <p class="sub">Storyboard for the first animation: a member opens a sealed box from the can and takes net control as keymaster, from first start to an opened key tape, told twice: once from the member's chair and once from net control's. It follows the core's "Three empty boxes" drill (<code>docs/crypto.md</code>, Ground zero) and the level-zero forms each step uses.</p>
+    <div class="track" role="group" aria-label="Whose side">
+      <button data-track="member" aria-pressed="true">Member <small>STA-B, 15 frames</small></button>
+      <button data-track="keymaster" aria-pressed="false">Keymaster <small>NCS-A, 16 frames</small></button>
+    </div>
+    <div class="cast"><span><b>NCS-A</b> net control and keymaster</span><span><b>STA-B</b> member, over the air</span><span><b>STA-C</b> member, in person</span></div>
+    <p class="legend">Field names, form titles, help text and the accept question are quoted from the core. Screen layout, list rows and other question wording are sketches. The calls are the drill's own made-up names. The fingerprints and the tape check are examples in the real format (a fingerprint is four groups of four, with no I, O, 0 or 1). Dashed frames are branch beats. Crossover frames mark where the other track takes over. Motion notes are suggestions.</p>
+    <div class="frames" id="frames"></div>
+  </section>
+</div>
+<script>
+const FRAMES = [
+ {beat:"The can is opened", who:"STA-B, at home after the outage", title:"Your station", id:"SETUP",
+  screen:"Station call:  STA-B_\n\n  Your MARS call, as the net knows you (STA-B).\n  Letters, digits and -.\n  It can't be changed here once set, so check it\n  before you send.",
+  help:"Enter set the call", act:"Types the call, presses <kbd>Enter</kbd>, then answers the one question with <kbd>y</kbd>.",
+  air:false, motion:"Open on the sealed can, lid off, screen waking. The cursor blinks in the empty field before the call types in.",
+  src:"core forms/SETUP.form; gale-web README, first start"},
+ {beat:"The box makes its keys", who:"STA-B", title:"This station", id:"STATION",
+  screen:"Station   STA-B\n\nFingerprint\n  P4NE 8VJT 3GWB R6YC\n\n  Read this to your keymaster.",
+  help:"Enter continue", act:"Waits. The screen stays until <kbd>Enter</kbd>.",
+  air:false, motion:"The keypair is made on the box. Let the four groups resolve one at a time. This is the station's identity, so give it a beat.",
+  src:"gale-web README, first start (station_card); core docs/crypto.md, station card"},
+ {beat:"Seven steps, one done", who:"STA-B", title:"Getting started", id:"START",
+  screen:" [x] 1. Give the box your call.\n [ ] 2. Show your card to your keymaster.\n [ ] 3. Choose whose authority you take.\n [ ] 4. Enter your channels.\n [ ] 5. Know when your nets meet.\n [ ] 6. Load your key tape.\n [ ] 7. Send your first message.",
+  help:"Enter open the next step  Up/Down steps  Esc back  ? guide", act:"<kbd>Enter</kbd> opens the next step.",
+  air:false, motion:"Step 1 ticks. Use this list as the recurring progress device: it comes back at the end.",
+  src:"core guide/START.page"},
+ {beat:"Send your card", who:"STA-B", title:"Send your card", id:"CARD_SEND",
+  screen:"Send to:  NCS-A\n\n  The call of the station that should hold your\n  card: your net control or keymaster.\n  Then read your fingerprint to them by voice,\n  or in person.",
+  help:"Ctrl+Enter send", act:"<kbd>Ctrl</kbd>+<kbd>Enter</kbd>, one question, then <kbd>y</kbd>. The card goes to the out box and on the air.",
+  air:true, motion:"The card leaves as a small signed slip. Only the public half travels.",
+  src:"core forms/CARD_SEND.form; gale-web README, queued-traffic forms (row 12)"},
+ {beat:"Net control's card comes back", who:"NCS-A and STA-B, split screen", title:"Cards", id:"KEYS",
+  screen:"Cards held\n\n  NCS-A   K7QM 2XRD 9FTA HW3C   not checked",
+  help:"c check a card  a accept  x refuse  ? guide", act:"Nothing to press yet. NCS-A sends its own card back.",
+  air:true, motion:"Mirror frame 4 in the other direction. The new card arrives grey: held, not trusted.",
+  src:"core docs/crypto.md, Building a net from nothing, step 3"},
+ {beat:"Read it aloud", who:"Both operators, on voice", title:"(voice)", id:"VOICE",
+  screen:"NCS-A:  \"Kilo seven Quebec Mike,\n         two X-ray Romeo Delta,\n         niner Foxtrot Tango Alfa,\n         Hotel Whiskey three Charlie.\"\n\nSTA-B reads its own back the same way.",
+  help:"", act:"No keys. This is the trust step: a voice the member knows.",
+  air:true, motion:"Leave the screens. Show speech, one group per breath, each group lighting up on STA-B's screen as it is heard.",
+  src:"core docs/crypto.md, station card (read the fingerprint back by voice) and step 4"},
+ {beat:"Check the card", who:"STA-B", title:"Check a card by voice", id:"CARD_CHECK",
+  screen:"Station:                       NCS-A\nFingerprint read to you:       K7QM 2XRD 9FTA HW3C\nAlso accept them as your\n  keymaster:                   N\n\n  Four groups of four, as the other operator\n  reads them off their screen. Spaces don't matter.",
+  help:"Ctrl+Enter check", act:"Types the fingerprint as heard, leaves keymaster at <kbd>N</kbd>, <kbd>Ctrl</kbd>+<kbd>Enter</kbd>.",
+  air:false, motion:"Typed groups line up under the card's groups and match. The card turns from grey to checked.",
+  src:"core forms/CARD_CHECK.form"},
+ {alt:true, beat:"A wrong group changes nothing", who:"STA-B (branch)", title:"Check a card by voice", id:"CARD_CHECK",
+  screen:"Fingerprint read to you:       K7QM 2XRD 9FTA HW3E\n\n  Does not match the card this box holds.\n  Nothing was changed.",
+  help:"", act:"One mistyped group. The card stays unchecked.",
+  air:false, motion:"The odd group flashes. Nothing else moves. Then cut back to the voice frame to read it again.",
+  src:"core docs/crypto.md, Choosing your keymasters (a wrong one changes nothing)"},
+ {beat:"Who waits for an answer", who:"STA-B", title:"Keymasters", id:"KEYS",
+  screen:"This station  STA-B   P4NE 8VJT 3GWB R6YC\nKeys held     0\nUndecided     1\n\nUndecided\n> NCS-A   checked   waits for your answer",
+  help:"a accept  x refuse  c check a card  g read again  ? guide", act:"<kbd>j</kbd> opens Keymasters. Nothing is picked at first; the member picks NCS-A.",
+  air:false, motion:"Hold on the choice. Nothing on the box picks a keymaster for the member.",
+  src:"gale-term docs/gale-term.md, Keymasters; gale-web README, row 13"},
+ {alt:true, beat:"First answer: refuse", who:"STA-B (branch, as in the drill)", title:"Keymasters", id:"KEYS",
+  screen:"Refused\n  NCS-A\n\n  No tape is taken from NCS-A.\n  Signed plain traffic still works.",
+  help:"", act:"<kbd>x</kbd>, one question, <kbd>y</kbd>. The refusal can be undone later by the same check.",
+  air:false, motion:"Show plain signed messages still flowing both ways while the key slot stays empty.",
+  src:"core docs/crypto.md, Ground zero (STA-B refuses at first) and Choosing your keymasters"},
+ {beat:"Accept, after a second voice check", who:"STA-B", title:"Keymasters", id:"KEYS",
+  screen:"Fingerprint read to you:  K7QM 2XRD 9FTA HW3C\nHow you checked it:       v by voice   p in person\n\n  Accept NCS-A as your keymaster?\n\n  y yes    any other key: no",
+  help:"", act:"<kbd>a</kbd>, types the fingerprint again as read (never filled in), <kbd>v</kbd>, then <kbd>y</kbd>. Only <kbd>y</kbd> sends it.",
+  air:false, motion:"The emotional peak. Slow the y. NCS-A moves from Undecided to Accepted.",
+  src:"gale-term docs/gale-term.md, Keymasters (question quoted); core forms/KEYMASTER.form"},
+ {beat:"In person at the rally point", who:"STA-C, beside NCS-A", title:"Accept or refuse a keymaster", id:"KEYMASTER",
+  screen:"Station:                   NCS-A\nYour answer:               ACCEPT\nFingerprint read to you:   K7QM 2XRD 9FTA HW3C\nHow you checked it:        IN PERSON\n\n  This is yours to decide.",
+  help:"Ctrl+Enter submit", act:"Reads the fingerprint off NCS-A's own screen, submits, answers <kbd>y</kbd>.",
+  air:false, motion:"Short parallel beat: two operators, two screens, side by side. Same choice, no radio.",
+  src:"core forms/KEYMASTER.form; core docs/crypto.md, Ground zero (STA-C accepts in person)"},
+ {cross:true, beat:"Meanwhile, net control issues the tape", who:"NCS-A", title:"Issue a key tape", id:"NET_TAPE",
+  screen:"Net:                         DRILL\nMembers:                     STA-B STA-C\nSend the sealed tapes now:   Y",
+  help:"", act:"Seen from the member's side: nothing to press. Keymaster frames K09 to K11 show this step.",
+  air:true, motion:"Cut away to net control, then back to STA-B as the parts arrive.",
+  src:"core forms/NET_TAPE.form"},
+ {beat:"The tape arrives in parts", who:"STA-B", title:"Key tapes", id:"KEYS",
+  screen:"Tape from NCS-A   DRILL\n  parts  [1] [2] [3]   all in",
+  help:"", act:"Nothing to press. The box holds the parts until every one is here. A missing part is asked for by number (PARTS_ASK).",
+  air:true, motion:"Parts drop in out of order and slot into place.",
+  src:"core guide/KEYS.page"},
+ {beat:"Open the tape", who:"STA-B", title:"Open a key tape", id:"KEY_OPEN",
+  screen:"Tape received:   DRILL from NCS-A\n\n [x] 1  [x] 2  [x] 3  [ ] 4  [ ] 5  [x] 6  [ ] 7",
+  help:"Ctrl+Enter open", act:"Opens it. It opens because NCS-A is an accepted keymaster. A tape from a station never accepted is refused.",
+  air:false, motion:"The key slot fills, and the progress list from frame M03 returns with steps 2, 3 and 6 ticked. Steps 4 and 5 come from net control's bundle, outside this piece.",
+  src:"core forms/KEY_OPEN.form; core guide/START.page"}
+];
+const KM_FRAMES = [
+ {beat:"Net control's box from the can", who:"NCS-A, net control", title:"Your station", id:"SETUP",
+  screen:"Station call:  NCS-A_\n\n  Your MARS call, as the net knows you (STA-B).\n  Letters, digits and -.\n  It can't be changed here once set, so check it\n  before you send.",
+  help:"Enter set the call", act:"The keymaster starts the same way every member does: types the call, <kbd>Enter</kbd>, <kbd>y</kbd>.",
+  air:false, motion:"Reuse member frame M01, with a different call typed in. A keymaster's box is an ordinary box: the role comes from what the operator does next.",
+  src:"core forms/SETUP.form (the help text names STA-B as its example); core docs/crypto.md, Building a net from nothing, step 1"},
+ {beat:"Your fingerprint is what members check", who:"NCS-A", title:"This station", id:"STATION",
+  screen:"Station   NCS-A\n\nFingerprint\n  K7QM 2XRD 9FTA HW3C\n\n  Read this to your keymaster.",
+  help:"Enter continue", act:"Writes the fingerprint down or keeps the screen handy. Every member will ask for it.",
+  air:false, motion:"Same reveal as the member's. Then pull back: this one string will be read aloud many times.",
+  src:"gale-web README, first start; core docs/crypto.md, station card"},
+ {beat:"A member's card comes in", who:"NCS-A", title:"Take a card that came in", id:"CARD_LOAD",
+  screen:"Card received:     STA-B   (over the air)\nOr from a file:\nReplace the card held\n  for that station:   N\n\n  The messages that hold a station card,\n  newest first. For a card on a stick, give the\n  file instead.",
+  help:"Ctrl+Enter keep", act:"Picks STA-B's card and keeps it. <kbd>Ctrl</kbd>+<kbd>Enter</kbd>.",
+  air:false, motion:"The card lands grey. Keeping it trusts nothing yet: check it by voice next.",
+  src:"core forms/CARD_LOAD.form (summary quoted)"},
+ {beat:"Send your card back", who:"NCS-A", title:"Send your card", id:"CARD_SEND",
+  screen:"Send to:  STA-B\n\n  The call of the station that should hold your\n  card: your net control or keymaster.\n  Then read your fingerprint to them by voice,\n  or in person.",
+  help:"Ctrl+Enter send", act:"<kbd>Ctrl</kbd>+<kbd>Enter</kbd>, one question, <kbd>y</kbd>.",
+  air:true, motion:"Crossover: this is the card STA-B sees arrive in member frame M05.",
+  src:"core forms/CARD_SEND.form; core docs/crypto.md, Building a net from nothing, step 3"},
+ {beat:"Read yours, hear theirs", who:"NCS-A and STA-B, on voice", title:"(voice)", id:"VOICE",
+  screen:"NCS-A reads:  K7QM 2XRD 9FTA HW3C\nSTA-B reads:  P4NE 8VJT 3GWB R6YC\n\nEach side checks the other's.",
+  help:"", act:"No keys. The keymaster reads its own fingerprint slowly, then listens to the member's.",
+  air:true, motion:"The same voice beat as member frame M06, from the keymaster's chair. Both directions matter: the keymaster seals only to a card it has checked.",
+  src:"core docs/crypto.md, Building a net from nothing, step 4"},
+ {beat:"Check the member's card", who:"NCS-A", title:"Check a card by voice", id:"CARD_CHECK",
+  screen:"Station:                       STA-B\nFingerprint read to you:       P4NE 8VJT 3GWB R6YC\nAlso accept them as your\n  keymaster:                   N\n\n  Marks a card checked when the fingerprint the\n  station reads to you matches. Only checked cards\n  get sealed frequencies and keys.",
+  help:"Ctrl+Enter check", act:"Types what was heard. Keymaster stays <kbd>N</kbd>: net control does not take tapes from its members.",
+  air:false, motion:"STA-B's card turns from grey to checked. A sealed copy can now be made for it.",
+  src:"core forms/CARD_CHECK.form (summary quoted)"},
+ {beat:"A member met in person", who:"NCS-A and STA-C, at the rally point", title:"Take a card that came in", id:"CARD_LOAD",
+  screen:"Card received:\nOr from a file:     /media/stick/STA-C card\n\n  Then STA-C reads NCS-A's fingerprint\n  off this screen, and NCS-A reads STA-C's\n  off theirs.",
+  help:"Ctrl+Enter keep", act:"Loads STA-C's card from a stick, then checks it face to face on CARD_CHECK.",
+  air:false, motion:"No radio in this beat. Two screens turned toward each other.",
+  src:"core forms/CARD_LOAD.form; core docs/crypto.md, Ground zero (STA-C on a stick, accepts in person)"},
+ {beat:"You can't choose for them", who:"NCS-A", title:"Keymasters", id:"KEYS",
+  screen:"  The member chooses each keymaster.\n  Nothing is accepted for them.\n\n  No bundle, handout or message can name\n  a keymaster for a member.",
+  help:"", act:"Nothing to press. NCS-A waits while each member decides. STA-B refuses at first, then accepts.",
+  air:false, motion:"A quiet beat: the keymaster's power stops at the member's box. Show the member's choice happening elsewhere.",
+  src:"gale-term docs/gale-term.md, Keymasters; core guide/KEYS.page; core docs/crypto.md, Choosing your keymasters"},
+ {beat:"Issue the key tape", who:"NCS-A", title:"Issue a key tape", id:"NET_TAPE",
+  screen:"Net:                         DRILL\nMembers:                     STA-B STA-C\nAlternate keymasters:\nDays:                        31\nSend the sealed tapes now:   Y\nMake handouts:               Y\nWrite handouts to:           /media/stick",
+  help:"Ctrl+Enter issue", act:"Fills the form, <kbd>Ctrl</kbd>+<kbd>Enter</kbd>, <kbd>y</kbd>. The tape is made, loaded on NCS-A's own box, and sealed once per checked member.",
+  air:false, motion:"One tape splits into sealed copies, each locked to one member's card. The handout for STA-C drops onto the stick.",
+  src:"core forms/NET_TAPE.form; core docs/crypto.md, Sealed tapes"},
+ {alt:true, beat:"A member with no card", who:"NCS-A (branch)", title:"Issue a key tape", id:"NET_TAPE",
+  screen:"Sealed to:   STA-B  STA-C\nno_card:     STA-D\n\n  STA-D's handout has no tape, and steps\n  that say to send the card.",
+  help:"", act:"Nothing extra to do. The reply lists who got no copy, and why.",
+  air:false, motion:"STA-D's slot stays empty. The way in is the same as everyone's: card, voice check.",
+  src:"core docs/crypto.md, Sealed tapes (no_card) and Member handouts"},
+ {beat:"Each copy waits for its y", who:"NCS-A", title:"Out box", id:"MSG-OUTBOX",
+  screen:"  tape DRILL to STA-B   part 1 of 3   waits for y\n  tape DRILL to STA-B   part 2 of 3   waits for y\n  tape DRILL to STA-B   part 3 of 3   waits for y\n  tape DRILL to STA-C   part 1 of 3   waits for y\n  ...",
+  help:"y send this one  Esc back", act:"<kbd>y</kbd> for each copy and each part, one at a time. Standing machine mode does not key a tape.",
+  air:true, motion:"Each y keys the radio once. Nothing leaves before its y. A 31-day tape is about 13 KB sealed, so it goes in parts.",
+  src:"core guide/KEYS.page; core forms/NET_TAPE.form help; core docs/crypto.md, Sealed tapes"},
+ {beat:"Hand over the handout", who:"NCS-A and STA-C, in person", title:"Load a handout", id:"HANDOUT_LOAD",
+  screen:"Handout file:   /media/stick/STA-C handout\n\n  Loads a member handout from a stick: cards,\n  and a sealed tape. Nothing opens until you\n  accept its keymaster.",
+  help:"Ctrl+Enter load", act:"NCS-A gives STA-C the stick. STA-C loads it on STA-C's own box and accepts NCS-A in person.",
+  air:false, motion:"The handout holds no secret in the clear. Its tape opens only on STA-C's box.",
+  src:"core forms/HANDOUT_LOAD.form (summary quoted); core docs/crypto.md, Member handouts"},
+ {beat:"Members ask for missing parts", who:"NCS-A", title:"Send the resend queue", id:"PARTS_QUEUE",
+  screen:"Resend queue:   1 send for 1 station\n                STA-B  tape part 2\nSend:           NOW\nNet slot:\n\n  Nothing goes out until you send it.",
+  help:"Ctrl+Enter send", act:"Sends the queue with one press, now or held for the next net slot. The box never keys up on its own for a request.",
+  air:true, motion:"Requests trickle in and pool into one line. At a real rally the line reads like \"7 sends for 20 stations\".",
+  src:"core forms/PARTS_QUEUE.form; core docs/crypto.md, Parts (the resend queue)"},
+ {alt:true, beat:"A station that keeps asking", who:"NCS-A (branch)", title:"Send missing parts again", id:"PARTS_REPEAT",
+  screen:"Request:   STA-B  tape part 2   asked 3 times\n\n  Flagged: already sent twice.",
+  help:"Ctrl+Enter send", act:"Looks into it first (antenna, path, band), then can still send it by hand.",
+  air:true, motion:"The flag is a prompt to check the radio path, not to resend blindly.",
+  src:"core forms/PARTS_REPEAT.form; core docs/crypto.md, Parts (pacing)"},
+ {beat:"Hear the check", who:"NCS-A and STA-B, on voice", title:"(voice)", id:"VOICE",
+  screen:"STA-B:  \"Check for QXR01: four Hotel November Papa.\"\n\nNCS-A compares it with its own keys list.",
+  help:"", act:"The member reads the 4-character check for the first key. A match confirms the tape loaded.",
+  air:true, motion:"The closing handshake: four characters back the other way.",
+  src:"core docs/crypto.md, Member handouts (CHECK)"},
+ {beat:"Put the keymaster box away", who:"NCS-A", title:"(off the air)", id:"OFFLINE",
+  screen:"  The keymaster box holds every tape it made.\n  Keep it offline when it isn't making tapes.\n\n  Backup off the box, with the handouts.",
+  help:"", act:"Makes a station backup, keeps it off the box, and takes the box offline.",
+  air:false, motion:"End card for the keymaster track: box unplugged, backup in the can.",
+  src:"core docs/crypto.md, Limits to know (the keymaster box) and Backups"}
+];
+let TRACK='member';
+function renderFrames(){
+  const pre=TRACK==='member'?'M':'K', list=TRACK==='member'?FRAMES:KM_FRAMES;
+  document.querySelectorAll('[data-track]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.track===TRACK));
+  document.getElementById('frames').innerHTML = list.map((f,i)=>`
+  <article class="frame${f.alt?' alt':''}${f.cross?' cross':''}">
+    <div class="screen" aria-label="Screen sketch: ${esc(f.title)}">
+      <div class="bar"><span>${esc(f.title)}</span><span>${esc(f.id)}</span></div>
+      <div class="body"><pre>${esc(f.screen)}</pre></div>
+      ${f.help?`<div class="help">${esc(f.help)}</div>`:''}
+    </div>
+    <div class="fbody">
+      <div class="fhead"><span class="fno">${pre}${String(i+1).padStart(2,'0')}</span><h3>${esc(f.beat)}</h3>
+        ${f.alt?'<span class="chip">branch</span>':''}${f.cross?'<span class="chip">crossover</span>':''}<span class="chip${f.air?' air':''}">${f.air?'on the air':'nothing on the air'}</span></div>
+      <dl><dt>Who</dt><dd>${esc(f.who)}</dd><dt>Action</dt><dd>${f.act}</dd><dt>Motion</dt><dd>${esc(f.motion)}</dd><dt>Source</dt><dd class="src">${esc(f.src)}</dd></dl>
+    </div>
+  </article>`).join('');
+}
+const esc = s => s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+renderFrames();
+document.addEventListener('click',e=>{
+  const k=e.target.closest('[data-track]'); if(k){TRACK=k.dataset.track; renderFrames()}});
+</script>

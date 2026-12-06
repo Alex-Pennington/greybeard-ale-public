@@ -1,0 +1,1234 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// 2G ALE link controller, MIL-STD-188-141 Appendix A (141B, as held in 141D Appendix A): the
+// single-channel individual call, its three-way handshake (call, response, acknowledgment),
+// the linked state with its wait-for-activity timer, and link termination by TWAS. LQA (the
+// CMD LQA word, A.5.4.2) rides in the handshake; AMD (A.5.7.2) can ride in a call.
+// docs/ale-link.md describes it and cites the sections.
+//
+// No sockets, no clock, no radio: the driver passes the time in (milliseconds on any
+// monotonic scale), hands over decoded words, says when the channel is busy and when our own
+// transmission has left the air, and takes the frames to transmit. src/ale_link.cpp drives it
+// on audio; tests/ale_link_test.cpp drives two of them in virtual time.
+//
+// Pieces:
+//   Tx         words -> 8-FSK audio, phase continuous, at 8 or 48 kHz (openALE's Modulator
+//              for the symbols: Golay, interleave, triple redundancy).
+//   Rx         audio -> words with the time each ended (openALE's Demodulator, one per
+//              frequency offset searched; 48 kHz is decimated to 8 kHz first).
+//   Level      a channel-busy detector on level (listen before transmit, A.5.4.7).
+//   Controller the protocol.
+
+#pragma once
+
+#include "freq_shift.h"
+#include "Modem/ale2g_modem.h"
+#include "FSK/ale_waveform.h"
+#include "Word/ale_word.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace gale::alelink {
+
+// ---------------------------------------------------------------- timing (Table A-XV)
+
+constexpr double TW = 392.0 / 3.0;  // on-air word, 130.67 ms
+constexpr double TRW = 392.0;       // redundant word: one 49-symbol frame (3 Tw)
+constexpr double TLWW = TRW;        // last word wait
+constexpr double TDRW = 2 * TRW;    // detect redundant word period, 784 ms
+constexpr double TS_MAX = 50000;     // maximum scan period Ts max, 50 s (Table A-XV): the longest scanning call
+// A frame is over when its audio has gone Tlww plus end_ms past its last word (docs/ale-link.md, "The
+// protocol as built", "A frame's end"). When the driver reports the audio it has heard (Controller::heard),
+// that is read on the audio's own time, so a receive feed held upstream does not end a frame its next word
+// is still in. When no audio comes at all, the clock ends the frame this much later: the receive feed has
+// stopped. Our choice: longer than any hold of a working feed, and the frame's words are kept.
+constexpr double FEED_STALL_MS = 1000;
+
+// The demodulator's own lag, known from its code: openALE's WordGridTracker reports a word that
+// needed no Golay correction once the decode one symbol (64 samples at 8 kHz, 8 ms) past its
+// best-aligned candidate has run (third_party/openALE/src/Modem/word_grid_tracker.cpp,
+// process_candidate). A corrected word waits up to three symbols from its first candidate, which
+// is not a fixed time after its end. docs/ale-link.md, "The reply's start".
+constexpr double DEMOD_COMMIT_MS = 8.0;
+// The most a word's decode can come early of its end: the tracker's best candidate is the one that
+// decodes best, and a decode is shift-tolerant to about half a symbol (32 samples at 8 kHz, 4 ms),
+// so its window can end up to that much before the word does (word_grid_tracker.cpp,
+// try_emit_decoded_). The only term that makes the reply's start read early once the call's end is
+// the player's (docs/ale-link.md, "The reply's start").
+constexpr double DECODE_EARLY_MS = 4.0;
+
+// Word types (Table A-II), as openALE numbers them.
+using ale::PreambleType;
+
+// ---------------------------------------------------------------- addresses
+
+inline bool basic38(char c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '@' || c == '?'; }
+
+// An individual address: 1 to 15 Basic-38 characters, no '@' (the stuffing character,
+// A.5.2.4.4). Upper-cased.
+inline bool valid_address(std::string& a) {
+    if (a.empty() || a.size() > 15) return false;
+    for (char& c : a) {
+        if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
+        if (!basic38(c) || c == '@') return false;
+    }
+    return true;
+}
+
+inline uint32_t chars21(const char* c) {
+    return (uint32_t(uint8_t(c[0]) & 0x7F) << 14) | (uint32_t(uint8_t(c[1]) & 0x7F) << 7) | (uint8_t(c[2]) & 0x7F);
+}
+
+inline std::string payload_chars(uint32_t p) {
+    std::string s;
+    s += char((p >> 14) & 0x7F);
+    s += char((p >> 7) & 0x7F);
+    s += char(p & 0x7F);
+    return s;
+}
+
+// A word as 24 bits: preamble in 23..21, payload in 20..0.
+inline uint32_t word24(PreambleType t, uint32_t payload) { return (uint32_t(t) & 7u) << 21 | (payload & 0x1FFFFF); }
+
+// The address field (A.5.2.4.4): the first word carries `first` and three characters; the
+// rest go in DATA, REP, DATA, REP words, the last padded with '@'.
+inline std::vector<uint32_t> address_words(PreambleType first, const std::string& addr) {
+    std::string a = addr;
+    while (a.size() % 3) a += '@';
+    std::vector<uint32_t> w;
+    for (size_t i = 0; i < a.size(); i += 3) {
+        PreambleType t = i == 0 ? first : ((i / 3) % 2 == 1 ? PreambleType::DATA : PreambleType::REP);
+        w.push_back(word24(t, chars21(a.data() + i)));
+    }
+    return w;
+}
+
+// ---------------------------------------------------------------- LQA (A.5.4.1, A.5.4.2)
+
+struct Lqa {
+    uint8_t ber = 31;    // 0-30 (Table A-XIII), 31 no value
+    uint8_t sinad = 31;  // dB 0-30, 31 no value
+    uint8_t mp = 7;      // 7 not measured (A.5.4.2.3)
+    bool valid() const { return ber != 31 || sinad != 31; }
+};
+
+// CMD LQA (Table A-XIV): CMD preamble, 'a', KA1, MP (3), SINAD (5), BER (5), W1 first.
+inline uint32_t lqa_word(const Lqa& q, bool ka1) {
+    return word24(PreambleType::CMD, (uint32_t('a') << 14) | (ka1 ? 1u << 13 : 0u) | (uint32_t(q.mp & 7) << 10) |
+                                         (uint32_t(q.sinad & 31) << 5) | (q.ber & 31u));
+}
+
+// Per-frame measurement: BER as the mean count of non-unanimous votes per word, 48 for a word
+// with an uncorrectable half (A.5.4.1.1), as a code capped at 30 (Table A-XIII is held only as
+// an image here; the cap follows the openALE fork's reading of it, see docs/ale-link.md);
+// SINAD as the mean of the words' SINAD (A.5.4.1.2), 0 to 30 dB.
+struct LqaMeter {
+    double votes = 0, sinad = 0;
+    int words = 0, sinad_n = 0;
+    void add(bool decoded, unsigned unanimous, double sinad_db) {
+        ++words;
+        votes += decoded ? 48.0 - std::min(48u, unanimous) : 48.0;
+        if (decoded) {
+            sinad += sinad_db;
+            ++sinad_n;
+        }
+    }
+    Lqa result() const {
+        Lqa q;
+        if (!words) return q;
+        q.ber = uint8_t(std::min(30.0, std::round(votes / words)));
+        if (sinad_n) q.sinad = uint8_t(std::clamp(std::round(sinad / sinad_n), 0.0, 30.0));
+        return q;
+    }
+};
+
+// ---------------------------------------------------------------- transmit audio
+
+// One frame of words as audio: 49 symbols of 8 ms per word (one Trw), 8-FSK, phase continuous.
+// `amplitude` is the peak, in s16 units.
+inline std::vector<int16_t> modulate(const std::vector<uint32_t>& words, unsigned rate, double amplitude,
+                                     double& phase) {
+    ale::ALE2GModem::Modulator mod;
+    for (uint32_t w24 : words) {
+        ale::ALEWord w;
+        w.type = PreambleType((w24 >> 21) & 7);
+        w.raw_payload = w24 & 0x1FFFFF;
+        mod.enqueue_word(w);
+    }
+    const unsigned per_sym = rate / 125;
+    std::vector<int16_t> out;
+    out.reserve(words.size() * 49 * per_sym);
+    uint8_t sym[49];
+    while (mod.pull_symbol_frame(sym)) {
+        for (int s = 0; s < 49; ++s) {
+            const double f = ale::SYMBOL_TO_FREQ[sym[s]];
+            for (unsigned i = 0; i < per_sym; ++i) {
+                out.push_back(int16_t(std::lround(amplitude * std::sin(phase))));
+                phase += 2 * M_PI * f / rate;
+                if (phase > 2 * M_PI) phase -= 2 * M_PI;
+            }
+        }
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------- receive
+
+struct RxWord {
+    PreambleType type = PreambleType::UNKNOWN;
+    uint32_t payload = 0;
+    bool valid = false;      // passed FEC, the vote or soft gate, and the character set
+    bool uncorrectable = false;
+    unsigned unanimous = 0;  // of 48
+    unsigned fec = 0;
+    double sinad_db = 0;
+    double t_end = 0;        // ms, when the word ended (to the chunk the driver pushed)
+    double offset_hz = 0;
+};
+
+// 48 kHz to 8 kHz: windowed-sinc low-pass at 3.4 kHz, then every sixth sample.
+class Decimator {
+public:
+    explicit Decimator(unsigned factor) : m_(factor) {
+        if (m_ <= 1) return;
+        const int n = 16 * int(m_) + 1;
+        const double fc = 3400.0 / (8000.0 * m_);  // cycles per input sample
+        h_.resize(n);
+        double sum = 0;
+        for (int i = 0; i < n; ++i) {
+            const double x = i - (n - 1) / 2.0;
+            const double sinc = x == 0 ? 2 * fc : std::sin(2 * M_PI * fc * x) / (M_PI * x);
+            const double w = 0.42 - 0.5 * std::cos(2 * M_PI * i / (n - 1)) + 0.08 * std::cos(4 * M_PI * i / (n - 1));
+            h_[i] = sinc * w;
+            sum += h_[i];
+        }
+        for (auto& v : h_) v /= sum;
+        hist_.assign(n, 0.0);
+    }
+    // The filter's delay: a symmetric FIR of 16 m + 1 taps delays by 8 m input samples, 1 ms;
+    // none at 8 kHz (no filter).
+    double delay_ms() const { return m_ <= 1 ? 0.0 : (h_.size() - 1) / 2.0 * 1000.0 / (8000.0 * m_); }
+
+    // Appends the output samples for `n` input samples to `out`.
+    void process(const int16_t* in, size_t n, std::vector<int16_t>& out) {
+        if (m_ <= 1) {
+            out.insert(out.end(), in, in + n);
+            return;
+        }
+        const size_t len = h_.size();
+        for (size_t k = 0; k < n; ++k) {
+            hist_[pos_] = in[k];
+            pos_ = (pos_ + 1) % len;
+            if (++phase_ < m_) continue;
+            phase_ = 0;
+            double acc = 0;
+            for (size_t i = 0; i < len; ++i) acc += h_[i] * hist_[(pos_ + i) % len];
+            out.push_back(int16_t(std::clamp(std::lround(acc), -32768L, 32767L)));
+        }
+    }
+
+private:
+    unsigned m_;
+    std::vector<double> h_, hist_;
+    size_t pos_ = 0;
+    unsigned phase_ = 0;
+};
+
+// One demodulator per frequency offset; a word is reported once per word slot, by the first
+// branch to decode it. max_fec: words needing more Golay corrections than this, both halves
+// together, are reported as not valid (ale-rx's default is 3).
+class Rx {
+public:
+    using Callback = std::function<void(const RxWord&)>;
+
+    Rx(const std::vector<double>& offsets, unsigned max_fec, Callback cb) : max_fec_(max_fec), cb_(std::move(cb)) {
+        for (double off : offsets) branches_.push_back(std::make_unique<Branch>(off));
+        for (auto& b : branches_) {
+            Branch* bp = b.get();
+            bp->demod.set_word_callback([this, bp](const ale::ALEWord& w) { word(w, bp->offset_hz); });
+        }
+    }
+
+    // 8 kHz samples; `t_end` is the time of the last of them (ms).
+    void push(const int16_t* x, size_t n, double t_end) {
+        t_ = t_end;
+        shifted_.resize(n);
+        for (auto& b : branches_) {
+            if (b->offset_hz == 0) {
+                b->demod.push_samples(x, uint32_t(n));
+            } else {
+                b->shift.process(x, shifted_.data(), uint32_t(n));
+                b->demod.push_samples(shifted_.data(), uint32_t(n));
+            }
+        }
+    }
+
+private:
+    struct Branch {
+        double offset_hz;
+        FreqShift shift;
+        ale::ALE2GModem::Demodulator demod;
+        explicit Branch(double off) : offset_hz(off), shift(-off, 8000) {}
+    };
+
+    void word(const ale::ALEWord& w, double off) {
+        // The same slot from another branch (within half a word): already reported.
+        if (t_ - last_valid_t_ < TRW / 2 && w.valid) return;
+        RxWord r;
+        r.type = w.type;
+        r.payload = w.raw_payload & 0x1FFFFF;
+        r.valid = w.valid && w.fec_errors <= max_fec_;
+        r.uncorrectable = w.golay_uncorrectable;
+        r.unanimous = w.unanimous_votes;
+        r.fec = w.fec_errors;
+        r.sinad_db = w.sinad_db;
+        r.t_end = t_;
+        r.offset_hz = off;
+        if (r.valid) last_valid_t_ = t_;
+        else if (t_ - last_any_t_ < TRW / 2) return;
+        last_any_t_ = t_;
+        cb_(r);
+    }
+
+    unsigned max_fec_;
+    Callback cb_;
+    std::vector<std::unique_ptr<Branch>> branches_;
+    std::vector<int16_t> shifted_;
+    double t_ = 0, last_valid_t_ = -1e18, last_any_t_ = -1e18;
+};
+
+// Channel busy on level (listen before transmit, A.5.4.7): the power of each block of
+// `block_ms`, against a noise floor. Busy while a block is more than `margin_db` over the floor,
+// and `hang_ms` after. A block holding digital silence (our own transmission: the receiver is
+// muted), even in part, is skipped. The floor goes down only to the median block of the last
+// `settle_ms` of blocks in a row with none skipped, so most of that stretch must be quieter
+// before the floor follows it; otherwise it rises 0.5 dB a second. A muted span (3 blocks in a
+// row) starts the run over. One low block, or a few, cannot drag the floor down: the 1 to 3 blocks at our own
+// key's onset read 6 to 14 dB under the channel's noise with too few zero samples to be
+// skipped, and when the floor followed them down at once, plain noise read busy for up to
+// 21 s after our key (choice 6, 2026-12-01, docs/ale-link.md "Listen before transmit and the
+// floor"). margin_db <= 0 turns it off.
+class Level {
+public:
+    Level(double margin_db, double block_ms = 100, double hang_ms = 300, double settle_ms = 1000)
+        : margin_(std::pow(10.0, margin_db / 10.0)), on_(margin_db > 0), block_(size_t(8 * block_ms)),
+          hang_ms_(hang_ms), settle_(std::max<size_t>(1, size_t(std::lround(settle_ms / block_ms)))) {}
+
+    void local_tx(bool active) {
+        if (local_tx_ == active) return;
+        local_tx_ = active;
+        acc_ = 0;
+        count_ = zeros_ = muted_run_ = 0;
+        run_.clear();
+    }
+
+    void push(const int16_t* x, size_t n, double t_end) {
+        if (!on_ || local_tx_) return;
+        for (size_t i = 0; i < n; ++i) {
+            acc_ += double(x[i]) * x[i];
+            if (std::abs(int(x[i])) < 2) ++zeros_;
+            if (++count_ < block_) continue;
+            const double p = acc_ / count_;
+            const double t = t_end - double(n - 1 - i) / 8.0;
+            const bool muted = zeros_ > block_ / 100;
+            acc_ = 0;
+            count_ = 0;
+            zeros_ = 0;
+            const double floor_before = floor_;
+            hist_.push_back({t, p, floor_before, muted});
+            while (hist_.size() > HIST_BLOCKS) hist_.pop_front();
+            if (muted) {
+                // A muted span (our key) starts the run over; a lone block of quiet noise that only
+                // reads muted is skipped and the run goes on.
+                if (++muted_run_ >= MUTED_SPAN) run_.clear();
+                continue;
+            }
+            muted_run_ = 0;
+            run_.push_back(p);
+            if (run_.size() > settle_) run_.pop_front();
+            double low = 0;
+            if (run_.size() == settle_) {
+                std::vector<double> m(run_.begin(), run_.end());
+                std::nth_element(m.begin(), m.begin() + long(m.size() / 2), m.end());
+                low = m[m.size() / 2];
+            }
+            if (floor_ <= 0) floor_ = p;  // the first block heard
+            else if (low > 0 && low < floor_) floor_ = low;
+            else floor_ *= std::pow(10.0, 0.05 * block_ / 8000.0);  // +0.5 dB/s
+            last_p_ = p;
+            if (p > floor_ * margin_) busy_until_ = t + hang_ms_;
+        }
+    }
+    bool busy(double now) const { return on_ && now < busy_until_; }
+    double floor_db() const { return floor_ > 0 ? 10 * std::log10(floor_) : -999; }
+    double last_db() const { return last_p_ > 0 ? 10 * std::log10(last_p_) : -999; }
+
+    // What the detector read over a span heard (a received frame, t0 to t1 on the push clock):
+    // the mean power of the blocks wholly inside it, none muted, against the floor before the
+    // first of them, as the busy test compares them. Nothing when no such block is kept (the
+    // last 30 s are).
+    struct Span {
+        double level_db, floor_db, over_db;
+        int blocks;
+    };
+    std::optional<Span> span(double t0, double t1) const {
+        const double len = block_ / 8.0;
+        double sum = 0, fl = 0;
+        int n = 0;
+        for (const auto& b : hist_) {
+            if (b.t - len < t0 || b.t > t1 || b.muted) continue;
+            if (n == 0) fl = b.floor_before;
+            sum += b.p;
+            ++n;
+        }
+        if (n == 0 || fl <= 0 || sum <= 0) return std::nullopt;
+        const double lv = 10 * std::log10(sum / n), f = 10 * std::log10(fl);
+        return Span{lv, f, lv - f, n};
+    }
+
+private:
+    struct Block {
+        double t, p, floor_before;
+        bool muted;
+    };
+    static constexpr size_t HIST_BLOCKS = 300;
+    static constexpr size_t MUTED_SPAN = 3;  // muted blocks in a row that start the run over
+    double margin_;
+    bool on_;
+    bool local_tx_ = false;
+    size_t block_, count_ = 0, zeros_ = 0;
+    double hang_ms_;
+    size_t settle_, muted_run_ = 0;
+    std::deque<double> run_;  // the last settle_ blocks' power, none skipped between them
+    std::deque<Block> hist_;  // every block of the last HIST_BLOCKS, for span()
+    double acc_ = 0, floor_ = 0, last_p_ = 0, busy_until_ = -1e18;
+};
+
+// ---------------------------------------------------------------- a received frame
+
+// The words of one transmission, read as calling cycle (TO), message (CMD with DATA/REP)
+// and conclusion (TIS or TWAS) (A.5.2.5, A.5.2.4.4).
+struct Frame {
+    std::vector<std::string> to;  // addresses in the calling cycle (distinct)
+    PreambleType concl = PreambleType::UNKNOWN;  // TIS or TWAS, UNKNOWN when none
+    std::string from;             // the conclusion's address
+    bool has_lqa = false, lqa_ka1 = false;
+    Lqa their_lqa;                // the CMD LQA the frame carried
+    std::string amd;              // AMD text, if any
+    Lqa measured;                 // our measurement of the frame
+    double t_first_end = 0, t_last_end = 0;
+    unsigned first_fec = 0;       // Golay corrections of the first valid word
+    int lead_slots = -1;          // word slots from the first valid word to the first that is not in
+                                  // its calling cycle (CMD, TIS, TWAS); -1 when the first valid word
+                                  // is not a TO word, or no such word follows
+    int words = 0, valid_words = 0;
+};
+
+inline Frame parse_frame(const std::vector<RxWord>& ws) {
+    Frame f;
+    LqaMeter meter;
+    std::string addr;
+    enum { NONE, TO, CONCL, AMD } cur = NONE;
+    auto close_addr = [&]() {
+        while (!addr.empty() && addr.back() == '@') addr.pop_back();
+        if (cur == TO && !addr.empty() && std::find(f.to.begin(), f.to.end(), addr) == f.to.end()) f.to.push_back(addr);
+        if (cur == CONCL) f.from = addr;
+        addr.clear();
+    };
+    for (const auto& w : ws) {
+        ++f.words;
+        meter.add(w.valid && !w.uncorrectable, w.unanimous, w.sinad_db);
+        if (!w.valid) continue;
+        if (!f.valid_words) {
+            f.t_first_end = w.t_end;
+            f.first_fec = w.fec;
+            if (w.type == PreambleType::TO) f.lead_slots = 0;
+        } else if (f.lead_slots == 0 && cur == TO &&
+                   (w.type == PreambleType::CMD || w.type == PreambleType::TIS || w.type == PreambleType::TWAS)) {
+            f.lead_slots = int(std::lround((w.t_end - f.t_first_end) / TRW));
+            if (f.lead_slots == 0) f.lead_slots = -1;  // two words in one slot: not read
+        }
+        f.t_last_end = w.t_end;
+        ++f.valid_words;
+        const std::string c = payload_chars(w.payload);
+        switch (w.type) {
+            case PreambleType::TO:
+                close_addr();
+                cur = TO;
+                addr = c;
+                break;
+            case PreambleType::TIS:
+            case PreambleType::TWAS:
+                close_addr();
+                cur = CONCL;
+                f.concl = w.type;
+                addr = c;
+                break;
+            case PreambleType::DATA:
+            case PreambleType::REP:
+                if (cur == TO || cur == CONCL) addr += c;
+                else if (cur == AMD) f.amd += c;
+                break;
+            case PreambleType::CMD: {
+                close_addr();
+                const unsigned c1 = (w.payload >> 14) & 0x7F;
+                if (c1 == 'a') {  // LQA (A.5.4.2)
+                    f.has_lqa = true;
+                    f.lqa_ka1 = (w.payload >> 13) & 1;
+                    f.their_lqa.mp = (w.payload >> 10) & 7;
+                    f.their_lqa.sinad = (w.payload >> 5) & 31;
+                    f.their_lqa.ber = w.payload & 31;
+                    cur = NONE;
+                } else if (c1 >= 0x20 && c1 <= 0x5F) {  // AMD: Expanded-64 characters (A.5.7.2.3)
+                    cur = AMD;
+                    if (!f.amd.empty()) f.amd += '\n';
+                    f.amd += c;
+                } else {
+                    cur = NONE;  // other commands: not read here
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    }
+    close_addr();
+    while (!f.amd.empty() && f.amd.back() == ' ') f.amd.pop_back();
+    f.measured = meter.result();
+    return f;
+}
+
+// ---------------------------------------------------------------- the controller
+
+struct Config {
+    std::string self;               // own address
+    double twr_ms = 10 * TW;        // wait for reply: 10 Tw, Annex B's largest ("slower equipment, if not first")
+    double twt_ms = 2000;           // listen before transmit (A.5.4.7.1: at least 2 s on a channel not only ALE)
+    double twa_ms = 30000;          // wait for activity, linked (Table A-XV typical); 0: off
+    unsigned call_tries = 2;        // calls without a response before the attempt fails
+    double busy_max_ms = 60000;     // a call that finds the channel busy this long fails
+    double retry_jitter_ms = 2000;  // a repeated call waits a random 0 to this long more, so two
+                                    // stations whose calls crossed do not cross again (our choice)
+    double end_ms = 150;            // after the last word plus Tlww: decode allowance before a frame is over
+    bool lqa = true;                // calls ask for LQA (KA1 = 1); acknowledgments carry ours
+    bool twas_on_twa = true;        // Twa expiry sends a TWAS (A.5.5.3.5.2, recommended)
+    bool phase = true;              // replies keep the received redundant word phase (Trwp, Annex B)
+    double tt_ms = 8 * TW;          // tune time Tt of a scanning called station: a scanning call waits
+                                    // Twrt = Twr + Tt for the response (A.5.5.3.1; Annex B, "first try
+                                    // default value shall be 8 Tw")
+    double rx_lag_ms = 0;           // the driver's known delay before the decoder (the decimator's)
+};
+
+// Where the reply to our call started, measured at the caller after the call's end
+// (docs/ale-link.md, "The reply's start"): the reply's first valid word was decoded `decoded_ms`
+// after our call left the air; less that word's length on the air (Trw) and the lag this code
+// knows (`lag_ms`: the driver's rx_lag_ms, and DEMOD_COMMIT_MS when the word needed no Golay
+// correction), it started `ms` after the call's end. `fec`: that word's corrections; with any,
+// the demodulator's lag is not a fixed time and is not taken off.
+// `first_lost`: the response's calling cycle (our address twice, Tlc = 2 Tc) holds fewer word
+// slots from its first valid word than it should, so that word is not the response's first: the
+// start reads late by Trw for each word lost, and it is not moved earlier.
+// `call_end_played`: the call's end was the player's start plus the frame's length (TXDONE with
+// end=), never later than the audio's end; else it was the key's end (TXDONE) or, on stdout, the pipe
+// drained plus --out-latency-ms, either of which can come after the audio's end by an amount not
+// bounded here, so the start can read early by that much (tx_tail).
+struct ReplyStart {
+    double ms = 0, decoded_ms = 0, lag_ms = 0, tune_ms = 0;
+    unsigned fec = 0;
+    bool first_lost = false;
+    bool call_end_played = false;
+};
+
+struct Event {
+    enum Kind { LINKED, FAILED, UNLINKED, CALLED, AMD, TX_START, TX_END, FRAME, STATE, HELD } kind;
+    std::string peer;
+    std::string text;  // reason, AMD text, or detail
+    bool caller = false;
+    Lqa rx, tx;        // LINKED: our measurement of the peer, and the peer's of us
+    double t = 0;
+    double t_from = 0;  // FRAME: its first word's start, on the same clock as t
+};
+
+inline const char* kind_name(Event::Kind k) {
+    switch (k) {
+        case Event::LINKED: return "LINKED";
+        case Event::FAILED: return "FAILED";
+        case Event::UNLINKED: return "UNLINKED";
+        case Event::CALLED: return "CALLED";
+        case Event::AMD: return "AMD";
+        case Event::TX_START: return "TX";
+        case Event::TX_END: return "TXEND";
+        case Event::FRAME: return "FRAME";
+        case Event::STATE: return "STATE";
+        case Event::HELD: return "HELD";
+    }
+    return "?";
+}
+
+class Controller {
+public:
+    enum class Hs { NONE, LBT, CALL_TX, WAIT_RESPONSE, ACK_TX, RESPOND_TX, WAIT_ACK, TERM_TX };
+
+    static const char* hs_name(Hs h) {
+        switch (h) {
+            case Hs::NONE: return "available";
+            case Hs::LBT: return "listening";
+            case Hs::CALL_TX: return "calling";
+            case Hs::WAIT_RESPONSE: return "awaiting response";
+            case Hs::ACK_TX: return "acknowledging";
+            case Hs::RESPOND_TX: return "responding";
+            case Hs::WAIT_ACK: return "awaiting acknowledgment";
+            case Hs::TERM_TX: return "terminating";
+        }
+        return "?";
+    }
+
+    struct Link {
+        bool caller = false;
+        double since = 0, last_activity = 0;
+        Lqa rx, tx;
+        std::optional<ReplyStart> reply;  // a link we called: where the response started
+    };
+
+    struct TxFrame {
+        std::vector<uint32_t> words;
+        double not_before = 0;
+    };
+
+    explicit Controller(Config c, double now = 0) : cfg_(std::move(c)), last_busy_(now) {
+        for (char ch : cfg_.self) seed_ = seed_ * 131 + uint8_t(ch);
+    }
+
+    const Config& config() const { return cfg_; }
+    Hs state() const { return hs_; }
+    const std::string& hs_peer() const { return hs_peer_; }
+    const std::map<std::string, Link>& links() const { return links_; }
+    bool linked(const std::string& a) const { return links_.count(a) > 0; }
+    bool transmitting() const { return tx_out_; }
+    bool held() const { return held_; }
+    bool hold_asked() const { return hold_asked_; }
+
+    // ---- commands
+
+    // The station's other transmitter (the 5066 node's modem) wants the radio. The hold is
+    // granted (Event::HELD) once nothing of ours is on the air, no handshake or termination
+    // of ours is under way, and the channel is clear to our receiver: no level over the floor
+    // and no frame being received. At once when idle or only listening before a call on a
+    // quiet channel, else when the handshake, the TWAS or the far station's frame ends. The
+    // node cannot hear ALE signalling: its modem reports only 110A carrier, so a far TWAS
+    // keyed just after the node's own reception ends would otherwise be keyed over. While asked for or granted, no new work starts and no call
+    // is answered; while granted, no frame goes out (a TWAS after Twa, or a RELEASE, waits),
+    // and the channel counts as busy, so a call waits Twt after the hold ends (A.5.4.7: our
+    // receiver heard nothing while our own transmitter was keyed).
+    void hold(double now) {
+        if (held_) {
+            push({Event::HELD, "", "", false, {}, {}, now});
+            return;
+        }
+        hold_asked_ = true;
+        try_grant(now);
+    }
+
+    // The other transmitter's audio has left the air: the hold ends.
+    void unhold(double now) {
+        if (!held_ && !hold_asked_) return;
+        held_ = hold_asked_ = false;
+        last_busy_ = std::max(last_busy_, now);
+        start_next(now);
+    }
+
+    // Ask for a link to `peer`, optionally with an AMD message in the call. A link already
+    // made is reported again at once. scan_ms above 0: `peer` may be scanning, so the call opens
+    // with a scanning call of that length (Tsc, A.5.5.3.1), at most Ts max (Table A-XV), and waits
+    // Twrt = Twr + Tt for the response; 0: a single-channel call (Tsc = 0, Annex B).
+    void link(const std::string& peer, double now, const std::string& amd = "", double scan_ms = 0) {
+        if (links_.count(peer)) {
+            emit_linked(peer, now);
+            return;
+        }
+        for (auto& r : requests_)
+            if (r.peer == peer) return;  // already asked
+        requests_.push_back({peer, amd, now, std::clamp(scan_ms, 0.0, TS_MAX)});
+        start_next(now);
+    }
+
+    // End the link to `peer` with a TWAS frame (A.5.5.3.5). Not linked: reported as such.
+    void release(const std::string& peer, double now) {
+        for (auto it = requests_.begin(); it != requests_.end(); ++it) {
+            if (it->peer == peer) {
+                requests_.erase(it);
+                fail(peer, "released before linking", now);
+                return;
+            }
+        }
+        if (!links_.count(peer)) {
+            if (hs_ != Hs::NONE && hs_peer_ == peer && hs_caller_) {
+                abort_hs("released while linking", now);
+                return;
+            }
+            push({Event::UNLINKED, peer, "not linked", false, {}, {}, now});
+            return;
+        }
+        terms_.push_back(peer);
+        start_next(now);
+    }
+
+    // Traffic with `peer` (data, voice or control from the station's other parts): the wait
+    // for activity starts over (A.5.5.3.5.2).
+    void activity(const std::string& peer, double now) {
+        auto it = links_.find(peer);
+        if (it != links_.end()) it->second.last_activity = now;
+    }
+
+    // ---- inputs from the driver
+
+    // A word decoded, valid or not (an on-grid word that failed is counted for BER only).
+    void on_word(const RxWord& w, double now) {
+        if (frame_.empty() || (w.valid && last_valid_end_ >= 0 && w.t_end - last_valid_end_ > 1.5 * TRW)) {
+            if (!frame_.empty()) finish_frame(now);
+        }
+        if (!w.valid) {
+            if (!frame_.empty()) held_invalid_.push_back(w);  // counted only if the frame goes on
+            return;
+        }
+        for (auto& x : held_invalid_) frame_.push_back(x);
+        held_invalid_.clear();
+        frame_.push_back(w);
+        last_valid_end_ = w.t_end;
+        last_busy_ = std::max(last_busy_, w.t_end);
+    }
+
+    // The audio heard so far: the time of the newest sample given to the receiver, on this clock. A driver
+    // that reports it has a frame end on the audio's time (FEED_STALL_MS); one that never does, on the clock.
+    void heard(double t) { heard_ = std::max(heard_, t); }
+
+    // The level detector's verdict.
+    void set_busy(bool busy, double now) {
+        level_busy_ = busy;
+        if (busy) last_busy_ = now;
+    }
+
+    // Our transmission has left the air at `t_end`. `played`: t_end is the player's start plus the
+    // frame's length, at or before the audio's end, not the key's end (docs/ale-link.md, "The reply's
+    // start").
+    void on_tx_done(double t_end, bool played = false) {
+        if (!tx_out_) return;
+        tx_out_ = false;
+        last_tx_end_ = t_end;
+        last_tx_played_ = played;
+        last_busy_ = std::max(last_busy_, t_end);
+        push({Event::TX_END, hs_peer_, hs_name(hs_), false, {}, {}, t_end});
+        switch (hs_) {
+            case Hs::CALL_TX:
+                set_hs(Hs::WAIT_RESPONSE, t_end);
+                // A scanning call waits Twrt = Twr + Tt: the called station may tune after the call
+                // (A.5.5.3.1, "In the multi-channel case"; Annex B, Twrt). The reply's start is still
+                // reported against Twr.
+                deadline_ = t_end + cfg_.twr_ms + (hs_scan_ms_ > 0 ? cfg_.tt_ms : 0.0) + TDRW + cfg_.end_ms;
+                break;
+            case Hs::RESPOND_TX:
+                set_hs(Hs::WAIT_ACK, t_end);
+                deadline_ = t_end + cfg_.twr_ms + TDRW + cfg_.end_ms;
+                break;
+            case Hs::ACK_TX: {
+                Link& l = links_[hs_peer_];
+                l.caller = true;
+                l.since = l.last_activity = t_end;
+                l.rx = peer_lqa_rx_;
+                l.tx = peer_lqa_tx_;
+                l.reply = reply_;
+                const std::string p = hs_peer_;
+                set_hs(Hs::NONE, t_end);
+                emit_linked(p, t_end);
+                drop_request(p);
+                break;
+            }
+            case Hs::TERM_TX: {
+                const std::string p = hs_peer_;
+                links_.erase(p);
+                set_hs(Hs::NONE, t_end);
+                if (!term_reason_.empty()) push({Event::UNLINKED, p, term_reason_, false, {}, {}, t_end});
+                break;
+            }
+            default:
+                break;
+        }
+        try_grant(t_end);
+        start_next(t_end);
+    }
+
+    // Our frame was not keyed (the station controller's gates refused it, or it did not
+    // answer): nothing of it went on the air. The handshake it belonged to fails at once and is
+    // not tried again: the reason is the station's, not the channel's. A TWAS not keyed still
+    // ends the link at our end; the far station's Twa ends it at its end.
+    void on_tx_failed(double now, const std::string& why) {
+        if (!tx_out_) return;
+        tx_out_ = false;
+        last_busy_ = std::max(last_busy_, now);
+        const std::string p = hs_peer_;
+        push({Event::TX_END, p, std::string(hs_name(hs_)) + " (not keyed)", false, {}, {}, now});
+        switch (hs_) {
+            case Hs::CALL_TX:
+            case Hs::ACK_TX:
+                set_hs(Hs::NONE, now);
+                drop_request(p);
+                fail(p, "not keyed: " + why, now);
+                break;
+            case Hs::RESPOND_TX:
+                set_hs(Hs::NONE, now);
+                fail(p, "not keyed: " + why, now);
+                break;
+            case Hs::TERM_TX: {
+                links_.erase(p);
+                set_hs(Hs::NONE, now);
+                if (!term_reason_.empty())
+                    push({Event::UNLINKED, p, term_reason_ + " (TWAS not keyed: " + why + ")", false, {}, {}, now});
+                break;
+            }
+            default:
+                break;
+        }
+        try_grant(now);
+        start_next(now);
+    }
+
+    void tick(double now) {
+        try_grant(now);
+        if (busy(now)) last_busy_ = now;
+        if (!frame_.empty() && frame_over(now)) finish_frame(now);
+        // Wait for activity (A.5.5.3.5.2).
+        if (cfg_.twa_ms > 0) {
+            for (auto it = links_.begin(); it != links_.end();) {
+                if (now - it->second.last_activity >= cfg_.twa_ms && !(hs_ == Hs::TERM_TX && hs_peer_ == it->first)) {
+                    const std::string p = it->first;
+                    it = links_.erase(it);
+                    push({Event::UNLINKED, p, "no activity for Twa", false, {}, {}, now});
+                    if (cfg_.twas_on_twa) {
+                        terms_.push_back(p);
+                        twa_terms_.push_back(p);
+                    }
+                } else {
+                    ++it;
+                }
+            }
+        }
+        switch (hs_) {
+            case Hs::LBT:
+                if (now - lbt_start_ >= cfg_.busy_max_ms) {
+                    const std::string p = hs_peer_;
+                    set_hs(Hs::NONE, now);
+                    drop_request(p);
+                    fail(p, "channel busy", now);
+                } else if (!busy(now) && now - last_busy_ >= cfg_.twt_ms && now >= lbt_not_before_) {
+                    send_call(now);
+                }
+                break;
+            case Hs::WAIT_RESPONSE:
+            case Hs::WAIT_ACK:
+                if (now >= receive_deadline(deadline_)) {
+                    // A frame that began in time is read to its end.
+                    if (!frame_.empty() && first_valid_end() <= deadline_) break;
+                    on_wait_expired(now);
+                }
+                break;
+            default:
+                break;
+        }
+        start_next(now);
+    }
+
+    // The frame to transmit now, if any. The driver transmits it and calls on_tx_done().
+    std::optional<std::vector<uint32_t>> take_tx(double now) {
+        if (!tx_ || tx_out_ || held_ || now < tx_->not_before) return std::nullopt;
+        auto w = std::move(tx_->words);
+        tx_.reset();
+        tx_out_ = true;
+        push({Event::TX_START, hs_peer_, hs_name(hs_), false, {}, {}, now});
+        return w;
+    }
+
+    std::optional<double> next_deadline() const {
+        std::optional<double> t;
+        auto take = [&](double x) {
+            if (!t || x < *t) t = x;
+        };
+        if (!frame_.empty()) take(receive_deadline(frame_end()));
+        if (tx_ && !tx_out_ && !held_) take(tx_->not_before);
+        if (hs_ == Hs::LBT) take(std::max(last_busy_ + cfg_.twt_ms, lbt_not_before_));
+        if ((hs_ == Hs::WAIT_RESPONSE || hs_ == Hs::WAIT_ACK) &&
+            (frame_.empty() || first_valid_end() > deadline_))
+            take(receive_deadline(deadline_));
+        if (cfg_.twa_ms > 0)
+            for (const auto& [p, l] : links_) take(l.last_activity + cfg_.twa_ms);
+        return t;
+    }
+
+    std::vector<Event> take_events() { return std::exchange(events_, {}); }
+
+    // The time the last frame we heard ended, and our last transmission's end (for tests).
+    double last_tx_end() const { return last_tx_end_; }
+
+private:
+    struct Request {
+        std::string peer, amd;
+        double t;
+        double scan_ms = 0;  // the scanning call's length, Tsc; 0: single channel
+    };
+
+    bool busy(double) const { return level_busy_ || !frame_.empty() || tx_out_ || held_; }
+
+    void try_grant(double now) {
+        if (!hold_asked_ || held_ || tx_out_) return;
+        if (hs_ != Hs::NONE && hs_ != Hs::LBT) return;
+        if (level_busy_ || !frame_.empty()) return;  // someone is on the air
+        hold_asked_ = false;
+        held_ = true;
+        last_busy_ = std::max(last_busy_, now);
+        push({Event::HELD, "", "", false, {}, {}, now});
+    }
+
+    // The frame's end: Tlww plus the decode allowance past its last valid word.
+    double frame_end() const { return last_valid_end_ + TLWW + cfg_.end_ms; }
+
+    // A driver that reports audio may catch up before the clock backstop.
+    // The frame and reply still have to meet their original sample-time limits.
+    double receive_deadline(double end) const {
+        return heard_ < 0 || heard_ >= end ? end : end + FEED_STALL_MS;
+    }
+
+    bool frame_over(double now) const { return now >= receive_deadline(frame_end()); }
+
+    double first_valid_end() const {
+        for (const auto& w : frame_)
+            if (w.valid) return w.t_end;
+        return last_valid_end_;
+    }
+
+    void push(Event e) { events_.push_back(std::move(e)); }
+
+    void set_hs(Hs h, double now) {
+        if (h == hs_) return;
+        hs_ = h;
+        push({Event::STATE, hs_peer_, hs_name(h), hs_caller_, {}, {}, now});
+        if (h == Hs::NONE) {
+            hs_peer_.clear();
+            hs_caller_ = false;
+        }
+    }
+
+    void fail(const std::string& peer, const std::string& why, double now) {
+        push({Event::FAILED, peer, why, false, {}, {}, now});
+    }
+
+    void emit_linked(const std::string& p, double now) {
+        const Link& l = links_[p];
+        push({Event::LINKED, p, l.caller ? "caller" : "called", l.caller, l.rx, l.tx, now});
+    }
+
+    void drop_request(const std::string& p) {
+        for (auto it = requests_.begin(); it != requests_.end();)
+            it = it->peer == p ? requests_.erase(it) : std::next(it);
+    }
+
+    // Start the next queued work when the controller is free: a termination first, then a call.
+    void start_next(double now) {
+        if (hs_ != Hs::NONE || tx_ || tx_out_ || hold_asked_) return;
+        while (!terms_.empty()) {
+            const std::string p = terms_.front();
+            terms_.pop_front();
+            const bool twa = std::find(twa_terms_.begin(), twa_terms_.end(), p) != twa_terms_.end();
+            twa_terms_.erase(std::remove(twa_terms_.begin(), twa_terms_.end(), p), twa_terms_.end());
+            if (!twa && !links_.count(p)) continue;
+            hs_peer_ = p;
+            hs_caller_ = true;
+            term_reason_ = twa ? "TWAS sent after Twa" : "released";
+            set_hs(Hs::TERM_TX, now);
+            // "TO JOE, TO JOE, TWAS SAM" (A.5.5.3.5).
+            std::vector<uint32_t> w = leading_call(p);
+            auto c = address_words(PreambleType::TWAS, cfg_.self);
+            w.insert(w.end(), c.begin(), c.end());
+            tx_ = TxFrame{w, now};
+            if (twa) {
+                // Twa already unlinked it: the TWAS is a courtesy; no UNLINKED again.
+                term_reason_.clear();
+            }
+            return;
+        }
+        if (requests_.empty()) return;
+        // A request for a peer we are already linked to (it called us meanwhile) is done.
+        while (!requests_.empty() && links_.count(requests_.front().peer)) {
+            emit_linked(requests_.front().peer, now);
+            requests_.pop_front();
+        }
+        if (requests_.empty()) return;
+        hs_peer_ = requests_.front().peer;
+        hs_caller_ = true;
+        hs_amd_ = requests_.front().amd;
+        hs_scan_ms_ = requests_.front().scan_ms;
+        tries_ = 0;
+        lbt_start_ = now;
+        lbt_not_before_ = now;
+        set_hs(Hs::LBT, now);
+    }
+
+    std::vector<uint32_t> leading_call(const std::string& to) const {
+        // Leading call: the whole address twice, Tlc = 2 Tc (Table A-XV); single channel, no
+        // scanning call (Tsc = 0, Annex B).
+        auto a = address_words(PreambleType::TO, to);
+        std::vector<uint32_t> w = a;
+        w.insert(w.end(), a.begin(), a.end());
+        return w;
+    }
+
+    // The scanning call (A.5.2.5.1, A.5.5.3.1, Figure A-29 lower frame): only the first word of the
+    // called address, with a TO preamble, repeated to fill Tsc, one word each Trw. Whole words: the
+    // count is rounded up, so the call is never shorter than asked.
+    std::vector<uint32_t> scanning_call(const std::string& to, double tsc_ms) const {
+        if (tsc_ms <= 0) return {};
+        const uint32_t first = address_words(PreambleType::TO, to).front();
+        return std::vector<uint32_t>(size_t(std::ceil(tsc_ms / TRW - 1e-9)), first);
+    }
+
+    std::vector<uint32_t> amd_words(const std::string& text) const {
+        std::string t;
+        for (char c : text) {
+            char u = (c >= 'a' && c <= 'z') ? char(c - 'a' + 'A') : c;
+            if (u >= 0x20 && u <= 0x5F) t += u;
+        }
+        t = t.substr(0, 90);  // Tm max AMD: 30 words, 90 characters (A.5.7.2.3)
+        while (t.size() % 3) t += ' ';
+        std::vector<uint32_t> w;
+        for (size_t i = 0; i < t.size(); i += 3) {
+            PreambleType ty = i == 0 ? PreambleType::CMD : ((i / 3) % 2 == 1 ? PreambleType::DATA : PreambleType::REP);
+            w.push_back(word24(ty, chars21(t.data() + i)));
+        }
+        return w;
+    }
+
+    void send_call(double now) {
+        ++tries_;
+        // [TO JO, TO JO, ...,] TO JOE, TO JOE, [CMD LQA], [CMD AMD...], TIS SAM (A.5.5.3, Figure A-29):
+        // a scanning call first when the called station may be scanning (Tcc = Tsc + Tlc, Table A-XV).
+        std::vector<uint32_t> w = scanning_call(hs_peer_, hs_scan_ms_);
+        auto lead = leading_call(hs_peer_);
+        w.insert(w.end(), lead.begin(), lead.end());
+        if (cfg_.lqa) w.push_back(lqa_word(Lqa{}, true));
+        if (!hs_amd_.empty()) {
+            auto a = amd_words(hs_amd_);
+            w.insert(w.end(), a.begin(), a.end());
+        }
+        auto c = address_words(PreambleType::TIS, cfg_.self);
+        w.insert(w.end(), c.begin(), c.end());
+        peer_lqa_rx_ = peer_lqa_tx_ = Lqa{};
+        reply_.reset();
+        set_hs(Hs::CALL_TX, now);
+        tx_ = TxFrame{w, now};
+    }
+
+    // When to start a reply: as soon as it can, or, keeping redundant word phase, at the next
+    // multiple of Trw after the end of the frame it answers (Trwp, Annex B).
+    double reply_time(double frame_end, double now) const {
+        if (!cfg_.phase) return now;
+        const double k = std::max(1.0, std::ceil((now - frame_end) / TRW - 1e-9));
+        return frame_end + k * TRW;
+    }
+
+    void on_wait_expired(double now) {
+        if (hs_ == Hs::WAIT_RESPONSE) {
+            if (tries_ < cfg_.call_tries) {
+                // Try again: listen before transmit, then call (A.5.5.3.1).
+                lbt_start_ = now;
+                lbt_not_before_ = now + cfg_.retry_jitter_ms * double(rng() % 1000) / 1000.0;
+                set_hs(Hs::LBT, now);
+                return;
+            }
+            const std::string p = hs_peer_;
+            set_hs(Hs::NONE, now);
+            drop_request(p);
+            char b[64];
+            std::snprintf(b, sizeof b, "no response (%u call%s)", tries_, tries_ == 1 ? "" : "s");
+            fail(p, b, now);
+            return;
+        }
+        // The called station: no acknowledgment within Twr. Back to the previous state, and the
+        // controller is told (A.5.5.3.4).
+        const std::string p = hs_peer_;
+        set_hs(Hs::NONE, now);
+        fail(p, "no acknowledgment", now);
+    }
+
+    // Where the response started, after our call's end (last_tx_end_), from its first valid word.
+    ReplyStart reply_start(const Frame& f) const {
+        ReplyStart r;
+        r.fec = f.first_fec;
+        r.tune_ms = hs_scan_ms_ > 0 ? cfg_.tt_ms : 0;
+        r.decoded_ms = f.t_first_end - last_tx_end_;
+        r.lag_ms = cfg_.rx_lag_ms + (f.first_fec == 0 ? DEMOD_COMMIT_MS : 0.0);
+        r.ms = r.decoded_ms - TRW - r.lag_ms;
+        r.first_lost = f.lead_slots < 0 || size_t(f.lead_slots) < leading_call(cfg_.self).size();
+        r.call_end_played = last_tx_played_;
+        return r;
+    }
+
+    void abort_hs(const std::string& why, double now) {
+        const std::string p = hs_peer_;
+        if (tx_out_ || tx_) {
+            // A frame already handed over goes out; its end is ignored.
+        }
+        tx_.reset();
+        set_hs(Hs::NONE, now);
+        drop_request(p);
+        fail(p, why, now);
+    }
+
+    void finish_frame(double now) {
+        std::vector<RxWord> ws = std::move(frame_);
+        frame_.clear();
+        held_invalid_.clear();
+        const double last = last_valid_end_;
+        last_valid_end_ = -1;
+        Frame f = parse_frame(ws);
+        if (!f.valid_words) return;
+        {
+            std::string to;
+            for (auto& a : f.to) to += (to.empty() ? "" : ",") + a;
+            char b[200];
+            std::snprintf(b, sizeof b, "to=%s %s=%s words=%d/%d ber=%u sinad=%u%s%s", to.empty() ? "-" : to.c_str(),
+                          f.concl == PreambleType::TIS ? "tis" : f.concl == PreambleType::TWAS ? "twas" : "concl",
+                          f.from.empty() ? "-" : f.from.c_str(), f.valid_words, f.words, f.measured.ber,
+                          f.measured.sinad, f.has_lqa ? " lqa" : "", f.amd.empty() ? "" : " amd");
+            push({Event::FRAME, f.from, b, false, {}, {}, last, f.t_first_end - TRW});
+        }
+        if (f.concl == PreambleType::UNKNOWN || f.from.empty()) return;  // no conclusion: not acted on
+        const bool to_me = std::find(f.to.begin(), f.to.end(), cfg_.self) != f.to.end();
+        if (!f.from.empty()) {
+            auto it = links_.find(f.from);
+            if (it != links_.end()) it->second.last_activity = std::max(it->second.last_activity, last);
+        }
+        if (!to_me) return;
+        if (!f.amd.empty()) push({Event::AMD, f.from, f.amd, false, {}, {}, last});
+
+        // The handshake under way.
+        if (hs_ == Hs::WAIT_RESPONSE && f.from == hs_peer_) {
+            if (f.t_first_end > deadline_) return;  // too late
+            if (f.concl == PreambleType::TWAS) {  // the called station refused (A.5.5.3.3)
+                const std::string p = hs_peer_;
+                set_hs(Hs::NONE, now);
+                drop_request(p);
+                fail(p, "rejected (TWAS)", now);
+                return;
+            }
+            peer_lqa_rx_ = f.measured;
+            if (f.has_lqa) peer_lqa_tx_ = f.their_lqa;
+            reply_ = reply_start(f);
+            // Acknowledgment: TO JOE, TO JOE, [CMD LQA], TIS SAM (A.5.5.3.4, Figure A-31).
+            std::vector<uint32_t> w = leading_call(hs_peer_);
+            if (cfg_.lqa) w.push_back(lqa_word(f.measured, false));
+            auto c = address_words(PreambleType::TIS, cfg_.self);
+            w.insert(w.end(), c.begin(), c.end());
+            set_hs(Hs::ACK_TX, now);
+            tx_ = TxFrame{w, reply_time(last, now)};
+            return;
+        }
+        if (hs_ == Hs::WAIT_ACK && f.from == hs_peer_) {
+            if (f.t_first_end <= deadline_) {
+                const std::string p = hs_peer_;
+                if (f.concl == PreambleType::TWAS) {
+                    set_hs(Hs::NONE, now);
+                    fail(p, "acknowledgment ended with TWAS", now);
+                    return;
+                }
+                Link& l = links_[p];
+                l.caller = false;
+                l.since = l.last_activity = last;
+                l.rx = f.measured;
+                if (f.has_lqa) l.tx = f.their_lqa;
+                else l.tx = peer_lqa_tx_;
+                set_hs(Hs::NONE, now);
+                emit_linked(p, now);
+                drop_request(p);
+                start_next(now);
+                return;
+            }
+            // Late: a new call (A.5.5.3.4 NOTE 1), read below.
+        }
+        // Termination by the peer (A.5.5.3.5).
+        if (f.concl == PreambleType::TWAS) {
+            if (links_.erase(f.from)) push({Event::UNLINKED, f.from, "terminated by peer (TWAS)", false, {}, {}, now});
+            return;
+        }
+        // A new individual call to us (A.5.5.3.2): answer it, unless a handshake of our own
+        // is past listening. A call heard while we only listen to call out comes first.
+        if (hs_ != Hs::NONE && hs_ != Hs::LBT && hs_ != Hs::WAIT_ACK && hs_ != Hs::WAIT_RESPONSE) return;
+        if ((hs_ == Hs::WAIT_ACK || hs_ == Hs::WAIT_RESPONSE) && f.from != hs_peer_) return;
+        if (tx_out_) return;
+        if (held_ || hold_asked_) {
+            // Our station's other transmitter has the radio: a reply now would key over it,
+            // and one after it would be late. Not answered; the caller calls again.
+            push({Event::STATE, f.from, "call not answered: the station's modem holds the radio", false, {}, {}, now});
+            return;
+        }
+        if (hs_ == Hs::LBT || hs_ == Hs::WAIT_RESPONSE) {
+            // Our own call waits (it stays queued); this call is answered first. A call from
+            // the very station we were calling makes the link we wanted.
+        }
+        links_.erase(f.from);  // a call from a linked station starts the link again
+        // t: the call's end as decoded here, its last valid word's t_end (the word phase counts from it).
+        push({Event::CALLED, f.from, f.has_lqa && f.lqa_ka1 ? "lqa asked" : "", false, {}, {}, last});
+        hs_peer_ = f.from;
+        hs_caller_ = false;
+        peer_lqa_rx_ = f.measured;
+        peer_lqa_tx_ = Lqa{};
+        // Response: TO SAM, TO SAM, [CMD LQA], TIS JOE (A.5.5.3.3, Figure A-30).
+        std::vector<uint32_t> w = leading_call(f.from);
+        if (f.has_lqa && f.lqa_ka1) w.push_back(lqa_word(f.measured, false));
+        auto c = address_words(PreambleType::TIS, cfg_.self);
+        w.insert(w.end(), c.begin(), c.end());
+        set_hs(Hs::RESPOND_TX, now);
+        tx_ = TxFrame{w, reply_time(last, now)};
+    }
+
+    Config cfg_;
+    Hs hs_ = Hs::NONE;
+    std::string hs_peer_, hs_amd_, term_reason_;
+    double hs_scan_ms_ = 0;  // the call under way's scanning call, Tsc (0: single channel)
+    bool hs_caller_ = false;
+    unsigned tries_ = 0;
+    double lbt_start_ = 0, lbt_not_before_ = 0, deadline_ = 0, last_tx_end_ = -1e18;
+    std::optional<ReplyStart> reply_;  // the response to the call under way: where it started
+    bool last_tx_played_ = false;      // last_tx_end_ is the player's start plus the frame's length
+    uint32_t seed_ = 2166136261u;
+    uint32_t rng() {  // xorshift: a repeatable jitter per station
+        seed_ ^= seed_ << 13;
+        seed_ ^= seed_ >> 17;
+        seed_ ^= seed_ << 5;
+        return seed_;
+    }
+    double last_busy_;
+    bool level_busy_ = false;
+    std::optional<TxFrame> tx_;
+    bool tx_out_ = false;
+    bool held_ = false, hold_asked_ = false;  // the station's modem holds the radio, or asks to
+    std::vector<RxWord> frame_, held_invalid_;
+    double last_valid_end_ = -1;
+    double heard_ = -1;  // the newest sample heard (heard()); -1: the driver does not report it
+    Lqa peer_lqa_rx_, peer_lqa_tx_;
+    std::deque<Request> requests_;
+    std::deque<std::string> terms_;
+    std::vector<std::string> twa_terms_;
+    std::map<std::string, Link> links_;
+    std::vector<Event> events_;
+};
+
+}  // namespace gale::alelink

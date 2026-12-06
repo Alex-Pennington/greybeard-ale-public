@@ -1,0 +1,56 @@
+/* gale-web theme: CSS variables only (spec section 0). IBM Plex Mono is bundled (OFL,
+   src/assets/fonts/OFL.txt); nothing loads from the network. No italics anywhere. */
+
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url('./assets/fonts/IBMPlexMono-Regular.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-weight: 700;
+  font-display: block;
+  src: url('./assets/fonts/IBMPlexMono-Bold.woff2') format('woff2');
+}
+
+/* The colours of each theme (amber, the default; green; day, dark on light for sunlight) and the
+   font are the profile's sheet, sheets/<profile>/frame.json, section "look": src/sheet.ts sets them
+   on the root element (applyLook) before the first paint and on each theme change. */
+
+:root {
+  --scale: 1;
+  font-family: var(--font);
+  font-size: calc(16px * var(--scale));
+  line-height: 1.4;
+  font-style: normal;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+* {
+  box-sizing: border-box;
+  font-style: normal;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  min-width: 1280px;
+  min-height: 720px;
+  overflow: hidden;
+  user-select: none;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}

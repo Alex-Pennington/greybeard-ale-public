@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The gale-web kiosk's wait page (docs/gale-kiosk.md, The wait page), installed as
+     /opt/gale/kiosk/wait.html. The launcher opens it when the message core does not answer;
+     it is a local file, never served by the core, and reaches nothing but the core's port on
+     127.0.0.1:4101 (the one port install_gale_kiosk.sh accepts, gale-web's own CSP's). wait.js
+     polls that port and opens gale-web the moment it answers. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:; style-src file:; connect-src http://127.0.0.1:4101">
+<title>gale-web: waiting for the message core</title>
+<link rel="stylesheet" href="wait.css">
+<script src="wait.js" defer></script>
+</head>
+<body>
+<main>
+<h1>The message core is not answering.</h1>
+<p id="reason" hidden></p>
+<p>The screen opens by itself as soon as the core answers. Nothing needs to be done here.</p>
+<p id="since" class="small"></p>
+</main>
+</body>
+</html>

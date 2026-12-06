@@ -1,0 +1,878 @@
+{
+  "formats": {
+    "activity-time": "{time}Z",
+    "msg-dtg": "{dd}{hh}{mm}Z",
+    "msg-time": "{time}Z",
+    "msg-when": "{date} {time}Z"
+  },
+  "keys": {
+    "msg-activity": {
+      "back": {
+        "help": "Back one screen.",
+        "key": "Escape",
+        "label": "Back",
+        "show": "Esc"
+      },
+      "clearView": {
+        "help": "Clear this tab on the screen only; the core's log is untouched.",
+        "key": "c",
+        "label": "Clear view"
+      },
+      "down": {
+        "help": "Down",
+        "key": "ArrowDown",
+        "label": "Down"
+      },
+      "eventsOf": {
+        "help": "Type a message id, call, serial or word: EVENTS shows the lines of the messages that match.",
+        "key": "/",
+        "label": "Events of"
+      },
+      "first": {
+        "help": "First",
+        "key": "Home",
+        "label": "First"
+      },
+      "lastTab": {
+        "help": "The tab before.",
+        "key": "ArrowLeft",
+        "label": "Last tab",
+        "show": "Left"
+      },
+      "newest": {
+        "help": "Newest",
+        "key": "End",
+        "label": "Newest"
+      },
+      "nextTab": {
+        "help": "The next tab: IN/OUT, APP, EVENTS.",
+        "key": "ArrowRight",
+        "label": "Next tab",
+        "show": "Right"
+      },
+      "pageDown": {
+        "help": "Page down",
+        "key": "PageDown",
+        "label": "Page down"
+      },
+      "pageUp": {
+        "help": "Page up",
+        "key": "PageUp",
+        "label": "Page up"
+      },
+      "up": {
+        "help": "Up",
+        "key": "ArrowUp",
+        "label": "Up"
+      }
+    },
+    "msg-inbox": {
+      "back": {
+        "help": "Back one screen.",
+        "key": "Escape",
+        "label": "Back",
+        "show": "Esc"
+      },
+      "doneProcessed": {
+        "help": "Mark it dealt with, at once: it leaves this list (P shows it again; u puts it back).",
+        "key": "x",
+        "label": "Done (PROCESSED)"
+      },
+      "export": {
+        "help": "The core writes it to the station's export folder, at once.",
+        "key": "e",
+        "label": "Export"
+      },
+      "find": {
+        "help": "Show only the rows holding what you type. Esc leaves the box.",
+        "key": "/",
+        "label": "Find"
+      },
+      "gotItQsl": {
+        "help": "Mark it received by this station (QSL), at once. Nothing is sent.",
+        "key": "k",
+        "label": "Got it (QSL)"
+      },
+      "gotItReceipt": {
+        "help": "QSL, and queue the receipt to the sender: traffic, asks first (press y).",
+        "key": "K",
+        "label": "Got it + receipt"
+      },
+      "hideDelivered": {
+        "help": "Hide messages confirmed received by the addressee (D).",
+        "key": "D",
+        "label": "Hide confirmed delivery"
+      },
+      "mineOnly": {
+        "help": "Show only messages for this station (M).",
+        "key": "M",
+        "label": "Mine only"
+      },
+      "new": {
+        "help": "A new message (MSG-COMPOSE).",
+        "key": "n",
+        "label": "New"
+      },
+      "read": {
+        "help": "Open the selected message (MSG-VIEW). Opening it marks it read.",
+        "key": "Enter",
+        "label": "Read"
+      },
+      "reply": {
+        "help": "A reply to its sender (MSG-COMPOSE): To, Subject and urgency filled in by the core.",
+        "key": "r",
+        "label": "Reply"
+      },
+      "showDone": {
+        "help": "Show messages already marked processed or discarded (P).",
+        "key": "P",
+        "label": "Show done"
+      }
+    },
+    "msg-list": {
+      "down": {
+        "help": "Down",
+        "key": "ArrowDown",
+        "label": "Down",
+        "show": "Up/Down"
+      },
+      "end": {
+        "help": "Last",
+        "key": "End",
+        "label": "Last"
+      },
+      "home": {
+        "help": "First",
+        "key": "Home",
+        "label": "First"
+      },
+      "pageDown": {
+        "help": "Page down",
+        "key": "PageDown",
+        "label": "Page down"
+      },
+      "pageUp": {
+        "help": "Page up",
+        "key": "PageUp",
+        "label": "Page up"
+      },
+      "undo": {
+        "help": "Undo the last change made here (nothing to undo yet).",
+        "key": "u",
+        "label": "Undo"
+      },
+      "up": {
+        "help": "Up",
+        "key": "ArrowUp",
+        "label": "Up"
+      }
+    },
+    "msg-monthly": {
+      "back": {
+        "help": "Back one screen.",
+        "key": "Escape",
+        "label": "Back",
+        "show": "Esc"
+      },
+      "read": {
+        "help": "Read the entered month. A blank month uses the current UTC month.",
+        "key": "g",
+        "label": "Read report"
+      }
+    },
+    "msg-outbox": {
+      "back": {
+        "help": "Back one screen.",
+        "key": "Escape",
+        "label": "Back",
+        "show": "Esc"
+      },
+      "cancel": {
+        "help": "Stop it going (CANCEL). Asks first.",
+        "key": "x",
+        "label": "Cancel"
+      },
+      "export": {
+        "help": "The core writes it to the station's export folder, at once.",
+        "key": "e",
+        "label": "Export"
+      },
+      "find": {
+        "help": "Show only the rows holding what you type. Esc leaves the box.",
+        "key": "/",
+        "label": "Find"
+      },
+      "hold": {
+        "help": "Keep a queued message from going until it is released (HOLD), at once. l releases it.",
+        "key": "h",
+        "label": "Hold"
+      },
+      "new": {
+        "help": "A new message (MSG-COMPOSE).",
+        "key": "n",
+        "label": "New"
+      },
+      "read": {
+        "help": "Open the selected message (MSG-VIEW).",
+        "key": "Enter",
+        "label": "Read"
+      },
+      "release": {
+        "help": "Let a held message go (RELEASE): traffic, asks first (press y).",
+        "key": "l",
+        "label": "Release"
+      },
+      "sendAgain": {
+        "help": "Put an unacked (no frame ACK), failed, cancelled, expired, written or held message back in the queue (REQUEUE): traffic, asks first (press y).",
+        "key": "R",
+        "label": "Send again"
+      }
+    },
+    "msg-pending": {
+      "allDone": {
+        "help": "Mark every message listed here processed: one question naming exactly which, keyboard y only.",
+        "key": "X",
+        "label": "All done"
+      },
+      "back": {
+        "help": "Back one screen.",
+        "key": "Escape",
+        "label": "Back",
+        "show": "Esc"
+      },
+      "discard": {
+        "help": "Discard the selected format error, at once (u puts it back).",
+        "key": "d",
+        "label": "Discard"
+      },
+      "discardAll": {
+        "help": "Discard every format error listed here: one question naming exactly which, keyboard y only.",
+        "key": "D",
+        "label": "Discard all"
+      },
+      "done": {
+        "help": "Mark the selected message processed, at once (u puts it back).",
+        "key": "x",
+        "label": "Done"
+      },
+      "otherList": {
+        "help": "Move between Needs action and Format errors.",
+        "key": "Tab",
+        "label": "Other list"
+      },
+      "read": {
+        "help": "Open the selected message (MSG-VIEW).",
+        "key": "Enter",
+        "label": "Read"
+      },
+      "readAgain": {
+        "help": "Ask the core for both lists again.",
+        "key": "g",
+        "label": "Read again"
+      }
+    },
+    "msg-reports": {
+      "back": {
+        "help": "Back one screen.",
+        "key": "Escape",
+        "label": "Back",
+        "show": "Esc"
+      },
+      "comtrafstat": {
+        "key": "2",
+        "label": "Traffic still pending (COMTRAFSTAT)"
+      },
+      "comtrafsum": {
+        "key": "3",
+        "label": "Period summary, as a draft (COMTRAFSUM)"
+      },
+      "days": {
+        "help": "Put the cursor in the first day. Tab moves on; Esc leaves the fields.",
+        "key": "/",
+        "label": "Days"
+      },
+      "export": {
+        "help": "Write the report shown to the station's export folder, as KIND-FROM-TO.txt (an older one of that name is replaced). Nothing is sent.",
+        "key": "e",
+        "label": "Export"
+      },
+      "pageDown": {
+        "help": "Page down",
+        "key": "PageDown",
+        "label": "Page down"
+      },
+      "pageUp": {
+        "help": "Page up",
+        "key": "PageUp",
+        "label": "Page up"
+      },
+      "station_log": {
+        "key": "1",
+        "label": "Station log"
+      }
+    },
+    "msg-search": {
+      "back": {
+        "help": "Back one screen.",
+        "key": "Escape",
+        "label": "Back",
+        "show": "Esc"
+      },
+      "fields": {
+        "help": "Put the cursor in the first field. Tab moves on; Esc leaves the fields.",
+        "key": "/",
+        "label": "Fields"
+      },
+      "newSearch": {
+        "help": "Empty every field and box (nothing is asked until Ctrl+Enter).",
+        "key": "n",
+        "label": "New search"
+      },
+      "read": {
+        "help": "Open the selected message (MSG-VIEW).",
+        "key": "Enter",
+        "label": "Read"
+      },
+      "search": {
+        "help": "Ask the core for the messages that match (Enter in a field does the same).",
+        "key": "Ctrl+Enter",
+        "label": "Search"
+      }
+    },
+    "msg-view": {
+      "back": {
+        "help": "Back to the list.",
+        "key": "Escape",
+        "label": "Back",
+        "show": "Esc"
+      },
+      "close": {
+        "help": "Close the tag box without changing anything.",
+        "key": "Escape",
+        "label": "Close",
+        "show": "Esc"
+      },
+      "close2": {
+        "help": "Close the editor without saving.",
+        "key": "Escape",
+        "label": "Close",
+        "show": "Esc"
+      },
+      "close3": {
+        "help": "Close without sending.",
+        "key": "Escape",
+        "label": "Close",
+        "show": "Esc"
+      },
+      "copyGroups": {
+        "help": "Copy its cipher groups (or its text when it has none) to the clipboard.",
+        "key": "y",
+        "label": "Copy groups"
+      },
+      "correct": {
+        "help": "Type a corrected copy. The message as received is kept.",
+        "key": "E",
+        "label": "Correct"
+      },
+      "discard": {
+        "help": "Mark it discarded (DISCARD), at once (u puts it back).",
+        "key": "d",
+        "label": "Discard"
+      },
+      "done": {
+        "help": "Mark it dealt with (PROCESSED), at once (u puts it back).",
+        "key": "x",
+        "label": "Done"
+      },
+      "down": {
+        "help": "Scroll down.",
+        "key": "ArrowDown",
+        "label": "Down"
+      },
+      "export": {
+        "help": "The core writes it to the station's export folder, at once.",
+        "key": "e",
+        "label": "Export"
+      },
+      "gotItQsl": {
+        "help": "Mark it received by this station (QSL), at once. Nothing is sent.",
+        "key": "k",
+        "label": "Got it (QSL)"
+      },
+      "gotItReceipt": {
+        "help": "QSL, and queue the receipt to the sender: traffic, asks first (press y).",
+        "key": "K",
+        "label": "Got it + receipt"
+      },
+      "nextTab": {
+        "help": "Next tab.",
+        "key": "ArrowRight",
+        "label": "Next tab"
+      },
+      "pageDown": {
+        "help": "Scroll a page down.",
+        "key": "PageDown",
+        "label": "Page down"
+      },
+      "pageUp": {
+        "help": "Scroll a page up.",
+        "key": "PageUp",
+        "label": "Page up"
+      },
+      "previousTab": {
+        "help": "Previous tab.",
+        "key": "ArrowLeft",
+        "label": "Previous tab"
+      },
+      "reply": {
+        "help": "A reply to its sender (MSG-COMPOSE): To, Subject and urgency filled in by the core.",
+        "key": "r",
+        "label": "Reply"
+      },
+      "saveTheCopy": {
+        "help": "Save the corrected copy, at once (u undoes it). The message as received is kept.",
+        "key": "Ctrl+Enter",
+        "label": "Save the copy"
+      },
+      "sendAgain": {
+        "help": "Send it again (RETRANSMIT): pick the values, then one question (press y). Traffic.",
+        "key": "T",
+        "label": "Send again"
+      },
+      "sendItAgain": {
+        "help": "Queue it again with these values: traffic, asks first (press y).",
+        "key": "Ctrl+Enter",
+        "label": "Send it again"
+      },
+      "setTheTag": {
+        "help": "Set the operator tag, at once (u puts the old one back). Enter in the box does the same.",
+        "key": "Ctrl+Enter",
+        "label": "Set the tag"
+      },
+      "tag": {
+        "help": "Set or clear the operator tag (one line).",
+        "key": "t",
+        "label": "Tag"
+      },
+      "up": {
+        "help": "Scroll up.",
+        "key": "ArrowUp",
+        "label": "Up"
+      }
+    }
+  },
+  "layout": {
+    "msg-list.bar": []
+  },
+  "look": {},
+  "text": {
+    "activity-cleared": "view cleared (the core's log is untouched)",
+    "activity-counters": "Since the core started: received {received}, done {done}, duplicates {duplicates}, purged {purged}.   Stored {stored}.   Routing rules {routes} (routing {routing}).",
+    "activity-counters.error": "counters: {error}",
+    "activity-counters.none": "counters: -",
+    "activity-error": "can't read the log: {error}",
+    "activity-error.stream": "the {stream} stream is not in this core yet",
+    "activity-events-label": "Events of",
+    "activity-idle": "/ searches: the events of the messages that match",
+    "activity-line-join": "  ",
+    "activity-live": "live, every 2 s",
+    "activity-live.scrolled": "live, every 2 s   (scrolled back: End follows the newest)",
+    "activity-nothing": "nothing yet",
+    "activity-search.none": "no search: / and type what to look for",
+    "activity-search.say": "events of the messages matching {q}",
+    "activity-showing-q": "showing the events of: {q}",
+    "activity-time-none": "--:--:--Z",
+    "activity-title": "What happened (ACTIVITY)",
+    "ask-cancel.done": "{id}: {state}",
+    "ask-cancel.line": "{id} to {to} is not sent. R (requeue) puts it back in the queue.",
+    "ask-cancel.not-cancelled": "not cancelled: {error}",
+    "ask-cancel.question": "Cancel it?",
+    "ask-cancel.refused": "not cancelled",
+    "ask-cancel.state": "cancelled",
+    "ask-cancel.title": "Cancel {id} (CANCEL)",
+    "ask-mark-all.done": "{done} marked {state}",
+    "ask-mark-all.failed-item": "{id} ({error})",
+    "ask-mark-all.ids": "{ids}.",
+    "ask-mark-all.ids-more": "{ids}, and {more} more.",
+    "ask-mark-all.lines": "These {n} message(s) in {list} are marked {state}, and only these:",
+    "ask-mark-all.list-errors": "Format errors",
+    "ask-mark-all.list-pending": "Needs action",
+    "ask-mark-all.none-errors": "no format errors",
+    "ask-mark-all.none-pending": "nothing needs action",
+    "ask-mark-all.not-done": "not done: {error}",
+    "ask-mark-all.partial": "{done} of {total} marked {state}; not marked: {failed}",
+    "ask-mark-all.question-errors": "Discard exactly these?",
+    "ask-mark-all.question-pending": "Mark exactly these done?",
+    "ask-mark-all.refused": "not done",
+    "ask-mark-all.state-discarded": "discarded",
+    "ask-mark-all.state-processed": "processed",
+    "ask-mark-all.title-errors": "Discard ALL format errors (DISCARD ALL)",
+    "ask-mark-all.title-pending": "Mark ALL needing action as done (MARK ALL PROCESSED)",
+    "ask-mark-all.too-many": "not done: {total} are waiting, more than one question marks ({max}); mark them in parts",
+    "ask-mark-all.untouched": "A message that arrives after this question is not touched.",
+    "ask-qsl.cancel": "n cancels the receipt, and {id} is not marked QSL by this question.",
+    "ask-qsl.core-said-no": "the core said no",
+    "ask-qsl.mark": "Mark {id} QSL, and queue the receipt to its sender {from}.",
+    "ask-qsl.marked-no-receipt": "QSL {id}: marked; no receipt sent: {why}",
+    "ask-qsl.no-receipt": "no receipt: {why}; {id} is not marked QSL: k marks it QSL (nothing sent)",
+    "ask-qsl.queued": "QSL {id}: receipt queued {out}: it is in Waiting to send (OUTBOX)",
+    "ask-qsl.queued-held": "QSL {id}: receipt queued {out} (held: radio silence, EMCON): it is in Waiting to send (OUTBOX)",
+    "ask-release.done": "{id}: {state}: it is in Waiting to send (OUTBOX)",
+    "ask-release.line": "{id} to {to} goes back in the queue to be sent. n holds it again.",
+    "ask-release.question": "Release it?",
+    "ask-release.refused": "not released",
+    "ask-release.state": "queued",
+    "ask-release.title": "Release {id} (RELEASE)",
+    "ask-requeue.done": "{id}: {state}: it is in Waiting to send (OUTBOX)",
+    "ask-requeue.line": "{id} to {to} goes back in the queue to be sent.",
+    "ask-requeue.line-held": "{id} to {to} goes back in the queue to be sent. n holds it again.",
+    "ask-requeue.question": "Queue it again?",
+    "ask-requeue.refused": "not requeued",
+    "ask-requeue.state": "queued",
+    "ask-requeue.title": "Send {id} again (REQUEUE)",
+    "ask-requeue.unacked": "{id} went out and no frame ACK came back. It is sent again only when you say so.",
+    "ask-retransmit.field-de": "From (DE)",
+    "ask-retransmit.field-to": "To",
+    "ask-retransmit.lines": "Lines: {lines}",
+    "ask-retransmit.no-recipient": "not sent: no recipient (To)",
+    "ask-retransmit.question": "Queue it?",
+    "ask-retransmit.queued": "queued {out} to {to}: it is in Waiting to send (OUTBOX)",
+    "ask-retransmit.queued-held": "queued {out} to {to} (held: radio silence, EMCON): it is in Waiting to send (OUTBOX)",
+    "ask-retransmit.route": "Route: {modem}, pinned by the core   To: {to}   From (DE): {de}",
+    "ask-retransmit.this-station": "this station",
+    "ask-retransmit.title": "Send {id} again to {to} (RETRANSMIT)",
+    "ask-retransmit.values": "ALE address: {ale}   Key: {key}   Compressed: {compressed}   {lines}",
+    "ask-retransmit.whole": "The whole message",
+    "ask-route": "Route: {modem}, pinned by the core",
+    "ask.not-sent": "not sent: {why}",
+    "ask.refused-not-sent": "not sent",
+    "atab-app": "The core (APP)",
+    "atab-io": "In and out (IN/OUT)",
+    "atab-msg": "Message events (EVENTS)",
+    "atab.help": "{label}: click shows this tab (Left/Right)",
+    "delivery-delivered": "Delivered",
+    "delivery-forward_queued": "Queued for forwarding",
+    "delivery-next_hop_receipted": "Next hop receipted",
+    "delivery-unconfirmed": "Unconfirmed",
+    "do-correct.back": "corrected copy put back",
+    "do-correct.failed": "not saved: {error}",
+    "do-correct.not-back": "not put back: {error}",
+    "do-correct.removed": "corrected copy removed: u undoes it",
+    "do-correct.saved": "corrected copy saved; the original is kept: u undoes it",
+    "do-correct.undo-label": "put the old corrected copy back",
+    "do-correct.undo-label-remove": "remove the corrected copy again",
+    "do-export.done": "{id} exported: {files}",
+    "do-export.done-in": "{id} exported: {files} in {folder}",
+    "do-export.failed": "not exported: {error}",
+    "do-hold.done": "{id}: {state}: l releases it (asks first)",
+    "do-hold.failed": "not held: {error}",
+    "do-hold.refused": "not held: release would be refused now ({why}), so the hold could not be let go",
+    "do-hold.state": "held",
+    "do-mark.as-it-was": "as it was",
+    "do-mark.back": "{id} is back ({state})",
+    "do-mark.done": "{id} marked {state}: u puts it back",
+    "do-mark.failed": "not marked: {error}",
+    "do-mark.not-back": "not put back: {error}",
+    "do-mark.state-discarded": "discarded",
+    "do-mark.state-processed": "processed",
+    "do-mark.undo-label": "put {id} back as it was ({was})",
+    "do-qsl.done": "QSL {id}: marked (nothing sent; K sends the receipt)",
+    "do-qsl.failed": "not QSLed: {error}",
+    "do-report-export.bytes": ", {bytes} bytes",
+    "do-report-export.done": "report exported: {file}{folder}{bytes}{practice}",
+    "do-report-export.in-folder": " in {folder}",
+    "do-report-export.practice": " (the practice station's folder)",
+    "do-report-export.unknown": "unknown: the report may have been written ({error})",
+    "do-tag.back": "tag put back",
+    "do-tag.cleared": "tag cleared: u puts the old tag back",
+    "do-tag.failed": "tag not set: {error}",
+    "do-tag.not-back": "tag not put back: {error}",
+    "do-tag.set": "tag set: u puts the old tag back",
+    "do-tag.undo-label": "put the tag back to {old}",
+    "do-tag.undo-label-clear": "clear the tag again",
+    "f-tx-ale": "ALE address",
+    "f-tx-compress": "Compressed",
+    "f-tx-de": "From (DE)",
+    "f-tx-key": "Key",
+    "f-tx-key.none": "none (plain)",
+    "f-tx-lines": "Lines (empty: all; e.g. 3-5,9)",
+    "f-tx-to": "To",
+    "in-state": "{word} ({state})",
+    "in-state-DISC": "Discarded",
+    "in-state-NEW": "New",
+    "in-state-PROC": "Done",
+    "in-state-QSL": "Got it",
+    "in-state-READ": "Read",
+    "in-state.delivery": "{workflow} · {delivery}",
+    "inbox-empty": "no messages received",
+    "inbox-error": "can't read Received: {error}",
+    "inbox-filter.aria-label": "Find in Received",
+    "inbox-find-label": "Find",
+    "inbox-title": "Received (INBOX)",
+    "monthly-empty": "The core returned no report text.",
+    "monthly-input-error": "Enter the month as YYYY-MM.",
+    "monthly-month-label": "Month (UTC)",
+    "monthly-month.placeholder": "Current month",
+    "monthly-no-report": "The core did not return a report.",
+    "monthly-reading": "Reading the monthly report…",
+    "monthly-report-text.aria-label": "Monthly report text",
+    "monthly-title": "Monthly station report (MONTHLY)",
+    "monthly-unavailable": "The core is unavailable.",
+    "msg-col-dtg": "DTG",
+    "msg-col-errors": "What is wrong",
+    "msg-col-from": "From",
+    "msg-col-id": "Message (MSG ID)",
+    "msg-col-next": "Next to go",
+    "msg-col-prec": "Urgency (PREC)",
+    "msg-col-receipt": "Station receipt (QSL)",
+    "msg-col-record": "#",
+    "msg-col-state": "State",
+    "msg-col-to": "To",
+    "msg-list.decode-tag": "{source} · no content check",
+    "msg-list.row-help": "{id}: click selects, double click opens (Enter)",
+    "msg.asking": "asking the core…",
+    "msg.chip-on": ": on",
+    "msg.dash": "-",
+    "msg.empty-filtered": "no message holds that: / and empty it to see all",
+    "msg.more": "more: Down on the last row reads them",
+    "msg.no": "no",
+    "msg.no-reply": "no reply",
+    "msg.none": "none",
+    "msg.off": "off",
+    "msg.on": "on",
+    "msg.pick-first": "pick a message first: Up and Down move, a click selects",
+    "msg.reading": "reading…",
+    "msg.row-modem-decode": "MODEM DECODE",
+    "msg.unknown": "?",
+    "msg.yes": "yes",
+    "out-state": "{word} ({state})",
+    "out-state-acked": "Frame ACK received",
+    "out-state-cancelled": "Cancelled",
+    "out-state-delivered": "Delivered by 5066 ARQ",
+    "out-state-expired": "Expired",
+    "out-state-failed": "Failed",
+    "out-state-held": "Held",
+    "out-state-help-acked": "the link's frame ACK came back (the far operator's QSL receipt is the Receipt column)",
+    "out-state-help-cancelled": "will not go: R sends it again",
+    "out-state-help-delivered": "5066 ARQ confirmed delivery",
+    "out-state-help-expired": "waited past its time and did not go",
+    "out-state-help-failed": "did not go: R sends it again",
+    "out-state-help-held": "kept back: l releases it, R sends it again",
+    "out-state-help-queued": "waiting its turn to go",
+    "out-state-help-sending": "on the air now",
+    "out-state-help-sent": "locally transmitted; delivery unconfirmed",
+    "out-state-help-unacked": "went out and no frame ACK came back: it stays here until you send it again (R)",
+    "out-state-help-written": "in the outbox, waiting for the y that keys it",
+    "out-state-queued": "Waiting",
+    "out-state-sending": "On the air",
+    "out-state-sent": "Sent",
+    "out-state-unacked": "No frame ACK",
+    "out-state-written": "Waiting for the key",
+    "outbox-counts": "Waiting {waiting}{written}   Held {held}   Failed {failed}{unacked}{receipted}",
+    "outbox-counts.receipted": "   Receipted {n}",
+    "outbox-counts.unacked": "   No frame ACK {n} (R sends them again)",
+    "outbox-counts.written": " ({n} waiting for the key)",
+    "outbox-emcon": "Radio silence is on (EMCON): nothing goes until it is off.",
+    "outbox-empty": "nothing sent or waiting",
+    "outbox-error": "can't read Waiting to send: {error}",
+    "outbox-filter.aria-label": "Find in Waiting to send",
+    "outbox-find-label": "Find",
+    "outbox-next": "#{n}",
+    "outbox-state-help": "{id}: {help}",
+    "outbox-title": "Waiting to send (OUTBOX)",
+    "panel-correct-title": "Corrected copy (CORRECT): edit it, then Ctrl+Enter. The message as received is kept. Empty removes the copy.",
+    "panel-tag-title": "Operator tag (TAG): one line, 80 at most; empty clears it",
+    "panel-transmit-route": "Route: {modem}, pinned by the core. Only key names are shown, never key material.",
+    "panel-transmit-title": "Send it again (RETRANSMIT). Filled in for you; change only what you need, then Ctrl+Enter.",
+    "pending-counts-format-errors": "Format errors:",
+    "pending-counts-last-done": "Last done: {last}",
+    "pending-counts-needs-action": "Needs action:",
+    "pending-empty": "nothing needs action",
+    "pending-empty-errors": "no format errors",
+    "pending-error": "can't read Needs action: {error}",
+    "pending-list-head-0": "Needs action (not yet processed)",
+    "pending-list-head-1": "Format errors (FORMATTING ERRORS)",
+    "pending-pick-first": "pick a message first: Up and Down move, Tab changes list",
+    "pending-read-again.what": "both lists",
+    "pending-title": "Needs action (PENDING)",
+    "prec-O": "Immediate",
+    "prec-P": "Priority",
+    "prec-R": "Routine",
+    "prec-Z": "Flash",
+    "prec-word": "{word} ({letter})",
+    "qsl-title": "Got it, and send the receipt: {id} (QSL)",
+    "r-from": "First day (UTC)",
+    "r-grid-caption": "{month}: {which}",
+    "r-grid-caption.first": "first day",
+    "r-grid-caption.last": "last day",
+    "r-grid-day-0": "Mo",
+    "r-grid-day-1": "Tu",
+    "r-grid-day-2": "We",
+    "r-grid-day-3": "Th",
+    "r-grid-day-4": "Fr",
+    "r-grid-day-5": "Sa",
+    "r-grid-day-6": "Su",
+    "r-per": "Lines per page",
+    "r-per.help": "Lines per page: {min} to {max}.",
+    "r-to": "Last day (UTC)",
+    "receipt-by": "{by} at {when}",
+    "receipt-from": "Station receipt (QSL) from {by}",
+    "receipt-help-acked": "Station receipt (QSL) from {by}; the frame ACK also came back",
+    "receipt-help-unacked": "Station receipt (QSL) from {by}; no frame ACK came back",
+    "receipt-question": "Send the receipt?",
+    "reply.decode": "no reply: a modem decode has no known sender",
+    "reply.failed": "no reply drafted: {error}",
+    "reply.no-service": "no reply: {id} names no service, so nothing is drafted",
+    "reply.no-table": "no reply: {id} names a service this station has no table for",
+    "reply.service-not-worked": "no reply: {id} is {name} traffic and this station does not work {name}. Nothing is copied between services: write it by hand in COMPOSE (c)",
+    "reply.service-off": "no reply: {id} is {name} traffic and the {name} service is off on this station (SETTINGS turns it on). Nothing is copied between services: write it by hand in COMPOSE (c)",
+    "reply.unreadable": "no reply: the services this station works can't be read, so nothing is drafted",
+    "report-comtrafstat": "Traffic still pending (COMTRAFSTAT)",
+    "report-comtrafsum": "Period summary, as a draft (COMTRAFSUM)",
+    "report-note": "COMTRAFSUM RECEIVED counts traffic the core read; modem decodes (in INBOX) are not counted.",
+    "report-page-break": "--- page {n} of {of} ---",
+    "report-station_log": "Station log",
+    "report-title": "{title}   {span}   {pages} page(s)",
+    "report-title.now": "as of now",
+    "report-title.span": "{from} to {to}",
+    "reports-day-help": "{label}: YYYY-MM-DD. Up a day earlier, Down a day later, PgUp/PgDn a month, the wheel a day per notch.",
+    "reports-help-comtrafstat": "{label}: status now (the days are not used).",
+    "reports-help-comtrafsum": "{label}: opens in New message (COMPOSE) as a draft; nothing is sent from here. {note}.",
+    "reports-help-station_log": "{label} for the days picked.",
+    "reports-nothing-to-export": "no report to export: 1, 2 or 3 first",
+    "reports-say-draft": "COMTRAFSUM: a draft. Check it, then Ctrl+Enter sends it, after its own question. {note}",
+    "reports-say-problem": "{label}: {why}",
+    "reports-title": "Reports (REPORTS)",
+    "reports-why.first": "the first day is not a date (YYYY-MM-DD)",
+    "reports-why.last": "the last day is not a date (YYYY-MM-DD)",
+    "reports-why.lines": "lines per page: {min} to {max}",
+    "reports-why.order": "the first day is after the last day",
+    "routed.pos": "ALE address {n}",
+    "routed.pos-of": "ALE address {n} of {of}",
+    "routed.rule": "rule {rule}",
+    "routed.why": "why: {why}",
+    "s-dtg": "DTG",
+    "s-dtg.help": "Part of the date-time group; % is a wildcard.",
+    "s-expr": "Advanced (expression)",
+    "s-expr.aria-label": "Advanced (expression)",
+    "s-expr.help": "field op value, with AND, OR, NOT and parentheses: from ~ AAM49 AND prec = P. Fields: from to serial dtg type prec state tag id key text; ops = != ~.",
+    "s-f-delivered": "Confirmed delivery",
+    "s-f-discarded": "Discarded",
+    "s-f-processed": "Done (PROCESSED)",
+    "s-f-unprocessed": "Not yet done (UNPROCESSED)",
+    "s-recipient": "Recipient contains",
+    "s-recipient.help": "Part of an addressee; % is a wildcard.",
+    "s-sender": "Sender contains",
+    "s-sender.help": "Part of the sender's call; % is a wildcard.",
+    "s-serial": "Serial",
+    "s-serial.help": "The whole serial number; % is a wildcard.",
+    "s-types": "Type (USMTF)",
+    "s-types.help": "Message types, a comma list: SITREP,GENADMIN.",
+    "search-empty-error": "not searched",
+    "search-field-help": "{label}: {help}",
+    "search-filter": "filter: {effective}{more}",
+    "search-filter-aria": "Show {label}",
+    "search-filter-help": "{label}: Space ticks it. With no box ticked, discarded messages are left out.",
+    "search-filter.more": "   ({n} shown; more match: narrow the search)",
+    "search-found": "{n} found: Up and Down pick one, Enter reads it",
+    "search-found-more": "{n} found, and more: narrow the search: Up and Down pick one, Enter reads it",
+    "search-not-searched": "not searched: {error}",
+    "search-nothing-found": "nothing found",
+    "search-show-label": "Show",
+    "search-title": "Find a message (SEARCH)",
+    "send-question": "Send it?",
+    "send-title": "send \"{subject}\" to {to}",
+    "send-title.reply": "Reply to {replyTo}: send \"{subject}\" to {to}",
+    "tab-DECODED": "Deciphered (DECODED)",
+    "tab-EVENTS": "What happened (EVENTS)",
+    "tab-PROPS": "Details (PROPS)",
+    "tab-TEXT": "As received (TEXT)",
+    "tab.help": "{label}: click shows this tab (Left/Right)",
+    "toggle-D": "Confirmed delivery hidden",
+    "toggle-D.help": "Hide messages confirmed received by the addressee (D).",
+    "toggle-M": "Mine only",
+    "toggle-M.help": "Show only messages for this station (M).",
+    "toggle-P": "Done shown",
+    "toggle-P.help": "Show messages already marked processed or discarded (P).",
+    "undo.help": "Undo the last change: {label}.",
+    "undo.nothing": "nothing to undo here",
+    "view-copy.clipboard": "copied {what}: Ctrl+V or Ctrl+Shift+V pastes them into a field",
+    "view-copy.groups": "groups",
+    "view-copy.in-app": "copied {what}: Ctrl+Shift+V pastes them into a compose field",
+    "view-copy.text": "text",
+    "view-copy.what": "{n} line(s) of {kind}",
+    "view-corrected-rule": "--- the corrected copy (E); the message above is kept as received ---",
+    "view-error.none": "no message {id}",
+    "view-error.open": "can't open {id}: {error}",
+    "view-event-line": "{time}  {text}",
+    "view-head-corrected": "a corrected copy is kept (E)",
+    "view-head-corrected-label": "Corrected",
+    "view-head-delivery-label": "Delivery status",
+    "view-head-dtg-label": "DTG",
+    "view-head-from-label": "From",
+    "view-head-qsl-label": "Got it by (QSL)",
+    "view-head-receipt-for-label": "Receipt for",
+    "view-head-receipt-label": "Station receipt (QSL)",
+    "view-head-received-label": "Received",
+    "view-head-record-label": "Record (#)",
+    "view-head-routed-label": "Routed",
+    "view-head-state-label": "State",
+    "view-head-stored-label": "Stored",
+    "view-head-tag-label": "Tag",
+    "view-head-to-label": "To",
+    "view-heard-bps": "{rate} bps",
+    "view-heard-channel": "Channel",
+    "view-heard-data-rate": "Data rate",
+    "view-heard-db": "{db} dB",
+    "view-heard-ended": "Ended",
+    "view-heard-head": "How it was heard",
+    "view-heard-il-L": "long (L)",
+    "view-heard-il-S": "short (S)",
+    "view-heard-interleave": "Interleave",
+    "view-heard-mode": "Mode",
+    "view-heard-quality": "Quality",
+    "view-heard-radio": "Radio",
+    "view-heard-reported-by": "Reported by",
+    "view-heard-service": "Service",
+    "view-heard-started": "Started",
+    "view-heard-waveform": "Waveform",
+    "view-heard-who-capture": "the capture",
+    "view-heard-who-controller": "the station controller",
+    "view-heard-who-none": "nothing",
+    "view-heard-who-none-why": "nothing: {why}",
+    "view-no-decoded": "the core gives no deciphered text for this message",
+    "view-no-details": "the core gives no details for this message",
+    "view-no-events": "no events",
+    "view-no-events-given": "the core gives no events for this message",
+    "view-no-key": "No key for this message on this station.",
+    "view-not-open": "the message is not open yet",
+    "view-party.no-header": "{mark} ({detail})",
+    "view-prop-ale": "ALE address",
+    "view-prop-checksum": "Checksum",
+    "view-prop-compress": "Compressed",
+    "view-prop-data_rate": "Data rate",
+    "view-prop-destination": "Destination",
+    "view-prop-encrypt": "Enciphered",
+    "view-prop-interleave": "Interleave",
+    "view-prop-key": "Key name",
+    "view-prop-precedence": "Precedence",
+    "view-prop-props_note": "Note",
+    "view-prop-source": "Source",
+    "view-receipt-for": "{id}: the receipt of that message",
+    "view-receipt.none": "none yet",
+    "view-receipt.row": " (its row {row})",
+    "view-sends.corrected": "It sends the corrected copy (E), not the message as received.",
+    "view-sends.received": "It sends the message as received.",
+    "view-state.help": " - {help}",
+    "view-title.from": "From {party}: {id}",
+    "view-title.open": "Message {id}",
+    "view-title.to": "To {party}: {id}",
+    "view-unverified": "{note} {bytes} bytes.",
+    "view-unverified.note": "{why}. {bytes}",
+    "view-voice-name": "{name} speech",
+    "view-voice-play": "Play speech",
+    "view-voice-play.stop": "Stop speech",
+    "view-voice.invalid": "not played: the core returned an invalid speech chunk",
+    "view-voice.no-sound": "not played: this browser cannot play sound"
+  }
+}

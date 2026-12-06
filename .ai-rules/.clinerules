@@ -1,0 +1,38 @@
+# Greybeard AI Rules — Cline Rules
+
+## Critical Rules (P0)
+
+1. **No unauthorized additions** — ASK before adding files or templates
+2. **Minimal scope** — One change at a time
+3. **Suggest before acting** — Explain plan, wait for confirmation
+4. **Verify before modifying** — Read files first
+5. **Describe problems, don't fix** — Report issues, don't fix unrequested
+
+## Project Context
+
+Documentation repo for AI coding assistant rules (Markdown only).
+
+- Main branch = generic templates
+- Project branches = customized per project
+
+## Key Paths
+
+- `rules/` — P0-P9 rule files
+- `templates/` — Project-type starting points
+- `docs/` — Usage documentation
+
+## Don't
+
+- Modify P0 rules
+- Add project content to main branch
+- Remove template sections
+- Add images/binaries
+
+## Frozen
+
+- `rules/P0-critical.md`
+- `LICENSE`
+
+---
+
+*Greybeard AI Rules*

@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>UI review Phase 5: mockups beside the current screens</title>
+<!-- docs/ui-review/PLAN.md Phase 5. Each mockup beside the CURRENT screen, which the real app draws on the dev
+     server with the stub (apps/gale-web: npm run dev, port 5173, then ?stub=1&profile=new&screen=<ID>), in a
+     frame. The current screen is never a copy or a screenshot (ROADMAP.md:353-356). Never imported by the app,
+     never run by a test. -->
+<style>
+:root { --bg: #0b0906; --fg: #ffb000; --bright: #ffd27a; --dim: #a8740a; --line: #4a3608; --magenta: #d24bd2; --font: 'IBM Plex Mono', monospace; }
+body { margin: 0; padding: 1em 2ch; background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 15px; }
+h1 { color: var(--bright); font-size: 1.1em; }
+table.rows { border-collapse: collapse; margin-bottom: 2em; }
+table.rows th, table.rows td { border: 1px solid var(--line); padding: 0.4em 1ch; vertical-align: top; text-align: left; }
+table.rows th { color: var(--dim); font-weight: 400; }
+td.what { width: 28ch; }
+.shot { width: 640px; height: 360px; overflow: hidden; border: 1px solid var(--line); }
+.mock .shot { border-color: var(--magenta); }
+.shot iframe { width: 1280px; height: 720px; border: 0; transform: scale(0.5); transform-origin: 0 0; }
+a { color: var(--bright); }
+.dim { color: var(--dim); }
+</style>
+</head>
+<body>
+<h1>UI review Phase 5: the chosen alternative beside the current screen</h1>
+<p>Mockup: static, with made-up data; open it on its own to use its keys. Current screen: the real app on the dev
+server with the stub (start it in <code>apps/gale-web</code> with <code>npm run dev</code>); click into a frame, then
+use the keyboard. One row per task, Task 5.1 to 5.8.</p>
+
+<table class="rows" id="mockups">
+<tr><th>Task</th><th>Screen and chosen alternative</th><th>Mockup</th><th>Current screen (the app, stub)</th></tr>
+
+<tr id="task-5-1">
+  <td>5.1</td>
+  <td class="what">Frame: the rail (E1)<br>Alternative A: the rail on MAIN only; other screens show their action bar and q Start.<br>
+    <span class="dim">Current: Received (INBOX), where the rail's x sits beside the screen's x (Done).</span></td>
+  <td class="mock"><a href="frame/a.html">frame/a.html</a><div class="shot"><iframe title="Mockup: Frame, alternative A" src="frame/a.html"></iframe></div></td>
+  <td><a data-app="/?stub=1&amp;profile=new&amp;screen=MSG-INBOX" href="http://127.0.0.1:5173/?stub=1&amp;profile=new&amp;screen=MSG-INBOX">current MSG-INBOX</a><div class="shot"><iframe title="Current: MSG-INBOX" data-app="/?stub=1&amp;profile=new&amp;screen=MSG-INBOX"></iframe></div></td>
+</tr>
+
+<tr id="task-5-2">
+  <td>5.2</td>
+  <td class="what">MAIN: link and call (E2, E3)<br>Alternative B: the link state on the strip only; MAIN shows the last call and the call route.<br>
+    <span class="dim">Mockup keys: ] and [ step through the call states.</span></td>
+  <td class="mock"><a href="main/b.html">main/b.html</a><div class="shot"><iframe title="Mockup: MAIN, alternative B" src="main/b.html"></iframe></div></td>
+  <td><a data-app="/?stub=1&amp;profile=new&amp;screen=MAIN" href="http://127.0.0.1:5173/?stub=1&amp;profile=new&amp;screen=MAIN">current MAIN</a><div class="shot"><iframe title="Current: MAIN" data-app="/?stub=1&amp;profile=new&amp;screen=MAIN"></iframe></div></td>
+</tr>
+
+<tr id="task-5-3">
+  <td>5.3</td>
+  <td class="what">MSG-OUTBOX and MSG-VIEW, sent (E4)<br>Alternative B: one "Arrived?" column with three marks.<br>
+    <span class="dim">Mockup keys: Up/Down pick, Enter opens MSG-VIEW, Esc back, / find. Current: Down, then Enter, opens MSG-VIEW for the sent message.</span></td>
+  <td class="mock"><a href="msg-outbox/b.html">msg-outbox/b.html</a><div class="shot"><iframe title="Mockup: MSG-OUTBOX, alternative B" src="msg-outbox/b.html"></iframe></div></td>
+  <td><a data-app="/?stub=1&amp;profile=new&amp;receipts=1&amp;screen=MSG-OUTBOX" href="http://127.0.0.1:5173/?stub=1&amp;profile=new&amp;receipts=1&amp;screen=MSG-OUTBOX">current MSG-OUTBOX</a><div class="shot"><iframe title="Current: MSG-OUTBOX" data-app="/?stub=1&amp;profile=new&amp;receipts=1&amp;screen=MSG-OUTBOX"></iframe></div></td>
+</tr>
+
+<tr id="task-5-4">
+  <td>5.4</td>
+  <td class="what">KEYS (E5)<br>Alternative B: an "In use" column in the keys held table.</td>
+  <td class="mock"><a href="keys/b.html">keys/b.html</a><div class="shot"><iframe title="Mockup: KEYS, alternative B" src="keys/b.html"></iframe></div></td>
+  <td><a data-app="/?stub=1&amp;profile=new&amp;screen=KEYS" href="http://127.0.0.1:5173/?stub=1&amp;profile=new&amp;screen=KEYS">current KEYS</a><div class="shot"><iframe title="Current: KEYS" data-app="/?stub=1&amp;profile=new&amp;screen=KEYS"></iframe></div></td>
+</tr>
+
+<tr id="task-5-5">
+  <td>5.5</td>
+  <td class="what">SETTINGS (E11, E12)<br>Alternative A: radio silence and ALE answers first, then the table with / to find a row.</td>
+  <td class="mock"><a href="settings/a.html">settings/a.html</a><div class="shot"><iframe title="Mockup: SETTINGS, alternative A" src="settings/a.html"></iframe></div></td>
+  <td><a data-app="/?stub=1&amp;profile=new&amp;screen=SETTINGS" href="http://127.0.0.1:5173/?stub=1&amp;profile=new&amp;screen=SETTINGS">current SETTINGS</a><div class="shot"><iframe title="Current: SETTINGS" data-app="/?stub=1&amp;profile=new&amp;screen=SETTINGS"></iframe></div></td>
+</tr>
+
+<tr id="task-5-5-details">
+  <td>5.5</td>
+  <td class="what">SETTINGS (E11, E12), alternative A, second page<br>"What this box runs with" moves to DETAILS.</td>
+  <td class="mock"><a href="settings/details.html">settings/details.html</a><div class="shot"><iframe title="Mockup: DETAILS with the SETTINGS table" src="settings/details.html"></iframe></div></td>
+  <td><a data-app="/?stub=1&amp;profile=new&amp;screen=DETAILS" href="http://127.0.0.1:5173/?stub=1&amp;profile=new&amp;screen=DETAILS">current DETAILS</a><div class="shot"><iframe title="Current: DETAILS" data-app="/?stub=1&amp;profile=new&amp;screen=DETAILS"></iframe></div></td>
+</tr>
+
+<tr id="task-5-6">
+  <td>5.6</td>
+  <td class="what">MSG-COMPOSE (E15)<br>Alternative A: the 9 standard rows shown, the other 8 folded.<br>
+    <span class="dim">Mockup keys: Alt+M opens and closes the 8; Alt+T, Alt+R, Alt+P go to the pickers; Tab moves.</span></td>
+  <td class="mock"><a href="msg-compose/a.html">msg-compose/a.html</a><div class="shot"><iframe title="Mockup: MSG-COMPOSE, alternative A" src="msg-compose/a.html"></iframe></div></td>
+  <td><a data-app="/?stub=1&amp;profile=new&amp;screen=MSG-COMPOSE" href="http://127.0.0.1:5173/?stub=1&amp;profile=new&amp;screen=MSG-COMPOSE">current MSG-COMPOSE</a><div class="shot"><iframe title="Current: MSG-COMPOSE" data-app="/?stub=1&amp;profile=new&amp;screen=MSG-COMPOSE"></iframe></div></td>
+</tr>
+
+<tr id="task-5-7">
+  <td>5.7</td>
+  <td class="what">MSG-VIEW head (E16)<br>Alternative B: the head written as the message's heading.<br>
+    <span class="dim">Mockup keys: 1, 2, 3 show another message; k Got it (QSL) on a message received. Current: MSG-VIEW opens from MSG-INBOX: Down, then Enter.</span></td>
+  <td class="mock"><a href="msg-view-head/b.html">msg-view-head/b.html</a><div class="shot"><iframe title="Mockup: MSG-VIEW head, alternative B" src="msg-view-head/b.html"></iframe></div></td>
+  <td><a data-app="/?stub=1&amp;profile=new&amp;screen=MSG-INBOX" href="http://127.0.0.1:5173/?stub=1&amp;profile=new&amp;screen=MSG-INBOX">current MSG-VIEW, from MSG-INBOX</a><div class="shot"><iframe title="Current: MSG-VIEW, opened from MSG-INBOX" data-app="/?stub=1&amp;profile=new&amp;screen=MSG-INBOX"></iframe></div></td>
+</tr>
+
+<tr id="task-5-8">
+  <td>5.8</td>
+  <td class="what">The title bar (E8)<br>Alternative A: the screen once: its code first, as its own element, then the plain name.<br>
+    <span class="dim">Current: the title bar of MSG-INBOX.</span></td>
+  <td class="mock"><a href="title-bar/a.html">title-bar/a.html</a><div class="shot"><iframe title="Mockup: the title bar, alternative A" src="title-bar/a.html"></iframe></div></td>
+  <td><a data-app="/?stub=1&amp;profile=new&amp;screen=MSG-INBOX" href="http://127.0.0.1:5173/?stub=1&amp;profile=new&amp;screen=MSG-INBOX">current MSG-INBOX</a><div class="shot"><iframe title="Current: the title bar on MSG-INBOX" data-app="/?stub=1&amp;profile=new&amp;screen=MSG-INBOX"></iframe></div></td>
+</tr>
+</table>
+
+<script>
+// The current screens: the app on this page's own host (127.0.0.1 when opened from a file), port from ?app=<port>, default 5173.
+(function () {
+  var host = location.protocol === 'file:' || !location.hostname ? '127.0.0.1' : location.hostname;
+  var port = new URLSearchParams(location.search).get('app');
+  if (!/^[0-9]{1,5}$/.test(port || '')) port = '5173';
+  var base = 'http://' + (host.indexOf(':') >= 0 ? '[' + host + ']' : host) + ':' + port;
+  document.querySelectorAll('[data-app]').forEach(function (el) {
+    el.setAttribute(el.tagName === 'IFRAME' ? 'src' : 'href', base + el.getAttribute('data-app'));
+  });
+})();
+</script>
+</body>
+</html>

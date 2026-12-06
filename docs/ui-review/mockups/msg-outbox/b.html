@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mockup: MSG-OUTBOX and MSG-VIEW (sent), alternative B</title>
+<!--
+  UI review Phase 5, Task 5.3 (docs/ui-review/PLAN.md, "Phase 5: mockups"; SUMMARY.md entry 4).
+  Alternative B: one "Arrived?" column with three labelled marks, frame ACK, delivery and station
+  receipt, each drawn only from a core field of a sent message's row:
+    frame ACK        core_state: acked is yes, unacked is no, any other state is "-"
+    delivery         delivered, delivery_state (unconfirmed, forward_queued, next_hop_receipted)
+    station receipt  receipted, receipt {by, at, receipt_id}
+  The fake rows below are in the stub's shapes (apps/gale-web/src/core/stub.ts, Row) with made-up
+  calls. The words are the new profile's sheet (apps/gale-web/sheets/new/msg.json). The look is the
+  new profile's amber look (sheets/new/frame.json), copied as values. Static: no request of any kind.
+  Never imported by the app and never run by a test; removed when the layout is built (Phase 7).
+-->
+<style>
+  :root {
+    --amber: #ffb000; --bg: #0b0906; --bright: #ffd27a; --dim: #a8740a; --fg: #ffb000;
+    --green: #5bd16b; --line: #4a3608; --magenta: #d24bd2; --magenta-fg: #ffffff; --panel: #16110a;
+    --red: #ff4a3a; --sel-bg: #ffb000; --sel-fg: #0b0906;
+    --font: 'IBM Plex Mono', monospace; --locked-border: dashed;
+    font-family: var(--font); font-size: 16px; line-height: 1.4;
+    background: var(--bg); color: var(--fg);
+  }
+  * { box-sizing: border-box; font-style: normal; }
+  body { margin: 0; min-width: 1280px; }
+  .mock { border: 1px dashed var(--magenta); color: var(--magenta); padding: 0.3em 2ch; margin: 0.5em 2ch; }
+  .screen { padding: 0.5em 2ch; }
+  .h1 { font-size: 1.1em; font-weight: 700; margin: 0 0 0.6em; color: var(--bright); }
+  .bar { display: flex; flex-wrap: wrap; gap: 0.3em 2ch; align-items: center; margin: 0 0 0.5em; color: var(--dim); }
+  .bar b, .actions b { color: var(--bright); }
+  .filter { background: var(--bg); color: var(--fg); font: inherit; border: 1px solid var(--line); padding: 0 0.5ch; width: 24ch; }
+  .filter:focus { outline: 1px solid var(--fg); }
+  .dim { color: var(--dim); }
+  .list { width: 100%; border-collapse: collapse; }
+  .list th, .list td { padding: 0.05em 1ch; text-align: left; font-weight: 400; white-space: nowrap; }
+  .list th { color: var(--dim); border-bottom: 1px solid var(--line); }
+  .list th.group { color: var(--bright); border-bottom: 1px solid var(--fg); text-align: center; }
+  .list .arr { border-left: 1px solid var(--line); }
+  .right { text-align: right !important; }
+  .tQsl { color: var(--green); }
+  .tHeld { color: var(--amber); }
+  .tFailed { color: var(--red); }
+  tr.sel, tr.sel.tQsl, tr.sel.tHeld { background: var(--sel-bg); color: var(--sel-fg); }
+  .head { display: grid; grid-template-columns: repeat(4, auto); justify-content: start; gap: 0.1em 3ch; margin-bottom: 0.5em; }
+  .head span:nth-child(odd) { color: var(--dim); }
+  .arrived { border: 1px solid var(--line); padding: 0.3em 1ch; margin: 0.5em 0; display: grid; grid-template-columns: auto auto; justify-content: start; gap: 0.1em 3ch; }
+  .arrived .title { grid-column: 1 / span 2; color: var(--bright); }
+  .arrived span.l { color: var(--dim); }
+  .actions { display: flex; flex-wrap: wrap; gap: 0 2ch; border-top: 1px solid var(--line); margin-top: 1em; padding: 0.2em 2ch; }
+  .help { color: var(--dim); min-height: 1.4em; padding: 0 2ch; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="mock" data-testid="mock-note">Mockup, not the app: MSG-OUTBOX and MSG-VIEW (sent), alternative B (UI review, Task 5.3). Fake data. Only the keys drawn here work.</div>
+
+<section class="screen" data-testid="screen-MSG-OUTBOX" data-state="outbox">
+  <h1 class="h1">Waiting to send (OUTBOX)</h1>
+  <div class="bar">
+    <span data-testid="outbox-counts">Waiting 1   Held 0   Failed 0   No frame ACK 1 (R sends them again)   Receipted 2</span>
+    <label><b>/</b> Find <input class="filter" data-testid="filter" aria-label="Find in Waiting to send" spellcheck="false" autocomplete="off"></label>
+  </div>
+  <p class="dim" data-testid="outbox-state-help" hidden></p>
+  <table class="list" data-testid="outbox">
+    <thead>
+      <tr>
+        <th rowspan="2" class="right">#</th><th rowspan="2">DTG</th><th rowspan="2">Urgency (PREC)</th><th rowspan="2">To</th>
+        <th rowspan="2">Message (MSG ID)</th><th rowspan="2" class="right">Next to go</th><th rowspan="2">State</th>
+        <th colspan="3" class="group arr" data-testid="col-arrived">Arrived?</th>
+      </tr>
+      <tr>
+        <th class="arr" data-testid="mark-ack-label">Frame ACK</th><th data-testid="mark-delivery-label">Delivery</th><th data-testid="mark-receipt-label">Station receipt (QSL)</th>
+      </tr>
+    </thead>
+    <tbody data-testid="outbox-rows"></tbody>
+  </table>
+  <p class="dim" data-testid="outbox-empty" hidden>nothing sent or waiting</p>
+</section>
+
+<section class="screen" data-testid="screen-MSG-VIEW" data-state="view" hidden>
+  <h1 class="h1" data-testid="view-title"></h1>
+  <div class="head" data-testid="view-head">
+    <span>Record (#)</span><span data-testid="view-head-record"></span>
+    <span>DTG</span><span data-testid="view-head-dtg"></span>
+    <span>Received</span><span data-testid="view-head-received"></span>
+    <span>Stored</span><span data-testid="view-head-stored"></span>
+    <span>From</span><span data-testid="view-from"></span>
+    <span>To</span><span data-testid="view-to"></span>
+    <span>State</span><span data-testid="view-state"></span>
+    <span>Tag</span><span data-testid="view-tag">-</span>
+    <span>Got it by (QSL)</span><span data-testid="view-head-qsl">-</span>
+  </div>
+  <div class="arrived" data-testid="view-arrived">
+    <span class="title">Arrived?</span>
+    <span class="l">Frame ACK</span><span data-testid="view-mark-ack"></span>
+    <span class="l">Delivery</span><span data-testid="view-mark-delivery"></span>
+    <span class="l">Station receipt (QSL)</span><span data-testid="view-mark-receipt"></span>
+  </div>
+  <p class="dim" data-testid="mock-view-note">The tabs and the message text below the head are as today: this mockup draws the head only.</p>
+</section>
+
+<div class="actions" data-testid="action-bar"></div>
+<div class="help" data-testid="help-line"></div>
+
+<script>
+(function () {
+  'use strict';
+  // The sheet's words (sheets/new/msg.json), by tag.
+  var W = {
+    yes: 'yes', no: 'no', dash: '-',
+    'out-state-queued': 'Waiting', 'out-state-sent': 'Sent', 'out-state-acked': 'Frame ACK received', 'out-state-unacked': 'No frame ACK',
+    'out-state-help-queued': 'waiting its turn to go', 'out-state-help-sent': 'locally transmitted; delivery unconfirmed',
+    'out-state-help-acked': "the link's frame ACK came back (the far operator's QSL receipt is the Receipt column)",
+    'out-state-help-unacked': 'went out and no frame ACK came back: it stays here until you send it again (R)',
+    'delivery-delivered': 'Delivered', 'delivery-forward_queued': 'Queued for forwarding',
+    'delivery-next_hop_receipted': 'Next hop receipted', 'delivery-unconfirmed': 'Unconfirmed',
+    'prec-R': 'Routine', 'prec-P': 'Priority', 'prec-O': 'Immediate', 'prec-Z': 'Flash',
+    'pick-first': 'pick a message first: Up and Down move, a click selects'
+  };
+  // Fake rows in the stub's Row shape (list dir out). Times are Unix seconds, UTC.
+  var T0 = 1795579860; // 2026-11-25 04:11Z
+  var ROWS = [
+    { record: 18, id: 'AAM491-21', dtg: '3290502', prec: 'R', to: 'AAM492', from: 'AAM491', core_state: 'queued', delivered: false, delivery_state: 'unconfirmed', receipted: false, receipt: null, created_at: T0 + 3060, updated_at: T0 + 3060 },
+    { record: 17, id: 'AAM491-20', dtg: '3290455', prec: 'O', to: 'AAM494', from: 'AAM491', core_state: 'unacked', delivered: false, delivery_state: 'unconfirmed', receipted: false, receipt: null, created_at: T0 + 2640, updated_at: T0 + 2700 },
+    { record: 16, id: 'AAM491-19', dtg: '3290440', prec: 'R', to: 'AAM492', from: 'AAM491', core_state: 'sent', delivered: false, delivery_state: 'unconfirmed', receipted: false, receipt: null, created_at: T0 + 1740, updated_at: T0 + 1800 },
+    { record: 15, id: 'AAM491-18', dtg: '3290420', prec: 'P', to: 'AAM493', from: 'AAM491', core_state: 'unacked', delivered: false, delivery_state: 'next_hop_receipted', receipted: true, receipt: { by: 'AAM493', at: T0 + 1200, receipt_id: 'AAM493-8' }, created_at: T0 + 540, updated_at: T0 + 1200 },
+    { record: 14, id: 'AAM491-17', dtg: '3290411', prec: 'R', to: 'AAM492', from: 'AAM491', core_state: 'acked', delivered: false, delivery_state: 'next_hop_receipted', receipted: true, receipt: { by: 'AAM492', at: T0 + 240, receipt_id: 'AAM492-9' }, created_at: T0, updated_at: T0 + 240 },
+    { record: 13, id: 'AAM491-16', dtg: '3290350', prec: 'R', to: 'AAM493', from: 'AAM491', core_state: 'acked', delivered: false, delivery_state: 'unconfirmed', receipted: false, receipt: null, created_at: T0 - 1260, updated_at: T0 - 1200 }
+  ];
+  var PLACE = { 'AAM491-21': 1 };
+
+  function when(s) { var iso = new Date(s * 1000).toISOString(); return iso.slice(0, 10) + ' ' + iso.slice(11, 16) + 'Z'; }
+  function receipted(m) { return m.receipted === true && !!m.receipt; }
+  function precText(p) { return W['prec-' + p] ? W['prec-' + p] + ' (' + p + ')' : p; }
+  function stateText(m) { var s = m.core_state; return W['out-state-' + s] ? W['out-state-' + s] + ' (' + s.toUpperCase() + ')' : s.toUpperCase(); }
+  // The three marks, each from its own core field.
+  function markAck(m) { return m.core_state === 'acked' ? W.yes : m.core_state === 'unacked' ? W.no : W.dash; }
+  function markDelivery(m) { return m.delivered === true ? W['delivery-delivered'] : (W['delivery-' + m.delivery_state] || W.dash); }
+  function receiptBy(m) { return receipted(m) ? m.receipt.by + ' at ' + when(m.receipt.at) : ''; }
+  function markReceipt(m) { return receipted(m) ? receiptBy(m) : W.dash; }
+  function help(m) {
+    if (receipted(m)) {
+      var by = receiptBy(m);
+      return m.core_state === 'unacked' ? 'Station receipt (QSL) from ' + by + '; no frame ACK came back'
+        : m.core_state === 'acked' ? 'Station receipt (QSL) from ' + by + '; the frame ACK also came back'
+        : 'Station receipt (QSL) from ' + by;
+    }
+    return W['out-state-help-' + m.core_state] || '';
+  }
+  function tone(m) { return receipted(m) ? 'tQsl' : m.core_state === 'acked' ? 'tQsl' : m.core_state === 'unacked' ? 'tHeld' : m.core_state === 'failed' ? 'tFailed' : ''; }
+
+  var S = { screen: 'outbox', sel: null, filter: '', help: '' };
+  var $ = function (id) { return document.querySelector('[data-testid="' + id + '"]'); };
+  function shown() {
+    var f = S.filter.trim().toUpperCase();
+    return ROWS.filter(function (m) { return !f || [m.id, m.to, m.dtg, stateText(m), markDelivery(m), markReceipt(m)].join(' ').toUpperCase().indexOf(f) >= 0; });
+  }
+  function cell(text, cls, tid) { var td = document.createElement('td'); td.textContent = text; if (cls) td.className = cls; if (tid) td.setAttribute('data-testid', tid); return td; }
+  function key(k, label) { var s = document.createElement('span'); s.setAttribute('data-testid', 'action-' + k); var b = document.createElement('b'); b.textContent = k; s.appendChild(b); s.appendChild(document.createTextNode(' ' + label)); return s; }
+
+  function render() {
+    var rows = shown();
+    if (S.sel !== null && !rows.some(function (m) { return m.id === S.sel; })) S.sel = null;
+    var outbox = $('screen-MSG-OUTBOX'), view = $('screen-MSG-VIEW');
+    outbox.hidden = S.screen !== 'outbox';
+    view.hidden = S.screen !== 'view';
+    document.body.setAttribute('data-mock-state', S.screen + (S.sel ? ':' + S.sel : ''));
+    var tb = $('outbox-rows'); tb.textContent = '';
+    rows.forEach(function (m) {
+      var tr = document.createElement('tr');
+      tr.setAttribute('data-testid', 'outbox-row'); tr.setAttribute('data-id', m.id); tr.setAttribute('data-state', m.core_state);
+      tr.className = (tone(m) + (m.id === S.sel ? ' sel' : '')).trim();
+      tr.appendChild(cell(String(m.record), 'right'));
+      tr.appendChild(cell(m.dtg)); tr.appendChild(cell(precText(m.prec))); tr.appendChild(cell(m.to)); tr.appendChild(cell(m.id));
+      tr.appendChild(cell(PLACE[m.id] ? '#' + PLACE[m.id] : W.dash, 'right'));
+      tr.appendChild(cell(stateText(m)));
+      tr.appendChild(cell(markAck(m), 'arr', 'mark-ack'));
+      tr.appendChild(cell(markDelivery(m), '', 'mark-delivery'));
+      tr.appendChild(cell(markReceipt(m), '', 'mark-receipt'));
+      tb.appendChild(tr);
+    });
+    $('outbox-empty').hidden = rows.length > 0;
+    var sel = ROWS.filter(function (m) { return m.id === S.sel; })[0];
+    var h = $('outbox-state-help');
+    h.hidden = !(sel && help(sel)); h.textContent = sel ? sel.id + ': ' + help(sel) : '';
+    if (S.screen === 'view' && sel) {
+      $('view-title').textContent = 'To ' + sel.to + ': ' + sel.id;
+      $('view-head-record').textContent = String(sel.record);
+      $('view-head-dtg').textContent = sel.dtg;
+      $('view-head-received').textContent = when(sel.created_at);
+      $('view-head-stored').textContent = when(sel.updated_at);
+      $('view-from').textContent = sel.from; $('view-to').textContent = sel.to;
+      $('view-state').textContent = stateText(sel);
+      $('view-mark-ack').textContent = markAck(sel);
+      $('view-mark-delivery').textContent = markDelivery(sel);
+      $('view-mark-receipt').textContent = receipted(sel) ? receiptBy(sel) + ' (its row ' + sel.receipt.receipt_id + ')' : 'none yet';
+    }
+    var bar = $('action-bar'); bar.textContent = '';
+    if (S.screen === 'outbox') { bar.appendChild(key('Enter', 'Read')); bar.appendChild(key('/', 'Find')); bar.appendChild(key('Up/Down', 'Pick')); }
+    else bar.appendChild(key('Esc', 'Back'));
+    $('help-line').textContent = S.help;
+  }
+
+  function move(d) {
+    var rows = shown(); if (!rows.length) return;
+    var i = rows.findIndex(function (m) { return m.id === S.sel; });
+    i = i < 0 ? (d > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, i + d));
+    S.sel = rows[i].id; S.help = '';
+  }
+  var filter = $('filter');
+  filter.addEventListener('input', function () { S.filter = filter.value; render(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.target === filter) {
+      if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); filter.blur(); }
+      return;
+    }
+    if (S.screen === 'outbox') {
+      if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+      else if (e.key === 'Enter') { e.preventDefault(); if (S.sel) { S.screen = 'view'; S.help = ''; } else S.help = W['pick-first']; }
+      else if (e.key === '/') { e.preventDefault(); filter.focus(); return; }
+      else return;
+    } else {
+      if (e.key === 'Escape') { e.preventDefault(); S.screen = 'outbox'; }
+      else return;
+    }
+    render();
+  });
+  render();
+})();
+</script>
+</body>
+</html>

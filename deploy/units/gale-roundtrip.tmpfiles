@@ -1,0 +1,4 @@
+# /etc/tmpfiles.d/gale-roundtrip.conf: the directory the core writes the kiosk's Run test trigger
+# into (/run/gale-roundtrip/start), read by gale-roundtrip-start.path. The core runs as mint on
+# Gangleri; group mint, so gale-roundtrip.service (User=mint) removes the trigger.
+d /run/gale-roundtrip 0770 mint mint -

@@ -1,0 +1,21 @@
+PAGE MSG-OUTBOX
+TITLE Out Box
+KIND screen
+SCREENS MSG-OUTBOX
+HELP Enter open  c cancel  r retry  ? guide
+KEY Enter Opens the message.
+KEY c Cancels one that hasn't gone yet. One handed to the station controller may still key: check the log.
+KEY r Retries one that failed. Not one handed to the station controller: wait for its result.
+SEE MSG-COMPOSE MSG-SENDING EMCON RESENDS
+BEGIN_TEXT
+Every message waiting to go, on the air now, waiting for its
+acknowledgement, or failed. A message goes when the radio is free, in
+precedence order, and is tried again if no acknowledgement comes.
+
+With a station controller, every send of yours needs your y, so a message
+of yours with no acknowledgement is not tried again by itself: it shows as
+UNACKED, and you requeue it to send it again.
+
+Held messages wait for something: a link to their station, a net slot
+(as resent parts do), or the end of EMCON.
+END

@@ -1,0 +1,316 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""gale-kiosk-walk-relay: run the kiosk's chromium with its DevTools pipe, and serve that pipe on a
+Unix socket to the walk (tools/agent_walk.py t2 and t3, e2e-roundtrip/relay.ts), so a walk drives the kiosk screen
+the operator sees (ROADMAP.md, 2026-11-29 21:56Z). No TCP port is opened.
+
+    gale-kiosk-walk-relay --socket PATH --allow-user NAME [--allow-user NAME]... -- BROWSER ARGS...
+
+cage runs this in chromium's place (gale-kiosk-launch, when GALE_KIOSK_WALK_USER is set). It starts
+BROWSER with --remote-debugging-pipe added, its pipe on fds 3 and 4, and exits with chromium's
+status. SIGTERM goes on to chromium.
+
+The socket is made mode 0660, in a directory the unit makes (RuntimeDirectory=gale-kiosk-walk,
+mode 0750, group gale-kiosk). A client is served only when its uid (SO_PEERCRED) is root or one of
+the --allow-user accounts, one client at a time. A client may call only the methods a walk needs
+(METHODS). When a client goes, the relay releases any key it left down and detaches every session
+it attached, so a dropped walk leaves the kiosk as an operator can use it. Messages are not logged.
+"""
+import glob
+import json
+import os
+import pwd
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+# What a walk does: find the kiosk's page, attach to it, read it, press keys, and (an `open` step)
+# load the core's page again. Page.captureScreenshot is a read of the screen, for the kiosk screenshots
+# (e2e-roundtrip/screenshots.spec.ts). The policy's URLAllowlist still bounds where a page may go.
+METHODS = frozenset((
+    'Target.getTargets', 'Target.attachToTarget', 'Target.detachFromTarget',
+    'Page.enable', 'Page.navigate', 'Runtime.enable', 'Runtime.evaluate', 'Network.enable',
+    'Input.dispatchKeyEvent', 'Page.captureScreenshot'))
+OWN_ID = 1 << 30      # ids at and above this are the relay's own
+# A walk's call chromium does not answer within this is answered by the relay, with why, so a walk never
+# hangs on a browser that is not reading its pipe (on Gangleri, 2026-11-30: no display connected, so
+# cage and chromium spun and chromium drew no window and read nothing).
+ANSWER_S = float(os.environ.get('GALE_KIOSK_WALK_ANSWER_S', '8'))
+DRM_GLOB = os.environ.get('GALE_KIOSK_DRM_GLOB', '/sys/class/drm/card*-*/status')
+
+
+def unanswered_why():
+    """Why chromium may not answer, as far as the relay can see."""
+    states = []
+    for f in sorted(glob.glob(DRM_GLOB)):
+        try:
+            with open(f) as h:
+                states.append(h.read().strip())
+        except OSError:
+            pass
+    if states and 'connected' not in states:
+        return (f'no display output is connected (all {len(states)} connectors read disconnected): cage has no screen, '
+                'so chromium draws no window and does not read its pipe')
+    return 'chromium is busy or hung'
+
+
+def log(msg):
+    print(f'gale-kiosk-walk-relay: {msg}', file=sys.stderr, flush=True)
+
+
+def args(argv):
+    sock, users, rest = None, [], None
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == '--':
+            rest = argv[i + 1:]
+            break
+        if a == '--socket' and i + 1 < len(argv):
+            sock = argv[i + 1]
+            i += 2
+        elif a == '--allow-user' and i + 1 < len(argv):
+            users.append(argv[i + 1])
+            i += 2
+        else:
+            raise SystemExit(f'gale-kiosk-walk-relay: unknown argument {a!r}')
+    if not sock or not users or not rest:
+        raise SystemExit('usage: gale-kiosk-walk-relay --socket PATH --allow-user NAME... -- BROWSER ARGS...')
+    for w in rest:
+        if 'remote-debugging' in w:
+            raise SystemExit(f'gale-kiosk-walk-relay: refusing {w}: the relay adds the pipe, and no port is opened')
+    return sock, users, rest
+
+
+def peer_uid(conn):
+    creds = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i'))
+    return struct.unpack('3i', creds)[1]
+
+
+class Relay:
+    def __init__(self, to_browser, from_browser, allowed):
+        self.to_b = to_browser            # fd: we write, chromium reads (its fd 3)
+        self.from_b = from_browser        # fd: chromium writes (its fd 4), we read
+        self.allowed = allowed
+        self.lock = threading.Lock()
+        self.client = None
+        self.sessions = set()             # sessions the current client attached
+        self.down = {}                    # (session, code, key) -> keyUp params, keys left down
+        self.attach_ids = set()           # the client's Target.attachToTarget request ids
+        self.waiting = {}                 # the client's request ids not answered yet: their deadline
+        self.own = OWN_ID
+
+    # -- to chromium
+    def send_b(self, msg):
+        data = json.dumps(msg, separators=(',', ':')).encode() + b'\0'
+        with self.lock:
+            os.write(self.to_b, data)
+
+    def own_call(self, method, params, session=None):
+        self.own += 1
+        m = {'id': self.own, 'method': method, 'params': params}
+        if session:
+            m['sessionId'] = session
+        self.send_b(m)
+
+    # -- from chromium
+    def browser_loop(self):
+        buf = b''
+        while True:
+            chunk = os.read(self.from_b, 1 << 16)
+            if not chunk:
+                return
+            buf += chunk
+            while b'\0' in buf:
+                raw, buf = buf.split(b'\0', 1)
+                self.from_browser(raw)
+
+    def from_browser(self, raw):
+        try:
+            msg = json.loads(raw)
+        except ValueError:
+            return
+        mid = msg.get('id')
+        if isinstance(mid, int) and mid > OWN_ID:
+            return                        # the answer to a cleanup call of the relay's
+        with self.lock:
+            if mid is not None and mid not in self.waiting and 'method' not in msg:
+                return                    # an answer the relay already gave the walk (unanswered)
+            self.waiting.pop(mid, None)
+            c = self.client
+            if mid in self.attach_ids:
+                self.attach_ids.discard(mid)
+                s = (msg.get('result') or {}).get('sessionId')
+                if s:
+                    self.sessions.add(s)
+            if msg.get('method') == 'Target.detachedFromTarget':
+                self.sessions.discard((msg.get('params') or {}).get('sessionId'))
+        if c is not None:
+            try:
+                c.sendall(raw + b'\0')
+            except OSError:
+                pass
+
+    # -- the client
+    def serve(self, conn):
+        buf = b''
+        while True:
+            chunk = conn.recv(1 << 16)
+            if not chunk:
+                return
+            buf += chunk
+            while b'\0' in buf:
+                raw, buf = buf.split(b'\0', 1)
+                self.from_client(conn, raw)
+
+    def from_client(self, conn, raw):
+        try:
+            msg = json.loads(raw)
+            mid, method = msg['id'], msg['method']
+        except (ValueError, KeyError, TypeError):
+            return
+        if not isinstance(mid, int) or mid >= OWN_ID:
+            conn.sendall(json.dumps({'id': mid, 'error': {'code': -32600, 'message': 'walk relay: id out of range'}}).encode() + b'\0')
+            return
+        if method not in METHODS:
+            conn.sendall(json.dumps({'id': mid, 'error': {'code': -32601, 'message': f'walk relay: {method} is not allowed'}}).encode() + b'\0')
+            return
+        p = msg.get('params') or {}
+        s = msg.get('sessionId')
+        with self.lock:
+            self.waiting[mid] = time.monotonic() + ANSWER_S
+            if method == 'Target.attachToTarget':
+                self.attach_ids.add(mid)
+            elif method == 'Input.dispatchKeyEvent':
+                k = (s, p.get('code'), p.get('key'))
+                if p.get('type') in ('keyDown', 'rawKeyDown'):
+                    self.down[k] = {'type': 'keyUp', 'key': p.get('key'), 'code': p.get('code'),
+                                    'windowsVirtualKeyCode': p.get('windowsVirtualKeyCode'),
+                                    'nativeVirtualKeyCode': p.get('nativeVirtualKeyCode'), 'modifiers': 0}
+                elif p.get('type') == 'keyUp':
+                    self.down.pop(k, None)
+        self.send_b(msg)
+
+    def watch(self):
+        """Answer, with why, each call of the walk's that chromium leaves unanswered past ANSWER_S."""
+        while True:
+            time.sleep(0.25)
+            now = time.monotonic()
+            with self.lock:
+                late = [m for m, t in self.waiting.items() if t <= now]
+                for m in late:
+                    self.waiting.pop(m)
+                c = self.client
+            if late and c is not None:
+                why = unanswered_why()
+                log(f'chromium did not answer {len(late)} call(s) of the walk in {ANSWER_S:g} s: {why}')
+                for m in late:
+                    try:
+                        c.sendall(json.dumps({'id': m, 'error': {'code': -32000, 'message':
+                                  f'walk relay: chromium did not answer in {ANSWER_S:g} s: {why}'}}).encode() + b'\0')
+                    except OSError:
+                        pass
+
+    def clean_up(self):
+        """The client has gone: let go of its keys, then of its sessions."""
+        with self.lock:
+            self.waiting.clear()
+            down, self.down = self.down, {}
+            sessions, self.sessions = self.sessions, set()
+            self.attach_ids.clear()
+        for (s, _, _), up in down.items():
+            if s in sessions:
+                self.own_call('Input.dispatchKeyEvent', {k: v for k, v in up.items() if v is not None}, s)
+        for s in sessions:
+            self.own_call('Target.detachFromTarget', {'sessionId': s})
+        return len(down), len(sessions)
+
+    def accept_loop(self, srv):
+        while True:
+            conn, _ = srv.accept()
+            try:
+                uid = peer_uid(conn)
+            except OSError:
+                conn.close()
+                continue
+            if uid != 0 and uid not in self.allowed:
+                log(f'refused a client of uid {uid}: not an allowed walk account')
+                conn.close()
+                continue
+            with self.lock:
+                busy = self.client is not None
+                if not busy:
+                    self.client = conn
+            if busy:
+                log('refused a second client: one walk at a time')
+                conn.close()
+                continue
+            log(f'a walk attached (uid {uid})')
+            # Served on a thread of its own, so this loop turns a second walk away at once.
+            threading.Thread(target=self.serve_one, args=(conn,), daemon=True).start()
+
+    def serve_one(self, conn):
+        try:
+            self.serve(conn)
+        except OSError:
+            pass
+        finally:
+            with self.lock:
+                self.client = None
+            keys, sessions = self.clean_up()
+            conn.close()
+            log(f'the walk went: released {keys} key(s), detached {sessions} session(s)')
+
+
+def main(argv):
+    path, users, browser = args(argv)
+    allowed = set()
+    for u in users:
+        try:
+            allowed.add(pwd.getpwnam(u).pw_uid)
+        except KeyError:
+            raise SystemExit(f'gale-kiosk-walk-relay: no account {u!r}') from None
+    r_cmd, w_cmd = os.pipe()     # we write, chromium reads on fd 3
+    r_out, w_out = os.pipe()     # chromium writes on fd 4, we read
+
+    def fds():
+        os.dup2(r_cmd, 3)
+        os.dup2(w_out, 4)
+    # Chromium takes a switch anywhere on its command line: the pipe goes last.
+    proc = subprocess.Popen(browser + ['--remote-debugging-pipe'], preexec_fn=fds,
+                            pass_fds=(3, 4), close_fds=True)
+    os.close(r_cmd)
+    os.close(w_out)
+    signal.signal(signal.SIGTERM, lambda *a: proc.terminate())
+    signal.signal(signal.SIGINT, lambda *a: proc.terminate())
+    relay = Relay(w_cmd, r_out, allowed)
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    old = os.umask(0o117)
+    try:
+        srv.bind(path)
+    finally:
+        os.umask(old)
+    os.chmod(path, 0o660)
+    srv.listen(2)
+    log(f'serving the DevTools pipe on {path} to {", ".join(users)} and root')
+    threading.Thread(target=relay.accept_loop, args=(srv,), daemon=True).start()
+    threading.Thread(target=relay.browser_loop, daemon=True).start()
+    threading.Thread(target=relay.watch, daemon=True).start()
+    rc = proc.wait()
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+    return rc if rc >= 0 else 128 - rc
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

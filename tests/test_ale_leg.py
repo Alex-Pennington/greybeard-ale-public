@@ -1,0 +1,2338 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""tools/ale_leg.py, T3's ALE leg as a walk (Alex, 2026-11-30: "The ALE leg is a walk"), against stub kiosks that
+answer keys as gale-web's SETTINGS, STEPS, BOOK and the confirm panel do, and stub cores that answer only the reads
+`steps` and `ale_calls`. No station.
+
+  python3 -I tests/test_ale_leg.py
+"""
+import inspect
+import json
+import os
+import re
+import shutil
+import stat
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
+
+import agent_walk as aw  # noqa: E402
+import ale_leg  # noqa: E402
+import arq_ctl  # noqa: E402
+
+DRAWS = "not applicable: draws-ssh-hold is not yes in gale-rx.conf: without the held-open connection the 857Draws unit cannot start an answer inside Twr"
+NO_LINK = "not applicable: ale-link is not set in gale-rx.conf: this station makes no ALE link"
+NO_GRANT = "no standing grant for ale in service svc: the operator turns ALE answers on with a y"
+aw.ALE_LINE_S = aw.STEPS_ROWS_S = 0.3   # SETTINGS's ALE line and STEPS' rows, waited for this long here
+aw.ALE_STEP_S = aw.ALE_CALL_S = 2       # each question and each call, here
+aw.BOOK_READ_S = 0
+aw.MAIN_LINK_S = aw.MAIN_END_S = 0.5   # MAIN's ALE link line, waited for this long here
+aw.ARM_S = 0
+ale_leg.ctl = lambda io, req: io.ctl_req(req)  # gale-rx's control socket: the stub station's (Station.ctl_req)
+DROP_CLEARED = "PASS har: the message by ARQ: its test drop cleared (arq_test_drop: ok; status.arq.test_drop reads none)"
+ADDR = {"gangleri": "TESTGA1", "har": "TESTHA1"}
+CALL = {"gangleri": "TESTGC", "har": "TESTHC"}   # each station's call, the frame's name (made up)
+# One AleAnswer row's fields (core-api.json AleAnswer; api_ale.cpp calls_reply), the timings a radio head gives.
+ANSWER_ROW = {"from": "", "service": "svc", "channel": "", "result": "", "why": "", "at": "", "answer_tx_ms": 802.0,
+              "answer_order_ms": 3.1, "answer_gate_ms": None, "answer_send_ms": 7.0, "answer_ptt_ms": 175.0,
+              "answer_play_ms": None, "answer_sum_ms": 1050.1, "answer_rx_ms": 104.9}
+# The operator kiosk's STEPS rows (gale-web core/steps.ts OPERATOR_STEPS): bench and the PTT line are the engineering
+# kiosk's (Alex, 2026-12-04), not rows of the screen.
+STEP_LABELS = ["Dummy load confirmed (DUMMY LOAD)", "First on-air key (ON AIR)", aw.ALE_ROW_LABEL]
+# A radio head's answer as its BOOK shows it (core/ale.ts answerTiming; docs/ale-link.md, "The answer's timing").
+ANSWER = ("; the answer: ale-link's frame +802.0 ms, the order +3.1 ms, the DUMMY LOAD attestation read back +63.0 ms, "
+          "draws-send started +7.0 ms, PTT on (the Pi's clock) +175.0 ms; 1050.1 ms from the call's decoded end to PTT on; "
+          "the call's end decoded late by the receive path, at least 104.9 ms (the sender's clock); not counted: PTT on to the audio")
+MEASURED_ANSWER = ["MEASURED har: BOOK: the answer, ale-link's frame: +802.0 ms from the call's decoded end",
+                   "MEASURED har: BOOK: the answer, the order: +3.1 ms after the phase before",
+                   "MEASURED har: BOOK: the answer, the DUMMY LOAD attestation read back: +63.0 ms after the phase before",
+                   "MEASURED har: BOOK: the answer, draws-send started: +7.0 ms after the phase before",
+                   "MEASURED har: BOOK: the answer, PTT on (the Pi's clock): +175.0 ms after the phase before",
+                   "MEASURED har: BOOK: the answer in all: 1050.1 ms from the call's decoded end to PTT on",
+                   "MEASURED har: BOOK: the call's end decoded late by the receive path: at least 104.9 ms (the sender's clock)",
+                   "MEASURED har: BOOK: not measured: PTT on to the audio"]
+QUESTION = "Answer ALE calls to this station's own address, under automatic control, until the run ends or it is turned off."
+
+
+class Station:
+    """One station: its kiosk (keys in, text out, as gale-web's frame, SETTINGS, STEPS, BOOK and the confirm panel
+    answer them) and its core (the reads steps and ale_calls only). applies False: SETTINGS shows no ALE answers
+    line, STEPS' ALE ANSWER row does not apply, and BOOK has no ALE link control. A call placed here links when the
+    peer's ALE answers are on; else it fails with no response, and the peer's BOOK shows the call it did not answer."""
+
+    def __init__(self, name, applies=True, on=False, why=None, steps_row=True):
+        self.station, self.applies, self.on, self.why, self.steps_row = name, applies, on, why, steps_row
+        self.screen, self.layer = "MAIN", "Operate"
+        self.pressed, self.reqs, self.ops = [], [], []
+        self.sel, self.q, self.said = None, None, ""
+        self.peer = None
+        self.mute = False   # its ALE answers read on, and it answers no call (the far end of a failed call)
+        self.book = [("PEER STATION", ADDR["har" if name == "gangleri" else "gangleri"]), ("PRACTICE ALL", "")]
+        self.calls, self.links, self.answers, self.seq = [], [], [], 0
+        self.reply = 1043.5     # where the peer's reply started, as this station's controller measured it (None: none)
+        self.early = 4.0        # the most it can read early (None: not bounded)
+        self.api_reply = None   # what ale_calls reads, when it is not what the screen shows
+        self.measured = ""      # its call line's measured late terms (core/ale.ts replyText), as shown
+        self.answer_text = ANSWER  # the answer's timing its BOOK shows on a call it answered ("" none)
+        self.ended = None       # the newest end MAIN shows: (peer, role words, why), or None
+        self.main_shows = True  # MAIN draws its ALE link line (screens/main/link.ts); False: a MAIN that draws none
+        self.api_channel = "N1"  # the channel ale_calls reads for a link or its end, when it is not what MAIN shows
+        self.incoming = False   # its MAIN shows Incoming: a call to it heard on its scanner (frame/radio-state.ts)
+        self.pick = None        # BOOK l's pick of channel while open: {"to", "rows", "sel"} (Book.tsx)
+        self.channels = ["03DALE", "07DALE", "10DALE", "14BALE"]  # its service's channels, as channels_list gives them
+        self.placed_on = []     # the channel each call placed here went on ('' : the radio's, as now)
+        self.ctl = "fake-ctl"   # its station controller's status, read only (--scanning): ctl_doc
+        self.ctl_doc = {}
+        # The first link this station called ends on Twa before its r (ale-link: "no activity for Twa" here, and its
+        # courtesy TWAS ends the far end, "terminated by peer (TWAS)"); "peer": the far end's Twa ends it instead.
+        self.twa_first = None
+        # status.arq of its station controller (tools/arq_ctl.py view), its node ready on the radio; 6c's fake runner
+        # fills it as a run would. drop_ok False: arq_test_drop is refused; drop_sticks: an empty spec clears nothing.
+        self.arq = {"running": True, "ready": True, "why": "", "air": {"kind": "radio", "ready": True},
+                    "link": {"to": None, "role": None, "why": "no ALE link", "setup_ms": None, "called_setup": False},
+                    "test_drop": {"setting": None, "spec": None, "dropped": []}, "requests": [], "tx": [], "rx": [],
+                    "refused": [], "resent": [], "turnarounds": [], "ack_wait_ms": 9000}
+        self.drop_ok, self.drop_sticks, self.drops_set, self.ctl_cmds = True, False, [], []
+
+    def ctl_req(self, req):
+        """gale-rx's control socket (ale_leg.ctl): status (ctl_doc and status.arq) and arq_test_drop, nothing else."""
+        self.ctl_cmds.append(req["cmd"])
+        if req["cmd"] == "status":  # as gale-rx answers it: the node's records only when asked (arq history)
+            if req.get("arq") == "history":  # its own records, the very dict a run fills
+                return dict(self.ctl_doc, arq=self.arq)
+            return dict(self.ctl_doc, arq=dict({k: v for k, v in self.arq.items() if k not in arq_ctl.HISTORY},
+                                               history=False))
+        if req["cmd"] == "arq_test_drop":
+            self.drops_set.append(req["spec"])
+            if not self.drop_ok:
+                return {"ok": False, "error": "arq_test_drop: refused"}
+            if req["spec"] or not self.drop_sticks:
+                self.arq["test_drop"]["setting"] = req["spec"] or None
+            return {"ok": True}
+        raise AssertionError(f"the leg asked the controller for {req['cmd']}")
+
+    # the core: read only
+    def api(self, req):
+        self.reqs.append(req["cmd"])
+        if req["cmd"] == "status":  # the core's status (core-api.json status reply): the frame's name is its station
+            return {"ok": True, "store_mode": "sqlite", "station": CALL[self.station], "modem": "ms110", "modem_ready": True,
+                    "modem_busy": False, "sending": "", "queued": 0, "emcon": False}
+        if req["cmd"] == "steps":
+            row = ({"ok": self.on, "applies": True, "why": "" if self.on else "not granted", "services": ["svc"],
+                    "granted": ["svc"] if self.on else []} if self.applies else
+                   {"ok": False, "applies": False, "why": self.why, "services": [], "granted": []})
+            return {"ok": True, "steps": {"dummy_load": {"ok": True}, "ale_answer": row}}
+        if req["cmd"] == "ale_calls":
+            # api_ale.cpp calls_reply: ale; calls (AleCallState, newest first); linked; answers (AleAnswer, newest first)
+            rep = self.api_reply if self.api_reply is not None else self.reply
+            ch = self.api_channel
+            calls = []
+            for n, (p, to, st, w) in enumerate(self.calls):
+                got = st in ("linked", "ended") and rep is not None
+                calls.append({"claim": f"c{len(self.calls) - n}", "to": to, "service": "svc", "channel": ch, "placed": p,
+                              "state": st, "why": w, "since": "2099-12-31T15:00:10Z" if st == "linked" else "",
+                              "at": "2099-12-31T15:01:00Z" if st in ("ended", "failed") else "",
+                              "reply_ms": rep if got else None, "twr_ms": 1306.7 if got else None,
+                              "reply_early_ms": self.early if got else None,
+                              "reply_unmeasured": ["rx_path"] if got else [], "reply_tx_start_ms": None,
+                              "reply_rx_path_ms": None})
+            answers = []
+            if self.ended and self.ended[1] == "it called this station":
+                answers.append(dict(ANSWER_ROW, **{"from": self.ended[0], "channel": ch, "result": "released",
+                                                   "why": self.ended[2], "at": "2099-12-31T15:01:00Z"}))
+            answers += [dict(ANSWER_ROW, **{"from": a, "channel": ch, "result": "linked", "why": "",
+                                            "at": "2099-12-31T15:00:10Z"}) for a in self.links]
+            return {"ok": True, "ale": {"radio": "ft897d", "running": True, "service": "svc", "why": ""},
+                    "calls": calls,
+                    "linked": ([{"to": to, "role": "caller", "service": "svc", "channel": ch, "since": "2099-12-31T15:00:10Z"}
+                                for _, to, st, _ in self.calls if st == "linked"]
+                               + [{"to": a, "role": "called", "service": "svc", "channel": ch, "since": "2099-12-31T15:00:10Z"}
+                                  for a in self.links]),
+                    "answers": answers}
+        raise AssertionError(f"the walk asked the core for {req['cmd']}: an act goes through the kiosk's keys")
+
+    # its station controller, read only (--scanning)
+    def ctl_status(self):
+        return self.ctl_doc
+
+    # what the far end does
+    def resolve(self):
+        for i, (p, to, st, w) in enumerate(self.calls):
+            if st == "calling":
+                if self.peer.on and not self.peer.mute:
+                    self.calls[i] = (p, to, "linked", "")
+                    self.peer.links.append(ADDR[self.station])
+                    self.peer.answers.append(f"ALE call from {ADDR[self.station]}: answered, linked (svc){self.peer.answer_text}")
+                else:
+                    self.calls[i] = (p, to, "failed", "no response")
+                    self.peer.answers.append(f"ALE call from {ADDR[self.station]}: not answered: {NO_GRANT}")
+
+    # the kiosk
+    def rows(self):
+        if self.screen == "STEPS":
+            out = []
+            for lab in STEP_LABELS[:2] + ([aw.ALE_ROW_LABEL] if self.steps_row else []):
+                st = "ok" if lab != aw.ALE_ROW_LABEL else (
+                    "does not apply here" if not self.applies else "granted" if self.on else "not done")
+                out.append(f"{lab}\t{st}")
+            return out
+        if self.screen == "BOOK":
+            return [f"{n}\tstation\t{c or '-'}\t-\t-\tsvc" for n, c in self.book]
+        return []
+
+    def text(self):
+        self.resolve()
+        t = f"{self.screen}\n{self.layer}\n"
+        if self.screen == "MAIN" and self.incoming:
+            t += f"Incoming\nCall from {ADDR['har' if self.station == 'gangleri' else 'gangleri']} on N1 SINAD 21\n"
+        if self.screen == "SETTINGS" and self.applies:
+            t += f"ALE answers: {'ON' if self.on else 'off'} (a turns them {'off' if self.on else 'on'}: a call ...)\n"
+        rows = self.rows()
+        if self.screen == "BOOK":
+            t += "Station book (BOOK)\n"
+        t += "".join(r + "\n" for r in rows)
+        if self.screen == "BOOK":
+            t += ("ALE link control: ft897d, svc\n" if self.applies else f"No ALE link control: {self.why}\n")
+            for p, to, st, w in self.calls:
+                reply = ""
+                if st == "linked":  # core/ale.ts callLine: the reply's start beside Twr, or the words for none
+                    early = (f"reads early by at most {self.early:.1f} ms" if self.early is not None
+                             else "may read early, not bounded")
+                    reply = (f"; reply started {self.reply:.1f} ms after the call (Twr 1306.7 ms; {early}{self.measured}; "
+                             f"not counted: the receive path, the call's player start-up)" if self.reply is not None
+                             else f"; {aw.NO_REPLY_START}")
+                t += f"ALE call to {to} (placed {p}): {st}{' on N1 (svc)' if st in ('linked', 'calling') else ''}{': ' + w if w else ''}{reply}\n"
+            for a in self.links:
+                t += f"Linked to {a} (it called this station) on N1 (svc)\n"
+            t += "".join(a + "\n" for a in self.answers)
+        if self.screen == "MAIN" and self.main_shows:
+            t += "".join(x + "\n" for x in self.main_link())
+        if self.pick:
+            prow = [aw.PICK_DEFAULT + " (the controller's send channel)"] + self.channels
+            t += aw.PICK_PANEL + " (Up and Down pick, Enter asks, Esc closes)\n" + "".join(x + "\n" for x in prow)
+            t += "[selected]\n  " + prow[self.pick["sel"]] + "\n"
+            return t
+        if self.q:
+            t += self.q["text"] + "\nN No (default)\ny Yes: keyboard only\n"
+        if self.said:
+            t += self.said + "\n"
+        if self.sel is not None and rows:
+            t += "[selected]\n  " + rows[self.sel].replace("\t", " ") + "\n"
+        return t
+
+    def main_link(self):
+        """MAIN's ALE link lines (screens/main/link.ts linkRows): each link up, else the newest end, else none."""
+        up = ([f"ALE link up: {to} (this station called) on N1 (svc) since 15:00:10Z" for _, to, st, _ in self.calls if st == "linked"]
+              + [f"ALE link up: {a} (it called this station) on N1 (svc) since 15:00:10Z" for a in self.links])
+        if up:
+            return up
+        if self.ended:
+            return [f"ALE link ended: {self.ended[0]} ({self.ended[1]}) on N1 (svc) at 15:01:00Z: {self.ended[2]}"]
+        return ["ALE link: none"]
+
+    def do(self, req):
+        self.ops.append(req["op"])
+        if req["op"] in ("peek", "text"):
+            return {"text": self.text()}
+        assert req["op"] == "keys", req
+        k = req["keys"][0]
+        self.pressed.append(k)
+        if self.q:
+            return self.answer(k)
+        if self.pick:
+            n = len(self.channels) + 1
+            if k == "Home":
+                self.pick["sel"] = 0
+            elif k == "ArrowDown":
+                self.pick["sel"] = min(self.pick["sel"] + 1, n - 1)
+            elif k == "Enter":
+                to, ch = self.pick["to"], ([""] + self.channels)[self.pick["sel"]]
+                self.pick = None
+                self.q = {"text": f"Place an ALE call to {to}?", "act": lambda: self.place(to, ch)}
+            elif k == "Escape":
+                self.pick = None
+            else:
+                raise AssertionError(f"the walk pressed {k} on the pick")
+            return {}
+        rows = self.rows()
+        if k == "F8":
+            self.layer = "Station setup" if self.layer == "Operate" else "Operate"
+        elif k == "F10":
+            self.screen, self.sel = "MAIN", None
+        elif k == "x" and self.screen == "MAIN" and self.layer == "Station setup":
+            self.screen = "SETTINGS"
+        elif k in ("p", "b") and self.screen == "SETTINGS":
+            self.screen, self.sel = {"p": "STEPS", "b": "BOOK"}[k], None
+        elif k == "Home" and rows:
+            self.sel = 0
+        elif k == "ArrowDown" and rows:
+            self.sel = 0 if self.sel is None else min(self.sel + 1, len(rows) - 1)
+        elif k == "Enter" and self.screen == "STEPS" and self.sel is not None and rows[self.sel].startswith(aw.ALE_ROW_LABEL):
+            self.q = {"text": QUESTION, "typed": "", "need": "ALE ANSWER", "act": self.grant}
+        elif k == "l" and self.screen == "BOOK" and self.sel is not None:
+            to = self.book[self.sel][1]
+            if not to:
+                self.said = "ALE call: not placed: PRACTICE ALL is a collective, so a call to it is a group call"
+            else:
+                self.pick = {"to": to, "sel": 0}  # BOOK picks the channel: the pick first
+        elif k == "r" and self.screen == "BOOK":
+            if self.twa_first and any(c[2] == "linked" for c in self.calls):
+                self.twa_end(self.twa_first)
+                self.twa_first = None
+            up = [c for c in self.calls if c[2] == "linked"]
+            if not up:
+                self.said = "no ALE call placed here is up: nothing to end"
+            else:
+                self.q = {"text": f"End the ALE link to {up[0][1]}?", "act": lambda: self.end(up[0][1])}
+        else:
+            raise AssertionError(f"the walk pressed {k} on {self.screen}")
+        return {}
+
+    def answer(self, k):
+        q = self.q
+        if k.startswith("text:") and "need" in q:
+            q["typed"] += k[5:]
+        elif k == "Enter" and "need" in q:
+            q["done"] = q["typed"] == q["need"]
+        elif k == "y" and ("need" not in q or q.get("done")):
+            self.q = None
+            q["act"]()
+        else:  # every other key answers No
+            self.q = None
+            self.said = "not done"
+        return {}
+
+    def grant(self):
+        self.on = True
+        self.said = f"{aw.ALE_ROW_LABEL}: done"
+
+    def place(self, to, channel=""):
+        self.placed_on.append(channel)
+        self.seq += 1
+        self.calls.insert(0, (f"15:00:{self.seq:02d}Z", to, "calling", ""))
+        self.said = f"ALE call to {to}: placed, calling on N1 (svc); BOOK shows when it links or fails"
+
+    def end(self, to, why="released", peer_why="terminated by peer (TWAS)"):
+        self.calls = [(p, t, "ended" if t == to and s == "linked" else s, why if t == to and s == "linked" else w)
+                      for p, t, s, w in self.calls]
+        self.peer.links = [a for a in self.peer.links if a != ADDR[self.station]]
+        self.ended = (to, "this station called", why)
+        self.peer.ended = (ADDR[self.station], "it called this station", peer_why)
+        self.said = f"ALE link to {to}: ended"
+        for st in (self, self.peer):  # each controller stamps its link's end (status.arq.ale_ends, issue #95)
+            st.arq.setdefault("ale_ends", []).append({"at": ale_leg.utc(ale_leg.now()), "to": to})
+
+    def twa_end(self, whose):
+        """The link ends on Twa (src/ale_link.h): at this end ("self"), or at the far end, whose TWAS ends it here."""
+        to = next(t for _, t, s, _ in self.calls if s == "linked")
+        if whose == "self":
+            self.end(to, "no activity for Twa", "terminated by peer (TWAS)")
+        else:
+            self.end(to, "terminated by peer (TWAS)", "no activity for Twa")
+        self.said = ""
+
+
+def types_ns(**k):
+    return type("NS", (), k)()
+
+
+def kiosk(io, fn):
+    """on_kiosk's stand-in: fn(driver) on the station's stub kiosk."""
+    return fn(io)
+
+
+def pair(**b):
+    a, h = Station("gangleri", on=True), Station("har", **b)
+    a.peer, h.peer = h, a
+    return a, h
+
+
+ROUNDTRIP_TS = os.path.join(os.path.dirname(HERE), "apps", "gale-web", "e2e-roundtrip", "roundtrip.ts")
+SPEC_TS = os.path.join(os.path.dirname(HERE), "apps", "gale-web", "e2e-roundtrip", "roundtrip.spec.ts")
+
+
+def roundtrip_steps(name="STEPS"):
+    """roundtrip.ts STEPS (or ARQ_STEPS), read from its source: the names the round trip's result carries."""
+    with open(ROUNDTRIP_TS, encoding="utf-8") as fh:
+        body = re.search(rf"export const {name} = \[(.*?)\] as const;", fh.read(), re.S).group(1)
+    return [m.group(2).replace("\\'", "'") for m in re.finditer(r"""(['"])((?:\\.|(?!\1).)*)\1""", body)]
+
+
+def roundtrip_result(a, b, fail_at=None):
+    """A RoundTripResult as roundtrip.ts writes it (save(): ok, a, b, adapters, id, steps, calls), A to B on the relays:
+    every step ok, or the run stopped at fail_at with its error and captures."""
+    steps = []
+    for name in roundtrip_steps():
+        if name == fail_at:
+            steps.append({"name": name, "ok": False, "ms": 60012, "error": f"{CALL[b]}: the core has {CALL[a]}-7 in: not "
+                          "within 60000 ms", "captures": ["/x/04-failed/A-relay.txt", "/x/04-failed/B-relay.txt"]})
+            break
+        note = {"each station in the other's book": "skipped: the stations keep their own books",
+                "A sends to B": f"sent from MSG-COMPOSE as {CALL[a]}-7", "B's inbox shows it": "data-state new"}.get(name)
+        steps.append(dict({"name": name, "ok": True, "ms": 1500}, **({"note": note} if note else {})))
+    return {"ok": fail_at is None, "a": CALL[a], "b": CALL[b], "adapters": {"a": "relay", "b": "relay"},
+            "id": f"{CALL[a]}-7", "steps": steps, "calls": []}
+
+
+KEEP_T0 = 1_000_000.0  # Clock's start: the link up, as BOOK showed it
+
+
+def keep_result(a, b, n=13, fail_at=None):
+    """6b's result as roundtrip.ts keepLink writes it: A's message k and B's receipt of it, steps in that order, then
+    the step that every frame went out; frames at each station as its core reported them, A's message k out at
+    KEEP_T0 + 10k - 4 s, in at B 1 s later, B's receipt out at 10k + 1 s and in at A 1 s later. fail_at: the step
+    name that failed (the sending stops there)."""
+    steps, frames = [], []
+    for k in range(1, n + 1):
+        for name, note in ((f"A sends message {k} to B", f"sent from MSG-COMPOSE as {CALL[a]}-{k}"),
+                           (f"B receipts message {k}", f"{CALL[a]}-{k} in; its receipt queued from MSG-VIEW (K, y) as "
+                                                       f"{CALL[b]}-{k}")):
+            if name == fail_at:
+                steps.append({"name": name, "ok": False, "ms": 60012,
+                              "error": f"{CALL[b]}: the core has {CALL[a]}-{k} in: not within 60000 ms"})
+                if name.startswith("B receipts"):
+                    continue  # a message lost on the air: B goes on to the next (keepLink)
+                return {"ok": False, "a": CALL[a], "b": CALL[b], "adapters": {"a": "relay", "b": "relay"},
+                        "id": f"{CALL[a]}-1", "steps": steps, "calls": [], "frames": frames}
+            steps.append({"name": name, "ok": True, "ms": 1500, "note": note})
+        t = KEEP_T0 + 10 * k
+        frames += [{"station": "A", "own": True, "what": f"message {k} went out", "at_ms": (t - 4) * 1000},
+                   {"station": "B", "own": False, "what": f"message {k} came in", "at_ms": (t - 3) * 1000},
+                   {"station": "B", "own": True, "what": f"the receipt for message {k} went out", "at_ms": (t + 1) * 1000},
+                   {"station": "A", "own": False, "what": f"the receipt for message {k} came in", "at_ms": (t + 2) * 1000}]
+    steps.append({"name": "every message of A's and every receipt of B's went out", "ok": True, "ms": 900,
+                  "note": f"{n} messages and {n} receipts"})
+    return {"ok": not any(not x["ok"] for x in steps), "a": CALL[a], "b": CALL[b],
+            "adapters": {"a": "relay", "b": "relay"}, "id": f"{CALL[a]}-1", "steps": steps, "calls": [], "frames": frames}
+
+
+class Clock:
+    """ale_leg.now's stand-in: 6b's runner moves it on by its rounds' time (LEG_KEEP_S and a little)."""
+
+    def __init__(self):
+        self.t = KEEP_T0
+
+    def __call__(self):
+        return self.t
+
+
+class FakeTraffic:
+    """LinkSend's stand-in: the round trip's result as roundtrip.ts writes it. It checks that no kiosk is walked
+    between the go and the result (the test holds both relays then). clock: 6b's runner (keep_result), which moves
+    the clock on by its rounds' time."""
+
+    def __init__(self, stations, sender="gangleri", receiver="har", result="ok", code=0, prepare_why=None, clock=None,
+                 lasted=None):
+        self.stations, self.code, self.prepare_why, self.clock = stations, code, prepare_why, clock
+        made = keep_result if clock is not None else roundtrip_result
+        self.res = (made(sender, receiver) if result == "ok" else
+                    None if result is None else made(sender, receiver, fail_at=result))
+        self.lasted = ale_leg.LEG_KEEP_S + 5 if lasted is None else lasted
+        self.events, self.held = [], None
+        self.last = (None, None, "/x/playwright-leg-send.log")
+
+    def prepare(self):
+        self.events.append("prepare")
+        return self.prepare_why
+
+    def start(self):
+        self.events.append("start")
+
+    def go(self):
+        self.events.append("go")
+        self.held = [len(s.ops) for s in self.stations]
+
+    def stop(self):
+        self.events.append("stop")
+
+    def wait_done(self, cap_s):
+        """6b's runner: its traffic over and the kiosks let go; its rounds' time passes on the clock. Each station's
+        status.arq gets the air of those rounds (issue #92): the caller keys each 10 s from 6 s in (2 s each), the
+        called station 4 s after it, and each hears the other's burst (carrier to hand-over)."""
+        self.events.append("done")
+        assert [len(s.ops) for s in self.stations] == self.held, "a kiosk was walked while the test held its relay"
+        self.held = None
+        t0 = self.clock.t
+        a, b = self.stations[0].arq, self.stations[1].arq
+        for k in range(int(self.lasted // 10)):
+            for st, other, off in ((a, b, 6), (b, a, 10)):
+                on = t0 + 10 * k + off
+                st["tx"].append({"at": ale_leg.utc(on - 1), "result": "sent", "frames": data(k),
+                                 "done_at": ale_leg.utc(on + 2), "air_s": 2.0})
+                other.setdefault("bursts", []).append({"carrier_at": ale_leg.utc(on), "at": ale_leg.utc(on + 2.5)})
+        self.clock.t += self.lasted
+        return True
+
+    def end(self):
+        self.events.append("end")
+
+    def result(self, cap_s=ale_leg.LEG_SEND_CAP_S):
+        self.events.append("result")
+        if self.held is not None:
+            assert [len(s.ops) for s in self.stations] == self.held, "a kiosk was walked while the test held its relay"
+        self.last = (self.res, self.code, "/x/playwright-leg-send.log")
+        return self.last
+
+    def close(self):
+        self.events.append("close")
+
+
+def T(sec):
+    """A status.arq stamp (arq_ctl now_text), sec seconds into the minute."""
+    return f"2099-12-31T15:00:{sec:06.3f}Z"
+
+
+def data(*fsns):
+    return [{"type": "DATA-ONLY", "fsn": f, "kind": "operator data"} for f in fsns]
+
+
+class FakeArq(FakeTraffic):
+    """6c's runner (roundtrip.spec.ts, "ALE leg: a message by ARQ on the link"): ARQ_STEPS' result, and on its result
+    both controllers' status.arq as the run left them: the sender's 4 data frames, the 3rd (sequence 2) dropped at the
+    receiver once while its drop is set, resent and taken on the second try; the message and the receipt each
+    confirmed. how: "ok", or a way it goes wrong: "no-drop" (nothing dropped, nothing resent), "no-resend" (dropped,
+    never resent nor taken), "short" (2 data frames), "unconfirmed" (the sender's request not delivered)."""
+
+    def __init__(self, stations, sender="gangleri", receiver="har", result="ok", code=0, how="ok", **k):
+        super().__init__(stations, sender=sender, receiver=receiver, result=None, code=code, **k)
+        self.sender, self.receiver, self.how = sender, receiver, how
+        self.lead = {st: LEAD_SET[st] + 2.0 for st in LEAD_SET}  # each station's PTT lead on its keys, in ms
+        names = roundtrip_steps("ARQ_STEPS")
+        steps = []
+        for n in names:
+            if n == result:
+                steps.append({"name": n, "ok": False, "ms": 60012, "error": f"{CALL[sender]}: MSG-VIEW's EVENTS on "
+                              f"{CALL[sender]}-9 shows \"5066 ARQ confirmed the link transfer\": not within 60000 ms"})
+                break
+            steps.append({"name": n, "ok": True, "ms": 2000})
+        self.res = {"ok": result == "ok", "a": CALL[sender], "b": CALL[receiver], "adapters": {"a": "relay", "b": "relay"},
+                    "id": f"{CALL[sender]}-9", "steps": steps, "calls": []}
+
+    def result(self, cap_s=ale_leg.LEG_SEND_CAP_S):
+        """status.arq's stamps on the leg's clock, from its time now (the link up) on; the clock moves on 60 s."""
+        st = {s.station: s for s in self.stations}
+        a, b = st[self.sender].arq, st[self.receiver].arq
+        clk = ale_leg.now
+        base = clk()
+        if isinstance(clk, Clock):
+            clk.t += 60
+
+        def T(sec):  # noqa: N802 - the module's T, on the leg's clock
+            return ale_leg.utc(base + sec)
+        dropping = b["test_drop"]["setting"] == "data3"
+        a0, b0 = len(a["tx"]), len(b["tx"])  # its own keys follow: only these carry a PTT lead
+        frames = data(0, 1) if self.how == "short" else data(0, 1, 2, 3)
+        a["link"].update(to=ADDR[self.receiver], role="caller", why="", setup_ms=14800)
+        a["tx"] += [{"at": T(30), "result": "sent", "frames": [{"type": "PHYSICAL LINK REQUEST", "fsn": None, "kind": "cas"}]},
+                    {"at": T(36), "result": "sent", "frames": frames}]
+        a["requests"].append({"kind": "operator", "bytes": 620, "submitted_at": T(29),
+                              "state": "not delivered" if self.how == "unconfirmed" else "delivered", "seconds": 31.5})
+        a["turnarounds"] += [{"at": T(40), "ms": 4210, "basis": "carrier", "key_end_at": T(35)},
+                             {"at": T(56), "ms": 3900, "basis": "carrier", "key_end_at": T(51)}]
+        b["tx"] += [{"at": T(33), "result": "sent", "frames": [{"type": "PHYSICAL LINK ACCEPTED", "fsn": None, "kind": "cas"}]},
+                    {"at": T(48), "result": "sent", "frames": [{"type": "ACK-ONLY", "fsn": None, "kind": "ack"}]},
+                    {"at": T(58), "result": "refused", "frames": data(0)}]
+        b["rx"] += [{"at": T(47), "type": "DATA-ONLY", "fsn": f["fsn"], "result": "to the node"} for f in frames]
+        b["requests"].append({"kind": "operator", "bytes": 80, "submitted_at": T(57), "state": "delivered", "seconds": 9.2})
+        b["turnarounds"].append({"at": T(50), "ms": 3700, "basis": "carrier", "key_end_at": T(45)})
+        if dropping and self.how != "no-drop" and self.how != "short":
+            b["test_drop"]["dropped"].append({"at": T(47), "type": "DATA-ONLY", "fsn": 2})
+            b["rx"] = [dict(e, result=ale_leg.ARQ_DROP_WHY) if e["fsn"] == 2 else e for e in b["rx"]]
+            if self.how != "no-resend":
+                a["tx"].append({"at": T(52), "result": "sent", "frames": data(2)})
+                a["resent"].append({"fsn": 2, "first_at": T(36), "again_at": T(52), "wait_s": 16.2,
+                                    "after_key_end_s": 5.9, "kind": "operator data"})
+                b["rx"].append({"at": T(54), "type": "DATA-ONLY", "fsn": 2, "result": "to the node"})
+        # each keyed transmission's PTT lead, as the controllers put it on status.arq.tx (docs/test-procedure.md,
+        # "The PTT lead"): gale-key's 50 ms on gangleri, the Pi's 100 ms on har, each a few ms long
+        for st, e in [(self.sender, e) for e in a["tx"][a0:]] + [(self.receiver, e) for e in b["tx"][b0:]]:
+            if e["result"] == "sent":
+                on = (ale_leg.epoch(e["at"]) or base) + 0.3
+                e.update(ptt_on=ale_leg.utc(on), audio_start=ale_leg.utc(on + self.lead[st] / 1000),
+                         lead_ms=self.lead[st], lead_set_ms=LEAD_SET[st], start_up_ms=None, lead_stamp="ptt_up")
+        return super().result(cap_s)
+
+
+LEAD_SET = {"gangleri": 50, "har": 100}  # each station's PTT lead setting: gale-key's PTT_SETTLE_S, the Pi's PTT_LEAD_MS
+
+
+def lead_lines(caller="gangleri", called="har", n=None):
+    """8e's lines when both leads are within the tolerance (FakeArq's leads), the caller first."""
+    n = n or {caller: 3, called: 2}
+    return [ln for st in (caller, called) for ln in (
+        f"MEASURED {st}: the PTT lead, PTT on to the audio's start: {n[st]} keys ({n[st]} ARQ, 0 ALE), least "
+        f"{LEAD_SET[st] + 2.0} ms, median {LEAD_SET[st] + 2.0} ms, most {LEAD_SET[st] + 2.0} ms, set to {LEAD_SET[st]} ms",
+        f"PASS {st}: the PTT lead: median {LEAD_SET[st] + 2.0} ms, +2.0 ms off its setting {LEAD_SET[st]} ms, within 8 ms "
+        f"(one 141B tone period)")]
+
+
+def with_clock(clock, fn):
+    saved = ale_leg.now
+    ale_leg.now = clock
+    try:
+        return fn()
+    finally:
+        ale_leg.now = saved
+
+
+LEADS = []  # 8e's lines (the PTT lead) of the last run or run_scan: split from the rest (split_leads)
+
+
+def split_leads(lines):
+    """The leg's lines less 8e's, which come last and are kept in LEADS for the tests that read them."""
+    LEADS[:] = [x for x in lines if ": the PTT lead" in x]
+    return [x for x in lines if ": the PTT lead" not in x]
+
+
+def run(caller, called, traffic=None, keep=None, arq=None):
+    lines = []
+    traffic = traffic or FakeTraffic([caller, called])
+    clock = keep.clock if keep is not None else Clock()
+    ale_leg.REFUSED_AFTER_R.clear()
+    keep = keep or FakeTraffic([caller, called], clock=clock)
+    arq = arq or FakeArq([caller, called])
+    rc = with_clock(clock, lambda: ale_leg.leg("gangleri", "har", {"gangleri": caller, "har": called}, ADDR,
+                                               on_kiosk=kiosk, out=lines.append, traffic=traffic, keep=keep, arq=arq))
+    return rc, split_leads(lines)
+
+
+# 6c's lines when it passes (FakeArq "ok"), the caller gangleri and the called station har, between 6b's MAIN end and
+# the end key's call: regexes, in order; MAIN's end follows.
+def arq_lines(caller="gangleri", called="har"):
+    to = ADDR[called]
+    steps = [rf"^PASS {called if n.startswith('B') else caller}: the message by ARQ: {re.escape(n)}$"
+             for n in roundtrip_steps("ARQ_STEPS")]
+    return ([rf"^PASS {caller}: the message by ARQ: nothing refused after the r before it, up to this call$",
+             rf"^PASS {called}: the message by ARQ: nothing refused after the r before it, up to this call$",
+             rf"^PASS {called}: the message by ARQ: both stations run their 5066 node on the radio: {caller}: node ready, "
+             rf"air radio ready; {called}: node ready, air radio ready$",
+             rf"^PASS {called}: the message by ARQ: its test drop set to data3 \(arq_test_drop: ok; status\.arq\.test_drop "
+             r"reads data3\)$",
+             rf"^PASS {caller}: the message by ARQ: the call: BOOK: ALE call to {to} \(placed 15:00:03Z\): linked "]
+            + steps +
+            [rf"^MEASURED {caller}: the message by ARQ and its receipt took {2 * len(steps)} s of steps",
+             rf"^PASS {caller}: the message by ARQ: ended with r: BOOK: ALE link to {to}: ended \(pressed F8 F10 x b r y "
+             r"F10 F8\), \d+ s after BOOK showed the link$",
+             rf"^PASS {caller}: the message by ARQ: 4 data frames keyed \(at least 3\)$",
+             rf"^PASS {called}: the message by ARQ: the test drop took 1 data frame\(s\), sequence 2 \(it must take one, "
+             r"the message's 3rd, sequence 2\)$",
+             rf"^PASS {caller}: the message by ARQ: its node resent the dropped frame \(sequence 2, 16\.2 s after the first\)$",
+             rf"^PASS {called}: the message by ARQ: the dropped frame taken on the second try \(heard: \['dropped: the test "
+             r"drop \(arq-test-drop\)', 'to the node'\]\)$",
+             rf"^PASS {called}: the message by ARQ: every data frame reached its node \(sent \[0, 1, 2, 3\], taken in the "
+             r"order \[0, 1, 3, 2\]\)$",
+             rf"^PASS {caller}: the message by ARQ: its node confirmed the transfer to the next hop \(the far station's receipt proves delivery\): "
+             r"delivered$",
+             rf"^PASS {called}: the message by ARQ: the receipt went back by ARQ and was confirmed delivered: delivered$",
+             rf"^PASS {caller}: the message by ARQ: every turnaround on this link inside the ACK wait \(9000 ms\): 2 "
+             r"measured$",
+             rf"^PASS {called}: the message by ARQ: every turnaround on this link inside the ACK wait \(9000 ms\): 1 "
+             r"measured$",
+             # FakeArq keys no FRC or FRA and its far node is handed no CAS-1 burst: the set-up is not broken down
+             # (CasBreakdown tests it from a choice 6 run's records)
+             rf"^MEASURED {caller}: CAS-1 set-up \(PHYSICAL LINK REQUEST to its FULL RESET ACK\): 14800 ms; not broken "
+             rf"down: {called}'s node was handed no PHYSICAL LINK REQUEST after {caller} keyed it$",
+             rf"^MEASURED {caller}: turnarounds, its key's end to the far burst's carrier: 2, least 3900 ms, median 4210 "
+             r"ms, most 4210 ms, against the ACK wait 9000 ms \(4790 ms to spare at the most\)$",
+             rf"^MEASURED {called}: turnarounds, its key's end to the far burst's carrier: 1, least 3700 ms, median 3700 "
+             r"ms, most 3700 ms, against the ACK wait 9000 ms \(5300 ms to spare at the most\)$",
+             rf"^MEASURED {caller}: resends: 1, the first 16\.2 s after the frame was first handed to the air, 5\.9 s "
+             r"after that key's end$",
+             rf"^MEASURED {caller}: confirm latency, submitted to the node's confirm: 31\.5 s \(620 bytes\)$",
+             rf"^MEASURED {caller}: keys used for ARQ on this link, from its up to r: 3 transmissions keyed of 3 from "
+             r"its node$",
+             rf"^MEASURED {called}: confirm latency, submitted to the node's confirm: 9\.2 s \(80 bytes\)$",
+             rf"^MEASURED {called}: keys used for ARQ on this link, from its up to r: 2 transmissions keyed of 3 from "
+             r"its node, 1 not keyed$"])
+
+
+def keep_lines(caller, called, n=13):
+    """6b's lines for a link that outlived the old bound (keep_result, Clock), between the first link's MAIN end and
+    the end key's call: the call, the read, r, then the traffic and the gaps at each station up to r. MAIN's
+    end follows."""
+    to = ADDR[called]
+    return [rf"^PASS {caller}: the link past the old bound: the call: BOOK: ALE call to {to} \(placed 15:00:02Z\): linked ",
+            rf"^PASS {caller}: the link outlived the old bound \(120 s\) while traffic flowed: ale_calls reads it linked "
+            r"135 s after BOOK showed it$",
+            rf"^PASS {caller}: the link past the old bound: ended with r: BOOK: ALE link to {to}: ended \(pressed F8 F10 "
+            r"x b r y F10 F8\), 135 s after BOOK showed the link$",
+            rf"^PASS {caller}: on the link past the old bound: {n} messages sent, each once the receipt for the one "
+            rf"before was in, and {n} receipted by {called}; every step passed$",
+            rf"^MEASURED {caller}: the messages and their receipts on the link past the old bound took \d+ s of steps, "
+            r"ending 135 s after BOOK showed the link$",
+            ] + [x for st, first, core, what in ((caller, "its own key", 6, "message 1 went out"),
+                                                 (called, "a burst heard", 7, "message 1 came in")) for x in (
+                rf"^MEASURED {st}: on the link past the old bound, the longest time with nothing on the air at {st} was "
+                rf"6\.0 s \(Twa 30 s\), between the link up and {first}; 13 of its own keys and 13 bursts heard, from "
+                r"its controller's status\.arq, from the link up to r$",
+                rf"^PASS {st}: on the link past the old bound, the air never went quiet for Twa while the link held "
+                r"\(6\.0 s at most, Twa 30 s\)$",
+                rf"^MEASURED {st}: the core's message states on that link \(each core read each second; a message with "
+                rf"ARQ reads sent when its node confirms delivery, so not air time\): the longest between them {core} s, "
+                rf"between the link up and {what}; {n} of its own and {n} received$")]
+
+
+READ_KEYS = ["F8", "F10", "x", "F10", "F8"]
+# MAIN's ALE link line on both kiosks (screens/main/link.ts; docs/ale-link.md, "MAIN's link line"), up and then ended.
+MAIN_UP = ["PASS gangleri: MAIN: ALE link up: TESTHA1 (this station called) on N1 (svc) since 15:00:10Z; ale_calls confirms it (pressed nothing)",
+           "PASS har: MAIN: ALE link up: TESTGA1 (it called this station) on N1 (svc) since 15:00:10Z; ale_calls confirms it (pressed nothing)"]
+MAIN_ENDED = ["PASS gangleri: MAIN: ALE link ended: TESTHA1 (this station called) on N1 (svc) at 15:01:00Z: released; ale_calls confirms it (pressed nothing)",
+              "PASS har: MAIN: ALE link ended: TESTGA1 (it called this station) on N1 (svc) at 15:01:00Z: terminated by peer (TWAS); ale_calls confirms it (pressed nothing)"]
+
+
+def traffic_lines(sender, receiver):
+    """The leg's PASS lines for a round trip on the link that passed (roundtrip_result), A the sender."""
+    out = []
+    for x in roundtrip_result(sender, receiver)["steps"]:
+        who = receiver if x["name"].startswith("B") else sender
+        out.append(f"PASS {who}: on the link: {x['name']}{': ' + x['note'] if x.get('note') else ''}")
+    return out
+
+
+def at(lines, rx):
+    """The index of the first line matching rx."""
+    return next(i for i, x in enumerate(lines) if re.search(rx, x))
+
+
+class Scanning(unittest.TestCase):
+    """--scanning (Alex, 2026-12-01: Har calls, Gangleri scans on its RSP2): the caller picks a channel in the called
+    station's scan plan that is not its park ("BOOK picks the channel"); once linked the message goes on the link; the
+    end key's call tests the end key; after it the called station's MAIN shows Incoming (it holds 60 s, so first) and its
+    controller's status.scan_cue shows the cue followed on that channel, with the MEASURED lines."""
+
+    # status.scan_cue.last as gale_rx.py cue_note writes it, newest first: channel, service, result, why, at, and the
+    # cue's times to the ms.
+    CUE = [{"channel": "03DALE", "service": "svc", "result": "ended", "why": "the link ended", "at": "2026-12-01T15:00:20Z",
+            "heard_at": "2026-12-01T15:00:02.000Z", "followed_at": "2026-12-01T15:00:02.350Z",
+            "tuned_at": "2026-12-01T15:00:02.600Z"},
+           {"channel": "03DALE", "service": "svc", "result": "followed", "why": "", "at": "2026-12-01T15:00:02Z",
+            "heard_at": "2026-12-01T15:00:02.000Z", "followed_at": "2026-12-01T15:00:02.350Z"}]
+
+    # The real shapes, read from Gangleri's station controller (status, scan_status) on 2026-12-01, read only, the
+    # values made up: scan_status's receivers[0] and its scanner fields as ale-scan's status_json gives them
+    # (channel_labels: the window it is on now; trim_channels: every automatic-control channel of the plan;
+    # service_channels and service_auto_channels: counts), and status.radios' rows.
+    SCAN_STATUS = {"ok": True, "receivers": [{
+        "radio": "rsp2", "driver": "ale-scan", "reachable": True, "why": "", "polled_at": "2026-12-01T15:00:00Z",
+        "last_ok_at": "2026-12-01T15:00:00Z", "services": ["svc"],
+        "scanner": {"state": "scan", "plan": "scan-0123456789ab.plan", "window": 4, "channel_labels": ["28BALE"],
+                    "channel_services": ["svc"], "trim_available": True, "trim_active": False,
+                    "trim_channels": ["03DALE", "07DALE", "10DALE", "14BALE"],
+                    "service_channels": {"svc": 9}, "service_auto_channels": {"svc": 4}}}]}
+    RADIOS = [{"radio": "ft897d", "transmit": True, "radioChannel": "14BALE", "service": "svc", "since": "2026-12-01T15:00:00Z",
+               "source": "park", "radioMode": "DIG", "radioKeyed": False, "claim": None,
+               "schedule": {"service": "svc", "deferred": False, "why": ""}},
+              {"radio": "rsp2", "transmit": False, "radioChannel": None, "service": None, "since": None, "source": None,
+               "radioMode": None, "radioKeyed": False, "claim": None, "schedule": {"service": None, "deferred": False, "why": ""}}]
+
+    @staticmethod
+    def ale_last(role, to, channel, result, why="", **more):
+        """One status.ale.last outcome as ale_ctl.py note writes it (newest first)."""
+        return dict({"claim": "k1", "to": to, "service": "svc", "channel": channel, "role": role, "result": result,
+                     "why": why, "at": "2026-12-01T15:00:20Z"}, **more)
+
+    def setUp(self):
+        self.saved = aw.line_call
+        self.scan_status = json.loads(json.dumps(self.SCAN_STATUS))
+        aw.line_call = lambda addr, req, timeout=20: self.scan_status
+
+    def tearDown(self):
+        aw.line_call = self.saved
+
+    @staticmethod
+    def levels(frm, overs):
+        """status.ale.rx_level (tools/ale_ctl.py): frames from frm, each over the floor by one of overs, newest first."""
+        t = time.time()
+        return [{"from": frm, "over_db": o, "level_db": 45.5 + o, "floor_db": 45.5, "busy_db": 4.0, "blocks": 38,
+                 "at": t + i} for i, o in enumerate(overs)][::-1]
+
+    def stations(self, cue=True, incoming=True, at_g=(8.5, 9.1), at_h=(11.0,)):
+        g, h = pair(on=True)
+        g.on, g.incoming = False, incoming
+        g.ctl_doc = {"radios": json.loads(json.dumps(self.RADIOS)),
+                     "scan_cue": {"active": None, "last": self.CUE if cue else []},
+                     "ale": {"radio": "ft897d", "running": True, "service": "svc", "why": "",
+                             "last": [self.ale_last("called", None, "03DALE" if cue else "14BALE", "released",
+                                                    "terminated by peer (TWAS)")],
+                             **({"rx_level": self.levels(ADDR["har"], at_g)} if at_g is not None else {})}}
+        h.ctl_doc = {"ale": {"radio": "ft857d", "running": True, "service": "svc", "why": "",
+                             **({"rx_level": self.levels(ADDR["gangleri"], at_h)} if at_h is not None else {}),
+                             "last": [self.ale_last("caller", ADDR["gangleri"], "03DALE", "released", "released",
+                                                    reply_ms=1043.5, twr_ms=1306.7, reply_early_ms=4.0,
+                                                    reply_unmeasured=["rx_path"], reply_tx_start_ms=None,
+                                                    reply_rx_path_ms=None, scan_call_ms=7056.0)]}}
+        return g, h
+
+    def run_scan(self, gangleri, har, traffic=None):
+        lines = []
+        self.traffic = traffic or FakeTraffic([gangleri, har], sender="har", receiver="gangleri")
+        clock = Clock()
+        self.keep = FakeTraffic([gangleri, har], sender="har", receiver="gangleri", clock=clock)
+        self.arq = FakeArq([gangleri, har], sender="har", receiver="gangleri")
+        rc = with_clock(clock, lambda: ale_leg.leg("har", "gangleri", {"gangleri": gangleri, "har": har}, ADDR,
+                                                   on_kiosk=kiosk, out=lines.append, scanning=True,
+                                                   traffic=self.traffic, keep=self.keep, arq=self.arq))
+        return rc, split_leads(lines)
+
+    def test_har_calls_off_the_park_sends_on_the_link_ends_twice_and_gangleri_s_cue_moves_its_transceiver(self):
+        g, h = self.stations()
+        rc, lines = self.run_scan(g, h)
+        self.assertEqual(rc, 0, lines)
+        self.assertTrue(g.on, "Gangleri's ALE ANSWER granted in STEPS")
+        self.assertIn("PASS gangleri: scans svc; parked on 14BALE; har calls it on 03DALE, in its scan plan and not its park", lines)
+        self.assertEqual(h.placed_on, ["03DALE"] * 4, "BOOK's pick: every call went on the picked channel")
+        self.assertTrue(any(x.startswith("PASS har: BOOK: ALE call to TESTGA1") for x in lines), lines)
+        # The message on the link, Har (A) to Gangleri (B), each step its line, right after the link.
+        first = lines.index(traffic_lines("har", "gangleri")[0])
+        self.assertEqual(lines[first:first + 10], traffic_lines("har", "gangleri"))
+        self.assertRegex(lines[first - 1], r"^PASS har: BOOK: the reply started ")
+        self.assertEqual(self.traffic.events, ["prepare", "start", "go", "result", "close"])
+        self.assertIn("PASS gangleri: BOOK: Linked to TESTHA1 (it called this station)", lines)
+        self.assertIn("PASS gangleri: status.scan_cue: the call heard on 03DALE was followed, and the answer went out on "
+                      "03DALE: the transceiver moved there from its park", lines)
+        self.assertIn("MEASURED gangleri: the cue: the first scanning-call word heard to the retune ordered: 350 ms", lines)
+        self.assertIn("MEASURED gangleri: the tune: finished 600 ms after the first word heard, against Tsc 7056 ms "
+                      "(6456 ms of Tsc left at most, since the call began before its first word was heard)", lines)
+        # In order: the traffic, the link-up reads, r, MAIN's end; 6c; the end key's call and its r; then Incoming (60 s),
+        # MAIN's end of the end key's link, and scan_cue.
+        trf = at(lines, r"^MEASURED har: the message and its receipt on the link took ")
+        took = at(lines, r"^MEASURED har: the link-up reads took ")
+        end1 = at(lines, r"^PASS har: BOOK: ALE link to TESTGA1: ended ")
+        keep = at(lines, r"^PASS har: the link outlived the old bound \(120 s\) while traffic flowed: ")
+        arq = at(lines, r"^PASS har: the message by ARQ: the call: BOOK: ALE call to TESTGA1 \(placed 15:00:03Z\): linked ")
+        call2 = at(lines, r"^PASS har: the end key: its call: BOOK: ALE call to TESTGA1 \(placed 15:00:04Z\): linked ")
+        end2 = at(lines, r"^PASS har: the end key: BOOK: ALE link to TESTGA1: ended \(pressed F8 F10 x b r y F10 F8\), \d+ s after")
+        inc = at(lines, r"Incoming")
+        cue = at(lines, r"status\.scan_cue")
+        self.assertLess(trf, lines.index("PASS gangleri: BOOK: Linked to TESTHA1 (it called this station)"))
+        self.assertLess(lines.index("PASS gangleri: BOOK: Linked to TESTHA1 (it called this station)"), took)
+        self.assertEqual([trf < took < end1 < keep < arq < call2, call2 + 1, end2 < inc < cue], [True, end2, True])
+        self.assertEqual(self.arq.events, ["prepare", "start", "go", "result", "close"])
+        self.assertEqual((g.drops_set, h.drops_set), (["data3", ""], []), "the drop: the called station's, set and cleared")
+        self.assertEqual(self.keep.events, ["prepare", "start", "go", "done", "end", "result", "close"])
+        ended = [i for i, x in enumerate(lines) if re.match(r"^PASS (har|gangleri): MAIN: ALE link ended: ", x)]
+        self.assertEqual(len(ended), 8, lines)
+        self.assertTrue(end1 < ended[0] < ended[1] < keep < ended[2] < ended[3] < arq < ended[4] < ended[5] < call2
+                        and inc < ended[6] < ended[7] < cue, lines)
+        self.assertRegex(lines[inc], r"^PASS gangleri: MAIN: Incoming, the call heard on its scanner from the caller ")
+        self.assertEqual((g.screen, g.layer), ("MAIN", "Operate"))
+
+    def test_each_station_reads_the_other_s_frames_over_its_floor_pass_and_measured(self):
+        g, h = self.stations()
+        rc, lines = self.run_scan(g, h)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn("PASS gangleri: har's frames read busy here: all 2 at least 8.5 dB over the floor (busy at 4.0 dB)",
+                      lines)
+        self.assertIn("PASS har: gangleri's frames read busy here: all 1 at least 11.0 dB over the floor (busy at 4.0 dB)",
+                      lines)
+        m = lines[at(lines, r"^MEASURED gangleri: har's frames over this station's noise floor: ")]
+        self.assertRegex(m, r"least 8\.5 dB, median 9\.1 dB, of 2 \(busy at 4\.0 dB over the floor; the least read 54\.0 dB "
+                            r"over a floor of 45\.5 dB\), .* a burst reads clear after about 9 s of it")
+        self.assertGreater(at(lines, r"^PASS gangleri: har's frames read busy here"), at(lines, r"status\.scan_cue"))
+
+    def test_a_far_station_under_the_busy_threshold_fails_loudly_as_keying_over_it(self):
+        """Alex's RF gain at 0 scale (2026-12-01): if Har's signal did not rise with Gangleri's noise, Har's frames read
+        about 3 dB over Gangleri's floor, under the 4 dB threshold: Gangleri's modem would key over Har."""
+        g, h = self.stations(at_g=(8.5, 3.0))
+        rc, lines = self.run_scan(g, h)
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("FAIL gangleri: har's frames read under the busy threshold here (3.0 dB over the floor, busy at 4.0 "
+                      "dB): this station reads the channel clear under har's bursts, so its modem can key over them "
+                      "(MIL-STD-188-141B A.5.4.7)", lines)
+
+    def test_no_level_measured_fails_naming_why(self):
+        g, h = self.stations(at_g=None, at_h=())
+        rc, lines = self.run_scan(g, h)
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("FAIL gangleri: the level of har's frames here: its controller's status.ale has no rx_level (an "
+                      "older gale-rx or ale-link is running)", lines)
+        self.assertIn("FAIL har: the level of gangleri's frames here: none of gangleri's frames measured since the leg "
+                      "began (0 in status.ale.rx_level)", lines)
+
+    def test_no_cue_on_the_picked_channel_fails_and_every_check_still_runs(self):
+        g, h = self.stations(cue=False)
+        rc, lines = self.run_scan(g, h)
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("FAIL gangleri: status.scan_cue: no cue followed on 03DALE (the transceiver did not move to the "
+                      "called channel)", lines)
+        self.assertTrue(any(re.match(r"^PASS har: BOOK: ALE link to TESTGA1: ended ", x) for x in lines), lines)
+        self.assertTrue(any(re.match(r"^PASS har: the end key: BOOK: ALE link to TESTGA1: ended ", x) for x in lines), lines)
+
+    def test_no_incoming_fails_and_the_links_are_still_ended_and_scan_cue_still_read(self):
+        g, h = self.stations(incoming=False)
+        rc, lines = self.run_scan(g, h)
+        self.assertEqual(rc, 1, lines)
+        inc = lines.index("FAIL gangleri: MAIN shows no Incoming: the call was not heard on its scanner")
+        self.assertLess(inc, at(lines, r"^PASS gangleri: status\.scan_cue: "))
+        self.assertTrue(any(re.match(r"^PASS har: BOOK: ALE link to TESTGA1: ended ", x) for x in lines), lines)
+        self.assertIn("MEASURED gangleri: the cue: the first scanning-call word heard to the retune ordered: 350 ms", lines)
+
+    def test_a_call_that_does_not_link_still_runs_the_second_call_incoming_and_scan_cue(self):
+        """Alex, 2026-12-01: "Have the leg run every check to the end instead of returning at the first failure"."""
+        g, h = self.stations(cue=False, incoming=False)
+        g.mute = True
+        rc, lines = self.run_scan(g, h)
+        self.assertEqual(rc, 1, lines)
+        self.assertEqual(self.traffic.events, ["prepare", "start", "stop", "result", "close"], "the test told to stop")
+        want = ["FAIL har: BOOK: ALE call to TESTGA1 (placed 15:00:01Z): failed: no response",
+                "FAIL har: the message on the link: not sent, the call did not link",
+                "FAIL har: the link-up reads, its end and MAIN's end: not made, the call did not link",
+                "FAIL har: the link past the old bound: the call: BOOK: ALE call to TESTGA1 (placed 15:00:02Z): failed: "
+                "no response",
+                "FAIL har: the message by ARQ: the call: BOOK: ALE call to TESTGA1 (placed 15:00:03Z): failed: no response",
+                "FAIL har: the end key: its call: BOOK: ALE call to TESTGA1 (placed 15:00:04Z): failed: no response",
+                "FAIL gangleri: MAIN shows no Incoming: the call was not heard on its scanner",
+                "FAIL gangleri: status.scan_cue: no cue followed on 03DALE (the transceiver did not move to the called "
+                "channel)"]
+        self.assertEqual([x for x in lines if x.startswith("FAIL")], want)
+        self.assertEqual(self.keep.events, ["prepare", "start", "stop", "close"], "6b's runner told to stop")
+        self.assertEqual(self.arq.events, ["prepare", "start", "stop", "close"], "6c's runner told to stop")
+        self.assertEqual(g.drops_set, ["data3", ""], "6c's drop set, and cleared though the call did not link")
+        self.assertIn(DROP_CLEARED.replace("har", "gangleri"), lines)
+        self.assertEqual(h.placed_on, ["03DALE"] * 4)
+
+    def test_no_channel_but_the_park_fails_before_the_call(self):
+        g, h = self.stations()
+        self.scan_status["receivers"][0]["scanner"]["trim_channels"] = ["14BALE"]
+        rc, lines = self.run_scan(g, h)
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("FAIL gangleri: no channel to call it on: its scanner names no automatic-control svc channel but its "
+                      "park (trim_channels: 1)", lines)
+        self.assertEqual(h.placed_on, [], "nothing called")
+        self.assertEqual(self.traffic.events, [], "nothing of the traffic starts before anything is on the air")
+
+    def test_a_scanner_not_scanning_fails_before_the_call_naming_its_state(self):
+        g, h = self.stations()
+        self.scan_status["receivers"][0]["scanner"]["state"] = "wwv"
+        rc, lines = self.run_scan(g, h)
+        self.assertEqual(rc, 1, lines)
+        self.assertEqual(lines[-1], "FAIL gangleri: no channel to call it on: its scanner reads state wwv, not scan, so "
+                                    "it would hear no call")
+        self.assertEqual(h.placed_on, [], "nothing called")
+        self.assertEqual(self.traffic.events, [])
+
+    def test_without_scanning_the_calls_take_the_pick_s_first_row_and_main_is_not_read(self):
+        g, h = pair(on=True)
+        lines = []
+        clock = Clock()
+        rc = with_clock(clock, lambda: ale_leg.leg(
+            "har", "gangleri", {"gangleri": g, "har": h}, ADDR, on_kiosk=kiosk, out=lines.append,
+            traffic=FakeTraffic([g, h], sender="har", receiver="gangleri"),
+            keep=FakeTraffic([g, h], sender="har", receiver="gangleri", clock=clock),
+            arq=FakeArq([g, h], sender="har", receiver="gangleri")))
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual(h.placed_on, ["", "", "", ""], "the radio's channel, as now")
+        self.assertFalse(any("Incoming" in x or "scan_cue" in x for x in lines), lines)
+
+
+class Walk(unittest.TestCase):
+    def test_the_grant_the_call_the_message_on_the_link_the_reads_the_end_then_the_end_key_on_its_own(self):
+        a, b = pair()
+        t = FakeTraffic([a, b])
+        rc, lines = run(a, b, t)
+        self.assertEqual(rc, 0, lines)
+        self.assertTrue(b.on, "STEPS granted ALE ANSWER")
+        self.assertEqual(lines[:2], ["PASS gangleri: SETTINGS reads ALE answers ON (pressed " + " ".join(READ_KEYS) + ")",
+                                     "PASS har: SETTINGS reads ALE answers off (pressed " + " ".join(READ_KEYS) + ")"])
+        self.assertRegex(lines[2], r"^PASS har: STEPS granted ALE ANSWER; steps confirms it \(pressed F8 F10 x p Home "
+                                   r"(ArrowDown ){2}Enter text:ALE ANSWER Enter y F10 F8\)$")
+        self.assertRegex(lines[3], r"^PASS gangleri: BOOK: ALE call to TESTHA1 \(placed 15:00:01Z\): linked on N1 \(svc\); "
+                                   r"reply started 1043\.5 ms after the call \(Twr 1306\.7 ms; reads early by at most 4\.0 ms; "
+                                   r"not counted: the receive path, the call's player start-up\) "
+                                   r"\(pressed F8 F10 x b Home l Home Enter y F10 F8\)$")
+        self.assertEqual(lines[4], "PASS gangleri: BOOK: the reply started 1043.5 ms after the call; with the 4.0 ms it can "
+                                   "read early, by 1047.5 ms at the latest, within Twr 1306.7 ms (259.2 ms to spare); not "
+                                   "counted: the receive path, the call's player start-up")
+        # The message on the link, the caller (A) to the called station (B), from the screens, and its receipt.
+        self.assertEqual(lines[5:15], traffic_lines("gangleri", "har"))
+        self.assertRegex(lines[15], r"^MEASURED gangleri: the message and its receipt on the link took 15 s of steps, "
+                                    r"ending \d+ s after BOOK showed the link$")
+        self.assertEqual(t.events, ["prepare", "start", "go", "result", "close"])
+        # MAIN on both kiosks shows the link up (MIL-STD-188-141B A.5.5.3.4), and ale_calls confirms each.
+        self.assertEqual(lines[16:18], MAIN_UP)
+        self.assertEqual(lines[18], "PASS har: BOOK: Linked to TESTGA1 (it called this station)")
+        # Har's answer, phase by phase, read from its BOOK line for the call: MEASURED lines, never a gate.
+        self.assertEqual(lines[19:27], MEASURED_ANSWER)
+        self.assertRegex(lines[27], r"^MEASURED gangleri: the link-up reads took \d+ s, ending \d+ s after BOOK showed the link$")
+        self.assertEqual(lines[28], "PASS gangleri: BOOK: ALE link to TESTHA1: ended (pressed F8 F10 x b r y F10 F8)")
+        # MAIN on both kiosks shows the end (A.5.5.3.5), with when and why; ale_calls confirms each.
+        self.assertEqual(lines[29:31], MAIN_ENDED)
+        # 6b. The link past the old bound: a call, the round trip again and again on it for LEG_KEEP_S, the link read
+        # still up past 120 s, then r at once; MAIN's end at both (Alex, 2026-12-01: a link ends only on Twa, the end
+        # key or the peer's TWAS).
+        want = keep_lines("gangleri", "har")
+        for i, rx in enumerate(want):
+            self.assertRegex(lines[31 + i], rx)
+        k = 31 + len(want)
+        self.assertEqual(lines[k:k + 2], MAIN_ENDED)
+        # issue #95: no ARQ key at either station started after its link's end, read once MAIN shows the end
+        for i, st in enumerate(("gangleri", "har")):
+            self.assertRegex(lines[k + 2 + i], rf"^PASS {st}: the link past the old bound: no ARQ key started after the "
+                                               r"link's end \(its end [0-9:.]+; 13 keys on the link\)$")
+        k += 2
+        self.assertEqual(t.events, ["prepare", "start", "go", "result", "close"])
+        # 6c. A message by ARQ on the link: the drop set, a call, the walk's steps, r, the resend gate and the MEASURED
+        # lines from both controllers, MAIN's end at both, then the drop cleared.
+        want = arq_lines()
+        for i, rx in enumerate(want):
+            self.assertRegex(lines[k + 2 + i], rx)
+        k = k + 2 + len(want)
+        self.assertEqual(lines[k:k + 2], MAIN_ENDED)
+        for i, st in enumerate(("gangleri", "har")):
+            self.assertRegex(lines[k + 2 + i], rf"^PASS {st}: the message by ARQ: no ARQ key started after the link's "
+                                               r"end \(its end [0-9:.]+; \d+ keys on the link\)$")
+        del lines[k + 2:k + 4]
+        self.assertEqual(lines[k:k + 3], MAIN_ENDED + [DROP_CLEARED])
+        self.assertEqual(b.drops_set, ["data3", ""])
+        k += 1
+        # Nothing refused at either station since 6c's r (issue #90), read before the end key's call.
+        self.assertEqual(lines[k + 2:k + 4], [f"PASS {st}: the end key: nothing refused after the r before it, up to "
+                                              f"this call" for st in ("gangleri", "har")])
+        k += 2
+        # The end key on its own: one more call, and r the moment BOOK shows it linked, no read between.
+        self.assertRegex(lines[k + 2], r"^PASS gangleri: the end key: its call: BOOK: ALE call to TESTHA1 \(placed "
+                                       r"15:00:04Z\): linked on N1 \(svc\); reply started .* \(pressed F8 F10 x b Home l "
+                                       r"Home Enter y F10 F8\)$")
+        self.assertRegex(lines[k + 3], r"^PASS gangleri: the end key: BOOK: ALE link to TESTHA1: ended \(pressed F8 F10 x b "
+                                       r"r y F10 F8\), \d+ s after BOOK showed the link$")
+        self.assertEqual(lines[k + 4:], MAIN_ENDED)
+        # 8e. each station's PTT lead over its keys in the leg, last (docs/test-procedure.md, "The PTT lead")
+        self.assertEqual(LEADS, lead_lines())
+        self.assertFalse(any("not yet on the air" in x for x in lines), "the reply window is read from the screen")
+        self.assertEqual(b.links, [], "the link ended")
+        self.assertEqual([c[2] for c in a.calls], ["ended"] * 4)
+        for s in (a, b):
+            self.assertEqual((s.screen, s.layer, s.q), ("MAIN", "Operate", None), "each kiosk is left home")
+
+    # ---- 6c: a message by ARQ on the link (Alex, 2026-12-01: the resend proven by the called station's test drop)
+    def arq_run(self, how="ok", result="ok", code=0, **station):
+        a, b = pair()
+        for k, v in station.items():
+            setattr(b, k, v)
+        arq = FakeArq([a, b], how=how, result=result, code=code)
+        rc, lines = run(a, b, arq=arq)
+        # 6c's lines (and every MEASURED line, which the end key after it has none of)
+        return rc, [x for x in lines if "by ARQ" in x or "TEST DROP" in x or x.startswith("MEASURED")], a, b, arq
+
+    def test_6c_a_turnaround_over_the_ack_wait_fails_and_one_from_before_the_link_is_not_read(self):
+        """Issue #91: a turnaround whose key ended on this link and came past the ACK wait fails; one whose key ended
+        before this link (a pairing across the link's end) is not this link's, and neither gates nor is measured."""
+        class Late(FakeArq):
+            def result(self, cap_s=ale_leg.LEG_SEND_CAP_S):
+                base = ale_leg.now()
+                out = super().result(cap_s)
+                b = {s.station: s for s in self.stations}[self.receiver].arq
+                b["turnarounds"] += [{"at": ale_leg.utc(base + 20), "ms": 63099, "key_end_at": ale_leg.utc(base - 43)},
+                                     {"at": ale_leg.utc(base + 25), "ms": 9400, "key_end_at": ale_leg.utc(base + 15)}]
+                return out
+        a, b = pair()
+        rc, lines = run(a, b, arq=Late([a, b]))
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL har: the message by ARQ: every turnaround on this link inside the ACK wait (9000 ms): 2 "
+                      "measured, 1 over it: [9400] ms", lines)
+        self.assertIn("PASS gangleri: the message by ARQ: every turnaround on this link inside the ACK wait (9000 ms): 2 "
+                      "measured", lines)
+        self.assertFalse(any("63099" in x for x in lines), "the pairing from before the link is not this link's")
+
+    def test_arq_keys_against_the_link_s_end(self):
+        """Issue #95: from status.arq, each key's start (key_at, else its end less its air time) against the first ALE
+        end stamped from the link up on (ale_ends). A key starting after it is late; one before it, keying across it,
+        is not. Keys and ends from before the link up are not this link's."""
+        t0, u = KEEP_T0, ale_leg.utc
+        st = {"ale_ends": [{"at": u(t0 - 50), "to": "X"}, {"at": u(t0 + 40), "to": "X"}],
+              "tx": [{"result": "sent", "key_at": u(t0 - 60)},                       # the link before
+                     {"result": "sent", "key_at": u(t0 + 10)},
+                     {"result": "sent", "key_at": u(t0 + 38), "link_end_at": u(t0 + 40)},  # keying across the end
+                     {"result": "sent", "done_at": u(t0 + 30), "air_s": 2.0},          # no key_at: end less air time
+                     {"result": "refused", "at": u(t0 + 45)},
+                     {"result": "cancelled", "at": u(t0 + 39), "cancelled_at": u(t0 + 40)}]}
+        end, keys, late, cancelled = ale_leg.arq_late_keys(st, t0)
+        self.assertEqual((end, len(keys), late, len(cancelled)), (t0 + 40, 3, [], 1))
+        st["tx"].append({"result": "sent", "key_at": u(t0 + 41.5)})
+        end, keys, late, cancelled = ale_leg.arq_late_keys(st, t0)
+        self.assertEqual([round(k - t0, 1) for k, _ in late], [41.5])
+        self.assertEqual(ale_leg.arq_late_keys({"tx": [{"result": "sent", "key_at": u(t0 + 5)}]}, t0)[0], None)
+
+    def test_6c_an_arq_key_after_the_link_s_end_fails(self):
+        """Issue #95: an ARQ frame held by the PTT owner keyed 1.4 s after Twa ended the link (Har, 2026-12-02). 6c
+        reads each station's keys against its own link end, and fails on any that started after it."""
+        class LateKey(FakeArq):
+            def result(self, cap_s=ale_leg.LEG_SEND_CAP_S):
+                base = ale_leg.now()
+                out = super().result(cap_s)
+                st = {s.station: s for s in self.stations}
+                # r is pressed at base + 60 (the fake's clock after the run), and each controller stamps its end then
+                for name in (self.sender, self.receiver):
+                    st[name].arq["tx"].append({"at": ale_leg.utc(base + 20), "result": "sent",
+                                               "key_at": ale_leg.utc(base + 30), "frames": []})
+                st[self.receiver].arq["tx"].append({"at": ale_leg.utc(base + 58), "result": "sent",
+                                                    "key_at": ale_leg.utc(base + 61.4), "frames": data(0)})
+                st[self.sender].arq["tx"].append({"at": ale_leg.utc(base + 59), "result": "cancelled",
+                                                  "cancelled_at": ale_leg.utc(base + 60), "frames": data(1)})
+                return out
+        a, b = pair()
+        rc, lines = run(a, b, arq=LateKey([a, b]))
+        self.assertEqual(rc, 1)
+        self.assertTrue(any(x.startswith("FAIL har: the message by ARQ: no ARQ key started after the link's end: 1 did, "
+                                         "1.4 s after it") for x in lines), [x for x in lines if "link's end" in x])
+        self.assertTrue(any(x.startswith("PASS gangleri: the message by ARQ: no ARQ key started after the link's end")
+                            and "1 frame cancelled at the end" in x for x in lines),
+                        [x for x in lines if "link's end" in x])
+
+    def test_a_refusal_after_r_fails_before_the_next_call(self):
+        """Issue #90: status.arq.refused growing between an r and the next call fails, at 6c's start for 6b's r and at
+        the end key's for 6c's."""
+        a, b = pair()
+        b.arq["refused"].append({"at": ale_leg.utc(KEEP_T0 + 500), "why": "no ALE link is up in svc: an ARQ frame goes "
+                                 "only on a link", "frames": ["PHYSICAL LINK BREAK"]})
+        rc, lines = run(a, b)
+        self.assertEqual(rc, 1)
+        self.assertIn("PASS gangleri: the message by ARQ: nothing refused after the r before it, up to this call", lines)
+        self.assertTrue(any(x.startswith("FAIL har: the message by ARQ: nothing refused after the r before it, up to this "
+                                         "call: 1, [(['PHYSICAL LINK BREAK'], ") for x in lines), lines)
+        self.assertTrue(any(x.startswith("FAIL har: the end key: nothing refused after the r before it") for x in lines))
+
+    def test_6c_nothing_dropped_fails_the_drop_the_resend_and_the_second_try(self):
+        rc, lines, a, b, _ = self.arq_run("no-drop")
+        self.assertEqual(rc, 1)
+        self.assertEqual([x for x in lines if x.startswith("FAIL")], [
+            "FAIL har: the message by ARQ: the test drop took 0 data frame(s) (it must take one, the message's 3rd, "
+            "sequence 2)",
+            "FAIL gangleri: the message by ARQ: its node resent the dropped frame: nothing was dropped to resend",
+            "FAIL har: the message by ARQ: the dropped frame taken on the second try (heard: never)"])
+        self.assertEqual(lines[-1], DROP_CLEARED)
+
+    def test_6c_a_drop_never_resent_fails_and_the_message_is_not_whole(self):
+        rc, lines, *_ = self.arq_run("no-resend")
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL gangleri: the message by ARQ: its node resent the dropped frame: no resend of sequence 2 in "
+                      "status.arq.resent", lines)
+        self.assertIn("FAIL har: the message by ARQ: the dropped frame taken on the second try (heard: ['dropped: the test "
+                      "drop (arq-test-drop)'])", lines)
+        self.assertIn("FAIL har: the message by ARQ: every data frame reached its node (sent [0, 1, 2, 3], taken in the "
+                      "order [0, 1, 3])", lines)
+
+    def test_6c_a_message_under_3_data_frames_fails(self):
+        rc, lines, *_ = self.arq_run("short")
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL gangleri: the message by ARQ: 2 data frames keyed (at least 3)", lines)
+
+    def test_6c_no_confirm_from_the_node_fails(self):
+        rc, lines, *_ = self.arq_run("unconfirmed")
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL gangleri: the message by ARQ: its node confirmed the transfer to the next hop (the far station's receipt proves delivery): "
+                      "not delivered", lines)
+        self.assertIn("MEASURED gangleri: confirm latency, submitted to the node's confirm: none confirmed", lines)
+
+    def test_6c_a_walk_step_that_fails_is_its_line_and_the_gate_and_r_still_run(self):
+        rc, lines, a, b, arq = self.arq_run(result="A's MSG-VIEW: ARQ confirmed the link transfer", code=1)
+        self.assertEqual(rc, 1)
+        self.assertIn('FAIL gangleri: the message by ARQ: A\'s MSG-VIEW: ARQ confirmed the link transfer: TESTGC: MSG-VIEW\'s EVENTS on '
+                      'TESTGC-9 shows "5066 ARQ confirmed the link transfer": not within 60000 ms', lines)
+        self.assertTrue(any(x.startswith("PASS gangleri: the message by ARQ: ended with r: ") for x in lines), lines)
+        self.assertIn("PASS gangleri: the message by ARQ: its node resent the dropped frame (sequence 2, 16.2 s after the "
+                      "first)", lines)
+        self.assertEqual(arq.events, ["prepare", "start", "go", "result", "close"])
+
+    def test_6c_a_refused_drop_places_no_call_and_is_still_cleared(self):
+        rc, lines, a, b, arq = self.arq_run(drop_ok=False)
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL har: the message by ARQ: its test drop set to data3 (arq_test_drop: arq_test_drop: refused; "
+                      "status.arq.test_drop reads none)", lines)
+        self.assertFalse(any("the message by ARQ: the call" in x for x in lines), "no call without the drop")
+        self.assertEqual(len(a.placed_on), 3, "the first call, 6b's and the end key's: none for 6c")
+        self.assertEqual(arq.events, ["prepare", "start", "stop", "close"])
+        self.assertEqual(b.drops_set, ["data3", ""], "cleared all the same")
+
+    def test_6c_a_drop_left_set_fails_loudly(self):
+        rc, lines, a, b, _ = self.arq_run(drop_sticks=True)
+        self.assertEqual(rc, 1)
+        self.assertEqual(lines[-2:], [
+            "FAIL har: the message by ARQ: its test drop cleared (arq_test_drop: ok; status.arq.test_drop reads data3)",
+            "FAIL har: ITS TEST DROP MAY STILL BE SET: restart its gale-rx, or send arq_test_drop with an empty spec; T2 "
+            "fails while it is"])
+
+    def test_reply_windows_run_the_reverse_leg_with_the_receipt_and_its_gate(self):
+        """--reply-windows: after the leg, the called station calls back and the same ARQ walk runs the other way,
+        its receipt and all (no data-only runner), with the reply windows of the message's data and the receipt's."""
+        made, linked = [], []
+
+        class Runner(FakeArq):
+            def __init__(self, ios, sender, receiver, addrs, rundir, **kw):
+                made.append((sender, receiver, sorted(kw.items())))
+                self.rundir = rundir
+                super().__init__(list(ios.values()), sender=sender, receiver=receiver)
+
+        saved = {n: getattr(ale_leg, n) for n in ("after_grant", "arq_link", "LinkSend")}
+        ale_leg.after_grant = lambda *a, **k: 0
+        ale_leg.arq_link = lambda caller, called, ios, addrs, pick, on_kiosk, out, arq, reply_windows=False: \
+            linked.append((caller, called, arq.sender, reply_windows)) or 0
+        ale_leg.LinkSend = Runner
+        tmp = tempfile.mkdtemp(dir=os.environ.get("TMPDIR") or None)
+        try:
+            a, b = pair()
+            arq = FakeArq([a, b])
+            arq.rundir = os.path.join(tmp, "traffic-arq")
+            ale_leg.REFUSED_AFTER_R.clear()
+            rc = with_clock(Clock(), lambda: ale_leg.leg("gangleri", "har", {"gangleri": a, "har": b}, ADDR,
+                                                         on_kiosk=kiosk, out=lambda *_: None, traffic=FakeTraffic([a, b]),
+                                                         keep=FakeTraffic([a, b], clock=Clock()), arq=arq,
+                                                         reply_windows=True))
+        finally:
+            for n, f in saved.items():
+                setattr(ale_leg, n, f)
+            shutil.rmtree(tmp, ignore_errors=True)
+        self.assertEqual(rc, 0)
+        self.assertEqual(made, [("har", "gangleri", [("arq", True), ("sis_delivery", False)])],
+                         "the reverse runner: har sends, no data-only")
+        self.assertEqual(linked, [("har", "gangleri", "har", True)])
+
+    def test_reply_windows_both_legs_pass_the_receipt_and_time_both_exchanges(self):
+        """The whole walk with --reply-windows: each leg's ARQ walk runs to A's outbox showing the receipt, each gate
+        reads the receipt back by ARQ, and the 5066 reply windows are read for the message's data and the receipt's."""
+        timed = []
+
+        class Runner(FakeArq):
+            """LinkSend's stand-in for the reverse leg; a data-only runner would skip the receipt as roundtrip.ts
+            arqTrip does (arqDataOnly)."""
+
+            def __init__(self, ios, sender, receiver, addrs, rundir, data_only=False, **kw):
+                self.rundir, self.data_only = rundir, data_only
+                super().__init__(list(ios.values()), sender=sender, receiver=receiver)
+                if data_only:
+                    self.res["steps"] = [x for x in self.res["steps"] if "receipt" not in x["name"]]
+
+        a, b = pair()
+        who = {id(a.arq): "gangleri", id(b.arq): "har"}
+        saved = {n: getattr(ale_leg, n) for n in ("read_ale_reply_window", "arq_reply_windows", "LinkSend")}
+        ale_leg.read_ale_reply_window = lambda *a_, **k: 0
+        ale_leg.arq_reply_windows = lambda s, r, since: timed.append((who[id(s)], who[id(r)])) or (True, ["timed"])
+        ale_leg.LinkSend = Runner
+        tmp = tempfile.mkdtemp(dir=os.environ.get("TMPDIR") or None)
+        try:
+            arq = FakeArq([a, b])
+            arq.rundir = os.path.join(tmp, "traffic-arq")
+            lines = []
+            clock = Clock()
+            ale_leg.REFUSED_AFTER_R.clear()
+            with_clock(clock, lambda: ale_leg.leg("gangleri", "har", {"gangleri": a, "har": b}, ADDR, on_kiosk=kiosk,
+                                                  out=lines.append, traffic=FakeTraffic([a, b]),
+                                                  keep=FakeTraffic([a, b], clock=clock), arq=arq, reply_windows=True))
+        finally:
+            for n, f in saved.items():
+                setattr(ale_leg, n, f)
+            shutil.rmtree(tmp, ignore_errors=True)
+        self.assertEqual(timed, [("gangleri", "har"), ("har", "gangleri"), ("har", "gangleri"), ("gangleri", "har")],
+                         "each leg times the message's data, then the receipt's")
+        for caller, called in (("gangleri", "har"), ("har", "gangleri")):
+            self.assertIn(f"PASS {called}: the message by ARQ: B sends the receipt", lines)
+            self.assertIn(f"PASS {caller}: the message by ARQ: A's outbox shows the receipt", lines)
+            self.assertIn(f"PASS {called}: the message by ARQ: the receipt went back by ARQ and was confirmed delivered: "
+                          f"delivered", lines)
+
+    def test_the_gate_always_asks_for_the_receipt_back_by_arq(self):
+        """Both directions of choice 6 hold the called station's receipt to the same gate: its request delivered."""
+        a, b = pair()
+        arq = FakeArq([a, b], how="ok")
+        before = {"gangleri": ale_leg.arq_mark(a.arq), "har": ale_leg.arq_mark(b.arq)}
+        with_clock(Clock(), lambda: arq.result())
+        b.arq["requests"] = [r for r in b.arq["requests"] if r.get("kind") != "operator"]
+        lines = []
+        rc = ale_leg.arq_gate("gangleri", "har", before, {"gangleri": a.arq, "har": b.arq}, lines.append)
+        self.assertEqual(rc, 1)
+        self.assertEqual(lines[-1], "FAIL har: the message by ARQ: the receipt went back by ARQ and was confirmed "
+                                    "delivered: no request")
+
+    def test_6c_a_node_not_on_the_radio_fails_and_the_case_still_runs(self):
+        a, b = pair()
+        b.arq["air"] = None
+        b.arq["why"] = "s5066-air names none"
+        rc, lines = run(a, b)
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL har: the message by ARQ: both stations run their 5066 node on the radio: gangleri: node ready, "
+                      "air radio ready; har: node ready, air none not ready (s5066-air names none)", lines)
+        self.assertTrue(any(x.startswith("PASS gangleri: the message by ARQ: the call: ") for x in lines), lines)
+
+    # ---- 6b: the link past the old bound (Alex, 2026-12-01: a link ends only on Twa, the end key or the peer's TWAS)
+    def test_a_link_that_twa_ended_under_the_traffic_fails_the_old_bound_and_r_finds_nothing(self):
+        a, b = pair()
+        keep = FakeTraffic([a, b], clock=Clock())
+        real = keep.wait_done
+
+        def wait_done(cap_s):
+            out = real(cap_s)
+            a.twa_end("self")  # the link ended on Twa while the traffic ran: the traffic did not keep it
+            return out
+        keep.wait_done = wait_done
+        rc, lines = run(a, b, keep=keep)
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("FAIL gangleri: the link past the old bound: ale_calls reads the call ended: no activity for Twa, "
+                      "135 s after BOOK showed it linked (it must read linked past 120 s)", lines)
+        self.assertIn("FAIL gangleri: the link past the old bound: BOOK r did not end it: BOOK: no ALE call placed here "
+                      "is up: nothing to end", lines)
+        self.assertRegex(lines[-3], r"^PASS gangleri: the end key: BOOK: ALE link to TESTHA1: ended ", "r still tested")
+
+    def test_rounds_that_end_before_the_old_bound_fail(self):
+        a, b = pair()
+        rc, lines = run(a, b, keep=FakeTraffic([a, b], clock=Clock(), lasted=100))
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("FAIL gangleri: the link past the old bound: ale_calls reads the call linked, 100 s after BOOK "
+                      "showed it linked (it must read linked past 120 s)", lines)
+        self.assertTrue(any(x.startswith("PASS gangleri: the link past the old bound: ended with r: ") for x in lines))
+
+    def test_a_receipt_that_fails_is_a_fail_line_on_the_called_station_and_the_link_is_still_ended(self):
+        a, b = pair()
+        rc, lines = run(a, b, keep=FakeTraffic([a, b], clock=Clock(), result="B receipts message 5", code=1))
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("FAIL har: on the link past the old bound: B receipts message 5: TESTHC: the core has TESTGC-5 in: "
+                      "not within 60000 ms", lines)
+        self.assertIn("FAIL har: on the link past the old bound: 13 messages sent; 12 receipted by har (1, 2, 3, 4, 6, 7, 8, "
+                      "9, 10, 11, 12, 13), 1 not (5)", lines)
+        self.assertFalse(any(" messages sent, one every " in x for x in lines), "no PASS line for traffic that failed")
+        self.assertTrue(any(x.startswith("PASS gangleri: the link past the old bound: ended with r: ") for x in lines))
+
+    def test_the_gap_at_each_station_is_its_own_frames_and_those_it_received(self):
+        """A receipt A never got (lost on the air) leaves A only its own messages: its longest gap is from one of
+        them to the next, 10 s; B's frames are unchanged."""
+        res = keep_result("gangleri", "har")
+        res["frames"] = [f for f in res["frames"] if not (f["station"] == "A" and not f["own"] and "message 7" in f["what"])]
+        g = ale_leg.frame_gaps(res, "A", KEEP_T0, KEEP_T0 + 135)
+        self.assertEqual((round(g[0]), g[1], g[2], g[3]), (10, 13, 12, "message 7 went out and message 8 went out"))
+        g = ale_leg.frame_gaps(res, "B", KEEP_T0, KEEP_T0 + 135)
+        self.assertEqual((round(g[0]), g[1], g[2]), (7, 13, 13))
+        self.assertIsNone(ale_leg.frame_gaps({"frames": []}, "A", KEEP_T0, KEEP_T0 + 135))
+        lines = []
+        self.assertEqual(ale_leg.gap_lines(None, "har", "gangleri", KEEP_T0, KEEP_T0 + 1, lines.append), 1)
+        self.assertEqual(lines, [f"FAIL {st}: on the link past the old bound: the air at {st} not measured (its "
+                                 f"controller was not read)" for st in ("har", "gangleri")])
+
+    def test_6b_the_gap_is_measured_on_the_air_and_fails_at_twa(self):
+        """Issue #92: the longest time with nothing on the air, from each controller's status.arq (its own keys, and
+        the bursts it heard, carrier to hand-over), not the core's message states; reaching Twa with the link held
+        fails. An ARQ message's 'sent' at its node's confirm is never read as air."""
+        t0, u = KEEP_T0, ale_leg.utc
+        busy = {"tx": [{"result": "sent", "done_at": u(t0 + 8), "air_s": 2.0},
+                       {"result": "refused", "done_at": u(t0 + 20), "air_s": 9.0},
+                       {"result": "sent", "done_at": u(t0 + 30), "air_s": 15.0}],
+                "bursts": [{"carrier_at": u(t0 + 10), "at": u(t0 + 12.5)}, {"carrier_at": None, "at": u(t0 + 50)}]}
+        quiet = {"tx": [{"result": "sent", "done_at": u(t0 + 5), "air_s": 2.0}],
+                 "bursts": [{"carrier_at": u(t0 + 40), "at": u(t0 + 42)}]}
+        self.assertEqual(ale_leg.air_gap(busy, t0, t0 + 55), (20.0, "its own key and a burst heard", 2, 2))
+        self.assertEqual(ale_leg.air_gap(quiet, t0, t0 + 55), (35.0, "its own key and a burst heard", 1, 1))
+        self.assertIsNone(ale_leg.air_gap({"tx": [], "bursts": []}, t0, t0 + 55))
+        # choice 6b, 2026-12-02: status.arq keeps earlier links' keys and bursts too; the counts are of this window's
+        # alone (it read "14 of its own keys and 0 bursts heard" with 8 keys and 6 bursts on the link)
+        earlier = {"tx": [{"result": "sent", "done_at": u(t0 - 100 + i), "air_s": 0.5} for i in range(6)] + busy["tx"],
+                   "bursts": [{"carrier_at": u(t0 - 90), "at": u(t0 - 89)}] + busy["bursts"]}
+        self.assertEqual(ale_leg.air_gap(earlier, t0, t0 + 55), (20.0, "its own key and a burst heard", 2, 2))
+        saved = ale_leg.arq_status
+        ale_leg.arq_status = lambda io: io
+        try:
+            lines = []
+            rc = ale_leg.gap_lines(None, "gangleri", "har", t0, t0 + 55, lines.append, {"gangleri": busy, "har": quiet})
+        finally:
+            ale_leg.arq_status = saved
+        self.assertEqual(rc, 1)
+        self.assertIn("PASS gangleri: on the link past the old bound, the air never went quiet for Twa while the link held "
+                      "(20.0 s at most, Twa 30 s)", lines)
+        self.assertIn("FAIL har: on the link past the old bound, the air never went quiet for Twa while the link held "
+                      "(35.0 s at most, Twa 30 s)", lines)
+
+    def test_6b_the_gap_window_ends_at_the_link_s_end_if_that_comes_before_r(self):
+        """Issue #94: the window runs from the link up to its end (the first end stamped in status.arq.ale_ends after
+        the link up) or r, whichever comes first: the quiet after Twa has ended the link is not counted. An end stamped
+        before the link up (an earlier link's) or after r leaves r as the window's end. The gate stays: 30 s of quiet
+        while the link held still fails."""
+        t0, u = KEEP_T0, ale_leg.utc
+        keys = [{"result": "sent", "done_at": u(t0 + 6), "air_s": 2.0}]
+        heard = [{"carrier_at": u(t0 + 10), "at": u(t0 + 12)}]
+        ended = {"tx": keys, "bursts": heard, "ale_ends": [{"at": u(t0 - 50), "to": "X"}, {"at": u(t0 + 40), "to": "X"}]}
+        self.assertEqual(ale_leg.air_gap(ended, t0, t0 + 100), (28.0, "a burst heard and the link's end", 1, 1))
+        late = dict(ended, ale_ends=[{"at": u(t0 + 120), "to": "X"}])
+        self.assertEqual(ale_leg.air_gap(late, t0, t0 + 35), (23.0, "a burst heard and r", 1, 1))
+        held = dict(ended, ale_ends=[{"at": u(t0 + 50), "to": "X"}])
+        self.assertEqual(ale_leg.air_gap(held, t0, t0 + 100), (38.0, "a burst heard and the link's end", 1, 1))
+        saved = ale_leg.arq_status
+        ale_leg.arq_status = lambda io: io
+        try:
+            lines = []
+            rc = ale_leg.gap_lines(None, "gangleri", "har", t0, t0 + 100, lines.append, {"gangleri": ended, "har": held})
+        finally:
+            ale_leg.arq_status = saved
+        self.assertEqual(rc, 1)
+        self.assertIn("PASS gangleri: on the link past the old bound, the air never went quiet for Twa while the link held "
+                      "(28.0 s at most, Twa 30 s)", lines)
+        self.assertIn("FAIL har: on the link past the old bound, the air never went quiet for Twa while the link held "
+                      "(38.0 s at most, Twa 30 s)", lines)
+        self.assertTrue(any(x.startswith("MEASURED gangleri: ") and x.endswith("from the link up to its end, before r")
+                            for x in lines), lines)
+
+    def test_a_twa_end_before_r_is_a_valid_141b_end(self):
+        """Alex, 2026-12-01: "a Twa end of an idle link is a valid 141B end": BOOK r finds nothing to end, and the
+        caller's ale_calls reads the call ended, "no activity for Twa"."""
+        a, b = pair()
+        a.twa_first = "self"
+        rc, lines = run(a, b)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn("PASS gangleri: the link ended on Twa before r, a valid 141B end (MIL-STD-188-141B A.5.5.3.5.2): "
+                      "BOOK r: BOOK: no ALE call placed here is up: nothing to end; its ale_calls reads the call ended: "
+                      "no activity for Twa", lines)
+        self.assertIn("PASS gangleri: MAIN: ALE link ended: TESTHA1 (this station called) on N1 (svc) at 15:01:00Z: no "
+                      "activity for Twa; ale_calls confirms it (pressed nothing)", lines)
+        self.assertRegex(lines[-3], r"^PASS gangleri: the end key: BOOK: ALE link to TESTHA1: ended ", "r still tested")
+
+    def test_a_twa_end_at_the_far_end_whose_twas_ended_the_caller_s_link_is_a_valid_end(self):
+        a, b = pair()
+        a.twa_first = "peer"
+        rc, lines = run(a, b)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn("PASS gangleri: the link ended on Twa before r, a valid 141B end (MIL-STD-188-141B A.5.5.3.5.2): "
+                      "BOOK r: BOOK: no ALE call placed here is up: nothing to end; its ale_calls reads the call ended: "
+                      "terminated by peer (TWAS), and har's reads its end of the link: no activity for Twa", lines)
+
+    def test_nothing_to_end_without_a_twa_end_fails_and_every_check_still_runs(self):
+        a, b = pair()
+        a.twa_first = "self"
+        real = a.twa_end
+        a.twa_end = lambda whose: (real(whose), setattr(a, "calls", [(p, t, "ended", "released") for p, t, _, _ in a.calls]))
+        rc, lines = run(a, b)
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("FAIL gangleri: ending the link: BOOK: no ALE call placed here is up: nothing to end; its ale_calls "
+                      "reads the call ended: released", lines)
+        self.assertRegex(lines[-3], r"^PASS gangleri: the end key: BOOK: ALE link to TESTHA1: ended ")
+        self.assertEqual(lines[-2:], MAIN_ENDED)
+
+    def test_the_end_key_fails_when_r_ends_nothing_and_main_is_still_read(self):
+        a, b = pair()
+        n = {"r": 0}
+        real = a.do
+
+        def do(req):  # the end key's r finds its link ended (as though r did nothing)
+            if req["op"] == "keys" and req["keys"][0] == "r" and a.screen == "BOOK":
+                n["r"] += 1
+                if n["r"] == 4:  # 1: the first link's, 2: 6b's, 3: 6c's, 4: the end key's
+                    a.end(next(t for _, t, s, _ in a.calls if s == "linked"))
+                    a.said = ""
+            return real(req)
+        a.do = do
+        rc, lines = run(a, b)
+        self.assertEqual(rc, 1, lines)
+        self.assertEqual(lines[-3], "FAIL gangleri: the end key: BOOK r did not end its link: BOOK: no ALE call "
+                                    "placed here is up: nothing to end")
+        self.assertEqual(lines[-2:], MAIN_ENDED)
+
+    def test_a_round_trip_step_that_fails_is_a_fail_line_and_every_check_still_runs(self):
+        a, b = pair()
+        rc, lines = run(a, b, FakeTraffic([a, b], result="B's inbox shows it", code=1))
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("FAIL har: on the link: B's inbox shows it: TESTHC: the core has TESTGC-7 in: not within 60000 ms", lines)
+        self.assertNotIn("PASS har: on the link: B opens it (MSG-VIEW)", lines)
+        self.assertEqual(lines[-11:-9], MAIN_ENDED)  # then 6c's link-end gate (issue #95), then the drop cleared
+        self.assertEqual(lines[-7], DROP_CLEARED)
+        self.assertRegex(lines[-3], r"^PASS gangleri: the end key: BOOK: ALE link to TESTHA1: ended ")
+
+    def test_a_round_trip_with_no_result_or_a_bad_exit_fails(self):
+        a, b = pair()
+        rc, lines = run(a, b, FakeTraffic([a, b], result=None, code=1))
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("FAIL gangleri: the message on the link: the round trip gave no result (exit 1; log: "
+                      "/x/playwright-leg-send.log)", lines)
+        a, b = pair()
+        rc, lines = run(a, b, FakeTraffic([a, b], code=None))
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("FAIL gangleri: the message on the link: every step passed, and the run exited late (log: "
+                      "/x/playwright-leg-send.log)", lines)
+
+    def test_a_traffic_runner_that_cannot_start_fails_and_the_call_and_every_check_still_run(self):
+        a, b = pair()
+        t = FakeTraffic([a, b], prepare_why="gale-web has no node_modules, and npm ci exited 1 (log: /x/npm-ci.log)")
+        rc, lines = run(a, b, t)
+        self.assertEqual(rc, 1, lines)
+        self.assertEqual(t.events, ["prepare", "go", "close"], "never started, so no result is waited for")
+        self.assertIn("FAIL gangleri: the message on the link: its runner could not start: gale-web has no node_modules, "
+                      "and npm ci exited 1 (log: /x/npm-ci.log)", lines)
+        self.assertTrue(any(x.startswith("PASS gangleri: BOOK: ALE call to TESTHA1") for x in lines), lines)
+        self.assertEqual(lines[-2:], MAIN_ENDED)
+
+    def test_a_reply_that_started_after_twr_fails_and_the_link_is_still_ended(self):
+        a, b = pair()
+        a.reply = 1304.0  # inside Twr as shown; with the 4 ms it can read early, over it
+        rc, lines = run(a, b)
+        self.assertEqual(rc, 1, lines)
+        self.assertEqual(lines[4], "FAIL gangleri: BOOK: the reply started 1304.0 ms after the call; with the 4.0 ms it can "
+                                   "read early, as late as 1308.0 ms, over Twr 1306.7 ms by 1.3 ms; not counted: the receive "
+                                   "path, the call's player start-up")
+        self.assertIn("PASS har: BOOK: Linked to TESTGA1 (it called this station)", lines)
+        self.assertIn("PASS gangleri: BOOK: ALE link to TESTHA1: ended (pressed F8 F10 x b r y F10 F8)", lines)
+        self.assertEqual(lines[-2:], MAIN_ENDED)
+        self.assertEqual(b.links, [], "the link ended")
+
+    def test_measured_late_terms_come_off_the_start_and_are_printed(self):
+        """Over Twr as shown, within it once the late terms the line shows measured come off (docs/ale-link.md, "The
+        reply's start"); each is a MEASURED line. Har's BOOK with no answer timing says so, and the leg still passes."""
+        a, b = pair()
+        a.reply = 1353.4
+        a.measured = ("; measured late: the call's player start-up to its sound card's start 45.2 ms, the receive path "
+                      "from its capture to ale-link 12.3 ms")
+        b.answer_text = ""
+        rc, lines = run(a, b)
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual(lines[4], "PASS gangleri: BOOK: the reply started 1353.4 ms after the call; less the measured "
+                                   "late terms (the call's player start-up 45.2 ms, the receive path 12.3 ms), 1295.9 ms; "
+                                   "with the 4.0 ms it can read early, by 1299.9 ms at the latest, within Twr 1306.7 ms "
+                                   "(6.8 ms to spare); not counted: the receive path, the call's player start-up")
+        self.assertEqual(lines[5:7], ["MEASURED gangleri: BOOK: the call's player start-up, late by 45.2 ms (taken off the reply start)",
+                                      "MEASURED gangleri: BOOK: the receive path, late by 12.3 ms (taken off the reply start)"])
+        self.assertIn("MEASURED har: BOOK: the answer's timing: not shown on BOOK (the station controller gave none)", lines)
+        # A term not measured is never taken off: the same start with only one term measured is over Twr.
+        a, b = pair()
+        a.reply = 1353.4
+        a.measured = "; measured late: the call's player start-up to its sound card's start 45.2 ms"
+        rc, lines = run(a, b)
+        self.assertEqual(rc, 1, lines)
+        self.assertTrue(lines[4].startswith("FAIL gangleri: BOOK: the reply started 1353.4 ms after the call; less the "
+                                            "measured late terms (the call's player start-up 45.2 ms), 1308.2 ms;"), lines[4])
+
+    def test_a_start_that_may_read_early_without_bound_is_unproven_and_fails(self):
+        a, b = pair()
+        a.early = None
+        rc, lines = run(a, b)
+        self.assertEqual(rc, 1, lines)
+        self.assertTrue(lines[4].startswith("FAIL gangleri: BOOK: unproven: the reply started 1043.5 ms after the call, "
+                                            "and it may read early by an amount not bounded"), lines[4])
+        self.assertIn("PASS gangleri: BOOK: ALE link to TESTHA1: ended (pressed F8 F10 x b r y F10 F8)", lines)
+
+    def test_a_linked_call_with_no_reply_start_on_the_screen_fails_naming_what_is_missing(self):
+        a, b = pair()
+        a.reply = None
+        rc, lines = run(a, b)
+        self.assertEqual(rc, 1, lines)
+        self.assertEqual(lines[4], f"FAIL gangleri: BOOK: the call line shows no reply start ({aw.NO_REPLY_START}), so the "
+                                   f"reply window (Twr) is not proven")
+        self.assertIn("PASS gangleri: BOOK: ALE link to TESTHA1: ended (pressed F8 F10 x b r y F10 F8)", lines)
+
+    def test_a_reply_start_ale_calls_does_not_confirm_fails(self):
+        a, b = pair()
+        a.api_reply = 900.0
+        rc, lines = run(a, b)
+        self.assertEqual(rc, 1, lines)
+        self.assertEqual(lines[4], "FAIL gangleri: BOOK: BOOK shows the reply start 1043.5 ms, and ale_calls reads 900.0")
+        self.assertIn("PASS gangleri: BOOK: ALE link to TESTHA1: ended (pressed F8 F10 x b r y F10 F8)", lines,
+                      "the link is still ended")
+
+    def test_a_main_that_shows_no_link_line_fails_and_the_link_is_still_ended(self):
+        """MAIN must alert the operator at both ends (MIL-STD-188-141B A.5.5.3.4): a kiosk whose MAIN draws no link
+        line fails, naming what MAIN showed; the leg still ends the link from the caller's BOOK."""
+        a, b = pair()
+        b.main_shows = False
+        rc, lines = run(a, b)
+        self.assertEqual(rc, 1, lines)
+        up = lines.index(MAIN_UP[0])
+        self.assertEqual(lines[up + 1], "FAIL har: MAIN: no \"ALE link up: TESTGA1 (it called this station)\" line within "
+                                        f"{aw.MAIN_LINK_S} s; MAIN shows no ALE link line")
+        self.assertIn("PASS gangleri: BOOK: ALE link to TESTHA1: ended (pressed F8 F10 x b r y F10 F8)", lines)
+        self.assertEqual(lines[-2], MAIN_ENDED[0])
+        self.assertTrue(lines[-1].startswith('FAIL har: MAIN: no "ALE link ended: TESTGA1 (it called this station)" line'), lines[-1])
+        self.assertEqual(b.links, [], "the link ended")
+
+    def test_a_main_line_ale_calls_does_not_confirm_fails(self):
+        a, b = pair()
+        a.api_channel = "N2"
+        rc, lines = run(a, b)
+        self.assertEqual(rc, 1, lines)
+        up = at(lines, r"^FAIL gangleri: MAIN: ALE link up: ")
+        self.assertEqual(lines[up], "FAIL gangleri: MAIN: ALE link up: TESTHA1 (this station called) on N1 (svc) since 15:00:10Z; "
+                                    "MAIN shows the link up on N1 (svc), and ale_calls' links read "
+                                    "[{'to': 'TESTHA1', 'role': 'caller', 'service': 'svc', 'channel': 'N2', 'since': '2099-12-31T15:00:10Z'}] "
+                                    "(pressed nothing)")
+        self.assertEqual(lines[up + 1], MAIN_UP[1])
+        self.assertTrue(lines[-2].startswith("FAIL gangleri: MAIN: ALE link ended: TESTHA1 (this station called) on N1 (svc) "
+                                             "at 15:01:00Z: released; MAIN shows the link ended on N1 (svc), and ale_calls reads "
+                                             "('ended', 'N2', 'svc')"), lines[-2])
+        self.assertEqual(lines[-1], MAIN_ENDED[1])
+
+    def test_a_grant_refused_at_the_y_fails_with_the_screen_s_why_and_no_call_is_placed(self):
+        a, b = pair()
+        b.grant = lambda: setattr(b, "said", f"{aw.ALE_ROW_LABEL}: not done: the station controller: {NO_GRANT}")
+        t = FakeTraffic([a, b])
+        rc, lines = run(a, b, t)
+        self.assertEqual(rc, 1, lines)
+        self.assertEqual(lines[-1], f"FAIL har: STEPS: {aw.ALE_ROW_LABEL}: not done: the station controller: {NO_GRANT}")
+        self.assertEqual(a.calls, [], "no call is placed without the grant")
+        self.assertNotIn("l", a.pressed)
+        self.assertEqual(t.events, [])
+
+    def test_a_call_that_fails_is_a_failure_with_the_screen_s_why(self):
+        a, b = pair(on=True)
+        b.mute = True
+        rc, lines = run(a, b)
+        self.assertEqual(rc, 1, lines)
+        self.assertEqual(lines[3], "FAIL gangleri: BOOK: ALE call to TESTHA1 (placed 15:00:01Z): failed: no response")
+        self.assertIn("FAIL gangleri: the link past the old bound: the call: BOOK: ALE call to TESTHA1 (placed 15:00:02Z): "
+                      "failed: no response", lines)
+        self.assertIn("FAIL gangleri: the message by ARQ: the call: BOOK: ALE call to TESTHA1 (placed 15:00:03Z): failed: "
+                      "no response", lines)
+        self.assertEqual(lines[-1], "FAIL gangleri: the end key: its call: BOOK: ALE call to TESTHA1 (placed "
+                                    "15:00:04Z): failed: no response")
+        self.assertEqual(b.answers, [f"ALE call from TESTGA1: not answered: {NO_GRANT}"] * 4)
+
+    def test_granted_already_is_not_walked_again(self):
+        a, b = pair(on=True)
+        rc, lines = run(a, b)
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual(b.pressed[:5], READ_KEYS)
+        self.assertNotIn("p", b.pressed)
+        self.assertIn("PASS har: ALE answers already ON (--fresh); steps confirms it", lines)
+
+    def test_not_applicable_on_either_station_is_not_run_from_the_screen_and_nothing_is_granted(self):
+        for ga, ha in ((False, True), (True, False)):
+            a = Station("gangleri", applies=ga, why=NO_LINK, on=True)
+            b = Station("har", applies=ha, why=DRAWS)
+            a.peer, b.peer = b, a
+            rc, lines = run(a, b)
+            st, why = ("gangleri", NO_LINK) if not ga else ("har", DRAWS)
+            self.assertEqual(rc, ale_leg.EXIT_NOT_RUN, lines)
+            self.assertEqual(lines[-1], f"not run: {st}: {why}")
+            self.assertFalse({"y", "l", "Enter"} & set(a.pressed + b.pressed))
+
+    def test_today_s_stations_both_read_not_run(self):
+        a, b = Station("gangleri", applies=False, why=NO_LINK), Station("har", applies=False, why=DRAWS)
+        rc, lines = run(a, b)
+        self.assertEqual(rc, ale_leg.EXIT_NOT_RUN)
+        self.assertEqual(lines, [f"not run: gangleri: {NO_LINK}", f"not run: har: {DRAWS}"])
+        self.assertEqual((a.pressed, b.pressed), (READ_KEYS, READ_KEYS))
+
+    def test_no_ale_line_while_the_row_applies_fails(self):
+        a, b = pair()
+        b.text = lambda: f"{b.screen}\n{b.layer}\n"   # a SETTINGS that never shows the line
+        rc, lines = run(a, b)
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL har: SETTINGS: har: SETTINGS shows no ALE answers line, and steps reads the ALE ANSWER row "
+                      "as applying", lines[-1])
+
+    def test_a_failed_step_writes_the_screen_it_last_read_masked_and_names_the_file(self):
+        """Choice 6, 2026-12-01: "SETTINGS shows no ALE answers line" with nothing to show what SETTINGS did show. The
+        screen the walk read when the step failed goes to the station's run dir, masked, and the FAIL line names it."""
+        a, b = pair()
+        d = tempfile.mkdtemp(dir=os.environ.get("TMPDIR") or None)
+        self.addCleanup(shutil.rmtree, d, True)
+        b.logdir = d
+        aw.learn_values([ADDR["har"]])
+        self.addCleanup(aw.forget_learned)
+        b.text = lambda: f"{b.screen}\n{b.layer}\nThis station: {ADDR['har']}\n"   # SETTINGS with no ALE line
+        rc, lines = run(a, b)
+        self.assertEqual(rc, 1)
+        path = os.path.join(d, "screen-settings.txt")
+        self.assertTrue(lines[-1].startswith("FAIL har: SETTINGS: har: SETTINGS shows no ALE answers line"), lines[-1])
+        self.assertTrue(lines[-1].endswith(f" (screen: {path})"), lines[-1])
+        with open(path) as fh:
+            shot = fh.read()
+        self.assertIn("SETTINGS\n", shot, "the screen as the failed step left it, not home")
+        self.assertNotIn(ADDR["har"], shot)
+        self.assertEqual((b.screen, b.layer), ("MAIN", "Operate"), "the kiosk is still left home")
+
+    def test_a_failure_with_no_run_dir_names_no_file(self):
+        a, b = pair()
+        b.text = lambda: f"{b.screen}\n{b.layer}\n"
+        rc, lines = run(a, b)
+        self.assertEqual(rc, 1)
+        self.assertNotIn("(screen:", lines[-1])
+        e = aw.DriverError("x")
+        self.assertEqual(ale_leg.screen_note(types_ns(logdir=None), "settings", e), "")
+
+    def test_steps_with_no_ale_answer_row_fails_and_grants_nothing(self):
+        a, b = pair(steps_row=False)
+        rc, lines = run(a, b)
+        self.assertEqual(rc, 1)
+        self.assertEqual(lines[-1], "FAIL har: STEPS shows no ALE ANSWER row (a gale-web older than the row)")
+        self.assertFalse(b.on)
+
+    def test_the_walk_makes_no_direct_api_or_socket_call_for_an_act(self):
+        a, b = pair()
+        run(a, b)
+        # the core: read only, steps and ale_calls alone, and only to confirm what a screen showed
+        self.assertEqual(set(a.reqs + b.reqs), {"steps", "ale_calls"})
+        # the kiosk: keys in, text out, nothing else
+        self.assertEqual(set(a.ops + b.ops), {"peek", "text", "keys"})
+        # and no act's call or socket in the leg or its walk's steps
+        src = inspect.getsource(ale_leg) + "".join(inspect.getsource(f) for f in (
+            aw.ale_answers_walk, aw.ale_steps_walk, aw.ale_call_walk, aw.ale_book_read, aw.ale_end_walk, aw.ale_row,
+            aw.ale_calls_read, aw._to_settings, aw._to_book, aw._walk, aw._select_row, aw._answer_y,
+            aw.main_link_walk, aw.main_link_confirmed, aw.main_link_check))
+        for word in ("step_prepare", "step_confirm", "standing_prepare", "standing_off", "ale_call_prepare",
+                     "ale_call_confirm", "ale_call_release", "'claim'", '"claim"', "'release'", '"release"',
+                     "control.sock", "CTL_SOCK", "socket.", "Sys(", ".step("):
+            self.assertNotIn(word, src, word)
+        # The station controller is read (Alex, 2026-12-01: station reads are allowed), and asked one thing: 6c's test
+        # drop at the called station, set and cleared (Alex, 2026-12-01: only choice 6 sets it).
+        self.assertIn("ctl=True", inspect.getsource(ale_leg.main))
+        calls = re.findall(r"line_call\([^)]*\)", inspect.getsource(ale_leg))
+        self.assertEqual(calls, ['line_call(io.ctl, {"cmd": "scan_status"})', 'line_call(io.ctl, req)'], calls)
+        self.assertEqual(set(a.ctl_cmds + b.ctl_cmds), {"status", "arq_test_drop"})
+        self.assertEqual((a.drops_set, b.drops_set), ([], ["data3", ""]))
+        self.assertEqual(set(re.findall(r"'cmd': '(\w+)'", inspect.getsource(ale_leg))), {"status", "arq_test_drop"})
+
+
+# A fake npx (and npm): records its arguments, cwd and the env the leg gave it, then plays roundtrip.spec.ts's "ALE leg"
+# test: it waits for the go file, and on "go" writes the round trip's result where save() writes it.
+FAKE_NPX = r"""#!/usr/bin/env python3
+import json, os, sys, time
+keys = ("GALE_A", "GALE_B", "GALE_A_ADDR", "GALE_B_ADDR", "GALE_A_URL", "GALE_B_URL", "GALE_A_API", "GALE_B_API",
+        "GALE_A_RELAY", "GALE_B_RELAY", "GALE_RT_OUT", "GALE_RT_JSON", "GALE_RT_LEG_GO", "GALE_RT_LEG_GO_MS",
+        "GALE_RT_LEG_KEEP_GO", "GALE_RT_LEG_KEEP_S", "GALE_RT_LEG_KEEP_DONE", "GALE_RT_LEG_KEEP_END",
+        "GALE_RT_LEG_ARQ_GO")
+with open(os.environ["FAKE_NPX_LOG"], "w") as f:
+    json.dump({"argv": sys.argv[1:], "cwd": os.getcwd(),
+               "env": {k: os.environ[k] for k in keys if os.environ.get(k) is not None}}, f)
+if sys.argv[1:2] == ["ci"]:
+    sys.exit(int(os.environ.get("FAKE_NPM_EXIT", "0")))
+go = os.environ[os.environ.get("FAKE_GO_VAR", "GALE_RT_LEG_GO")]
+end = time.time() + 20
+while not os.path.exists(go) and time.time() < end:
+    time.sleep(0.05)
+word = open(go).read().strip()
+print("A is " + os.environ["GALE_A"] + ", the go: " + word, flush=True)
+if word == "go":
+    out = os.environ["GALE_RT_OUT"]
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, os.environ.get("FAKE_RESULT_NAME", "leg-send") + ".json"), "w") as f:
+        f.write(os.environ["FAKE_RESULT"])
+"""
+
+
+class FakeIO:
+    """A StationIO as LinkSend uses it: open(), its forwarded core port and kiosk relay, its run dir, and the core's
+    status read (core-api.json status reply)."""
+
+    def __init__(self, station, logdir):
+        self.station, self.logdir, self.port, self.kiosk, self.reqs = station, logdir, None, None, []
+
+    def open(self):
+        self.port = {"har": 40111, "gangleri": 40110}[self.station]
+        self.kiosk = os.path.join(self.logdir, f"{self.station}-kiosk.sock")
+
+    def api(self, req):
+        self.reqs.append(req["cmd"])
+        assert req == {"cmd": "status"}, req
+        r = {"ok": True, "store_mode": "sqlite", "station": CALL[self.station], "modem": "ms110", "modem_ready": True}
+        aw.learn_json(r, "status")
+        return r
+
+
+class SisDelivery(unittest.TestCase):
+    """Stage 4 item 5 from the kiosk: an ARQ send ends Delivered on the confirm, a non-ARQ send ends Sent and is never
+    shown Delivered, and an ARQ send with the link gone fails (#108). Each is a step of roundtrip.ts arqTrip, and the
+    leg (ale_leg.arq_steps require) and T1 (agent_walk._roundtrip_step) fail a walk that did not pass it."""
+
+    NON_ARQ_STEPS = None
+
+    @classmethod
+    def setUpClass(cls):
+        arq = roundtrip_steps("ARQ_STEPS")
+        cls.NON_ARQ_STEPS = [arq[0], arq[1], arq[3], arq[4], ale_leg.SIS_STEP_SENT]
+
+    @staticmethod
+    def result(names, failed=()):
+        steps = [{"name": n, "ok": n not in failed, "ms": 1000} for n in names]
+        return {"ok": not failed, "a": CALL["gangleri"], "b": CALL["har"], "steps": steps}
+
+    def test_the_step_names_are_roundtrip_ts_s_own(self):
+        with open(ROUNDTRIP_TS, encoding="utf-8") as fh:
+            src = fh.read()
+        for name in ("SIS_STEP_DELIVERED", "SIS_STEP_SENT", "SIS_STEP_LINK_GONE"):
+            m = re.search(rf"export const {name} = '([^']*)';", src)
+            self.assertIsNotNone(m, name)
+            self.assertEqual(m.group(1), getattr(ale_leg, name), name)
+
+    def test_the_non_arq_step_checks_the_row_for_delivered_not_only_for_sent(self):
+        """(b) is an absence: the core's row and the OUTBOX row are read for any claim of delivery after Sent."""
+        with open(ROUNDTRIP_TS, encoding="utf-8") as fh:
+            src = fh.read()
+        body = src[src.index("[locallySent]: async () => {"):src.index("[linkGone]: async () => {")]
+        # Sent, as the row draws it: the sheet's out-state words for SENT (Task 0.4: the round trip reads its words
+        # from the sheet, db916883), not a copy of them.
+        self.assertIn("expectState(a, id!, 'sent', words('out-state', { word: words('out-state-sent'), state: 'SENT' }))", body)
+        self.assertIn("rowState(m) === 'delivered' || m.delivered === true", body)
+        self.assertIn("shown.state === 'delivered' || /delivered/i.test(shown.text)", body)
+        self.assertIn("NON_ARQ_DWELL_MS", body)
+
+    def test_an_arq_walk_without_its_delivered_step_fails_however_ok_it_says_it_is(self):
+        lines = []
+        rc = ale_leg.arq_steps(self.result(roundtrip_steps("ARQ_STEPS")), 0, "/x/log", "gangleri", "har", 0,
+                               lines.append, require=ale_leg.SIS_STEP_DELIVERED)
+        self.assertEqual(rc, 1)
+        self.assertEqual(lines[-1], f'FAIL gangleri: the message by ARQ: the walk did not pass its step '
+                                    f'"{ale_leg.SIS_STEP_DELIVERED}" (it ran no such step)')
+
+    def test_an_arq_walk_whose_delivered_step_failed_fails(self):
+        names = roundtrip_steps("ARQ_STEPS") + [ale_leg.SIS_STEP_DELIVERED]
+        lines = []
+        rc = ale_leg.arq_steps(self.result(names, failed=(ale_leg.SIS_STEP_DELIVERED,)), 1, "/x/log", "gangleri",
+                               "har", 0, lines.append, require=ale_leg.SIS_STEP_DELIVERED)
+        self.assertEqual(rc, 1)
+        self.assertIn(f"FAIL gangleri: the message by ARQ: {ale_leg.SIS_STEP_DELIVERED}", lines)
+        self.assertIn("(it ran it, and it failed)", lines[-1])
+
+    def test_an_arq_walk_that_passed_delivered_passes(self):
+        names = roundtrip_steps("ARQ_STEPS") + [ale_leg.SIS_STEP_DELIVERED]
+        lines = []
+        self.assertEqual(ale_leg.arq_steps(self.result(names), 0, "/x/log", "gangleri", "har", 0, lines.append,
+                                           require=ale_leg.SIS_STEP_DELIVERED), 0, lines)
+
+    def test_a_non_arq_walk_that_ran_the_arq_walk_instead_fails(self):
+        """A spec that ignored GALE_RT_NON_ARQ sends by ARQ and passes every ARQ step: the non-ARQ check still fails."""
+        lines = []
+        rc = ale_leg.arq_steps(self.result(roundtrip_steps("ARQ_STEPS")), 0, "/x/log", "gangleri", "har", 0,
+                               lines.append, non_arq=True, require=ale_leg.SIS_STEP_SENT)
+        self.assertEqual(rc, 1)
+        self.assertEqual(lines[-1], f'FAIL gangleri: SIS non-ARQ transmission: the walk did not pass its step '
+                                    f'"{ale_leg.SIS_STEP_SENT}" (it ran no such step)')
+
+    def test_a_non_arq_walk_that_showed_delivered_fails(self):
+        lines = []
+        rc = ale_leg.arq_steps(self.result(self.NON_ARQ_STEPS, failed=(ale_leg.SIS_STEP_SENT,)), 1, "/x/log",
+                               "gangleri", "har", 0, lines.append, non_arq=True, require=ale_leg.SIS_STEP_SENT)
+        self.assertEqual(rc, 1)
+        self.assertIn(f"FAIL gangleri: SIS non-ARQ transmission: {ale_leg.SIS_STEP_SENT}", lines)
+
+    def test_the_whole_leg_with_sis_delivery_fails_without_the_delivered_step(self):
+        a, b = pair()
+        arq = FakeArq([a, b])
+        arq.sis_delivery = True
+        rc, lines = run(a, b, arq=arq)
+        self.assertEqual(rc, 1)
+        self.assertIn(f'FAIL gangleri: the message by ARQ: the walk did not pass its step '
+                      f'"{ale_leg.SIS_STEP_DELIVERED}" (it ran no such step)', lines)
+
+    def test_the_whole_leg_with_sis_delivery_passes_with_the_delivered_step(self):
+        a, b = pair()
+        arq = FakeArq([a, b])
+        arq.sis_delivery = True
+        arq.res["steps"].append({"name": ale_leg.SIS_STEP_DELIVERED, "ok": True, "ms": 1000})
+        rc, lines = run(a, b, arq=arq)
+        self.assertEqual(rc, 0, [x for x in lines if x.startswith("FAIL")])
+        self.assertIn(f"PASS gangleri: the message by ARQ: {ale_leg.SIS_STEP_DELIVERED}", lines)
+
+    def sis_leg(self, non_arq_steps):
+        """leg() with --reply-windows --sis-delivery, the forward and reverse ARQ walks stubbed to pass: each runner
+        made, and the leg's exit code and lines. non_arq_steps: the steps the non-ARQ runs' results carry."""
+        made, linked = [], []
+
+        class Runner(FakeArq):
+            def __init__(self, ios, sender, receiver, addrs, rundir, **kw):
+                made.append((sender, receiver, sorted(kw.items())))
+                self.rundir, self.t_go = rundir, 0
+                super().__init__(list(ios.values()), sender=sender, receiver=receiver)
+                self.non_arq, self.sis_delivery = kw.get("non_arq", False), kw.get("sis_delivery", False)
+                if self.non_arq:
+                    self.res = SisDelivery.result(non_arq_steps)
+
+            def result(self, cap_s=ale_leg.LEG_SEND_CAP_S):
+                if not self.non_arq:
+                    return super().result(cap_s)
+                self.last = (self.res, self.code, "/x/log")
+                return self.last
+
+        saved = {n: getattr(ale_leg, n) for n in ("after_grant", "arq_link", "LinkSend")}
+        ale_leg.after_grant = lambda *a_, **k: 0
+        ale_leg.arq_link = lambda caller, called, ios, addrs, pick, on_kiosk, out, arq, reply_windows=False: \
+            linked.append((caller, called, arq.sis_delivery)) or 0
+        ale_leg.LinkSend = Runner
+        tmp = tempfile.mkdtemp(dir=os.environ.get("TMPDIR") or None)
+        lines = []
+        try:
+            a, b = pair()
+            arq = FakeArq([a, b])
+            arq.rundir = os.path.join(tmp, "traffic-arq")
+            ale_leg.REFUSED_AFTER_R.clear()
+            rc = with_clock(Clock(), lambda: ale_leg.leg("gangleri", "har", {"gangleri": a, "har": b}, ADDR,
+                                                         on_kiosk=kiosk, out=lines.append, traffic=FakeTraffic([a, b]),
+                                                         keep=FakeTraffic([a, b], clock=Clock()), arq=arq,
+                                                         reply_windows=True, sis_delivery=True))
+        finally:
+            for n, f in saved.items():
+                setattr(ale_leg, n, f)
+            shutil.rmtree(tmp, ignore_errors=True)
+        return rc, lines, made, linked
+
+    def test_sis_delivery_runs_the_reverse_arq_walk_for_delivery_and_non_arq_both_ways(self):
+        rc, lines, made, linked = self.sis_leg(self.NON_ARQ_STEPS)
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual(linked, [("har", "gangleri", True)], "the reverse ARQ walk asks for Delivered too")
+        self.assertEqual(made, [("har", "gangleri", [("arq", True), ("sis_delivery", True)]),
+                                ("gangleri", "har", [("arq", True), ("non_arq", True)]),
+                                ("har", "gangleri", [("arq", True), ("non_arq", True)])])
+        for st in ("gangleri", "har"):
+            self.assertIn(f"PASS {st}: SIS non-ARQ transmission: {ale_leg.SIS_STEP_SENT}", lines)
+
+    def test_sis_delivery_fails_a_non_arq_run_that_never_checked_sent(self):
+        rc, lines, made, _ = self.sis_leg(roundtrip_steps("ARQ_STEPS"))
+        self.assertEqual(rc, 1)
+        self.assertIn(f'FAIL gangleri: SIS non-ARQ transmission: the walk did not pass its step '
+                      f'"{ale_leg.SIS_STEP_SENT}" (it ran no such step)', lines)
+        self.assertEqual(len(made), 2, "the leg stops at the first non-ARQ failure")
+
+    def test_link_send_env_carries_the_intent_and_never_data_only(self):
+        tmp = tempfile.mkdtemp(dir=os.environ.get("TMPDIR") or None)
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.addCleanup(aw.forget_learned)
+        ios = {st: FakeIO(st, os.path.join(tmp, st)) for st in ("gangleri", "har")}
+        for io in ios.values():
+            os.makedirs(io.logdir)
+            io.open()
+        cases = ((dict(sis_delivery=True), {"GALE_RT_SIS_DELIVERY": "1"}),
+                 (dict(non_arq=True), {"GALE_RT_NON_ARQ": "1"}),
+                 ({}, {}))
+        for kw, want in cases:
+            env = ale_leg.LinkSend(ios, "gangleri", "har", ADDR, os.path.join(tmp, "run"), arq=True, **kw).env()
+            got = {k: env[k] for k in ("GALE_RT_SIS_DELIVERY", "GALE_RT_NON_ARQ", "GALE_RT_ARQ_DATA_ONLY") if k in env}
+            self.assertEqual(got, want, kw)
+
+    def test_t1_reads_a_step_from_the_walk_s_result_file(self):
+        tmp = tempfile.mkdtemp(dir=os.environ.get("TMPDIR") or None)
+        self.addCleanup(shutil.rmtree, tmp, True)
+        step = ale_leg.SIS_STEP_SENT
+        self.assertFalse(aw._roundtrip_step(tmp, ale_leg.LEG_ARQ_RESULT, step), "no result file")
+        for names, failed, want in ((self.NON_ARQ_STEPS, (), True), (self.NON_ARQ_STEPS, (step,), False),
+                                    (roundtrip_steps("ARQ_STEPS"), (), False)):
+            with open(os.path.join(tmp, f"{ale_leg.LEG_ARQ_RESULT}.json"), "w", encoding="utf-8") as fh:
+                json.dump(self.result(names, failed), fh)
+            self.assertEqual(aw._roundtrip_step(tmp, ale_leg.LEG_ARQ_RESULT, step), want, (names, failed))
+        with open(os.path.join(tmp, f"{ale_leg.LEG_ARQ_RESULT}.json"), "w", encoding="utf-8") as fh:
+            fh.write("{not json")
+        self.assertFalse(aw._roundtrip_step(tmp, ale_leg.LEG_ARQ_RESULT, step))
+
+    def test_t1_requires_each_step_by_name_in_the_reply_windows_stand(self):
+        src = inspect.getsource(aw.run_arq_case)
+        for name in ("SIS_STEP_LINK_GONE", "SIS_STEP_SENT", "SIS_STEP_DELIVERED"):
+            self.assertRegex(src, rf"_roundtrip_step\(d, LEG_ARQ_RESULT, {name}\)", name)
+
+
+class LinkSendRun(unittest.TestCase):
+    """LinkSend, the traffic's runner, as a real process: a fake npx on PATH plays the spec's test."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="leg-send.", dir=os.environ.get("TMPDIR") or None)
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.addCleanup(aw.forget_learned)
+        bin_ = os.path.join(self.tmp, "bin")
+        os.makedirs(bin_)
+        for name in ("npx", "npm"):
+            path = os.path.join(bin_, name)
+            with open(path, "w") as fh:
+                fh.write(FAKE_NPX)
+            os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+        self.web = os.path.join(self.tmp, "web")
+        os.makedirs(os.path.join(self.web, "node_modules"))
+        self.npx_log = os.path.join(self.tmp, "npx.json")
+        env = {"PATH": bin_ + os.pathsep + os.environ.get("PATH", ""), "FAKE_NPX_LOG": self.npx_log,
+               "FAKE_RESULT": json.dumps(roundtrip_result("har", "gangleri"))}
+        saved = {k: os.environ.get(k) for k in env}
+        self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+                                 for k, v in saved.items()])
+        os.environ.update(env)
+        run = os.path.join(self.tmp, "local", "ale-leg", "20261201T150000Z")
+        self.ios = {st: FakeIO(st, os.path.join(run, st)) for st in ("gangleri", "har")}
+        for io in self.ios.values():
+            os.makedirs(io.logdir)
+        self.send = ale_leg.LinkSend.for_leg(self.ios, "har", "gangleri", ADDR)
+        self.send.web = self.web
+        self.addCleanup(self.send.close)
+
+    def npx(self):
+        with open(self.npx_log) as fh:
+            return json.load(fh)
+
+    def test_go_runs_the_spec_s_test_one_way_with_the_env_t3_env_builds_and_the_result_is_read(self):
+        self.assertEqual(self.send.rundir, os.path.join(os.path.dirname(self.ios["har"].logdir), "traffic"),
+                         "beside the stations' run dirs, where no socket lives")
+        self.assertIsNone(self.send.prepare())
+        self.send.start()
+        self.send.go()
+        res, code, log = self.send.result(30)
+        self.assertEqual((code, res), (0, roundtrip_result("har", "gangleri")))
+        got = self.npx()
+        self.assertEqual(got["cwd"], self.web)
+        self.assertEqual(got["argv"], ["playwright", "test", "-c", "playwright.roundtrip.config.ts", "--grep",
+                                       ale_leg.LEG_SEND_TEST, "--timeout", str(ale_leg.LEG_SEND_TIMEOUT_MS)])
+        h, g = self.ios["har"], self.ios["gangleri"]
+        self.assertEqual(got["env"], {
+            "GALE_A": CALL["har"], "GALE_B": CALL["gangleri"], "GALE_A_ADDR": ADDR["har"], "GALE_B_ADDR": ADDR["gangleri"],
+            "GALE_A_URL": aw.KIOSK_ORIGIN.rstrip("/"), "GALE_B_URL": aw.KIOSK_ORIGIN.rstrip("/"),
+            "GALE_A_API": str(h.port), "GALE_B_API": str(g.port), "GALE_A_RELAY": h.kiosk, "GALE_B_RELAY": g.kiosk,
+            "GALE_RT_OUT": os.path.join(self.send.rundir, "roundtrip"),
+            "GALE_RT_JSON": os.path.join(self.send.rundir, "report.json"),
+            "GALE_RT_LEG_GO": os.path.join(self.send.rundir, "leg-go"), "GALE_RT_LEG_GO_MS": str(ale_leg.LEG_GO_MS)})
+        # Only the core's status is read, for the call each frame shows.
+        self.assertEqual(h.reqs + g.reqs, ["status", "status"])
+        self.send.close()
+        with open(log) as fh:
+            text = fh.read()
+        self.assertIn(", the go: go", text)
+        self.assertNotIn(CALL["har"], text, "the run's files are masked")
+
+    def test_6b_s_runner_runs_the_keep_test_with_its_own_go_and_how_long(self):
+        keep = ale_leg.LinkSend.for_leg(self.ios, "har", "gangleri", ADDR, keep=True)
+        keep.web = self.web
+        self.addCleanup(keep.close)
+        self.assertEqual(keep.rundir, os.path.join(os.path.dirname(self.ios["har"].logdir), "traffic-keep"))
+        os.environ["FAKE_RESULT_NAME"] = ale_leg.LEG_KEEP_RESULT
+        os.environ["FAKE_GO_VAR"] = "GALE_RT_LEG_KEEP_GO"
+        self.addCleanup(os.environ.pop, "FAKE_RESULT_NAME", None)
+        self.addCleanup(os.environ.pop, "FAKE_GO_VAR", None)
+        keep.start()
+        keep.go()
+        res, code, log = keep.result(30)
+        self.assertEqual((code, res), (0, roundtrip_result("har", "gangleri")))
+        got = self.npx()
+        self.assertEqual(got["argv"][4:6], ["--grep", ale_leg.LEG_KEEP_TEST])
+        self.assertEqual(got["env"]["GALE_RT_LEG_KEEP_GO"], os.path.join(keep.rundir, "leg-go"))
+        self.assertEqual(got["env"]["GALE_RT_LEG_KEEP_S"], str(ale_leg.LEG_KEEP_S))
+        self.assertEqual((got["env"]["GALE_RT_LEG_KEEP_DONE"], got["env"]["GALE_RT_LEG_KEEP_END"]),
+                         (os.path.join(keep.rundir, "leg-done"), os.path.join(keep.rundir, "leg-end")))
+        self.assertTrue(keep.wait_done(5), "the test ended")
+        keep.end()
+        self.assertTrue(os.path.exists(keep.end_path), "the leg's r, for the test's frames' window")
+        self.assertNotIn("GALE_RT_LEG_GO", got["env"], "3t's test is not started by 6b's go")
+        self.assertGreater(ale_leg.LEG_KEEP_S, ale_leg.OLD_BOUND_S)
+
+    def test_the_spec_names_the_keep_test_and_no_other_grep_picks_it(self):
+        with open(SPEC_TS, encoding="utf-8") as fh:
+            spec = fh.read()
+        titles = [m.group(2) for m in re.finditer(r"^test\((['\"])(.*?)\1,", spec, re.M)]
+        mine = [t for t in titles if re.search(ale_leg.LEG_KEEP_TEST, t)]
+        self.assertEqual(len(mine), 1, titles)
+        for grep in (aw.T3_TEST, aw.STAND_TEST, aw.ALE_SEND_TEST, ale_leg.LEG_SEND_TEST):
+            self.assertNotRegex(mine[0], grep)
+        self.assertNotRegex([t for t in titles if re.search(ale_leg.LEG_SEND_TEST, t)][0], ale_leg.LEG_KEEP_TEST)
+        self.assertIn(f"save('{ale_leg.LEG_KEEP_RESULT}', r)", spec)
+        self.assertIn("GALE_RT_LEG_KEEP_DONE", spec)
+        self.assertIn("GALE_RT_LEG_KEEP_END", spec)
+        self.assertIn("process.env.GALE_RT_LEG_KEEP_GO", spec)
+        self.assertIn("GALE_RT_LEG_KEEP_S", spec)
+
+    def test_6c_s_runner_runs_the_arq_test_with_its_own_go(self):
+        arq = ale_leg.LinkSend.for_leg(self.ios, "har", "gangleri", ADDR, arq=True)
+        arq.web = self.web
+        self.addCleanup(arq.close)
+        self.assertEqual(arq.rundir, os.path.join(os.path.dirname(self.ios["har"].logdir), "traffic-arq"))
+        os.environ["FAKE_RESULT_NAME"] = ale_leg.LEG_ARQ_RESULT
+        os.environ["FAKE_GO_VAR"] = "GALE_RT_LEG_ARQ_GO"
+        self.addCleanup(os.environ.pop, "FAKE_RESULT_NAME", None)
+        self.addCleanup(os.environ.pop, "FAKE_GO_VAR", None)
+        arq.start()
+        arq.go()
+        res, code, log = arq.result(30)
+        self.assertEqual((code, res), (0, roundtrip_result("har", "gangleri")))
+        got = self.npx()
+        self.assertEqual(got["argv"][4:6], ["--grep", ale_leg.LEG_ARQ_TEST])
+        self.assertEqual(got["env"]["GALE_RT_LEG_ARQ_GO"], os.path.join(arq.rundir, "leg-go"))
+        for other in ("GALE_RT_LEG_GO", "GALE_RT_LEG_KEEP_GO", "GALE_RT_LEG_KEEP_S"):
+            self.assertNotIn(other, got["env"], "3t's and 6b's tests are not started by 6c's go")
+
+    def test_the_spec_names_the_arq_test_and_no_other_grep_picks_it(self):
+        with open(SPEC_TS, encoding="utf-8") as fh:
+            spec = fh.read()
+        titles = [m.group(2) for m in re.finditer(r"^test\((['\"])(.*?)\1,", spec, re.M)]
+        mine = [t for t in titles if re.search(ale_leg.LEG_ARQ_TEST, t)]
+        self.assertEqual(len(mine), 1, titles)
+        for grep in (aw.T3_TEST, aw.STAND_TEST, aw.ALE_SEND_TEST, aw.ARQ_PW_TEST, ale_leg.LEG_SEND_TEST,
+                     ale_leg.LEG_KEEP_TEST):
+            self.assertNotRegex(mine[0], grep)
+        for t in titles:
+            if t != mine[0]:
+                self.assertNotRegex(t, ale_leg.LEG_ARQ_TEST)
+        self.assertIn(f"save('{ale_leg.LEG_ARQ_RESULT}', ", spec)
+        self.assertIn("process.env.GALE_RT_LEG_ARQ_GO", spec)
+
+    def test_stop_ends_the_test_with_nothing_sent(self):
+        self.send.start()
+        self.send.stop()
+        res, code, _ = self.send.result(30)
+        self.assertEqual((res, code), (None, 0))
+
+    def test_close_stops_a_test_still_waiting_for_its_go(self):
+        self.send.start()
+        self.send.close()
+        self.assertIsNotNone(self.send.proc.poll())
+        self.assertFalse(os.path.exists(self.send.go_path))
+
+    def test_prepare_runs_npm_ci_where_gale_web_has_no_node_modules(self):
+        os.rmdir(os.path.join(self.web, "node_modules"))
+        self.assertIsNone(self.send.prepare())
+        self.assertEqual((self.npx()["argv"], self.npx()["cwd"]), (["ci"], self.web))
+        os.environ["FAKE_NPM_EXIT"] = "1"
+        self.addCleanup(os.environ.pop, "FAKE_NPM_EXIT", None)
+        self.assertEqual(self.send.prepare(), "gale-web has no node_modules, and npm ci exited 1 (log: "
+                                              f"{os.path.join(self.send.rundir, 'npm-ci.log')})")
+
+    def test_the_spec_names_the_test_and_no_other_tier_s_grep_picks_it(self):
+        with open(SPEC_TS, encoding="utf-8") as fh:
+            spec = fh.read()
+        titles = [m.group(2) for m in re.finditer(r"^test\((['\"])(.*?)\1,", spec, re.M)]
+        mine = [t for t in titles if re.search(ale_leg.LEG_SEND_TEST, t)]
+        self.assertEqual(len(mine), 1, titles)
+        for grep in (aw.T3_TEST, aw.STAND_TEST, aw.ALE_SEND_TEST):
+            self.assertNotRegex(mine[0], grep)
+        self.assertIn(f"save('{ale_leg.LEG_SEND_RESULT}', r)", spec)
+        self.assertIn("process.env.GALE_RT_LEG_GO", spec)
+
+
+# A fake ssh: records its arguments, says why on stderr and exits 255, as ssh does when it cannot get in.
+FAKE_SSH = r'''#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["FAKE_SSH_LOG"], "a") as fh:
+    fh.write(json.dumps(sys.argv[1:]) + "\n")
+sys.stderr.write("Warning: Permanently added the host key.\n" + os.environ["FAKE_SSH_FAIL"] + "\n")
+sys.exit(255)
+'''
+
+
+class Remote(unittest.TestCase):
+    """The leg through the real StationIO and on_kiosk, over a fake ssh that cannot get in."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="ale-leg.", dir=os.environ.get("TMPDIR") or None)
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        bin_ = os.path.join(self.tmp, "bin")
+        os.makedirs(bin_)
+        ssh = os.path.join(bin_, "ssh")
+        with open(ssh, "w") as fh:
+            fh.write(FAKE_SSH)
+        os.chmod(ssh, os.stat(ssh).st_mode | stat.S_IXUSR)
+        self.log = os.path.join(self.tmp, "ssh.argv")
+        env = {"PATH": bin_ + os.pathsep + os.environ.get("PATH", ""), "FAKE_SSH_LOG": self.log,
+               "FAKE_SSH_FAIL": "mint@gangleri: Permission denied (publickey)."}
+        saved = {k: os.environ.get(k) for k in env}
+        self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+                                 for k, v in saved.items()])
+        os.environ.update(env)
+
+    def test_a_remote_failure_carries_ssh_s_stderr_line_and_no_control_socket_is_forwarded(self):
+        ios = {}
+        for st in ("gangleri", "har"):
+            os.makedirs(os.path.join(self.tmp, st))
+            ios[st] = aw.StationIO(st, os.path.join(self.tmp, st), ctl=False)
+            ios[st].local = False
+            self.addCleanup(ios[st].close)
+        lines = []
+        rc = ale_leg.leg("gangleri", "har", ios, ADDR, out=lines.append)
+        self.assertEqual(rc, 1)
+        self.assertEqual(lines, ["FAIL gangleri: SETTINGS: the ssh tunnel to gangleri failed: "
+                                 "mint@gangleri: Permission denied (publickey)."])
+        with open(self.log) as fh:
+            argv = json.load(fh)
+        forwards = [argv[i + 1] for i, x in enumerate(argv) if x == "-L"]
+        self.assertEqual(len(forwards), 2, forwards)                    # the core's port and the kiosk's relay
+        self.assertTrue(any(re.fullmatch(r"\d+:127\.0\.0\.1:4100", f) for f in forwards), forwards)
+        self.assertTrue(any(f.endswith(":" + aw.KIOSK_SOCK) for f in forwards), forwards)
+        self.assertNotIn(aw.CTL_SOCK, json.dumps(argv))
+
+    def test_a_deep_run_dir_still_gives_a_socket_path_under_the_limit(self):
+        # the run dir as choice 6 made it from a deep worktree: REPO/local/ale-leg/<UTC>/<station>, the socket 108 bytes
+        utc = "20261204T120000Z"
+        stem = os.path.join("local", "ale-leg", utc, "har")
+        base_path = os.path.join(self.tmp, "r", stem, "har-kiosk.sock")
+        pad = aw.SOCKET_PATH_MAX + 1 - len(os.fsencode(base_path))
+        run = os.path.join(self.tmp, "r" + "d" * max(pad, 0), stem)
+        os.makedirs(run)
+        self.assertGreater(len(os.fsencode(os.path.join(run, "har-kiosk.sock"))), aw.SOCKET_PATH_MAX)
+        io = aw.StationIO("har", run, ctl=True)
+        io.local = False
+        self.addCleanup(io.close)
+        with self.assertRaises(aw.DriverError) as e:
+            io.open()
+        self.assertIn("Permission denied", str(e.exception), "ssh was called; no length refusal")
+        with open(self.log) as fh:
+            argv = json.load(fh)
+        forwards = [argv[i + 1] for i, x in enumerate(argv) if x == "-L"]
+        socks = [f.split(":")[0] for f in forwards if f.endswith(".sock")]
+        self.assertEqual(len(socks), 2, forwards)
+        for p in socks:
+            self.assertLessEqual(len(os.fsencode(p)), aw.SOCKET_PATH_MAX, p)
+            self.assertFalse(p.startswith(run), "the sockets are not in the run dir")
+            self.assertEqual(os.path.dirname(p), io.sockdir)
+        self.assertEqual(stat.S_IMODE(os.stat(io.sockdir).st_mode), 0o700)
+        self.assertTrue(os.path.isfile(os.path.join(run, "ssh.log")), "the log stays in the run dir")
+        sockdir = io.sockdir
+        io.close()
+        self.assertFalse(os.path.exists(sockdir), "the socket directory is removed when the run closes")
+
+
+class TunnelSockets(unittest.TestCase):
+    """The ssh -L local sockets: a short private directory, and a path over the limit refused before ssh."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="sock.", dir=os.environ.get("TMPDIR") or None)
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def test_tunnel_dir_skips_the_refused_and_the_too_deep_roots(self):
+        deep = os.path.join(self.tmp, "d" * 100)
+        os.makedirs(deep)
+        d = aw.tunnel_dir(["/tmp", deep] + aw.tunnel_roots())
+        self.addCleanup(os.rmdir, d)
+        parent = os.path.dirname(d)
+        self.assertNotEqual(parent, os.path.realpath(deep))
+        self.assertIn(parent, [os.path.realpath(r) for r in aw.tunnel_roots()])
+        self.assertEqual(stat.S_IMODE(os.stat(d).st_mode), 0o700)
+
+    def test_tunnel_dir_with_no_root_that_fits_is_a_driver_error(self):
+        deep = os.path.join(self.tmp, "d" * 100)
+        os.makedirs(deep)
+        with self.assertRaises(aw.DriverError) as e:
+            aw.tunnel_dir(["/tmp", "/var/tmp", "/dev/shm", deep, os.path.join(self.tmp, "missing")])
+        self.assertIn("107 bytes", str(e.exception))
+
+    def test_the_default_roots_give_a_path_under_the_limit(self):
+        d = aw.tunnel_dir()
+        self.addCleanup(os.rmdir, d)
+        for real in ("/tmp", "/var/tmp", "/dev/shm"):
+            self.assertFalse(d == real or d.startswith(real + "/"), d)
+        p = os.path.join(d, "x" * (aw.TUNNEL_SOCK_NAME_MAX - len("-kiosk.sock")) + "-kiosk.sock")
+        self.assertLessEqual(len(os.fsencode(p)), aw.SOCKET_PATH_MAX)
+
+    def test_a_socket_path_over_the_limit_is_refused_before_ssh(self):
+        called = []
+        keep = aw.subprocess.Popen
+        aw.subprocess.Popen = lambda *a, **k: called.append(a) or keep(["true"])
+        try:
+            long_ = os.path.join(self.tmp, "x" * aw.SOCKET_PATH_MAX, "har-kiosk.sock")
+            with self.assertRaises(aw.DriverError) as e:
+                aw.open_tunnel("har", False, 4999, None, self.tmp, long_)
+        finally:
+            aw.subprocess.Popen = keep
+        self.assertEqual(called, [], "ssh was not called")
+        self.assertIn("over the 107-byte limit", str(e.exception))
+        self.assertEqual(aw.check_sock_path("/run/user/1/gws-x/har-kiosk.sock"), "/run/user/1/gws-x/har-kiosk.sock")
+        with self.assertRaises(aw.DriverError):
+            aw.check_sock_path("/" + "a" * aw.SOCKET_PATH_MAX)
+
+
+class Lead(unittest.TestCase):
+    """8e, the PTT lead (docs/test-procedure.md, "The PTT lead"): each station's median lead over its keys in the leg,
+    against its setting, within LEAD_TOLERANCE_MS (one 141B tone period)."""
+
+    def setUp(self):
+        self.saved = ale_leg.ctl
+        # each "io" here is its controller's status, its node's records (status.arq.tx) only when asked for them
+        ale_leg.ctl = lambda io, req: io if req.get("arq") == "history" else dict(io, arq={})
+
+    def tearDown(self):
+        ale_leg.ctl = self.saved
+
+    @staticmethod
+    def arq(leads, set_ms, at=KEEP_T0 + 10, stamp="ptt_up"):
+        return {"tx": [{"result": "sent", "ptt_on": ale_leg.utc(at + i), "lead_ms": x, "lead_set_ms": set_ms,
+                        "lead_stamp": stamp} for i, x in enumerate(leads)]}
+
+    def check(self, statuses, since=KEEP_T0):
+        lines = []
+        return ale_leg.lead_checks(statuses, since, lines.append), lines
+
+    def test_a_lead_on_its_setting_passes_and_the_pi_s_old_stamp_fails_by_draws_ptt_s_run(self):
+        # choice 6, 2026-12-02: the Pi stamped PTT on before draws-ptt ran (113 to 115 ms against 100); gale-key 52
+        gangleri = {"arq": self.arq([52.4, 52.1, 52.6], 50),
+                    "ale": {"key_leads": [{"what": "responding", "ptt_on": KEEP_T0 + 5, "lead_ms": 52.3,
+                                           "lead_set_ms": 50, "stamp": "ptt_up"}]}}
+        har = {"arq": self.arq([114.0, 113.0, 115.0, 114.0], 100, stamp="before_ptt")}
+        rc, lines = self.check({"gangleri": gangleri, "har": har})
+        self.assertEqual(rc, 1)
+        self.assertEqual(lines, [
+            "MEASURED gangleri: the PTT lead, PTT on to the audio's start: 4 keys (3 ARQ, 1 ALE), least 52.1 ms, median "
+            "52.4 ms, most 52.6 ms, set to 50 ms",
+            "PASS gangleri: the PTT lead: median 52.4 ms, +2.4 ms off its setting 50 ms, within 8 ms (one 141B tone "
+            "period)",
+            "MEASURED har: the PTT lead, PTT on to the audio's start: 4 keys (4 ARQ, 0 ALE), least 113.0 ms, median 114.0 "
+            "ms, most 115.0 ms, set to 100 ms; 4 stamped before PTT was asked on (a draws-txwav before ptt_order)",
+            "FAIL har: the PTT lead: median 114.0 ms, +14.0 ms off its setting 100 ms, past 8 ms (one 141B tone period)"])
+
+    def test_the_tolerance_is_both_ways_and_8_ms_passes(self):
+        for leads, ok in (([108.0], True), ([108.1], False), ([92.0], True), ([91.9], False)):
+            rc, lines = self.check({"har": {"arq": self.arq(leads, 100)}})
+            self.assertEqual(rc, 0 if ok else 1, lines)
+
+    def test_no_key_no_one_setting_or_a_key_from_before_the_leg_fails(self):
+        rc, lines = self.check({"har": {"arq": {"tx": []}, "ale": {}}})
+        self.assertEqual((rc, lines), (1, ["FAIL har: the PTT lead: no key in this leg told its lead (status.arq.tx, "
+                                           "status.ale.key_leads)"]))
+        rc, lines = self.check({"har": {"arq": self.arq([101.0], 100, at=KEEP_T0 - 60)}})
+        self.assertEqual(rc, 1, "a key before the leg is not this leg's")
+        old = {"arq": {"tx": self.arq([101.0], None)["tx"] + self.arq([102.0], 100, at=KEEP_T0 + 20)["tx"]}}
+        rc, lines = self.check({"har": old})
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL har: the PTT lead: its keys do not report the one lead they were set to (100, None)", lines)
+
+
+class CasBreakdown(unittest.TestCase):
+    """6c's MEASURED line for CAS-1's set-up, broken down from both controllers' status.arq: choice 6's records of
+    2026-12-02 (PHYSICAL LINK REQUEST to FULL RESET ACK, 15378 ms), Har calling, Gangleri called."""
+
+    @staticmethod
+    def tx(typ, at, ordered, ptt, audio, air):
+        u = "2026-12-02T04:13:"
+        return {"at": u + at, "result": "sent", "frames": [{"type": typ}], "air_s": air, "ordered_at": u + ordered,
+                "ptt_on": u + ptt, "audio_start": u + audio}
+
+    def after(self):
+        u = "2026-12-02T04:13:"
+        har = {"tx": [self.tx("PHYSICAL LINK REQUEST", "16.004", "16.222", "16.454", "16.567", 2.205),
+                      self.tx("FULL RESET CMD", "25.035", "25.249", "25.480", "25.594", 1.605)],
+               "rx": [{"at": u + "23.533", "type": "PHYSICAL LINK ACCEPTED", "result": "to the node"},
+                      {"at": u + "31.382", "type": "FULL RESET ACK", "result": "to the node"}]}
+        gangleri = {"tx": [self.tx("PHYSICAL LINK ACCEPTED", "20.628", "20.724", "20.955", "21.010", 2.205),
+                           self.tx("FULL RESET ACK", "29.057", "29.124", "29.381", "29.436", 1.605)],
+                    "rx": [{"at": u + "19.126", "type": "PHYSICAL LINK REQUEST", "result": "to the node"},
+                           {"at": u + "27.555", "type": "FULL RESET CMD", "result": "to the node"}]}
+        return {"har": har, "gangleri": gangleri}
+
+    def test_the_set_up_is_accounted_burst_by_burst(self):
+        since = ale_leg.epoch("2026-12-02T04:13:10.000Z")
+        legs, why = ale_leg.cas_breakdown("har", "gangleri", self.after(), since)
+        self.assertIsNone(why)
+        self.assertEqual(sum(x["ms"] for x in legs), 15378, "the legs sum to the set-up")
+        for x in legs:
+            parts = (x["guard"] or 0) + x["order"] + x["to_ptt"] + x["lead"] + x["silence"] + x["preamble"] + \
+                x["block_ms"] + x["tail"] + x["end"]
+            self.assertLessEqual(abs(parts - x["ms"]), 2, x)  # each stamp rounded to the ms
+        self.assertEqual([(x["short"], x["from"], x["blocks"], x["guard"]) for x in legs],
+                         [("PLR", "har", 2, None), ("PLA", "gangleri", 2, 1502), ("FRC", "har", 1, 1502),
+                          ("FRA", "gangleri", 1, 1502)])
+        self.assertEqual(ale_leg.cas_line("har", 15378, legs),
+                         "MEASURED har: CAS-1 set-up (PHYSICAL LINK REQUEST to its FULL RESET ACK): 15378 ms, accounted, "
+                         "15378 ms by the bursts' stamps: 4 bursts, none sent again (PLR from har, PLA from gangleri, FRC "
+                         "from har, FRA from gangleri); on the air 6020 ms (600S preambles 4 x 600, interleaver blocks "
+                         "2+2+1+1 x 600, filter tails 20); lead silence 4 x 200; rx_guard 1502+1502+1502 (4506); the "
+                         "receivers' end of burst and hand-over to the node 2169 (--rx-gap 500 each); key order to audio "
+                         "1288 (order to PTT on 951, PTT on to audio 337); build and checks to the order 595")
+        # 6020 + 4 x 200 + 4506 + 2169 + 1288 + 595 = 15378: nothing left unexplained
+
+    def test_a_burst_with_no_stamps_or_never_handed_over_is_not_broken_down(self):
+        after = self.after()
+        del after["gangleri"]["tx"][0]["ordered_at"]
+        self.assertEqual(ale_leg.cas_breakdown("har", "gangleri", after, 0)[1],
+                         "gangleri's PHYSICAL LINK ACCEPTED carries no ordered_at (a gale-rx before the set-up's stamps)")
+        after = self.after()
+        after["har"]["rx"].pop()
+        self.assertEqual(ale_leg.cas_breakdown("har", "gangleri", after, 0)[1],
+                         "har's node was handed no FULL RESET ACK after gangleri keyed it")
+
+
+class StationIONoCtl(unittest.TestCase):
+    def test_ctl_false_drops_the_control_socket_alone(self):
+        here = aw.socket.gethostname().split(".")[0]
+        io = aw.StationIO(here, ctl=False)
+        io.open()
+        self.assertEqual((io.port, io.ctl, io.kiosk), (aw.CORE_PORT, None, aw.KIOSK_SOCK))
+        with self.assertRaises(aw.DriverError):
+            io.ctl_status()
+        io = aw.StationIO(here)
+        io.open()
+        self.assertEqual((io.ctl, io.kiosk), (aw.CTL_SOCK, aw.KIOSK_SOCK), "T2 and T3 as before")
+
+
+if __name__ == "__main__":
+    unittest.main()

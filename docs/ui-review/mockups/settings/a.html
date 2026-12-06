@@ -1,0 +1,427 @@
+<!doctype html>
+<!--
+  UI review, Phase 5, Task 5.5: SETTINGS (E11, E12), alternative A, "radio silence and ALE answers first, then
+  the settings table with / to find a row by label". The read-only table "What this box runs with" moves to
+  DETAILS: see details.html beside this page.
+  Static mockup: fake data in the stub's shapes (core/stub-optable.ts settings_list rows; the row labels are the
+  core's text), words from apps/gale-web/sheets/new/*.json. No network request, no import. Never imported by the
+  app and never run by a test. Removed when SETTINGS's layout is built (Phase 7).
+  Left out as engineering (the engineering kiosk is separate, Alex 2026-12-04): PTT line, Key by CAT command,
+  Engineering readouts.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SETTINGS, alternative A (mockup)</title>
+<style>
+  :root {
+    --amber: #ffb000; --bg: #0b0906; --bright: #ffd27a; --dim: #a8740a; --fg: #ffb000; --green: #5bd16b;
+    --line: #4a3608; --magenta: #d24bd2; --magenta-fg: #ffffff; --panel: #16110a; --red: #ff4a3a;
+    --sel-bg: #ffb000; --sel-fg: #0b0906; --font: 'IBM Plex Mono', monospace; --locked-border: dashed;
+  }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 15px; }
+  .frame { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+  .title, .actions, .help { flex: 0 0 auto; display: flex; align-items: center; gap: 1ch; padding: 0.15em 1ch;
+    white-space: nowrap; overflow: hidden; border: 0 solid var(--line); }
+  .title { background: var(--panel); border-bottom-width: 1px; }
+  .screenId, .station { color: var(--bright); font-weight: 700; }
+  .screenLabel, .dim { color: var(--dim); }
+  .layerBadge { border: 1px solid var(--line); padding: 0 0.5ch; }
+  .spacer { flex: 1 1 auto; }
+  .screenWrap { flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; }
+  .screen { padding: 0.5em 2ch; }
+  h1 { font-size: 1.1em; font-weight: 700; margin: 0 0 0.6em; color: var(--bright); }
+  p { margin: 0.3em 0; }
+  .errorText { color: var(--red); }
+  .panel { border: 1px solid var(--fg); padding: 0.4em 1ch; margin: 0.5em 0; }
+  .panelTitle { color: var(--bright); margin: 0.6em 0 0.3em; font-size: 1em; font-weight: 400; }
+  table { border-collapse: collapse; margin: 0.3em 0; }
+  th { text-align: left; color: var(--bright); font-weight: 400; padding: 0 2ch 0 0; border-bottom: 1px solid var(--line); }
+  td { padding: 0 2ch 0 0; }
+  tr.sel td { background: var(--sel-bg); color: var(--sel-fg); }
+  .input, .filter { background: var(--bg); color: var(--fg); border: 1px solid var(--line); font: inherit; padding: 0 0.5ch; }
+  .filter { width: 24ch; }
+  .input:focus, .filter:focus { outline: 1px solid var(--fg); }
+  .fieldLabel { color: var(--dim); }
+  .actions { border-top-width: 1px; flex-wrap: wrap; color: var(--bright); font-weight: 700; }
+  .action b { margin-right: 0.5ch; }
+  .help { border-top-width: 1px; color: var(--dim); }
+  .help.errorText { color: var(--red); }
+  .confirm { flex: 0 0 auto; border-top: 2px solid var(--fg); background: var(--panel); padding: 0.3em 1ch; }
+  .confirmTitle { font-weight: 700; color: var(--bright); }
+  .confirmAsk { display: flex; gap: 2ch; align-items: center; margin-top: 0.2em; }
+  .confirmQuestion { color: var(--bright); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="frame">
+  <div class="title">
+    <span class="screenId" id="tb-id">SETTINGS</span>
+    <span class="screenLabel" id="tb-label">Settings (SETTINGS)</span>
+    <span class="layerBadge">Station setup</span>
+    <span class="spacer"></span>
+    <span class="station">AAM491</span>
+    <span class="clock">01:58:31Z</span>
+  </div>
+  <div class="screenWrap"><section class="screen" id="screen" data-testid="screen-SETTINGS"></section></div>
+  <div class="confirm" id="confirm" hidden></div>
+  <div class="actions" id="bar"></div>
+  <div class="help" id="help"></div>
+</div>
+<script>
+'use strict';
+// ---- Fake data in the stub's shapes. Rows: settings_list (core/stub-optable.ts opTable), in the core's order,
+// with gale-web's least gates (screens/settings/rows.ts MIN_GATE). Labels and help are the core's text.
+const R = (key, group, label, type, value, extra) => ({ key, group, label, type, value, def: '', source: 'default', applies: 'restart', gate: 'none', help: '', ...extra });
+const ROWS = [
+  R('station', 'Station', 'Station call', 'call', 'AAM491', { source: 'config', gate: 'confirm', help: "This station's call: letters A-Z, digits and -, at most 16.",
+    warning: 'A new call starts its own message store at the next start; the old one is kept. New station keys are made for it: read the new fingerprint to your keymaster by voice.' }),
+  R('tx-mode', 'Station', 'Modem mode', 'text', '600S', { source: 'config', gate: 'confirm', help: 'The gale-tx mode the station sends in, like 600S.' }),
+  R('service-calls', 'Station', 'Service calls', 'action', '', { call: 'identity_set', help: 'The calls this station answers to and identifies with in each service whose table names an identity file.' }),
+  R('cipher', 'Station', 'Cipher', 'action', '', { call: 'cipher_install, cipher_remove', help: "Install or remove the station's cipher module." }),
+  R('services', 'Services', 'Services worked', 'list', 'mars', { def: 'mars amateur', source: 'operator', applies: 'now', help: 'The services this station works, from those whose table lets it. A service off has its channels out of the scan and every send of it refused; nothing is ever forwarded or copied between services.' }),
+  R('no-acks', 'Traffic', "Don't answer with ACKs", 'bool', 'no', { def: 'no', help: 'Received messages are not answered with an ACK.' }),
+  R('max-attempts', 'Traffic', 'Tries before a message fails', 'int', '3', { def: '3', min: 1, max: 20, help: 'Modem failures before a message is marked failed.' }),
+  R('ack-timeout', 'Traffic', 'Wait for an ACK', 'int', '120', { def: '120', min: 0, max: 3600, unit: 's', help: 'Seconds to wait for an ACK before sending again; 0 never sends again.' }),
+  R('ack-retries', 'Traffic', 'Sends again without an ACK', 'int', '2', { def: '2', min: 0, max: 10, help: 'Sends after the first before a message waits as unacked.' }),
+  R('tx-gap', 'Traffic', 'Quiet time before keying', 'int', '6', { def: '6', min: 0, max: 120, unit: 's', help: 'Quiet seconds after any send or receive before the station sends.' }),
+  R('link-gate', 'Traffic', 'Send only with a link', 'bool', 'no', { def: 'no', help: 'Hold each message until the radio reports a link to its station.' }),
+  R('link-wait', 'Traffic', 'Give up without a link', 'int', '0', { def: '0', min: 0, max: 86400, unit: 's', help: 'With send only with a link: give up on a message after this long; 0 waits.' }),
+  R('handling', 'Traffic', 'Handling times', 'list', '10,30,180,360', { def: '10,30,180,360', help: 'Minutes before an unsent FLASH, IMMEDIATE, PRIORITY and ROUTINE message is logged as late (four numbers; 0 turns one off).' }),
+  R('expire-h', 'Traffic', 'Expire after', 'int', '0', { def: '0', min: 0, max: 720, unit: 'h', gate: 'confirm', help: 'Hours after filing that a message still queued, held or unacked expires; 0 never.' }),
+  R('parts-hold-h', 'Traffic', 'Hold incomplete parts', 'int', '72', { def: '72', min: 0, max: 720, unit: 'h', gate: 'confirm', help: 'Hours to hold a message sent in parts for its missing parts; 0 holds forever.' }),
+  R('parts-resend-per-hour', 'Traffic', 'Parts sent again per hour', 'int', '12', { def: '12', min: 0, max: 600, help: 'Parts sent again from the resend queue, at most this many an hour; 0 no cap.' }),
+  R('raw-rx-log', 'Traffic', 'Keep every burst heard', 'choice', 'on', { def: 'on', choices: ['on', 'off'], help: 'Keep each burst as heard, one file a day.' }),
+];
+for (const r of ROWS) { r.started = r.value; if (r.type === 'bool') r.choices = ['yes', 'no']; }
+// services_list, as SETTINGS draws it.
+const SERVICES = [
+  { service: 'mars', name: 'MARS', worked: true, sends: '16L_P2P_FULL, ACP127_PLAINDRESS, PLAIN', id: 'no' },
+  { service: 'amateur', name: 'Amateur', worked: false, sends: '16L_P2P_FULL, ACP127_PLAINDRESS, PLAIN', id: 'yes' },
+];
+const S = { mode: 'idle', selKey: null, find: '', note: '', err: false, edit: null, want: null, svcSel: 0, ask: null, away: null, emcon: false, ale: false };
+
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const say = (text, err) => { S.note = text; S.err = !!err; };
+const valueText = (r, v = r.value) => (v === '' ? '-' : r.unit ? `${v} ${r.unit}` : v);
+const shown = () => ROWS.filter((r) => !S.find || r.label.toLowerCase().includes(S.find.toLowerCase()));
+const picked = () => shown().find((r) => r.key === S.selKey);
+const gateWords = (g) => (g === 'none' ? 'one question' : 'typed, then one question');
+function rangeText(r) {
+  if (r.type === 'int') return `${r.min} to ${r.max}${r.unit ? ` ${r.unit}` : ''}`;
+  if (r.type === 'bool') return 'yes or no';
+  if (r.type === 'choice') return r.choices.join(', ');
+  if (r.type === 'call') return 'a station call';
+  if (r.type === 'action') return `set with ${r.call}`;
+  if (r.type === 'list') return 'a list';
+  return 'text';
+}
+function cellValue(r) {
+  if (r.type === 'action') return /identity_set/.test(r.call) ? "Enter: a service's calls" : 'Enter: KEYS (I, R)';
+  return `${valueText(r)}${r.applies === 'restart' && r.value !== r.started ? ' (from the next start)' : ''}`;
+}
+
+// ---- Questions (frame.json confirm).
+function ask(spec) { S.ask = { typed: '', done: false, flash: '', ...spec }; S.mode = 'ask'; }
+function answer(yes) {
+  const a = S.ask;
+  S.ask = null;
+  S.mode = 'idle';
+  if (yes) a.yes(); else say('No: nothing was done');
+}
+
+// ---- Acts, in the screen's own words (screens/settings/acts.ts, sheets/new/settings.json).
+function change() {
+  const r = picked();
+  if (!r) return say('pick a setting first: Up and Down move, a click selects', true);
+  if (r.key === 'services') return openServices();
+  if (r.type === 'action') {
+    if (/cipher_/.test(r.call)) { S.away = { id: 'KEYS', label: 'Keymasters and cards (KEYS)', help: 'Whose key tapes this box takes, and the cards it holds: accept, refuse, check a card by voice.' }; return say('the cipher module: I installs one, R removes it (KEYS)'); }
+    S.mode = 'calls';
+    return;
+  }
+  S.edit = { r, value: r.value === '' && r.choices ? r.choices[0] : r.value };
+  S.mode = 'edit';
+}
+function problem(r, v) {
+  if (r.type === 'int') {
+    if (!/^-?\d+$/.test(v)) return 'a whole number';
+    if (Number(v) < r.min) return `at least ${r.min}`;
+    if (Number(v) > r.max) return `at most ${r.max}`;
+  }
+  if (r.type === 'call' && !/^[A-Z0-9-]{1,16}$/.test(v.toUpperCase())) return 'letters A-Z, digits and -, at most 16';
+  return null;
+}
+function save() {
+  const { r } = S.edit;
+  const v = (r.type === 'call' ? S.edit.value.toUpperCase() : S.edit.value).trim();
+  if (v === r.value) { S.edit = null; S.mode = 'idle'; return say(`${r.label} is ${v || 'empty'} already: nothing to set`); }
+  const bad = problem(r, v);
+  if (bad) return say(`not set: ${bad}`, true);
+  S.edit = null;
+  ask({ title: `Setting ${r.label}`, expect: r.gate === 'confirm' ? v : null,
+    lines: [`${r.label}: ${valueText(r)} becomes ${valueText(r, v)}.`,
+      r.applies === 'now' ? 'The core applies it at once; appliance.conf is never written.' : 'The core keeps it and uses it from the next start; appliance.conf is never written.',
+      ...(r.warning && r.gate !== 'none' ? [`The core says: ${r.warning}`] : []), `Gate: ${gateWords(r.gate)}.`],
+    question: r.gate === 'confirm' ? `Type ${v}, Enter, then y to set it.` : 'Set it?',
+    yes: () => {
+      r.value = v;
+      r.source = 'operator';
+      const parts = [`${r.label} is ${valueText(r)}`, r.applies === 'restart' && v !== r.started ? 'takes effect from the next start' : r.applies === 'now' ? 'takes effect now' : 'kept'];
+      if (r.key === 'station') parts.push('new station keys made; fingerprint PRAC NEWK EYSF INGR: read it to your keymaster by voice');
+      say(parts.join('; '));
+    } });
+}
+function reset() {
+  const r = picked();
+  if (!r) return say('pick a setting first: Up and Down move, a click selects', true);
+  if (r.type === 'action') return say(`not reset: ${r.label} is set with ${r.call}, not here`, true);
+  if (r.source !== 'operator') return say(`${r.label} has no value of yours to drop (it comes from ${r.source || 'the default'})`);
+  const gated = r.gate !== 'none';
+  ask({ title: `Reset ${r.label}`, expect: gated ? 'RESET' : null,
+    lines: [`${r.label}: your value ${valueText(r)} is dropped; ${r.def ? `the default, ${valueText(r, r.def)},` : "the config's or the default"} stands again.`,
+      r.applies === 'now' ? 'The core applies it at once; appliance.conf is never written.' : 'The core keeps it and uses it from the next start; appliance.conf is never written.',
+      ...(r.warning && gated ? [`The core says: ${r.warning}`] : [])],
+    question: gated ? 'Type RESET, Enter, then y to reset it.' : 'Reset it?',
+    yes: () => {
+      r.value = r.def;
+      r.source = 'default';
+      say(`${r.label} is ${valueText(r)} (the default or the config's again); ${r.applies === 'restart' && r.value !== r.started ? 'takes effect from the next start' : r.applies === 'now' ? 'takes effect now' : 'kept'}`);
+    } });
+}
+function openServices() { S.want = new Set(SERVICES.filter((x) => x.worked).map((x) => x.service)); S.svcSel = 0; S.mode = 'services'; }
+function setServices() {
+  const want = S.want;
+  const on = SERVICES.filter((x) => want.has(x.service) && !x.worked);
+  const off = SERVICES.filter((x) => !want.has(x.service) && x.worked);
+  S.want = null;
+  S.mode = 'idle';
+  if (!on.length && !off.length) return say('the services worked are as picked already: nothing to set');
+  const works = SERVICES.filter((x) => want.has(x.service)).map((x) => x.name).join(', ') || 'no service: nothing is scanned or sent';
+  ask({ title: 'Services worked',
+    lines: [...(on.length ? [`Turned on: ${on.map((x) => x.name).join(', ')}. Its channels rejoin the scan and its sends can go again.`] : []),
+      ...(off.length ? [`Turned off: ${off.map((x) => x.name).join(', ')}. Its channels leave the scan; every send of it is refused until it is on again; traffic heard in it is still stored, and its records stay.`] : []),
+      `Works: ${works}. In force now.`],
+    question: 'Set it?',
+    yes: () => {
+      for (const x of SERVICES) x.worked = want.has(x.service);
+      ROWS.find((r) => r.key === 'services').value = SERVICES.filter((x) => x.worked).map((x) => x.service).join(' ');
+      const parts = [`services worked: ${SERVICES.filter((x) => x.worked).map((x) => x.name).join(', ') || 'none'}`];
+      if (on.length) parts.push(`on: ${on.map((x) => x.name).join(', ')}`);
+      if (off.length) parts.push(`off: ${off.map((x) => x.name).join(', ')}`);
+      parts.push('the station controller has it');
+      say(parts.join('; '));
+    } });
+}
+function emcon() {
+  const on = S.emcon;
+  ask({ title: on ? 'Radio silence OFF (EMCON) (SETTINGS)' : 'Radio silence ON (EMCON) (SETTINGS)',
+    lines: on ? ['Sends go out again: what is waiting in Waiting to send (OUTBOX) goes, each as it was asked.', 'No standing grant comes back by itself: each is given again with its own y.']
+      : ['Radio silence: nothing is sent, acks included, until it is turned off. It holds across a restart.', 'Every standing grant is revoked: machine mode, auto-QSL, routing and ALE answers.', 'After radio silence is OFF, turn each one on again: each asks for its own y.'],
+    question: on ? 'Turn radio silence (EMCON) OFF?' : 'Turn radio silence (EMCON) ON?',
+    yes: () => {
+      S.emcon = !on;
+      if (S.emcon) S.ale = false;
+      say(S.emcon ? 'radio silence ON (EMCON): nothing is sent; every standing grant is revoked' : 'radio silence OFF (EMCON): sends go out again; standing grants stay off until each is given its y');
+    } });
+}
+function aleAnswers() {
+  const on = S.ale;
+  ask({ title: on ? 'ALE answers OFF (SETTINGS)' : 'ALE answers ON (SETTINGS)',
+    lines: on ? ['An ALE call to this station is no longer answered. A link up now keeps to its end.']
+      : ['The station answers an ALE call to its own address by itself, inside the reply window, as MIL-STD-188-141B Appendix A requires: one response frame, and nothing else.',
+        'Never a group, net or all-station call. Each answer obeys radio silence (EMCON), the hourly cap and the automatic-control segments, and shows on the radio as keyed.',
+        'It stays ON until a turns it OFF, radio silence (EMCON) goes ON, or the keying service restarts.'],
+    question: on ? 'Turn ALE answers OFF?' : 'Turn ALE answers ON?',
+    yes: () => { S.ale = !on; say(S.ale ? 'ALE answers ON: a call to this station is answered' : 'ALE answers OFF: an ALE call to this station is not answered'); } });
+}
+const SCREENS = {
+  SCHEDULE: ['Net schedule (SCHEDULE)', 'The net schedule, the one schedule: add, change, remove a net. A channel goes by its designator.'],
+  CHANNELS: ['Channels (CHANNELS)', "The channel plan: designators, labels, antenna ports, and the channel table of record's rows with their mode and source. No frequency; r reloads the table."],
+  BOOK: ['Station book (BOOK)', 'The station book: names and calls. Add, change, remove; t adds calls heard by itself, or stops.'],
+  STEPS: ['Station steps (STEPS)', 'The dummy-load, first on-air and ALE ANSWER steps: each one question, its typed answer, then y. Attested by an agent, by walk.'],
+};
+const go = (id) => () => { S.away = { id, label: SCREENS[id][0], help: SCREENS[id][1] }; };
+
+// ---- Keys, as sheets/new/radio.json "radio-SETTINGS" draws them; / as msg.json's Find.
+const K = {
+  change: { key: 'Enter', label: 'Change', help: 'Change the picked setting. A locked one says why and stays as it is.' },
+  reset: { key: 'r', label: 'Reset', help: "Drop your value of the picked setting: the config's or the default stands again (asks first)." },
+  services: { key: 's', label: 'Services', help: 'Turn a service off or on: the pick, then one y.' },
+  'ale-on': { key: 'a', label: 'ALE answers ON', help: 'Answer ALE calls to this station by itself: a standing grant, with its own y.' },
+  'ale-off': { key: 'a', label: 'ALE answers OFF', help: 'Stop answering ALE calls to this station (asks first).' },
+  'emcon-on': { key: 'e', label: 'Radio silence ON', help: 'Turn radio silence (EMCON) on: nothing is sent, and every standing grant is revoked (asks first).' },
+  'emcon-off': { key: 'e', label: 'Radio silence OFF', help: 'Turn radio silence (EMCON) off: sends go out again; no standing grant comes back by itself (asks first).' },
+  find: { key: '/', label: 'Find', help: 'Show only the rows holding what you type. Esc leaves the box.' },
+  schedule: { key: 'n', label: 'Schedule', help: 'The net schedule (SCHEDULE).' },
+  channels: { key: 'c', label: 'Channels', help: 'The channel plan and the channel table of record (CHANNELS): labels, modes and sources, never a frequency.' },
+  book: { key: 'b', label: 'Book', help: 'The station book (BOOK).' },
+  steps: { key: 'p', label: 'Steps', help: 'The station steps (STEPS): the dummy load, the first on-air key and ALE ANSWER.' },
+  again: { key: 'g', label: 'Read again', help: 'Read the settings again now.' },
+  back: { key: 'Escape', show: 'Esc', label: 'Back', help: 'Back one screen.' },
+  close: { key: 'Escape', show: 'Esc', label: 'Close', help: 'Close the box; nothing changes.' },
+  save: { key: 'Ctrl+Enter', label: 'Set', help: "Asks first, by the setting's gate. Enter in the box does the same." },
+  'svc-toggle': { key: ' ', show: 'Space', label: 'Off / on', help: 'Turn the picked service off or on in the pick (nothing is set yet).' },
+  'svc-set': { key: 'Ctrl+Enter', label: 'Set', help: 'Set the services worked as picked: one y, then in force at once. Nothing keys.' },
+  down: { key: 'ArrowDown', show: 'Up/Down', label: 'Pick', help: 'Down' },
+  up: { key: 'ArrowUp', label: 'Up', help: 'Up', bar: false },
+};
+function moveRows(by) {
+  const rows = shown();
+  if (!rows.length) return;
+  const i = rows.findIndex((r) => r.key === S.selKey);
+  const n = i < 0 ? (by > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, i + by));
+  S.selKey = rows[n].key;
+}
+function actions() {
+  const close = { ...K.close, run: () => { S.edit = null; S.want = null; S.mode = 'idle'; } };
+  if (S.away) return [{ ...K.back, run: () => { S.away = null; } }];
+  if (S.mode === 'ask') return [];
+  if (S.mode === 'calls') return [close];
+  if (S.mode === 'edit') return [{ ...K.save, run: save }, close];
+  if (S.mode === 'services') {
+    return [
+      { ...K['svc-toggle'], run: () => { const x = SERVICES[S.svcSel]; if (S.want.has(x.service)) S.want.delete(x.service); else S.want.add(x.service); } },
+      { ...K['svc-set'], run: setServices }, close,
+      { ...K.down, run: () => { S.svcSel = Math.min(SERVICES.length - 1, S.svcSel + 1); } },
+      { ...K.up, run: () => { S.svcSel = Math.max(0, S.svcSel - 1); } },
+    ];
+  }
+  return [
+    { ...K.change, run: change },
+    { ...K.reset, run: reset },
+    { ...K.services, run: openServices },
+    { ...K[S.ale ? 'ale-off' : 'ale-on'], run: aleAnswers },
+    { ...K[S.emcon ? 'emcon-off' : 'emcon-on'], run: emcon },
+    { ...K.find, run: () => { S.mode = 'find'; } },
+    { ...K.schedule, run: go('SCHEDULE') },
+    { ...K.channels, run: go('CHANNELS') },
+    { ...K.book, run: go('BOOK') },
+    { ...K.steps, run: go('STEPS') },
+    { ...K.again, run: () => say('read again: the settings') },
+    { ...K.back, run: () => { S.away = { id: null, label: null, help: 'Back one screen.' }; } },
+    { ...K.down, run: () => moveRows(1) },
+    { ...K.up, run: () => moveRows(-1) },
+  ];
+}
+
+// ---- Drawing.
+function draw() {
+  const scr = document.getElementById('screen');
+  document.getElementById('tb-id').textContent = S.away && S.away.id ? S.away.id : 'SETTINGS';
+  document.getElementById('tb-label').textContent = S.away && S.away.id ? S.away.label : 'Settings (SETTINGS)';
+  if (S.away) {
+    scr.innerHTML = S.away.id ? `<h1>${esc(S.away.label)}</h1><p data-testid="away">${esc(S.away.help)}</p>` : '<p data-testid="away">Back one screen.</p>';
+  } else {
+    const rows = shown();
+    const p = picked();
+    const groups = [...new Set(ROWS.map((r) => r.group))].join(', ');
+    const svcPick = S.mode === 'services';
+    const svc = '<h2 class="panelTitle" data-testid="settings-services-title">Services</h2>'
+      + `<table data-testid="settings-services"><thead><tr><th>Service</th><th>Now</th>${svcPick ? '<th>Picked</th>' : ''}<th>Sends</th><th>Station ID</th></tr></thead><tbody>`
+      + SERVICES.map((x, i) => `<tr${svcPick && i === S.svcSel ? ' class="sel"' : ''}><td>${x.name}</td><td>${x.worked ? 'on' : 'off'}</td>`
+        + (svcPick ? `<td data-testid="service-pick">${S.want.has(x.service) ? '[x] work' : '[ ] off'}</td>` : '')
+        + `<td>${esc(x.sends)}</td><td>${x.id}</td></tr>`).join('') + '</tbody></table>'
+      + `<p class="dim" data-testid="settings-services-hint">${svcPick ? 'Space turns the picked service off or on; Ctrl+Enter sets it (one y); Esc leaves it as it was.'
+        : 's turns a service off or on. A service off has its channels out of the scan and every send of it refused; its records stay.'}</p>`;
+    let edit = '';
+    if (S.mode === 'edit') {
+      const r = S.edit.r;
+      const box = r.choices
+        ? `<select id="f-setting" class="input">${r.choices.map((c) => `<option${c === S.edit.value ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>`
+        : `<input id="f-setting" class="input" style="width:40ch" autocomplete="off" spellcheck="false" value="${esc(S.edit.value)}">`;
+      edit = `<div class="panel" data-testid="setting-edit"><div class="panelTitle" data-testid="setting-edit-title">${esc(r.label)}: now ${esc(valueText(r))}. Enter asks.</div>`
+        + `<label class="fieldLabel" for="f-setting">New value (${esc(rangeText(r))})</label> ${box}</div>`;
+    }
+    const calls = S.mode === 'calls' ? `<div class="panel" data-testid="calls-box"><div class="panelTitle">Service calls</div><div>${esc(ROWS.find((r) => r.key === 'service-calls').help)}</div></div>` : '';
+    const table = rows.length
+      ? '<table data-testid="settings-rows"><thead><tr><th>Setting</th><th>Value</th><th>May be</th><th>Class, gate</th></tr></thead><tbody>'
+        + rows.map((r) => `<tr data-testid="settings-row"${p && r.key === p.key ? ' class="sel" aria-selected="true"' : ''}><td>${esc(r.label)}</td><td>${esc(cellValue(r))}</td><td>${esc(rangeText(r))}</td><td>operator, ${r.gate}</td></tr>`).join('')
+        + '</tbody></table>'
+      : '<p class="dim" data-testid="settings-rows-empty">no settings</p>';
+    const detail = p ? [p.help, p.warning ? `Warning: ${p.warning}` : '',
+      p.type === 'action' ? '' : `From: ${p.source}${p.def ? `; default ${p.def}` : ''}; applies ${p.applies === 'now' ? 'at once' : 'at the next start'}${p.applies === 'restart' && p.value !== p.started ? '; the value saved differs from the one in force until the next start' : ''}.`]
+      .filter(Boolean).join(' ') : '';
+    scr.innerHTML = '<h1 data-testid="settings-title">Settings (SETTINGS)</h1>'
+      + `<p data-testid="settings-emcon">Radio silence (EMCON): <b>${S.emcon ? 'ON' : 'OFF'}</b>${S.emcon ? ' (e turns it off: while ON, nothing is sent and every standing grant is revoked).' : ' (e turns it on: while ON, nothing is sent and every standing grant is revoked).'}</p>`
+      + `<p data-testid="settings-ale">ALE answers: <b>${S.ale ? 'ON' : 'OFF'}</b>${S.ale ? " (a turns them off: a call to this station's own address is answered by itself, inside the reply window)." : " (a turns them on: a call to this station's own address is answered by itself, inside the reply window)."}</p>`
+      + edit + calls + svc
+      + `<p data-testid="settings-find"><b>/</b> Find <input id="f-find" class="filter" aria-label="Find in Settings" autocomplete="off" spellcheck="false" value="${esc(S.find)}"></p>`
+      + `<p class="dim" data-testid="settings-group">Rows go by group: ${groups}.${p ? ` Picked: ${esc(p.group)}, ${esc(p.label)}.` : ''}</p>`
+      + table
+      + (detail ? `<p class="dim" data-testid="setting-detail">${esc(detail)}</p>` : '')
+      + '<p class="dim" data-testid="settings-hint">Every setting is yours to change: some at once, some at the next start. A row marked locked is one this box refuses: Enter says why. r drops your value.</p>';
+  }
+  const c = document.getElementById('confirm');
+  if (S.ask) {
+    const a = S.ask;
+    c.hidden = false;
+    c.innerHTML = `<div class="confirmTitle" data-testid="confirm-title">${esc(a.title)}</div>`
+      + a.lines.map((l) => `<div data-testid="confirm-line">${esc(l)}</div>`).join('')
+      + (a.expect ? `<div data-testid="confirm-typed">${a.done ? `Typed: ${esc(a.expect)}. Now press y on the keyboard.` : `Type ${esc(a.expect)} on the keyboard, then Enter: ${esc(a.typed)}_`}</div>` : '')
+      + `<div class="confirmAsk"><span class="confirmQuestion" data-testid="confirm-question">${esc(a.question)}</span>`
+      + '<span><b>y</b> Yes: keyboard only</span><span><b>N</b> No (default)</span>'
+      + (a.flash ? `<span class="errorText" data-testid="confirm-flash">${esc(a.flash)}</span>` : '') + '</div>';
+  } else {
+    c.hidden = true;
+    c.innerHTML = '';
+  }
+  document.getElementById('bar').innerHTML = actions().filter((x) => x.bar !== false)
+    .map((x) => `<span class="action" data-testid="action-${esc(x.key)}" title="${esc(x.help)}"><b>${esc(x.show ?? x.key)}</b>${esc(x.label)}</span>`).join('');
+  const help = document.getElementById('help');
+  help.textContent = S.note || "The station's settings: operator ones changed with Enter, locked ones shown.";
+  help.className = S.note && S.err ? 'help errorText' : 'help';
+  document.body.dataset.state = S.away ? 'away' : S.mode;
+  const find = document.getElementById('f-find');
+  if (find) {
+    find.addEventListener('input', () => {
+      S.find = find.value;
+      if (!shown().some((r) => r.key === S.selKey)) S.selKey = null;
+      draw();
+    });
+    if (S.mode === 'find') { find.focus(); find.setSelectionRange(find.value.length, find.value.length); }
+  }
+  const box = document.getElementById('f-setting');
+  if (box) {
+    box.focus();
+    box.addEventListener(box.tagName === 'SELECT' ? 'change' : 'input', () => { S.edit.value = box.value; });
+  }
+}
+
+// ---- The keyboard.
+document.addEventListener('keydown', (e) => {
+  if (S.ask) {
+    e.preventDefault();
+    const a = S.ask;
+    a.flash = '';
+    if (a.expect && !a.done) {
+      if (e.key === 'Escape') answer(false);
+      else if (e.key === 'Enter') { if (a.typed === a.expect) a.done = true; else a.flash = 'not what is asked for: type it exactly, then Enter'; }
+      else if (e.key === 'Backspace') a.typed = a.typed.slice(0, -1);
+      else if (e.key.length === 1) a.typed += e.key;
+    } else if (e.key === 'y') answer(true);
+    else if (e.key === 'N' || e.key === 'n' || e.key === 'Escape') answer(false);
+    else a.flash = 'press y on the keyboard: a click never says yes';
+    return draw();
+  }
+  // The find box: typing filters; Enter or Esc leaves the box and keeps what is typed (as Received's Find).
+  if (S.mode === 'find') {
+    if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); S.mode = 'idle'; draw(); }
+    return;
+  }
+  const k = e.ctrlKey && e.key === 'Enter' ? 'Ctrl+Enter' : e.key;
+  if (S.mode === 'edit' && k === 'Enter') { e.preventDefault(); save(); return draw(); }
+  const inBox = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement;
+  if (inBox && !(k === 'Escape' || k === 'Ctrl+Enter')) return;
+  const hit = actions().find((x) => x.key === k);
+  if (!hit) return;
+  e.preventDefault();
+  say('');
+  hit.run();
+  draw();
+});
+draw();
+</script>
+</body>
+</html>

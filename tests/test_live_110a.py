@@ -1,0 +1,432 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""tools/live_110a.py: the RTP stream's order and loss counters, the Appendix A packet codec, and,
+when a modem is given, one 110A burst sent as RTP over loopback and decoded live.
+
+  python3 -I tests/test_live_110a.py
+  LIVE_110A_MODEM=.../m110_lan LIVE_110A_TXWAV=.../modem_tx_wav python3 -I tests/test_live_110a.py
+
+The second form runs the burst case: it writes a burst with modem_tx_wav, sends it as RTP L16 at
+real time to 127.0.0.1 with RTCP sender reports, runs live_110a against it, and checks the bytes
+and the time from the burst's signal end to its last data. Its scratch is a folder under the
+test's own directory (LIVE_110A_WORK, default tests/.live110a-work), never /tmp.
+"""
+import json
+import os
+import random
+import select
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import wave
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import live_110a as L  # noqa: E402
+
+
+def rtp(seq, ts, payload_be, ssrc=0x1234, pt=96):
+    return struct.pack("!BBHII", 0x80, pt, seq & 0xFFFF, ts & 0xFFFFFFFF, ssrc) + payload_be
+
+
+def sr(ssrc, unix, rts):
+    sec = int(unix)
+    frac = int((unix - sec) * (1 << 32)) & 0xFFFFFFFF
+    return struct.pack("!BBHIIIIII", 0x80, 200, 6, ssrc, sec + L.NTP_UNIX, frac, rts & 0xFFFFFFFF, 0, 0)
+
+
+def frames(n, v=1):
+    return struct.pack("!%dh" % n, *([v] * n))
+
+
+class StreamTest(unittest.TestCase):
+    def test_in_order(self):
+        s = L.Stream()
+        for i in range(5):
+            s.on_rtp(rtp(100 + i, 480 * i, frames(480, i + 1)))
+        out = s.take()
+        self.assertEqual([e for e, _ in out], [0, 480, 960, 1440, 1920])
+        self.assertEqual(out[1][1][:2], struct.pack("<h", 2))          # little-endian out
+        self.assertEqual((s.expected(), s.c["received"]), (5, 5))
+
+    def test_reorder_waits_and_counts(self):
+        s = L.Stream()
+        s.on_rtp(rtp(1, 0, frames(480)))
+        s.on_rtp(rtp(3, 960, frames(480)))
+        self.assertEqual(len(s.take()), 1)                              # waits for seq 2
+        s.on_rtp(rtp(2, 480, frames(480)))
+        self.assertEqual([e for e, _ in s.take()], [480, 960])
+        self.assertEqual(s.c["reordered"], 1)
+        self.assertEqual(s.expected() - s.c["received"], 0)
+        self.assertEqual(s.c["zero_frames"], 0)
+
+    def test_loss_fills_zeros_after_hold(self):
+        s = L.Stream()
+        s.on_rtp(rtp(1, 0, frames(480)))
+        s.take()
+        seq, ts = 3, 960                                                # seq 2 never comes
+        while ts - 480 < L.HOLD_FRAMES:
+            s.on_rtp(rtp(seq, ts, frames(480)))
+            seq, ts = seq + 1, ts + 480
+        out = s.take()
+        self.assertEqual(out[0], (480, b"\0\0" * 480))
+        self.assertEqual(s.c["zero_frames"], 480)
+        self.assertEqual(s.expected() - s.c["received"], 1)
+
+    def test_duplicate_and_late(self):
+        s = L.Stream()
+        s.on_rtp(rtp(1, 0, frames(480)))
+        s.on_rtp(rtp(1, 0, frames(480)))
+        self.assertEqual(s.c["duplicates"], 1)
+        s.take()
+        s.on_rtp(rtp(3, 960, frames(480)))
+        for i in range(12):
+            s.on_rtp(rtp(4 + i, 1440 + 480 * i, frames(480)))
+        s.take()                                                        # seq 2 filled with zeros
+        s.on_rtp(rtp(2, 480, frames(480)))
+        self.assertEqual(s.c["late"], 1)
+
+    def test_seq_and_ts_wrap(self):
+        s = L.Stream()
+        s.on_rtp(rtp(0xFFFF, 0xFFFFFE20, frames(480)))
+        s.on_rtp(rtp(0x0000, 0x00000000, frames(480)))
+        self.assertEqual(len(s.take()), 2)
+        self.assertEqual(s.expected(), 2)
+
+    def test_sender_report_maps_utc(self):
+        s = L.Stream()
+        s.on_rtp(rtp(1, 48000, frames(480), ssrc=7))
+        s.on_rtcp(sr(7, 1000.0, 48000))
+        self.assertAlmostEqual(s.utc(48000 + 4800), 1000.1, places=6)
+
+
+class LagTest(unittest.TestCase):
+    """cat --lag-file's parts: the sender's CNAME from its SDES, and the lag's window and file."""
+
+    def test_cname_from_sdes(self):
+        import rtp_send
+        pkt = rtp_send.rtcp_sr(7, 1000.0, 48000, 1, 960, "rtp-send@here", "time=NTP")
+        self.assertEqual(L.rtcp_cnames(pkt), {7: "rtp-send@here"})
+        s = L.Stream()
+        s.on_rtp(rtp(1, 48000, frames(480), ssrc=7))
+        s.on_rtcp(pkt)
+        self.assertEqual(s.cname, "rtp-send@here")
+        self.assertEqual(L.rtcp_cnames(sr(7, 1000.0, 48000)), {}, "an SR alone names no sender")
+        self.assertEqual(L.rtcp_cnames(pkt[:30]), {}, "a short packet is not read past its end")
+
+    def test_window_and_file(self):
+        d = os.path.join(HERE, ".lag-test")
+        os.makedirs(d, exist_ok=True)
+        try:
+            path = os.path.join(d, "lag.json")
+            lag = L.Lag(path, host="h1")
+            lag.add(100.0, 99.990)          # 10 ms
+            lag.add(105.0, None)            # no sender report yet: not measured
+            lag.add(110.0, 109.985)         # 15 ms
+            lag.write(110.0, "rtp-send@h1")
+            with open(path) as f:
+                got = json.load(f)
+            self.assertEqual(got, {"at": 110.0, "since": 100.0, "min_ms": 10.0, "max_ms": 15.0, "n": 2,
+                                   "same_host": True})
+            lag.write(110.5, "rtp-send@h1")  # inside LAG_WRITE_S: not rewritten
+            lag.add(118.0, 117.988)
+            lag.write(118.0, "rtp-send@pi")  # the 100 s write is out of the window; another host's sender
+            with open(path) as f:
+                got = json.load(f)
+            self.assertEqual(got, {"at": 118.0, "since": 110.0, "min_ms": 12.0, "max_ms": 15.0, "n": 2,
+                                   "same_host": False})
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+class ModeTest(unittest.TestCase):
+    def test_mode_of_carrier_detect(self):
+        # Rx rate and blocking factor (A.5.1.1.8); the span is bf / rate (110d-appa-lan.md).
+        for rate, bf, want in ((600, 360, ("600S", "S")), (600, 2880, ("600L", "L")), (75, 45, ("75S", "S")),
+                               (75, 360, ("75L", "L")), (2400, 11520, ("2400L", "L")), (600, 100, (None, None)),
+                               (0, 360, (None, None))):
+            self.assertEqual(L.mode_of(rate, bf), want, (rate, bf))
+
+
+class CatTest(unittest.TestCase):
+    """live_110a.py cat, gale-rx's capture child on a stream: the audio in order on stdout, each
+    gap as silence of its length with one overrun line on stderr, and an exit when packets stop.
+    The stream is a private multicast group sent with TTL 0, so it stays on this host."""
+
+    GROUP, PORT = "239.192.85.251", 15020
+
+    def test_gaps_filled_and_reported_then_exit(self):
+        p = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "..", "tools", "live_110a.py"), "cat",
+                              "--group", self.GROUP, "--port", str(self.PORT), "--silence-s", "1.5"],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            time.sleep(0.5)                     # inside --silence-s: the child is joined
+            tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 0)
+            tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
+            ts, seq, sent = 0, 0, 0
+            for i in range(60):
+                if i == 20:
+                    seq += 1
+                    ts += 480                   # one packet lost: 10 ms
+                if i == 40:
+                    ts += 4800                  # a sender overrun: the timestamp jumps 100 ms
+                tx.sendto(rtp(seq, ts, frames(480, 7)), (self.GROUP, self.PORT))
+                seq, ts, sent = seq + 1, ts + 480, sent + 1
+                time.sleep(0.01)
+            tx.close()
+            out, err = p.communicate(timeout=10)
+        finally:
+            if p.poll() is None:
+                p.kill()
+        self.assertEqual(p.returncode, 3, err.decode())
+        lines = [x for x in err.decode().splitlines() if "overrun" in x]
+        gaps = [(20 * 480, 480), (41 * 480, 4800)]
+        self.assertEqual(lines, [
+            f"rtp overrun: {count * 1000 / L.RATE:.1f} ms lost, filled with silence "
+            f"at source frame {offset}, {count} frames"
+            for offset, count in gaps
+        ])
+        for offset, count in gaps:
+            self.assertEqual(out[2 * offset:2 * (offset + count)], b"\0\0" * count)
+        self.assertIn("no packet for 1.5 s", err.decode())
+        # Up to HOLD_FRAMES of the newest audio is held for a late packet when the stream stops.
+        n = len(out) // 2
+        self.assertLessEqual(n, (sent * 480) + 480 + 4800)
+        self.assertGreaterEqual(n, (sent * 480) + 480 + 4800 - L.HOLD_FRAMES)
+        self.assertEqual(out[:2], struct.pack("<h", 7))
+
+
+    def test_lag_file(self):
+        """--lag-file: the lag from the sender report's sample time to the write, on one host's clock."""
+        import rtp_send
+        d = os.path.join(HERE, ".lag-cat")
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, "lag.json")
+        clock_path = os.path.join(d, "sample-clock.json")
+        p = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "..", "tools", "live_110a.py"), "cat",
+                              "--group", self.GROUP, "--port", str(self.PORT + 2), "--silence-s", "1.5",
+                              "--lag-file", path, "--sample-clock-file", clock_path], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        try:
+            time.sleep(0.5)
+            tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 0)
+            tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
+            t0 = time.time()
+            cname = f"rtp-send@{socket.gethostname()}"
+            for i in range(250):
+                ts = i * 480
+                # each packet's last sample captured as it is sent: the lag is the hop and the jitter buffer
+                wait = t0 + (ts + 480) / 48000 - time.time()
+                if wait > 0:
+                    time.sleep(wait)
+                if i % 50 == 0:
+                    report = rtp_send.rtcp_sr(0x1234, t0 + ts / 48000, ts, i, i * 960, cname, "time=NTP")
+                    tx.sendto(report, (self.GROUP, self.PORT + 3))
+                tx.sendto(rtp(i, ts, frames(480, 7)), (self.GROUP, self.PORT + 2))
+            time.sleep(1.2)
+            with open(path) as f:
+                got = json.load(f)
+            with open(clock_path) as f:
+                clock = json.load(f)
+            tx.close()
+            p.communicate(timeout=10)
+        finally:
+            if p.poll() is None:
+                p.kill()
+            shutil.rmtree(d, ignore_errors=True)
+        self.assertTrue(got["same_host"], got)
+        self.assertGreater(got["n"], 100, got)
+        self.assertLessEqual(got["since"], t0 + 0.6, got)  # from the first sender report its stream's ssrc heard
+        self.assertGreaterEqual(got["min_ms"], 0.0, got)
+        self.assertLess(got["max_ms"], 50.0, got)
+        self.assertEqual(clock["rate"], 48000, clock)
+        self.assertEqual(clock["pid"], p.pid, clock)
+        self.assertGreaterEqual(clock["sample_end"], 200 * 480, clock)
+        self.assertLess(clock["sample_end"], 250 * 480, clock)
+        self.assertAlmostEqual(clock["utc_end"] - clock["sample_end"] / 48000, t0, places=5)
+
+    @unittest.skipUnless(os.environ.get("RLSU_DECODER") and os.environ.get("RLSU_GENERATOR"),
+                         "set RLSU_DECODER and RLSU_GENERATOR to the built modem programs")
+    def test_bw0_sample_clock_across_live_pipe(self):
+        with tempfile.TemporaryDirectory(prefix="bw0-rtp-") as directory:
+            wav = os.path.join(directory, "reply.wav")
+            clock_path = os.path.join(directory, "clock.json")
+            generated = json.loads(subprocess.check_output([
+                os.environ["RLSU_GENERATOR"], "BW0", "pdu=handshake", "command=1", "--out", wav,
+            ], timeout=5))
+            with wave.open(wav, "rb") as source:
+                pcm = source.readframes(source.getnframes())
+            network_audio = b"".join(pcm[i:i + 2][::-1] * 6 for i in range(0, len(pcm), 2))
+            port = self.PORT + 4
+            feed = subprocess.Popen([
+                sys.executable, "-I", os.path.join(HERE, "..", "tools", "live_110a.py"), "cat",
+                "--group", self.GROUP, "--port", str(port), "--sample-clock-file", clock_path,
+            ], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            decoder = subprocess.Popen([os.environ["RLSU_DECODER"], "--bw0-stream", "48000"],
+                                       stdin=feed.stdout, stdout=subprocess.PIPE)
+            feed.stdout.close()
+            try:
+                time.sleep(0.25)
+                start = time.time()
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as tx:
+                    tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 0)
+                    tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
+                    for seq, offset in enumerate(range(0, len(network_audio), 960)):
+                        ts = seq * 480
+                        time.sleep(max(0, start + (seq + 1) * 0.01 - time.time()))
+                        tx.sendto(rtp(seq, ts, network_audio[offset:offset + 960]), (self.GROUP, port))
+                        if seq % 25 == 0:
+                            tx.sendto(sr(0x1234, start + ts / 48000, ts), (self.GROUP, port + 1))
+                self.assertTrue(select.select([decoder.stdout], [], [], 2)[0], "no BW0 event on live pipe")
+                burst = json.loads(decoder.stdout.readline())
+                with open(clock_path) as f:
+                    clock = json.load(f)
+                self.assertEqual(burst["pdu"]["pdu"], "RLSU_Handshake")
+                received_at = clock["utc_end"] + (burst["end_sample"] - clock["sample_end"]) / clock["rate"]
+                expected_at = start + generated["start_s"] + 1472 / 2400
+                self.assertAlmostEqual(received_at, expected_at, delta=0.002)
+                self.assertIsNone(decoder.poll(), "decoder must report while PCM is still open")
+            finally:
+                for child in (decoder, feed):
+                    if child.poll() is None:
+                        child.terminate()
+                    child.communicate(timeout=5)
+
+
+class AppaTest(unittest.TestCase):
+    def test_roundtrip_and_resync(self):
+        a = L.appa_packet(L.T_DATA, bytes((L.C_CARRIER, 1, 0, 0, 2, 0x58, 0, 0, 1, 0x68)))
+        b = L.appa_packet(L.T_DATA)
+        p = L.AppaParser()
+        p.feed(b"\x00\x49junk" + a + b)
+        self.assertEqual(p.take(), (L.T_DATA, a[8:-2]))
+        self.assertEqual(p.take(), (L.T_DATA, b""))
+        self.assertIsNone(p.take())
+
+    def test_bad_crc_dropped(self):
+        a = bytearray(L.appa_packet(L.T_DATA, b"\x08\x00"))
+        a[-1] ^= 1
+        p = L.AppaParser()
+        p.feed(bytes(a) + L.appa_packet(L.T_DATA))
+        self.assertEqual(p.take(), (L.T_DATA, b""))
+        self.assertGreater(p.drops, 0)
+
+
+class VerdictTest(unittest.TestCase):
+    def test_lost_verdict_does_not_consume_the_next_bursts_verdict(self):
+        modem = object.__new__(L.Modem)
+        read, write = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+        with read, write:
+            read.setblocking(False)
+            modem.verdict_socket, modem.next_verdict = read, None
+            ids = [n.to_bytes(12, "big") for n in (1, 2, 3, 4)]
+            write.send(ids[0] + b"\x02")
+            write.send(ids[2] + b"\x017.25")
+            write.send(ids[3] + b"\x01nan")
+            self.assertEqual(modem.result(ids[1]), ("missing-verdict", None))
+            self.assertEqual(modem.result(ids[2]), ("accepted", 7.25))
+            self.assertEqual(modem.result(ids[3]), ("accepted", None))
+            self.assertEqual(modem.result(ids[3]), ("missing-verdict", None))
+
+
+@unittest.skipUnless(os.environ.get("LIVE_110A_MODEM") and os.environ.get("LIVE_110A_TXWAV"),
+                     "LIVE_110A_MODEM and LIVE_110A_TXWAV not set")
+class BurstTest(unittest.TestCase):
+    PORT = 15004
+    MODEM_PORT = 3320
+
+    def test_burst_decoded_live(self):
+        message = b"ZCZC TEST 0001\r\nlive 110A over RTP, a test message with no call in it.\r\nNNNN\r\n"
+        burst, payload, signal_end = self.play_burst(message)
+        self.assertEqual(burst["modem_verdict"], "accepted")
+        self.assertIsInstance(burst["quality_db"], float)
+        self.assertEqual(payload, message)
+        self.assertTrue(burst["zczc_nnnn"])
+        self.assertLess(burst["last_data_wall"] - signal_end, 2.0)
+
+    def test_damaged_burst_marks_the_streamed_prefix_as_untrusted(self):
+        message = b"ZCZC TEST 0002\r\n" + b"Simulated receive payload. " * 24 + b"\r\nNNNN\r\n"
+        burst, payload, _ = self.play_burst(message, damage=True)
+        self.assertEqual(burst["modem_verdict"], "quality-rejected")
+        self.assertIsNone(burst["quality_db"])
+        self.assertTrue(burst["last_flag"], "Appendix A still finishes the transfer with LAST")
+        self.assertGreater(len(payload), 0, "some blocks are streamed before the quality failure")
+        self.assertLess(len(payload), len(message))
+        self.assertTrue(message.startswith(payload))
+
+    def play_burst(self, msg, damage=False):
+        work = os.environ.get("LIVE_110A_WORK") or os.path.join(HERE, ".live110a-work")
+        shutil.rmtree(work, ignore_errors=True)
+        os.makedirs(work, mode=0o700)
+        with open(os.path.join(work, "in.bin"), "wb") as f:
+            f.write(msg)
+        wav8 = os.path.join(work, "burst.wav")
+        subprocess.run([os.environ["LIVE_110A_TXWAV"], "--mode", "600S", "--lead", "0", "--tail", "0",
+                        os.path.join(work, "in.bin"), wav8], check=True, capture_output=True)
+        with wave.open(wav8) as w:
+            rate, n = w.getframerate(), w.getnframes()
+            raw = w.readframes(n)
+        pcm = list(struct.unpack("<%dh" % n, raw))
+        if rate != 48000:                                   # sample-and-hold up to 48 kHz
+            k = 48000 // rate
+            pcm = [v for v in pcm for _ in range(k)]
+        if damage:
+            # Keep the preamble and several full blocks. Replace later audio without ending the carrier.
+            noise = random.Random(103)
+            first, end = 4 * 48000, 6 * 48000
+            pcm[first:end] = [noise.randint(-9000, 9000) for _ in range(end - first)]
+        sig = len(pcm)
+        lead = tail = 3 * 48000
+        pcm = [0] * lead + pcm + [0] * tail
+        out = os.path.join(work, "out")
+        p = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "..", "tools", "live_110a.py"), "run",
+                              "--modem", os.environ["LIVE_110A_MODEM"], "--out-dir", out,
+                              "--group", "127.0.0.1", "--port", str(self.PORT),
+                              "--modem-port", str(self.MODEM_PORT)])
+        try:
+            time.sleep(1.5)
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as tx:
+                ssrc, ts0, t0 = 0x5151, 1000, time.time()
+                sig_end_utc = t0 + (lead + sig) / 48000
+                for i in range(0, len(pcm), 480):
+                    due = t0 + i / 48000
+                    d = due - time.time()
+                    if d > 0:
+                        time.sleep(d)
+                    if i % (48000 * 1) == 0:
+                        tx.sendto(sr(ssrc, due, ts0 + i), ("127.0.0.1", self.PORT + 1))
+                    chunk = pcm[i:i + 480]
+                    tx.sendto(rtp(i // 480, ts0 + i, struct.pack("!%dh" % len(chunk), *chunk), ssrc),
+                              ("127.0.0.1", self.PORT))
+            deadline = time.time() + 10
+            burst = None
+            while time.time() < deadline and burst is None:
+                time.sleep(0.2)
+                try:
+                    with open(os.path.join(out, "events.jsonl")) as f:
+                        for line in f:
+                            r = json.loads(line)
+                            if r.get("event") == "burst":
+                                burst = r
+                except OSError:
+                    pass
+        finally:
+            p.terminate()
+            p.wait(10)
+        self.assertIsNotNone(burst, "no burst event")
+        payload = b""
+        if burst["file"]:
+            with open(os.path.join(out, burst["file"]), "rb") as f:
+                payload = f.read()
+        shutil.rmtree(work, ignore_errors=True)
+        return burst, payload, sig_end_utc
+
+
+
+if __name__ == "__main__":
+    unittest.main()

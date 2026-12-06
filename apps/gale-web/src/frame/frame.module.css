@@ -1,0 +1,719 @@
+/* The frame: fixed bands top to bottom, the main area fills the rest. 1 px borders, no
+   box-drawing characters, nothing scrolls sideways. */
+
+.frame {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+
+.title,
+.actions,
+.help,
+.strip,
+.fkeys {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 1ch;
+  padding: 0.15em 1ch;
+  white-space: nowrap;
+  overflow: hidden;
+  border-color: var(--line);
+  border-style: solid;
+  border-width: 0;
+}
+
+.title {
+  background: var(--panel);
+  border-bottom-width: 1px;
+}
+
+.screenId {
+  color: var(--bright);
+  font-weight: 700;
+}
+
+.screenLabel,
+.dim {
+  color: var(--dim);
+}
+
+.layerBadge {
+  border: 1px solid var(--line);
+  padding: 0 0.5ch;
+}
+
+.spacer {
+  flex: 1 1 auto;
+}
+
+.station {
+  color: var(--bright);
+  font-weight: 700;
+}
+
+.clock {
+  font-variant-numeric: tabular-nums;
+}
+
+.training {
+  background: var(--magenta);
+  color: var(--magenta-fg);
+  padding: 0 1ch;
+  font-weight: 700;
+}
+
+.trainingBand {
+  flex: 0 0 auto;
+  background: var(--magenta);
+  color: var(--magenta-fg);
+  text-align: center;
+  font-weight: 700;
+}
+
+.main {
+  flex: 1 1 auto;
+  display: flex;
+  min-height: 0;
+}
+
+.rail {
+  flex: 0 0 34ch;
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+  padding: 0.5em 0;
+}
+
+.rail ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.railHead {
+  color: var(--dim);
+  padding: 0.3em 1ch 0.1em;
+  border-top: 1px solid var(--line);
+}
+
+.railHead:first-child {
+  border-top: 0;
+}
+
+.railFoot {
+  color: var(--dim);
+  padding: 0.5em 1ch;
+  border-top: 1px solid var(--line);
+}
+
+.railItem {
+  display: flex;
+  gap: 1ch;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 0.1em 1ch;
+  cursor: pointer;
+}
+
+.railItem:hover,
+.railItem:focus-visible {
+  outline: 1px solid var(--fg);
+  outline-offset: -1px;
+}
+
+.current {
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+}
+
+.railKey {
+  flex: 0 0 3ch;
+  font-weight: 700;
+}
+
+.screenWrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.screen {
+  padding: 0.5em 2ch;
+}
+
+.stale {
+  opacity: 0.55;
+}
+
+/* #9: MAIN holds more than one 1280x720 screen has height for once the Station layer's action
+   bar wraps. Close up the paragraphs and panels so the Received panel and the signal strip stay
+   on the screen. */
+.tight p {
+  margin: 0.1em 0;
+}
+
+.tight .h1 {
+  margin-bottom: 0.2em;
+}
+
+/* The heading and the services line share one row. */
+.tight .h1,
+.tight .inline {
+  display: inline-block;
+  margin-right: 3ch;
+}
+
+/* MAIN at 1280x720: tighter lines and panels keep the signal strip on screen with the longer Call and Incoming
+   words (UI review Task 1.1 follow-up). Padding stays at the 0.15em floor; each panel keeps its own border. */
+.tight {
+  line-height: 1.25;
+}
+
+.tight .panel {
+  margin: 0.15em 0;
+  padding: 0.15em 1ch;
+}
+
+.tight .panelTitle {
+  margin-bottom: 0.1em;
+}
+
+.tight .panes,
+.tight .signal {
+  margin-top: 0.2em;
+}
+
+.h1 {
+  font-size: 1.1em;
+  font-weight: 700;
+  margin: 0 0 0.6em;
+  color: var(--bright);
+}
+
+.actions {
+  border-top-width: 1px;
+  flex-wrap: wrap;
+  white-space: normal;
+  /* #9: wrapped lines sit close, so a long bar costs the screen as little height as it can. */
+  line-height: 1.2;
+  row-gap: 0;
+  /* Each action's own padding already spaces it a character from the next, so the bar adds no
+     gap. With NET, DUTY, MONTHLY and CHAT on it, the Station layer's 29 actions fill four lines;
+     a gap here pushed the last one onto a fifth, and that line cost MAIN its signal strip at
+     1280x720. */
+  column-gap: 0;
+}
+
+.action,
+.fkey,
+.counter {
+  background: none;
+  border: 1px solid transparent;
+  padding: 0 0.5ch;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+span.counter {
+  cursor: default;
+}
+
+.action:hover,
+.fkey:hover,
+button.counter:hover {
+  border-color: var(--fg);
+}
+
+.actionOff,
+.action.actionOff b {
+  color: var(--dim);
+}
+
+.action b,
+.fkey b {
+  color: var(--bright);
+}
+
+.help {
+  color: var(--dim);
+  min-height: 1.4em;
+}
+
+.error,
+.errorText {
+  color: var(--red);
+}
+
+.strip {
+  background: var(--panel);
+  border-top-width: 1px;
+  /* #9: the strip carries more than one line holds at 1280 px. It wraps onto further lines,
+     never past the right edge, so every counter stays on the screen (core up included). */
+  flex-wrap: wrap;
+  row-gap: 0;
+  column-gap: 0.5ch;
+}
+
+.failed {
+  color: var(--red);
+  font-weight: 700;
+}
+
+.onAir::before {
+  content: '';
+  display: inline-block;
+  width: 0.7em;
+  height: 0.7em;
+  margin-right: 0.5ch;
+  border-radius: 50%;
+  background: var(--red);
+  animation: blink 1s steps(1) infinite;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.fkeys {
+  border-top-width: 1px;
+  /* #9: the Station layer has more F-keys than one 1280 px line holds; wrap, never clip one. */
+  flex-wrap: wrap;
+  white-space: normal;
+  line-height: 1.2;
+  row-gap: 0;
+  column-gap: 0.5ch;
+}
+
+/* The confirm panel: replaces the action bar and help line, in place. */
+.confirm {
+  flex: 0 0 auto;
+  border-top: 2px solid var(--fg);
+  background: var(--panel);
+  padding: 0.3em 1ch;
+  outline: none;
+}
+
+.confirm:focus {
+  outline: 1px dashed var(--bright);
+  outline-offset: -3px;
+}
+
+.confirmTitle {
+  font-weight: 700;
+  color: var(--bright);
+}
+
+.confirmAsk {
+  display: flex;
+  gap: 2ch;
+  align-items: center;
+  margin-top: 0.2em;
+}
+
+.confirmQuestion {
+  font-weight: 700;
+}
+
+.btnNo,
+.btnYes {
+  background: none;
+  border: 1px solid var(--line);
+  padding: 0 1ch;
+  cursor: pointer;
+}
+
+.btnNo {
+  border-color: var(--fg);
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+}
+
+.confirmFlash {
+  color: var(--red);
+  font-weight: 700;
+}
+
+.form {
+  display: grid;
+  grid-template-columns: 18ch minmax(0, 60ch);
+  gap: 0.4em 2ch;
+  align-items: start;
+}
+
+.fieldLabel {
+  color: var(--dim);
+  padding-top: 0.2em;
+}
+
+.input,
+.textarea {
+  background: var(--bg);
+  /* A select takes the browser's dark text unless told: dark on dark in amber and green. */
+  color: var(--fg);
+  border: 1px solid var(--line);
+  padding: 0.15em 0.5ch;
+  user-select: text;
+}
+
+select.input option {
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.input:focus,
+.textarea:focus {
+  outline: 1px solid var(--fg);
+  border-color: var(--fg);
+}
+
+/* A box that cannot be typed in (readOnly or disabled) is drawn locked: the look's --locked-border
+   (dashed in the new profile; solid, as before, in classic). Attribute selectors, not :read-only,
+   which a select matches too. */
+.input[readonly],
+.input:disabled,
+.textarea[readonly],
+.textarea:disabled {
+  border-style: var(--locked-border);
+}
+
+.textarea {
+  resize: none;
+}
+
+.shown {
+  margin-top: 1em;
+  border-collapse: collapse;
+}
+
+.shown caption {
+  text-align: left;
+  color: var(--dim);
+  padding-bottom: 0.2em;
+}
+
+.shown th,
+.shown td {
+  border: 1px solid var(--line);
+  padding: 0.1em 1ch;
+  text-align: left;
+  font-weight: 400;
+}
+
+.shown th {
+  color: var(--dim);
+}
+
+/* A secret field: typed, never drawn (gale-term's echo-off). */
+.secret {
+  -webkit-text-security: disc;
+}
+
+.inert {
+  pointer-events: none;
+  opacity: 0.6;
+}
+
+/* W1: Message Machine lists, tabs and in-place panels. */
+.listWrap {
+  max-height: calc(100vh - 16em);
+  overflow-y: auto;
+  /* A table that still runs wider than the screen (many columns at 1280 px) scrolls here
+     instead of being cut off. */
+  overflow-x: auto;
+  border: 1px solid var(--line);
+}
+
+.list {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: auto;
+}
+
+.list th,
+.list td {
+  padding: 0.05em 1ch;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 30ch;
+  font-weight: 400;
+}
+
+/* A cell wraps rather than being cut with an ellipsis, so every column reads in full at 1280 px
+   (OUTBOX State, CAPTURES Lost, Decoded and Size, SETTINGS' second table). Headings stay on one
+   line. */
+.list td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
+
+.list th {
+  color: var(--dim);
+  border-bottom: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+}
+
+.list tbody tr {
+  cursor: default;
+}
+
+.list tbody tr:hover {
+  outline: 1px solid var(--line);
+}
+
+.right {
+  text-align: right !important;
+}
+
+.tNew {
+  color: var(--bright);
+  font-weight: 700;
+}
+
+.tFailed {
+  color: var(--red);
+}
+
+.tQsl {
+  color: var(--green);
+}
+
+.tHeld {
+  color: var(--amber);
+}
+
+.tOnAir td:last-child::before {
+  content: '';
+  display: inline-block;
+  width: 0.6em;
+  height: 0.6em;
+  margin-right: 0.5ch;
+  border-radius: 50%;
+  background: var(--red);
+  animation: blink 1s steps(1) infinite;
+}
+
+/* The selected row: inverse, whatever its state colour. */
+.selRow,
+.selRow.tNew,
+.selRow.tFailed,
+.selRow.tQsl,
+.selRow.tHeld {
+  background: var(--sel-bg);
+  color: var(--sel-fg);
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3em 2ch;
+  align-items: center;
+  margin: 0 0 0.5em;
+  color: var(--dim);
+}
+
+.chip {
+  border: 1px solid var(--line);
+  padding: 0 1ch;
+  color: var(--dim);
+}
+
+.chipOn {
+  border-color: var(--fg);
+  color: var(--fg);
+}
+
+.filter {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  padding: 0 0.5ch;
+  width: 24ch;
+}
+
+.filter:focus {
+  outline: 1px solid var(--fg);
+}
+
+.listHead {
+  color: var(--bright);
+  margin: 0.6em 0 0.2em;
+}
+
+.listHeadOn::after {
+  content: '  <';
+  color: var(--fg);
+}
+
+.head {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  justify-content: start;
+  gap: 0.1em 3ch;
+  margin-bottom: 0.5em;
+}
+
+.head span:nth-child(odd) {
+  color: var(--dim);
+}
+
+.tabs {
+  display: flex;
+  gap: 1ch;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 0.3em;
+}
+
+.tab {
+  padding: 0 1.5ch;
+  border: 1px solid var(--line);
+  border-bottom: none;
+  color: var(--dim);
+}
+
+.tabOn {
+  color: var(--bg);
+  background: var(--fg);
+  border-color: var(--fg);
+}
+
+.pane {
+  max-height: calc(100vh - 22em);
+  overflow-y: auto;
+  overflow-x: hidden;
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin: 0;
+  border: 1px solid var(--line);
+  padding: 0.3em 1ch;
+}
+
+.panel {
+  border: 1px solid var(--fg);
+  padding: 0.4em 1ch;
+  margin: 0.5em 0;
+}
+
+.panelTitle {
+  color: var(--bright);
+  margin-bottom: 0.3em;
+}
+
+.issue {
+  color: var(--red);
+  grid-column: 2;
+  margin-top: -0.3em;
+}
+
+.preview {
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--dim);
+  border: 1px solid var(--line);
+  padding: 0.2em 1ch;
+  margin-top: 0.5em;
+  max-height: 10em;
+  overflow-y: auto;
+}
+
+/* gale-term parity: the header's state word (gale_term.py STATE_STYLE), the no-data band, the
+   start screen's panels and the signal strip. */
+.stateWord {
+  border: 1px solid var(--line);
+  padding: 0 1ch;
+  font-weight: 700;
+  background: none;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.stIncoming {
+  background: var(--red);
+  color: var(--bg);
+  animation: blink 1s steps(1) infinite;
+}
+
+.stScanning {
+  color: var(--green);
+}
+
+.stHold {
+  color: var(--amber);
+}
+
+.stBad {
+  color: var(--red);
+}
+
+.stIdle {
+  color: var(--dim);
+}
+
+.headKey {
+  background: none;
+  border: 1px solid var(--line);
+  color: var(--dim);
+  padding: 0 0.5ch;
+  cursor: pointer;
+}
+
+.noDataBand {
+  flex: 0 0 auto;
+  background: var(--red);
+  color: var(--bg);
+  border: 0;
+  text-align: center;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.panes {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 0.5em 2ch;
+  margin-top: 0.5em;
+}
+
+.signal {
+  display: flex;
+  gap: 2ch;
+  border: 1px solid var(--line);
+  padding: 0.2em 1ch;
+  margin-top: 0.5em;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.bigWord {
+  font-size: 1.6em;
+  font-weight: 700;
+  color: var(--bright);
+}
+
+.keyTable td:first-child {
+  color: var(--bright);
+  font-weight: 700;
+  white-space: nowrap;
+  padding-right: 2ch;
+}
+
+/* The core is down: the whole width, above the title, wraps rather than clips at 1280 px. */
+.coreDownBand {
+  flex: 0 0 auto;
+  background: var(--red);
+  color: var(--bg);
+  text-align: center;
+  font-weight: 700;
+  padding: 0.3em 1ch;
+  white-space: normal;
+}

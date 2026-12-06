@@ -1,0 +1,42 @@
+{
+ "3200": {
+  "n": 2596,
+  "exact": 1908,
+  "gate_ok": 1735,
+  "min_snr": 9.5,
+  "max_soft": 0.001,
+  "wrong_with_old_gate": 173
+ },
+ "4800": {
+  "n": 2593,
+  "exact": 1556,
+  "gate_ok": 1307,
+  "min_snr": 15.0,
+  "max_soft": 0.002,
+  "wrong_with_old_gate": 259
+ },
+ "6400": {
+  "n": 2607,
+  "exact": 1189,
+  "gate_ok": 877,
+  "min_snr": 16.0,
+  "max_soft": 0.0003,
+  "wrong_with_old_gate": 318
+ },
+ "8000": {
+  "n": 2616,
+  "exact": 830,
+  "gate_ok": 625,
+  "min_snr": 22.5,
+  "max_soft": 0.001,
+  "wrong_with_old_gate": 305
+ },
+ "9600": {
+  "n": 2619,
+  "exact": 548,
+  "gate_ok": 439,
+  "min_snr": 22.5,
+  "max_soft": 0.0003,
+  "wrong_with_old_gate": 227
+ }
+}

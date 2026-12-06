@@ -1,0 +1,395 @@
+<!doctype html>
+<!--
+  UI review, Phase 5, Task 5.4: KEYS (E5), alternative B, "the keys held table with an In use column".
+  Static mockup: fake data in the stub's shapes (keys_list KeyRow, rally_status keys_now KeyNow,
+  core-api.json), words from apps/gale-web/sheets/new/*.json. No network request, no import. Never
+  imported by the app and never run by a test. Removed when KEYS's layout is built (Phase 7).
+  In use: a held key (keys_list) is in use when rally_status keys_now lists the same indicator and net.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>KEYS, alternative B (mockup)</title>
+<style>
+  :root {
+    --amber: #ffb000; --bg: #0b0906; --bright: #ffd27a; --dim: #a8740a; --fg: #ffb000; --green: #5bd16b;
+    --line: #4a3608; --magenta: #d24bd2; --magenta-fg: #ffffff; --panel: #16110a; --red: #ff4a3a;
+    --sel-bg: #ffb000; --sel-fg: #0b0906; --font: 'IBM Plex Mono', monospace; --locked-border: dashed;
+  }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 15px; }
+  .frame { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+  .title, .actions, .help { flex: 0 0 auto; display: flex; align-items: center; gap: 1ch; padding: 0.15em 1ch;
+    white-space: nowrap; overflow: hidden; border: 0 solid var(--line); }
+  .title { background: var(--panel); border-bottom-width: 1px; }
+  .screenId, .station { color: var(--bright); font-weight: 700; }
+  .screenLabel, .dim { color: var(--dim); }
+  .layerBadge { border: 1px solid var(--line); padding: 0 0.5ch; }
+  .spacer { flex: 1 1 auto; }
+  .screenWrap { flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; }
+  .screen { padding: 0.5em 2ch; }
+  h1 { font-size: 1.1em; font-weight: 700; margin: 0 0 0.6em; color: var(--bright); }
+  p { margin: 0.3em 0; }
+  .errorText { color: var(--red); }
+  .panel { border: 1px solid var(--fg); padding: 0.4em 1ch; margin: 0.5em 0; }
+  .panelTitle { color: var(--bright); margin-bottom: 0.3em; }
+  table { border-collapse: collapse; margin: 0.3em 0; }
+  th { text-align: left; color: var(--bright); font-weight: 400; padding: 0 2ch 0 0; border-bottom: 1px solid var(--line); }
+  td { padding: 0 2ch 0 0; }
+  tr.sel td { background: var(--sel-bg); color: var(--sel-fg); }
+  .input { background: var(--bg); color: var(--fg); border: 1px solid var(--line); font: inherit; padding: 0 0.5ch; }
+  .input:focus { outline: 1px solid var(--fg); }
+  .fieldLabel { display: block; color: var(--dim); margin-top: 0.3em; }
+  .actions { border-top-width: 1px; flex-wrap: wrap; color: var(--bright); font-weight: 700; }
+  .action { color: inherit; }
+  .action b { margin-right: 0.5ch; }
+  .help { border-top-width: 1px; color: var(--dim); }
+  .help.errorText { color: var(--red); }
+  .confirm { flex: 0 0 auto; border-top: 2px solid var(--fg); background: var(--panel); padding: 0.3em 1ch; }
+  .confirmTitle { font-weight: 700; color: var(--bright); }
+  .confirmAsk { display: flex; gap: 2ch; align-items: center; margin-top: 0.2em; }
+  .confirmQuestion { color: var(--bright); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="frame">
+  <div class="title">
+    <span class="screenId" id="tb-id">KEYS</span>
+    <span class="screenLabel" id="tb-label">Keymasters and cards (KEYS)</span>
+    <span class="layerBadge">Station setup</span>
+    <span class="spacer"></span>
+    <span class="station">AAM491</span>
+    <span class="clock">01:58:24Z</span>
+  </div>
+  <div class="screenWrap"><section class="screen" id="screen" data-testid="screen-KEYS"></section></div>
+  <div class="confirm" id="confirm" hidden></div>
+  <div class="actions" id="bar"></div>
+  <div class="help" id="help"></div>
+</div>
+<script>
+'use strict';
+// ---- Fake data, in the stub's shapes (core/stub-forms.ts rally_status, core/stub-settings.ts keys_list).
+const NOT = 'not CNSA 2.0 compliant';
+const YES_C = 'CNSA 2.0 compliant';
+const S = {
+  mode: 'idle', sel: -1, note: '', err: false, box: null, ask: null, away: false,
+  station: 'AAM491', fingerprint: 'AB12 CD34 EF56 GH78',
+  // keys_list's keys (KeyRow).
+  held: [{ indicator: 'PRAC1', net: 'PRACTICE-NET', tape: 'PRAC', from: 'PRAC-KM', until: '2099-01-01', state: 'current', usable: true, compliance: NOT }],
+  // rally_status keys_now (KeyNow): the keys this box sends with now.
+  now: [{ indicator: 'PRAC1', net: 'PRACTICE-NET', check: 'PRACTICE', compliance: NOT }],
+  slot: { name: 'pna-aes', version: '1', builtin: true },
+  // keymaster_list and cards_list, as KEYS lists them.
+  rows: [
+    { heading: 'UNDECIDED: yours to answer', station: 'AAM495', fp: 'M2NX 7QPL 4TRS 9WYZ', note: 'handout by AAM492; AAM495 M2NX 7QPL 4TRS 9WYZ wants to be your keymaster. Accept?', kind: 'undecided' },
+    { heading: 'accepted', station: 'AAM492', fp: 'K7QM 2XRD 9FTA HW3C', note: 'handout', kind: 'accepted' },
+    { heading: 'card', station: 'AAM492', fp: 'K7QM 2XRD 9FTA HW3C', note: 'checked, keymaster, from handout', kind: 'card' },
+    { heading: 'card', station: 'AAM493', fp: 'P4ZT 8WQN 3LKM 6RVB', note: 'NOT CHECKED, from air', kind: 'card' },
+    { heading: 'card', station: 'AAM495', fp: 'M2NX 7QPL 4TRS 9WYZ', note: 'NOT CHECKED, from handout', kind: 'card' },
+  ],
+};
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const inUse = (k) => S.now.some((n) => n.indicator === k.indicator && n.net === k.net);
+const undecided = () => S.rows.filter((r) => r.kind === 'undecided');
+const slotName = () => `${S.slot.name}${S.slot.builtin ? ' (built in)' : ''}`;
+const say = (text, err) => { S.note = text; S.err = !!err; };
+
+// ---- Keys, as sheets/new/bbs.json "keys" and frame.json "confirm" draw them.
+const K = {
+  accept: { key: 'a', label: 'Accept', help: 'Accept the picked station as your keymaster: type the fingerprint read to you (asks first).' },
+  refuse: { key: 'x', label: 'Refuse', help: 'Refuse the picked station as a keymaster (asks first).' },
+  check: { key: 'c', label: 'Check a card', help: 'Check the picked card by the fingerprint read to you by voice (asks first).' },
+  load: { key: 'L', label: 'Load tape', help: 'Load a key tape from its text, pasted in a box that does not show it (LOAD typed, then asked).' },
+  open: { key: 'O', label: 'Open tape', help: 'Open a sealed key tape from a stored message or its text (OPEN typed, then asked).' },
+  zeroize: { key: 'Z', label: 'Zeroize', help: 'Wipe one key or a whole tape (its indicator typed again, then asked).' },
+  install: { key: 'I', label: 'Install cipher', help: 'Install a cipher module from a folder (INSTALL typed, then asked).' },
+  remove: { key: 'R', label: 'Remove cipher', help: 'Take the installed cipher module out; pna-aes is back (REMOVE typed, then asked).' },
+  again: { key: 'g', label: 'Read again', help: 'Read the keymasters, cards, keys and cipher slot again.' },
+  back: { key: 'Escape', show: 'Esc', label: 'Back', help: 'Back one screen.' },
+  down: { key: 'ArrowDown', show: 'Up/Down', label: 'Pick', help: 'Down' },
+  up: { key: 'ArrowUp', label: 'Up', help: 'Up', bar: false },
+  'accept-go': { key: 'Ctrl+Enter', label: 'Accept', help: 'Asks first; press y on the keyboard.' },
+  'check-go': { key: 'Ctrl+Enter', label: 'Check', help: 'Asks first; press y on the keyboard.' },
+  'typing-close': { key: 'Escape', show: 'Esc', label: 'Close', help: 'Leave the box, then close it without a change.' },
+  'tape-load': { key: 'Ctrl+Enter', label: 'Load', help: 'Asks first: a word typed, then y on the keyboard.' },
+  'tape-open': { key: 'Ctrl+Enter', label: 'Open', help: 'Asks first: a word typed, then y on the keyboard.' },
+  'tape-zeroize': { key: 'Ctrl+Enter', label: 'Zeroize', help: 'Asks first: a word typed, then y on the keyboard.' },
+  'tape-install': { key: 'Ctrl+Enter', label: 'Install', help: 'Asks first: a word typed, then y on the keyboard.' },
+  'tape-close': { key: 'Escape', show: 'Esc', label: 'Close', help: 'Close the box without a change.' },
+};
+
+function fpProblem(fp) {
+  const bare = fp.replace(/\s+/g, '');
+  if (!bare) return 'no fingerprint typed';
+  if (!/^[A-Za-z0-9]+$/.test(bare)) return 'a fingerprint is letters and digits only';
+  if (bare.length < 16) return `the fingerprint is short: ${bare.length} of 16 letters and digits (four groups of four)`;
+  if (bare.length > 16) return `the fingerprint is long: ${bare.length} of 16 letters and digits (four groups of four)`;
+  return null;
+}
+
+// A made-up tape load, as the stub's loadTape: its name from a "TAPE NAME" line, else the next practice name.
+function loadTape(text, sealed) {
+  const named = /^TAPE ([A-Z0-9-]{1,12})$/m.exec(text.toUpperCase());
+  const tape = named ? named[1] : `PRAC${S.held.length + 1}`;
+  const said = [...text.matchAll(/^#\s*COMPLIANCE:(.*)$/gim)].map((m) => m[1].trim().toUpperCase());
+  const earned = !sealed && said.length > 0 && said.every((x) => x === 'CNSA 2.0 COMPLIANT');
+  const had = S.held.filter((k) => k.tape === tape);
+  if (!had.length) S.held.push({ indicator: `${tape}01`, net: `${tape}-NET`, tape, from: 'PRAC-KM', until: '2099-01-01', state: 'current', usable: true, compliance: earned ? YES_C : NOT });
+  const label = had.length ? (had.every((k) => k.compliance === YES_C) ? YES_C : NOT) : earned ? YES_C : NOT;
+  return `tape ${tape} for ${tape}-NET (${label}): ${had.length ? 0 : 1} key(s) added, ${had.length} held already, 0 expired`;
+}
+
+// ---- Questions (frame.json confirm; the titles, lines and questions are the screen's own words).
+function ask(spec) { S.ask = { typed: '', done: false, flash: '', ...spec }; S.mode = 'ask'; }
+function answer(yes) {
+  const a = S.ask;
+  S.ask = null;
+  S.mode = 'idle';
+  if (yes) a.yes(); else say('No: nothing was done');
+}
+
+function start(kind) {
+  const cur = S.rows[S.sel];
+  if (!cur) return say('pick a station first', true);
+  if (kind === 'check' && cur.kind !== 'card') return say('c checks a card: pick one under Cards', true);
+  S.box = { kind, station: cur.station, fp: '', how: 'by voice' };
+  S.mode = 'typing';
+}
+function typingGo() {
+  const b = S.box;
+  const accept = b.kind === 'accept';
+  const why = fpProblem(b.fp);
+  if (why) return say(`${accept ? 'not accepted' : 'not checked'}: ${why}`, true);
+  const fp = b.fp.trim().toUpperCase();
+  S.box = null;
+  if (accept) {
+    ask({ title: `Keymaster ${b.station}`, lines: [
+      `You accept ${b.station} as your keymaster: this box takes key tapes on its authority.`,
+      `  fingerprint read to you: ${fp}`, `  checked: ${b.how}`, `Only for ${b.station}. Nothing else is accepted.`],
+    question: `Accept ${b.station} as your keymaster?`,
+    yes: () => { S.rows.filter((r) => r.station === b.station && r.kind === 'undecided').forEach((r) => { r.kind = 'accepted'; r.heading = 'accepted'; r.note = 'handout'; }); say(`${b.station} accepted as your keymaster`); } });
+  } else {
+    ask({ title: `Card ${b.station}`, lines: [
+      `You mark ${b.station}'s card checked: the fingerprint read to you by voice matches.`,
+      `  fingerprint read to you: ${fp}`, 'Only checked cards get sealed frequencies and keys. It does not make it your keymaster.'],
+    question: `Mark ${b.station}'s card checked?`,
+    yes: () => { S.rows.filter((r) => r.station === b.station && r.kind === 'card').forEach((r) => { r.note = r.note.replace('NOT CHECKED', 'checked'); }); say(`${b.station}'s card is checked`); } });
+  }
+}
+function refuse() {
+  const cur = S.rows[S.sel];
+  if (!cur) return say('pick a station first', true);
+  const st = cur.station;
+  ask({ title: `Keymaster ${st}`, lines: [`You refuse ${st} as a keymaster. Handouts waiting on it are dropped.`, 'Its card and plain traffic are kept; this box takes no tape from it.'],
+    question: `Refuse ${st}?`,
+    yes: () => { S.rows.filter((r) => r.station === st && r.kind !== 'card').forEach((r) => { r.kind = 'refused'; r.heading = 'refused'; }); say(`${st} refused as keymaster`); } });
+}
+function tapeGo() {
+  const b = S.box;
+  const text = b.text.trim();
+  const id = b.id.trim();
+  if (b.kind === 'load') {
+    if (!text) return say('not loaded: paste the key tape in the box', true);
+    S.box = null;
+    return ask({ title: 'Load a key tape', expect: 'LOAD',
+      lines: [`Load the key tape pasted on KEYS (${text.split('\n').length} line(s); it is not shown).`, 'Its keys go into use on this box.'],
+      question: 'Type LOAD, Enter, then y to load it.', yes: () => say(`loaded: ${loadTape(text, false)}`) });
+  }
+  if (b.kind === 'open') {
+    if (!text && !id) return say("not opened: give the stored message's id, or paste the sealed tape", true);
+    if (text && id) return say('not opened: give the id or the text, not both', true);
+    S.box = null;
+    return ask({ title: 'Open a sealed key tape', expect: 'OPEN',
+      lines: [id ? `Open the sealed key tape in the stored message ${id}.` : 'Open the sealed key tape pasted on KEYS (it is not shown).',
+        'It opens only if its sender is one of your keymasters; its keys go into use on this box.'],
+      question: 'Type OPEN, Enter, then y to open it.',
+      yes: () => (id && id !== 'PRAC-SEALED-1' ? say(`not opened: no stored message ${id} holds a sealed tape`, true)
+        : say(`opened: ${loadTape(text, true)}, from PRAC-KM (card checked)`)) });
+  }
+  if (b.kind === 'zeroize') {
+    if (!text) return say("not zeroized: type the key's indicator or the tape", true);
+    const which = text.toUpperCase();
+    S.box = null;
+    return ask({ title: `Zeroize ${which}`, expect: which,
+      lines: [`Wipe ${which} from this box: one key, or every key of that tape. It cannot be undone.`, 'Traffic sealed with it can no longer be read here until it is loaded again.'],
+      question: `Type ${which}, Enter, then y to wipe it.`,
+      yes: () => {
+        const gone = S.held.filter((k) => k.indicator === which || k.tape === which);
+        if (!gone.length) return say(`not zeroized: no key or tape ${which} held`, true);
+        S.held = S.held.filter((k) => !gone.includes(k));
+        S.now = S.now.filter((n) => !gone.some((k) => k.indicator === n.indicator && k.net === n.net));
+        say(`zeroized ${which}: ${gone.length} key(s) wiped`);
+      } });
+  }
+  if (!text) return say('not installed: type the folder holding the module', true);
+  S.box = null;
+  return ask({ title: 'Install a cipher module', expect: 'INSTALL',
+    lines: ['Install the cipher module in the folder named on KEYS. It must pass every slot check.', 'Keys for the module now in the slot stay held, but are not used while another module is in it.'],
+    question: 'Type INSTALL, Enter, then y to install it.',
+    yes: () => {
+      if (text.includes('bad')) return say('not installed: the module failed a slot check: set hash does not match', true);
+      S.slot = { name: 'prac-cipher', version: '2', builtin: false };
+      say('cipher slot: prac-cipher, version 2');
+    } });
+}
+function removeCipher() {
+  if (S.slot.builtin) return say('the built-in pna-aes is in the slot: nothing to remove', true);
+  const now = slotName();
+  ask({ title: 'Remove the cipher module', expect: 'REMOVE',
+    lines: [`Take ${now} out of the cipher slot; the built-in pna-aes is back in it.`, 'Keys for the removed module stay held but are not used.'],
+    question: 'Type REMOVE, Enter, then y to remove it.',
+    yes: () => { S.slot = { name: 'pna-aes', version: '1', builtin: true }; say('cipher slot: pna-aes, version 1 (built in)'); } });
+}
+
+// ---- The keys each state draws, and what each does.
+function actions() {
+  if (S.away) return [{ ...K.back, run: () => { S.away = false; say(''); } }];
+  if (S.mode === 'ask') return [];
+  if (S.mode === 'tape') return [{ ...K[`tape-${S.box.kind}`], run: tapeGo }, { ...K['tape-close'], run: () => { S.box = null; S.mode = 'idle'; } }];
+  if (S.mode === 'typing') return [{ ...K[S.box.kind === 'accept' ? 'accept-go' : 'check-go'], run: typingGo }, { ...K['typing-close'], run: () => { S.box = null; S.mode = 'idle'; } }];
+  const tape = (kind) => () => { S.box = { kind, text: '', id: '' }; S.mode = 'tape'; };
+  const move = (by) => () => { const n = S.rows.length; S.sel = S.sel < 0 ? (by > 0 ? 0 : n - 1) : Math.max(0, Math.min(n - 1, S.sel + by)); };
+  return [
+    { ...K.accept, run: () => start('accept') },
+    { ...K.refuse, run: refuse },
+    { ...K.check, run: () => start('check') },
+    { ...K.load, run: tape('load') },
+    { ...K.open, run: tape('open') },
+    { ...K.zeroize, run: tape('zeroize') },
+    { ...K.install, run: tape('install') },
+    { ...K.remove, run: removeCipher },
+    { ...K.again, run: () => say('') },
+    { ...K.back, run: () => { S.away = true; say(''); } },
+    { ...K.down, run: move(1) },
+    { ...K.up, run: move(-1) },
+  ];
+}
+
+// ---- Drawing.
+function keysTable() {
+  if (!S.held.length) return '<p data-testid="keys-held-none">Keys held: none.</p>';
+  const head = ['Key', 'Net', 'Tape', 'From', 'Until', 'State', 'In use', 'CNSA 2.0'];
+  const rows = S.held.map((k) => `<tr data-testid="keys-held-row" data-in-use="${inUse(k)}"><td>${esc(k.indicator)}</td><td>${esc(k.net)}</td><td>${esc(k.tape)}</td>`
+    + `<td>${esc(k.from)}</td><td>${esc(k.until)}</td><td>${esc(k.state)}${k.usable === false ? ' not usable' : ''}</td>`
+    + `<td data-testid="keys-held-in-use">${inUse(k) ? 'yes' : 'no'}</td><td>${esc(k.compliance)}</td></tr>`).join('');
+  return `<div class="panelTitle" data-testid="keys-held-title">Keys held</div><table data-testid="keys-held"><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
+}
+function draw() {
+  const scr = document.getElementById('screen');
+  const help = document.getElementById('help');
+  document.getElementById('tb-id').textContent = 'KEYS';
+  if (S.away) {
+    scr.innerHTML = '<p data-testid="away">Back one screen.</p>';
+  } else {
+    const und = undecided().length;
+    const rally = `station ${S.station} ${S.fingerprint}, keys now ${S.now.length}, cards ${S.rows.filter((r) => r.kind === 'card').length}`
+      + (und ? `<b class="errorText">, ${und} keymaster(s) wait for your answer</b>` : '')
+      + `<span class="dim">. Next: ${und ? esc(undecided()[0].note.split('; ').pop()) : 'Nothing waits on you.'}</span>`;
+    let box = '';
+    if (S.mode === 'tape') {
+      const b = S.box;
+      const titles = { load: 'Paste the key tape (it is not shown). Ctrl+Enter asks.', open: "The stored message's id, or paste the sealed tape below (not shown). Ctrl+Enter asks.",
+        zeroize: "The key's indicator (as listed), or a whole tape. Enter asks.", install: 'The folder holding the cipher module. Enter asks.' };
+      box = `<div class="panel" data-testid="keys-tape-typing"><div class="panelTitle" data-testid="keys-tape-typing-title">${titles[b.kind]}</div>`
+        + (b.kind === 'open' ? `<input id="f-tape-id" class="input" style="width:30ch" placeholder="stored message id" autocomplete="off" spellcheck="false" value="${esc(b.id)}">` : '')
+        + (b.kind === 'load' || b.kind === 'open'
+          ? `<textarea id="f-tape" class="input" style="-webkit-text-security:disc;width:60ch;height:5em;display:block" autocomplete="off" spellcheck="false">${esc(b.text)}</textarea>`
+          : `<input id="f-tape" class="input" style="width:40ch" autocomplete="off" spellcheck="false" value="${esc(b.text)}">`)
+        + '</div>';
+    }
+    let typing = '';
+    if (S.mode === 'typing') {
+      const b = S.box;
+      typing = `<div class="panel" data-testid="keys-typing"><div class="panelTitle" data-testid="keys-typing-title">${b.kind === 'accept' ? `Accept ${b.station} as your keymaster` : `Check the card of ${b.station}`}</div>`
+        + '<label class="fieldLabel" for="f-fp">Fingerprint read to you (four groups of four; spaces don\'t matter)</label>'
+        + `<input id="f-fp" class="input" autocomplete="off" spellcheck="false" value="${esc(b.fp)}">`
+        + (b.kind === 'accept' ? `<label class="fieldLabel" for="f-how">How you checked it</label><select id="f-how" class="input"><option value="by voice"${b.how === 'by voice' ? ' selected' : ''}>by voice</option><option value="in person"${b.how === 'in person' ? ' selected' : ''}>in person</option></select>` : '')
+        + '<div class="dim">Type what the other operator reads to you. It is never filled in from the list. Ctrl+Enter asks once.</div></div>';
+    }
+    const list = S.rows.map((r, i) => `<tr data-testid="keys-list-row"${i === S.sel ? ' class="sel" aria-selected="true"' : ''}><td>${esc(r.heading)}</td><td>${esc(r.station)}</td><td>${esc(r.fp)}</td><td>${esc(r.note)}</td></tr>`).join('');
+    scr.innerHTML = '<h1 data-testid="keys-title">Keymasters and cards (KEYS)</h1>'
+      + `<p data-testid="keys-rally">${rally}</p>`
+      + keysTable()
+      + `<p data-testid="keys-cipher">Cipher slot: ${esc(slotName())}, version ${esc(S.slot.version)}.</p>`
+      + box
+      + `<table data-testid="keys-list"><thead><tr><th>List</th><th>Station</th><th>Fingerprint</th><th>Note</th></tr></thead><tbody>${list}</tbody></table>`
+      + typing;
+  }
+  // The question, if one is asked.
+  const c = document.getElementById('confirm');
+  if (S.ask) {
+    const a = S.ask;
+    c.hidden = false;
+    c.innerHTML = `<div class="confirmTitle" data-testid="confirm-title">${esc(a.title)}</div>`
+      + a.lines.map((l) => `<div data-testid="confirm-line">${esc(l)}</div>`).join('')
+      + (a.expect ? `<div data-testid="confirm-typed">${a.done ? `Typed: ${esc(a.expect)}. Now press y on the keyboard.` : `Type ${esc(a.expect)} on the keyboard, then Enter: ${esc(a.typed)}_`}</div>` : '')
+      + `<div class="confirmAsk"><span class="confirmQuestion" data-testid="confirm-question">${esc(a.question)}</span>`
+      + '<span class="action"><b>y</b>Yes: keyboard only</span><span class="action"><b>N</b>No (default)</span>'
+      + (a.flash ? `<span class="errorText" data-testid="confirm-flash">${esc(a.flash)}</span>` : '') + '</div>';
+  } else {
+    c.hidden = true;
+    c.innerHTML = '';
+  }
+  document.getElementById('bar').innerHTML = actions().filter((x) => x.bar !== false)
+    .map((x) => `<span class="action" data-testid="action-${esc(x.key)}" title="${esc(x.help)}"><b>${esc(x.show ?? x.key)}</b>${esc(x.label)}</span>`).join('');
+  help.textContent = S.note || 'Whose key tapes this box takes, and the cards it holds: accept, refuse, check a card by voice.';
+  help.className = S.note && S.err ? 'help errorText' : 'help';
+  document.body.dataset.state = S.away ? 'away' : S.mode;
+  // Focus the box a state opens.
+  if (S.mode === 'tape') {
+    const el = document.getElementById(S.box.kind === 'open' ? 'f-tape-id' : 'f-tape');
+    el.focus();
+    for (const id of ['f-tape', 'f-tape-id']) {
+      const f = document.getElementById(id);
+      if (f) f.addEventListener('input', () => { S.box[id === 'f-tape' ? 'text' : 'id'] = f.value; });
+    }
+  }
+  if (S.mode === 'typing') {
+    const fp = document.getElementById('f-fp');
+    fp.focus();
+    fp.addEventListener('input', () => { S.box.fp = fp.value.toUpperCase(); });
+    const refusePaste = (e) => { e.preventDefault(); say("type the fingerprint as it is read to you: pasting or dropping text into it is refused", true); help.textContent = S.note; help.className = 'help errorText'; };
+    fp.addEventListener('paste', refusePaste);
+    fp.addEventListener('drop', refusePaste);
+    const how = document.getElementById('f-how');
+    if (how) how.addEventListener('change', () => { S.box.how = how.value; });
+  }
+}
+
+// ---- The keyboard.
+function keyName(e) {
+  if (e.ctrlKey && e.key === 'Enter') return 'Ctrl+Enter';
+  return e.key;
+}
+document.addEventListener('keydown', (e) => {
+  if (S.ask) {
+    e.preventDefault();
+    const a = S.ask;
+    a.flash = '';
+    if (a.expect && !a.done) {
+      if (e.key === 'Escape') answer(false);
+      else if (e.key === 'Enter') { if (a.typed === a.expect) a.done = true; else a.flash = 'not what is asked for: type it exactly, then Enter'; }
+      else if (e.key === 'Backspace') a.typed = a.typed.slice(0, -1);
+      else if (e.key.length === 1) a.typed += e.key;
+    } else if (e.key === 'y') answer(true);
+    else if (e.key === 'N' || e.key === 'n' || e.key === 'Escape') answer(false);
+    else a.flash = 'press y on the keyboard: a click never says yes';
+    return draw();
+  }
+  const k = keyName(e);
+  const inBox = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement;
+  // In a box, only its own keys act: Esc, Ctrl+Enter, and Enter in a one-line box.
+  if (inBox && !(k === 'Escape' || k === 'Ctrl+Enter' || (k === 'Enter' && e.target instanceof HTMLInputElement))) return;
+  const list = actions();
+  const hit = list.find((x) => x.key === k) ?? (k === 'Enter' && S.mode === 'tape' && (S.box.kind === 'zeroize' || S.box.kind === 'install') ? list[0] : undefined);
+  if (!hit) return;
+  e.preventDefault();
+  // A note clears on the next key, as on the app's help line.
+  say('');
+  hit.run();
+  draw();
+});
+draw();
+</script>
+</body>
+</html>

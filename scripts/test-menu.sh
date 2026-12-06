@@ -1,0 +1,932 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The test procedure as a menu (docs/test-procedure.md). Run it on saga from the greybeard-ale checkout:
+#
+#   scripts/test-menu.sh          the menu
+#   scripts/test-menu.sh N        run choice N once and exit with its code (1 to 10)
+#   scripts/test-menu.sh 10       the idle CPU notice check alone (tools/idle_cpu_leg.py), on both kiosks; it keys nothing
+#   scripts/test-menu.sh eN STATION   the engineering kiosk's choice eN (e1 to e14) on STATION (gangleri or har),
+#                                 from the station's own checkout; one exit code; it asks nothing
+#   scripts/test-menu.sh e4 STATION --since UTC   e4 on the recordings since UTC (rx_passband.py --since)
+#   scripts/test-menu.sh e3 STATION --input A|C   e3 on the SDR's input A or C, that run only (the RSPdx comparison)
+#   scripts/test-menu.sh e15      #133 on both stations (tools/eng_pair.py)
+#   scripts/test-menu.sh e15 --cross har|gangleri   cross-station coupling: that station keys the sweep, the other
+#                                 station's SDR records it (tools/eng_pair.py --cross)
+#   scripts/test-menu.sh e16 [--since D]   every dev and tester station's ALE word logs compared over the last D
+#                                 (default 24h), from saga (tools/station_logs_compare.py); it keys nothing
+#   scripts/test-menu.sh 6        the test: key room on both stations (it waits for it), --fresh Gangleri, --fresh
+#                                 Har, T2 on both, T3, the ALE leg, the
+#                                 station-runs-itself step (stage 5), the EMCON step (stage 5), the RLSU step (stage 6),
+#                                 the station voice step, then EMCON, ALE answers and standing grants off on both
+#                                 stations (pass or fail); one exit code; it asks nothing
+#
+# Before anything runs, the menu brings its own checkout to saga's main: it fetches saga, then fast-forwards
+# main, or moves a detached checkout to saga/main, and sets .ai-rules to the commit main records. A tracked
+# file changed, a local commit not on saga's main, or another branch: it refuses with exit 2 and runs nothing.
+# Each choice runs one step and ends with its exit code and its log, local/test-menu/<UTC>-<choice>.log.
+# Station state is read over ssh only. Nothing here types or prints a station's call or address: the
+# summaries it shows are masked where they are written, and the reads below print times and states only.
+set -uo pipefail
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+LOGDIR=$REPO/local/test-menu
+mkdir -p "$LOGDIR"
+STATE=/var/lib/gale-roundtrip
+UNITS="gale-roundtrip.service gale-roundtrip-preflight.service"
+SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30)
+
+on() { local h=$1; shift; "${SSH[@]}" "$h" "$@"; }
+
+# ---- the menu's own checkout, at saga's main before anything runs ----
+
+refuse_checkout() { echo "refused: $*; nothing was run"; exit 2; }
+
+# The submodule pointer is not a change: the menu runs nothing from .ai-rules and moves it to the commit main
+# records (its own commits stay in its own repository). A change to a file inside it is: refused.
+self_update() {
+  local g=(git -C "$REPO") target head br sub rec cur moved=
+  "${g[@]}" rev-parse --is-inside-work-tree >/dev/null 2>&1 || refuse_checkout "$REPO is not a git checkout"
+  "${g[@]}" fetch --quiet --no-tags saga "+refs/heads/main:refs/remotes/saga/main" 2>/dev/null \
+    || refuse_checkout "cannot fetch saga's main into $REPO"
+  target=$("${g[@]}" rev-parse --verify --quiet "refs/remotes/saga/main^{commit}") || refuse_checkout "no saga/main"
+  head=$("${g[@]}" rev-parse --verify --quiet "HEAD^{commit}") || refuse_checkout "$REPO has no HEAD commit"
+  [ -z "$("${g[@]}" status --porcelain --untracked-files=no --ignore-submodules=all)" ] \
+    || refuse_checkout "a tracked file is changed in $REPO ($("${g[@]}" status --porcelain --untracked-files=no --ignore-submodules=all | head -n 3 | tr '\n' ' '))"
+  br=$("${g[@]}" symbolic-ref --quiet --short HEAD) || br=
+  [ -z "$br" ] || [ "$br" = main ] || refuse_checkout "$REPO is on branch $br, not main"
+  "${g[@]}" merge-base --is-ancestor "$head" "$target" \
+    || refuse_checkout "$REPO holds a local commit not on saga's main (HEAD ${head:0:12}, saga/main ${target:0:12})"
+  # .ai-rules: the commit main records, read before anything moves; a change inside it refuses
+  sub=; rec=
+  if [ -f "$REPO/.gitmodules" ] && "${g[@]}" config -f .gitmodules --get-regexp '^submodule\..*\.path$' 2>/dev/null | grep -q ' \.ai-rules$'; then
+    rec=$("${g[@]}" ls-tree "$target" .ai-rules | awk '$2 == "commit" {print $3}')
+    if [ -n "$rec" ] && [ -e "$REPO/.ai-rules/.git" ]; then
+      sub=1
+      cur=$(git -C "$REPO/.ai-rules" rev-parse --verify --quiet "HEAD^{commit}") || cur=
+      if [ "$cur" != "$rec" ] && [ -n "$(git -C "$REPO/.ai-rules" status --porcelain --untracked-files=no)" ]; then
+        refuse_checkout "a tracked file is changed inside $REPO/.ai-rules; it cannot be set to the commit main records"
+      fi
+    elif [ -n "$rec" ]; then
+      sub=init
+    fi
+  fi
+  if [ "$head" != "$target" ]; then
+    if [ "$br" = main ]; then
+      "${g[@]}" merge --ff-only --quiet "$target" 2>&1 || refuse_checkout "main did not fast-forward to saga/main"
+    else
+      "${g[@]}" checkout --quiet --detach "$target" 2>&1 || refuse_checkout "the checkout did not move to saga/main"
+    fi
+    moved=1
+    echo "checkout: $REPO moved ${head:0:12} -> saga/main ${target:0:12}"
+  fi
+  case $sub in
+    1) if [ "$(git -C "$REPO/.ai-rules" rev-parse HEAD)" != "$rec" ]; then
+         git -C "$REPO/.ai-rules" cat-file -e "$rec^{commit}" 2>/dev/null || git -C "$REPO/.ai-rules" fetch --quiet origin 2>/dev/null
+         git -C "$REPO/.ai-rules" checkout --quiet --detach "$rec" 2>&1 \
+           || refuse_checkout ".ai-rules did not move to ${rec:0:12}, the commit main records"
+         echo "checkout: .ai-rules set to ${rec:0:12}, the commit main records"
+       fi ;;
+    init) "${g[@]}" submodule update --init --quiet -- .ai-rules 2>&1 \
+            || refuse_checkout ".ai-rules could not be set up at ${rec:0:12}, the commit main records"
+          echo "checkout: .ai-rules set up at ${rec:0:12}, the commit main records" ;;
+  esac
+  if [ -n "$moved" ]; then   # run the menu as saga's main has it
+    exec env GALE_MENU_MOVED=1 bash "$REPO/scripts/test-menu.sh" "$@"
+  fi
+  echo "checkout: $REPO at saga/main ${target:0:12}"
+}
+
+# busy [STATION...]: print "STATION UNIT" for each round-trip unit running (both stations when none is named);
+# exit 0 when none, 1 when one runs, 2 unknown
+busy() {
+  local st out rc=0 sts=("$@")
+  [ ${#sts[@]} -gt 0 ] || sts=(gangleri har)
+  for st in "${sts[@]}"; do
+    if ! out=$(on "$st" "systemctl is-active $UNITS; true" 2>/dev/null); then
+      echo "$st: cannot be asked"; rc=2; continue
+    fi
+    set -- $UNITS
+    for s in $out; do
+      case $s in active|activating|deactivating|reloading) echo "$st $1 is $s"; [ $rc = 2 ] || rc=1 ;; esac
+      shift
+    done
+  done
+  return $rc
+}
+
+# eng_marker: print "STATION: ..." for each station in the engineering take-over (its marker
+# /run/greybeard-eng/active, tools/eng_takeover.py) or that cannot be asked, on both stations;
+# exit 0 when none is, 1 when one is, 2 when one cannot be asked. Choices 5 and 6 refuse (exit 2) unless it is 0.
+ENG_MARKER=/run/greybeard-eng/active
+eng_marker() {
+  local st rc=0 one
+  for st in gangleri har; do
+    on "$st" "test ! -e $ENG_MARKER" < /dev/null 2>/dev/null; one=$?
+    case $one in
+      0) ;;
+      1) echo "$st: the engineering take-over is active ($ENG_MARKER)"; [ $rc = 2 ] || rc=1 ;;
+      *) echo "$st: cannot be asked whether the engineering take-over is active"; rc=2 ;;
+    esac
+  done
+  return $rc
+}
+
+# eng_after_reboot STATION: after a reboot in the engineering take-over, its saved state waits (eng_takeover.py
+# status exit 5): leave --after-reboot sets the dial back through the station controller and removes it. One line
+# out; it never stops the choice.
+eng_after_reboot() {
+  local out
+  # shellcheck disable=SC2016  # the station's shell expands $? and the tilde
+  out=$(on "$1" 'T=~/greybeard-ale/tools/eng_takeover.py; python3 -I $T status >/dev/null 2>&1; [ $? != 5 ] || sudo -n python3 -I $T leave --after-reboot 2>&1 | tail -n 1' < /dev/null 2>/dev/null)
+  [ -z "$out" ] || echo "$1: engineering take-over, after a reboot: $out"
+  return 0
+}
+
+# har_dummy: Har's DUMMY LOAD, from Har's core steps (read only): "ok WRITTEN" when it holds, "none" when it
+# does not; nothing when it cannot be read. It holds until cleared or the antenna setup changes, never by
+# time (ROADMAP 4.1 rule 8), so there is no time left to read.
+har_dummy() {
+  on har python3 -I - 2>/dev/null <<'EOF'
+import json, socket, sys
+s = socket.create_connection(("127.0.0.1", 4100), 10)
+s.sendall(b'{"cmd":"steps"}\n')
+b = b""
+while not b.endswith(b"\n"):
+    c = s.recv(1 << 20)
+    if not c:
+        break
+    b += c
+d = ((json.loads(b).get("steps") or {}).get("dummy_load") or {})
+if d.get("ok") is not True or not d.get("written"):
+    print("none")
+    sys.exit()
+print("ok", d["written"])
+EOF
+}
+
+last_fresh_log() {  # newest real --fresh log for a station on saga
+  ls -1t "$REPO"/local/fresh/"$1"-*Z.log 2>/dev/null | head -n 1
+}
+
+# ---- the choices: each prints to stdout and returns its exit code ----
+
+c_status() {
+  local rc=0 b dl
+  echo "== round trips"
+  b=$(busy); rc=$?
+  [ -n "$b" ] && echo "$b" || echo "none running on either station"
+  echo "== Har's DUMMY LOAD"
+  dl=$(har_dummy)
+  case $dl in
+    "") echo "cannot be read"; rc=2 ;;
+    none) echo "not confirmed (never, cleared, or the antenna setup changed): run choice 4 (fresh Har)" ;;
+    *) set -- $dl; echo "confirmed $2; holds until cleared or the antenna setup changes" ;;
+  esac
+  echo "== last T2"
+  local t2
+  t2=$(ls -1td "$REPO"/local/fresh/*-t2 2>/dev/null | head -n 1)
+  [ -n "$t2" ] && echo "after --fresh: $(head -n 1 "$t2/last.txt" 2>/dev/null) ($t2/last.txt)"
+  echo "preflight unit: $(on gangleri "head -n 1 $STATE/preflight.txt" 2>/dev/null || echo none) (gangleri:$STATE/preflight.txt)"
+  echo "== last T3"
+  echo "$(on gangleri "head -n 1 $STATE/last.txt" 2>/dev/null || echo none) (gangleri:$STATE/last.txt)"
+  [ $rc = 1 ] && rc=0   # a running test is a state to report, not a failure of this read
+  return $rc
+}
+
+c_fresh() {  # STATION...: in order, stopping at the first that is not 0
+  local st rc=0
+  for st in "$@"; do
+    echo "== --fresh $st"
+    "$REPO/scripts/deploy_station.sh" --fresh --host "$st"
+    rc=$?
+    echo "--fresh $st: exit $rc; log $(last_fresh_log "$st")"
+    [ $rc = 0 ] || { echo "stopped: --fresh $st did not pass"; return $rc; }
+  done
+  return $rc
+}
+
+# c_fresh_end STATION...: choices 2, 3 and 4. --fresh grants ALE ANSWER as it confirms DUMMY LOAD (its T2), so every
+# station it deployed gets choice 6's end step (ale_off_all, for those stations): EMCON, ALE answers and standing
+# grants off, pass or fail, from the trap on every exit path. A station joins ALE_OFF_STATIONS as its --fresh starts;
+# one never started (the run stopped before it) is left alone. Alex, 2026-11-30: "The station is never left answering
+# calls after a test". It asks nothing. The last lines list each step and its exit.
+c_fresh_end() {
+  local st rc=0 where i
+  local -a started=() got=()
+  ale_trap "$1"
+  for st in "$@"; do
+    started+=("$st")
+    ALE_OFF_STATIONS="${started[*]}"
+    c_fresh "$st"; rc=$?
+    got+=("exit $rc")
+    [ $rc = 0 ] || break
+  done
+  where=$(ale_off_where)
+  ale_off_all || { [ $rc != 0 ] || rc=1; }
+  ale_untrap
+  echo "== steps"
+  i=0
+  for st in "$@"; do echo "--fresh $st: ${got[$i]:-not run}"; i=$((i + 1)); done
+  echo "EMCON off on $where: ${EMCON_OFF:-not run}"
+  echo "ALE answers off on $where: ${ALE_OFF:-not run}"
+  echo "Standing grants off on $where: ${GRANTS_OFF:-not run}"
+  return $rc
+}
+
+c_t2() {
+  local b rc
+  b=$(eng_marker) || { echo "refused: $b; nothing was run"; return 2; }
+  b=$(busy) || { echo "refused: ${b:-a station cannot be asked}"; return 2; }
+  echo "== T2: gale-roundtrip-preflight on gangleri"
+  on gangleri "sudo -n systemctl start gale-roundtrip-preflight"
+  rc=$(on gangleri "systemctl show -p ExecMainStatus --value gale-roundtrip-preflight" 2>/dev/null)
+  on gangleri "cat $STATE/preflight.txt"
+  echo "summary: gangleri:$STATE/preflight.txt"
+  return "${rc:-3}"
+}
+
+c_t3() {  # the round trip alone; choice 6 runs it only after both --fresh runs pass
+  local b dl rc
+  b=$(busy) || { echo "refused: ${b:-a station cannot be asked}"; return 2; }
+  dl=$(har_dummy)
+  case $dl in
+    ""|none) echo "refused: Har's DUMMY LOAD is not confirmed or cannot be read after --fresh"; return 2 ;;
+  esac
+  echo "== T3: gale-roundtrip on gangleri (it returns when the run ends)"
+  on gangleri "sudo -n systemctl start gale-roundtrip"
+  rc=$(on gangleri "systemctl show -p ExecMainStatus --value gale-roundtrip" 2>/dev/null)
+  echo "ExecMainStatus ${rc:-unknown}"
+  on gangleri "cat $STATE/last.txt"
+  echo "summary: gangleri:$STATE/last.txt"
+  return "${rc:-3}"
+}
+
+c_t2_both() {  # T2 from saga on both stations, read only, with the bare files' addresses (fresh_station.py t2)
+  local rc
+  echo "== T2 on both stations"
+  python3 -I "$REPO/tools/fresh_station.py" t2
+  rc=$?
+  echo "T2 on both stations: exit $rc; log $(ls -1t "$REPO"/local/fresh/both-*Z.log 2>/dev/null | head -n 1)"
+  return $rc
+}
+
+# c_update_t3: choice 6. The stations are updated before every round trip, from this checkout: --fresh
+# Gangleri, then --fresh Har (each deploys, grants ALE ANSWER as it confirms DUMMY LOAD, and its T2 checks that
+# station alone), then T2 on both stations, then T3, then the ALE leg, then stage 5's station step (the station runs
+# itself), then stage 5's EMCON step (EMCON revokes every grant), then stage 6's RLSU step, then the station voice step (Alex, 2026-12-04: "Run 5 and 6 first"). First of
+# all, the key room step (tools/key_room.py): it waits, logged, until each station's own controller has room this hour
+# for the keys the run needs, or refuses with exit 2 naming the station (choice 6, 2026-12-04: Gangleri's gale-key
+# reached its hourly key cap in stage 6, revoked its ALE grant and refused its ARQ replies). It stops
+# at the first step that is not 0 and exits with that step's code; EMCON, ALE answers and the standing grants go off on
+# both stations at the end whatever happened. It asks nothing. The last lines list each step and its exit.
+c_update_t3() {
+  local st rc=0 n=0 i
+  local -a label=("$KEY_ROOM_STEP" "--fresh gangleri (deploy, T2 on gangleri)" "--fresh har (deploy, T2 on har)"
+                  "T2 on both stations" "T3 round trip" "Live reply windows and SIS delivery both ways"
+                  "$STANDING_STEP" "$EMCON_STEP" "$RLSU_STEP" "$VOICE_STEP" "$EMCON_OFF_STEP"
+                  "ALE answers off on both stations" "$GRANTS_STEP")
+  local -a got=("not run" "not run" "not run" "not run" "not run" "not run" "not run" "not run" "not run" "not run"
+                "not run" "not run" "not run")
+  local eng
+  if ! eng=$(eng_marker); then   # before anything: no deploy, no key while the engineering kiosk holds a station
+    echo "refused: $eng; nothing was run"
+    return 2
+  fi
+  ale_trap   # --fresh grants ALE answers: from here, they go off however the run ends
+  c_key_room; rc=$?
+  got[0]=$KEY_ROOM
+  n=1
+  if [ $rc = 0 ]; then
+    for st in gangleri har; do
+      c_fresh "$st"; rc=$?
+      got[$n]="exit $rc"; n=$((n + 1))
+      [ $rc = 0 ] || break
+    done
+  fi
+  if [ $rc = 0 ]; then
+    c_t2_both; rc=$?
+    got[3]="exit $rc"
+  fi
+  if [ $rc = 0 ]; then
+    c_t3; rc=$?
+    got[4]="exit $rc"
+  fi
+  if [ $rc = 0 ]; then
+    c_ale_leg --reply-windows --sis-delivery; rc=$?
+    got[5]=$ALE_LEG
+  fi
+  if [ $rc = 0 ]; then
+    c_standing; rc=$?
+    got[6]=$STANDING
+  fi
+  if [ $rc = 0 ]; then
+    c_emcon; rc=$?
+    got[7]=$EMCON
+  fi
+  if [ $rc = 0 ]; then
+    c_rlsu; rc=$?
+    got[8]=$RLSU
+  fi
+  if [ $rc = 0 ]; then
+    c_voice; rc=$?
+    got[9]=$VOICE
+  fi
+  ale_off_all || { [ $rc != 0 ] || rc=1; }
+  ale_untrap
+  got[10]=$EMCON_OFF
+  got[11]=$ALE_OFF
+  got[12]=$GRANTS_OFF
+  echo "== steps"
+  for i in 0 1 2 3 4 5 6 7 8 9 10 11 12; do echo "${label[$i]}: ${got[$i]}"; done
+  return $rc
+}
+
+# ---- choice 6's key room step (tools/key_room.py), before anything else in the run ----
+# Each station's own controller (gale-key, or the station controller on a radio head) read over ssh, read only; it
+# waits, logged, until both have room this hour for the keys the run needs. Its exit 2 (no room within its wait, or
+# a station that cannot be read) is reported as refused, with its reason; the run's exit is still 2.
+KEY_ROOM_STEP="Key room this hour on both stations (the run's keys)"
+KEY_ROOM=   # the step's outcome for the steps list: "exit N", or "refused (exit 2): <why>"
+
+c_key_room() {
+  local rc out why
+  echo "== key room on both stations (tools/key_room.py)"
+  out=$(python3 -u -I "$REPO/tools/key_room.py" | tee /dev/stderr); rc=$?
+  if [ $rc = 2 ]; then
+    why=$(printf '%s\n' "$out" | grep -m1 '^refused: ' | sed 's/^refused: //')
+    KEY_ROOM="refused (exit 2)${why:+: $why}"
+  else
+    KEY_ROOM="exit $rc"
+  fi
+  return $rc
+}
+
+# ---- Stage 7's station voice step (choice 6, after the ALE leg and the stage 5 and 6 steps) ----
+# Alex, 2026-12-03: Stage 7's station voice test is a scripted step of choice 6, "But i provide the voice files, me
+# recording myself identifying". tools/voice_leg.py sends the newest WAV in ~/.local/share/greybeard-ale/testdata/voice
+# on saga (the source clip, never named) both ways, for each voice profile the service table enables, walked on both
+# kiosks into the dummy loads (docs/gale-voice.md, "The station voice step"). Its exit 2 (no source clip, or another
+# refusal before anything went on the air) is reported as refused, not failed; the run's exit is still 2.
+VOICE_STEP="Stage 7 voice both directions (Codec2 700C and MELPe, the source clip)"
+VOICE=   # the step's outcome for the steps list: "exit N", or "refused (exit 2): <why>"
+
+c_voice() {
+  local b dl rc out why
+  b=$(busy) || { echo "refused: ${b:-a station cannot be asked}"; VOICE="refused (exit 2): a station is busy or cannot be asked"; return 2; }
+  dl=$(har_dummy)
+  case $dl in
+    ""|none) echo "refused: Har's DUMMY LOAD is not confirmed or cannot be read"
+             VOICE="refused (exit 2): Har's DUMMY LOAD is not confirmed or cannot be read"; return 2 ;;
+  esac
+  out=$(python3 -I "$REPO/tools/voice_leg.py"); rc=$?
+  echo "$out"
+  if [ $rc = 2 ]; then
+    why=$(printf '%s\n' "$out" | grep -m1 '^refused: ' | sed 's/^refused: //')
+    VOICE="refused (exit 2)${why:+: $why}"
+  else
+    VOICE="exit $rc"
+  fi
+  return $rc
+}
+
+# ---- Stage 5's station step and stage 6's RLSU step (choice 6, after the ALE leg, before the voice step) ----
+# Alex, 2026-12-03: stages 5 and 6 are scripted steps of choice 6 ("Script both"), in the pattern of the voice step.
+# tools/standing_leg.py: each station in turn sends from its kiosk, and the far station receipts it with no operator
+# act under the machine mode and auto-QSL grants its kiosk gave in BBS-SETUP; the grants and settings are put back and
+# read back (docs/test-procedure.md, "Choice 6: the station runs itself"). tools/rlsu_leg.py: both stations switched to
+# fixed-channel RLSU with values derived from the bare files and this run's measurements, a BOOK call and an ARQ
+# message both ways, then ALE answers off and both stations back on 2G, byte for byte (docs/ale3g.md, "The choice 6
+# RLSU step"). Exit 2 from either (a value or a table that cannot be read, before anything changed) is reported as
+# refused, with its reason; the run's exit is still 2.
+STANDING_STEP="Stage 5 the station runs itself, both directions (machine mode and auto-QSL)"
+RLSU_STEP="Stage 6 RLSU and 5066 ARQ, both directions"
+STANDING=   # each step's outcome for the steps list: "exit N", or "refused (exit 2): <why>"
+RLSU=
+
+# leg_step VAR SCRIPT: one leg, after the busy and DUMMY LOAD checks c_voice makes; VAR gets its outcome as above.
+leg_step() {
+  local var=$1 script=$2 b dl rc out why
+  b=$(busy) || { echo "refused: ${b:-a station cannot be asked}"
+                 printf -v "$var" '%s' "refused (exit 2): a station is busy or cannot be asked"; return 2; }
+  dl=$(har_dummy)
+  case $dl in
+    ""|none) echo "refused: Har's DUMMY LOAD is not confirmed or cannot be read"
+             printf -v "$var" '%s' "refused (exit 2): Har's DUMMY LOAD is not confirmed or cannot be read"; return 2 ;;
+  esac
+  out=$(python3 -I "$REPO/tools/$script"); rc=$?
+  echo "$out"
+  if [ $rc = 2 ]; then
+    why=$(printf '%s\n' "$out" | grep -m1 '^refused: ' | sed 's/^refused: //')
+    printf -v "$var" '%s' "refused (exit 2)${why:+: $why}"
+  else
+    printf -v "$var" '%s' "exit $rc"
+  fi
+  return $rc
+}
+
+c_standing() { leg_step STANDING standing_leg.py; }
+
+c_rlsu() { leg_step RLSU rlsu_leg.py; }
+
+# ---- Stage 5's EMCON step (choice 6, after stage 5's station step, before the RLSU step) ----
+# Alex, 2026-12-04 (ROADMAP stage 5's done-when): "EMCON on revokes every grant, checked by a step of choice 6 that is
+# proved on T1 first" (tools/agent_walk.py t1 --emcon). tools/emcon_leg.py, on each station in turn: the standing
+# grants its table allows given on its kiosk with their own y (machine mode, auto-QSL, routing where its controller
+# grants it, ALE answers), SETTINGS e and y turns radio silence on, and every grant must be gone in the core, at the
+# station controller and at gale-key, and on screen; e and y again turns it off, and no grant comes back; then
+# everything is put back and read back (docs/test-procedure.md, "Choice 6: EMCON revokes every grant"). It gives its
+# own grants, because stage 5's step puts its grants back off; it runs before the RLSU step, which grants ALE answers
+# again itself. Nothing keys: it grants only on an idle station, so it needs no key room. EMCON goes off on both
+# stations at the run's end, pass or fail (emcon_off, in ale_off_all).
+EMCON_STEP="Stage 5 EMCON revokes every grant, both stations (SETTINGS e)"
+EMCON=   # the step's outcome for the steps list
+
+c_emcon() { leg_step EMCON emcon_leg.py; }
+
+c_show_t3() {
+  on gangleri "cat $STATE/last.txt" || { echo "no last.txt on gangleri"; return 1; }
+  echo "summary: gangleri:$STATE/last.txt"
+}
+
+c_tail_fresh() {
+  local st=${1:-} f
+  if [ -z "$st" ]; then
+    read -r -p "station (gangleri or har): " st
+  fi
+  case $st in gangleri|g) st=gangleri ;; har|h) st=har ;; *) echo "no station $st"; return 2 ;; esac
+  f=$(last_fresh_log "$st")
+  [ -n "$f" ] || { echo "no --fresh log for $st"; return 1; }
+  tail -n 40 "$f"
+  echo "log: $f"
+}
+
+# ---- the ALE leg (choice 6 after T3, and choice 9 alone), and EMCON, ALE answers and grants off when the run ends ----
+# No question is asked anywhere (ROADMAP 4.1 rule 13, "No user gates"). --fresh grants ALE answers through
+# SETTINGS > STEPS > ALE ANSWER, as it confirms DUMMY LOAD (rule 8); the leg (tools/ale_leg.py) walks that step
+# itself where it is not granted. Alex, 2026-11-30: "The station is never left answering calls after a test":
+# the menu turns them off on both stations (standing_off) when its run ends, pass or fail, from one path
+# (ale_off_all: the run's last step, or the trap on EXIT, INT, TERM and HUP).
+# Har calls and Gangleri scans on its RSP2 (Alex, 2026-12-01: "make the test go the other way today"); the call
+# opens with a scanning call and Gangleri's MAIN must show it heard (tools/ale_leg.py --scanning).
+ALE_CALLER=${GALE_ALE_CALLER:-har}
+ALE_CALLED=${GALE_ALE_CALLED:-gangleri}
+ALE_SCANNING=${GALE_ALE_SCANNING:-yes}
+ALE_OFF_DUE=   # set while this run may have left ALE answers on
+ALE_LEG=       # the leg's outcome for the steps list: "exit N" or "not run: ..."
+ALE_OFF=       # the off step's outcome
+ALE_OFF_STATIONS="gangleri har"   # the stations the run's end step turns off (ale_trap sets it)
+
+# ale_off STATION: standing_off {mode: ale} through the station's core (127.0.0.1:4100), as its kiosk's
+# SETTINGS a does, then the steps' ALE ANSWER row read back through the same core (Alex: "The station is never
+# left answering calls after a test"). One line out. Exit 0 when the row reads not granted (ok is not true; a
+# row that does not apply is off), 2 when it still reads granted, 1 when the core refused or gave no row.
+# The core's port is the script's argument, so the tests can run it against a fake core.
+ale_off() {
+  on "$1" python3 -I - off 4100 2>/dev/null <<'EOF'
+import json, socket, sys
+port = int(sys.argv[2]) if len(sys.argv) > 2 else 4100
+
+
+def ask(req):
+    f = socket.create_connection(("127.0.0.1", port), 15).makefile("rwb")
+    f.write(json.dumps(req).encode() + b"\n")
+    f.flush()
+    line = f.readline()
+    return json.loads(line) if line else {"ok": False, "error": "the core closed the connection"}
+
+
+r = ask({"cmd": "standing_off", "mode": "ale"})
+if not (r.get("ok") is True and r.get("on") is False):
+    print("not turned off: %s" % r.get("error"))
+    sys.exit(1)
+s = ask({"cmd": "steps"})
+row = (s.get("steps") or {}).get("ale_answer") if s.get("ok") is True else None
+if not isinstance(row, dict):
+    print("not read back: steps gave no ALE ANSWER row (%s)" % (s.get("error") or "no row"))
+    sys.exit(1)
+if row.get("applies") is False or row.get("ok") is not True:
+    print("ALE answers OFF")
+    sys.exit(0)
+print("ALE answers still granted after standing_off")
+sys.exit(2)
+EOF
+}
+
+ale_off_all() {  # once per run, whichever path comes first; 0 when every station of the run says off: EMCON, ALE
+  [ -n "$ALE_OFF_DUE" ] || return 0   # answers, grants (ALE_OFF_STATIONS, from ale_trap: both, or choice 3's one)
+  ALE_OFF_DUE=
+  local st out rc=0 one g=0 e=0 where
+  where=$(ale_off_where)
+  echo "== EMCON off on $where (the run's end: never left in radio silence)"
+  for st in $ALE_OFF_STATIONS; do
+    out=$(emcon_off "$st"); one=$?
+    echo "$st: ${out:-the core did not answer}"
+    [ $one = 0 ] || { e=1; echo "EMCON MAY STILL BE ON at $st: turn radio silence off on its kiosk (SETTINGS, e)"; }
+  done
+  EMCON_OFF="exit $e"
+  echo "== ALE answers off on $where (the run's end: never left answering calls)"
+  for st in $ALE_OFF_STATIONS; do
+    out=$(ale_off "$st"); one=$?
+    echo "$st: ${out:-the core did not answer}"
+    [ $one = 0 ] || { rc=1; echo "ALE ANSWERS MAY STILL BE ON at $st: turn them off on its kiosk (SETTINGS, a)"; }
+  done
+  ALE_OFF="exit $rc"
+  echo "== standing grants off on $where (machine mode, auto-QSL and routing: stage 5's step grants them)"
+  for st in $ALE_OFF_STATIONS; do
+    out=$(grants_off "$st"); one=$?
+    echo "$st: ${out:-the core did not answer}"
+    [ $one = 0 ] || { g=1; echo "STANDING GRANTS MAY STILL BE ON at $st: turn them off on its kiosk (BBS-SETUP)"; }
+  done
+  GRANTS_OFF="exit $g"
+  [ $g = 0 ] || rc=1
+  [ $e = 0 ] || rc=1
+  return $rc
+}
+
+# emcon_off STATION: emcon {on: N} through the station's core (127.0.0.1:4100), then status read back through the same
+# core. One line out. Exit 0 when status.emcon reads false, 1 when the core refused or gave no status, 2 when it still
+# reads on. The port is the script's argument, as ale_off's.
+EMCON_OFF_STEP="EMCON off on both stations"
+EMCON_OFF=   # the EMCON off step's outcome
+emcon_off() {
+  on "$1" python3 -I - emcon 4100 2>/dev/null <<'EOF'
+import json, socket, sys
+port = int(sys.argv[2]) if len(sys.argv) > 2 else 4100
+
+
+def ask(req):
+    f = socket.create_connection(("127.0.0.1", port), 15).makefile("rwb")
+    f.write(json.dumps(req).encode() + b"\n")
+    f.flush()
+    line = f.readline()
+    return json.loads(line) if line else {"ok": False, "error": "the core closed the connection"}
+
+
+r = ask({"cmd": "emcon", "on": "N"})
+if r.get("ok") is not True:
+    print("not turned off: %s" % r.get("error"))
+    sys.exit(1)
+s = ask({"cmd": "status"})
+if s.get("ok") is not True:
+    print("not read back: status did not answer ok")
+    sys.exit(1)
+if s.get("emcon") is not False:
+    print("EMCON still on after emcon N")
+    sys.exit(2)
+print("EMCON OFF")
+sys.exit(0)
+EOF
+}
+
+# grants_off STATION: standing_off for machine, auto_qsl and routing through the station's core (127.0.0.1:4100),
+# then status.keying read back through the same core. One line out. Exit 0 when none of the three reads on, 1 when
+# the core refused or gave no status, 2 when one still reads on. The port is the script's argument, as ale_off's.
+GRANTS_STEP="Standing grants off on both stations"
+GRANTS_OFF=   # the grants' off step's outcome
+grants_off() {
+  on "$1" python3 -I - grants 4100 2>/dev/null <<'EOF'
+import json, socket, sys
+port = int(sys.argv[2]) if len(sys.argv) > 2 else 4100
+MODES = ("machine", "auto_qsl", "routing")
+
+
+def ask(req):
+    f = socket.create_connection(("127.0.0.1", port), 15).makefile("rwb")
+    f.write(json.dumps(req).encode() + b"\n")
+    f.flush()
+    line = f.readline()
+    return json.loads(line) if line else {"ok": False, "error": "the core closed the connection"}
+
+
+for m in MODES:
+    r = ask({"cmd": "standing_off", "mode": m})
+    if not (r.get("ok") is True and r.get("on") is False):
+        print("not turned off: %s: %s" % (m, r.get("error")))
+        sys.exit(1)
+s = ask({"cmd": "status"})
+if s.get("ok") is not True:
+    print("not read back: status did not answer ok")
+    sys.exit(1)
+left = [m for m in ((s.get("keying") or {}).get("standing") or []) if m in MODES]
+if left:
+    print("standing grants still on after standing_off: %s" % ", ".join(left))
+    sys.exit(2)
+print("standing grants OFF (machine mode, auto-QSL, routing)")
+sys.exit(0)
+EOF
+}
+
+# ale_off_where: "both stations", or the one station the run turns off, as the steps list names it
+ale_off_where() { [ "$ALE_OFF_STATIONS" = "gangleri har" ] && echo "both stations" || echo "$ALE_OFF_STATIONS"; }
+
+ale_trap() {  # [STATION...] (both when none): from the run's start, ALE answers there go off however it ends
+  ALE_OFF_DUE=1
+  ALE_OFF_STATIONS=${*:-gangleri har}
+  trap 'ale_off_all' EXIT
+  trap 'ale_off_all; exit 130' INT TERM HUP
+}
+
+ale_untrap() {
+  trap - EXIT INT TERM HUP
+}
+
+c_ale_leg() {  # the step; exit 4 from the leg (an ALE ANSWER row does not apply) is "not run", and not a failure
+  local b dl rc out
+  b=$(busy) || { echo "refused: ${b:-a station cannot be asked}"; ALE_LEG="exit 2"; return 2; }
+  dl=$(har_dummy)
+  case $dl in
+    ""|none) echo "refused: Har's DUMMY LOAD is not confirmed or cannot be read"; ALE_LEG="exit 2"; return 2 ;;
+  esac
+  local scan=()
+  [ "$ALE_SCANNING" = yes ] && scan=(--scanning)
+  out=$(python3 -I "$REPO/tools/ale_leg.py" --caller "$ALE_CALLER" --called "$ALE_CALLED" "${scan[@]}" "$@"); rc=$?
+  echo "$out"
+  if [ $rc = 4 ] && [ "$#" = 0 ]; then
+    ALE_LEG=$(printf '%s\n' "$out" | grep -m1 '^not run: ' || echo "not run")
+    echo "the ALE leg: $ALE_LEG"
+    return 0
+  fi
+  ALE_LEG="exit $rc"
+  echo "the ALE leg: exit $rc"
+  return $rc
+}
+
+c_ale() {  # choice 9: the ALE leg alone, then EMCON, ALE answers and standing grants off on both stations
+  local rc
+  ale_trap
+  c_ale_leg; rc=$?
+  ale_off_all || { [ $rc != 0 ] || rc=1; }
+  ale_untrap
+  echo "== steps"
+  echo "ALE leg: ${ALE_LEG:-not run}"
+  echo "$EMCON_OFF_STEP: ${EMCON_OFF:-not run}"
+  echo "ALE answers off on both stations: ${ALE_OFF:-not run}"
+  echo "$GRANTS_STEP: ${GRANTS_OFF:-not run}"
+  return $rc
+}
+
+# c_idle_cpu: choice 10, the idle CPU notice check on its own (tools/idle_cpu_leg.py; Alex, 2026-12-06, asked how to cut
+# the repeats: "Idle CPU check on its own"). Choice 6 no longer runs it. The check needs what choice 6's end steps left:
+# no engineering take-over, no round trip running, and EMCON, ALE answers and standing grants off on both stations.
+# It refuses (exit 2) on the first two, and turns the last three off itself before measuring (they are off commands
+# only). It keys nothing. Its exit 2 (a station not idle long enough to measure) is reported as not measured, with
+# its reasons.
+c_idle_cpu() {
+  local rc eng b out why res
+  if ! eng=$(eng_marker); then
+    echo "refused: $eng; nothing was run"
+    return 2
+  fi
+  b=$(busy) || { echo "refused: ${b:-a station cannot be asked}; nothing was run"; return 2; }
+  ale_trap
+  ale_off_all; rc=$?
+  ale_untrap
+  if [ $rc = 0 ]; then
+    out=$(python3 -u -I "$REPO/tools/idle_cpu_leg.py" | tee /dev/stderr); rc=$?
+    if [ $rc = 2 ]; then
+      why=$(printf '%s\n' "$out" | grep '^NOT MEASURED ' | sed 's/^NOT MEASURED //' | paste -sd ';' - | sed 's/;/; /g')
+      res="not measured (exit 2)${why:+: $why}"
+    else
+      res="exit $rc"
+    fi
+  else
+    res="not run"
+  fi
+  echo "== steps"
+  echo "$EMCON_OFF_STEP: ${EMCON_OFF:-not run}"
+  echo "ALE answers off on both stations: ${ALE_OFF:-not run}"
+  echo "$GRANTS_STEP: ${GRANTS_OFF:-not run}"
+  echo "Idle CPU notice raises and clears on both kiosks: $res"
+  return $rc
+}
+
+# ---- the engineering kiosk: choices e1 to e16 ----
+# Alex, 2026-12-04: the onboarding and characterization steps (step 0 checks, passband and carrier-point work, PTT
+# timing, sweep, drive level, radio identify and the like) stay out of the operator appliance; they are the
+# engineering kiosk, choices of this menu, not bound to the agent walk. Each runs on the station named, over ssh, from
+# the station's own checkout (deploy/stations/<station>.map: repo greybeard-ale), and ends with that script's exit
+# code. None asks anything.
+# Design v2 section D ("Full control, own gates"): every choice but e12 runs inside the take-over, as
+# `eng_takeover.py enter -- eng_direct.py eN`: the appliance is stopped, the choice reads CAT itself, and each key goes
+# through tools/eng_gates.py (its take-over, dummy-load, amateur, key-time, hourly-cap and level gates) with an
+# rsp2-record capture in the job's scratch. A keyed one first checks that no round trip runs on the station. e12 stays
+# on the appliance path: key room there (tools/key_room.py --station), then the core's bench steps. e15 (#133) runs
+# both stations at once from saga (tools/eng_pair.py). e16 runs on saga only (tools/station_logs_compare.py): it reads
+# every dev and tester station's word logs over ssh, keys nothing and takes no station over.
+ENG_CHECKOUT='~/greybeard-ale'
+ENG_ENTER='sudo -n python3 -I tools/eng_takeover.py enter -- python3 -I tools/eng_direct.py'
+
+eng_station() { case ${1:-} in gangleri|g) echo gangleri ;; har|h) echo har ;; *) return 1 ;; esac; }
+
+# eng_run STATION WHAT CMD: CMD in the station's own checkout; its exit. Nothing goes on its stdin, so an ssh never
+# reads the menu's own input.
+eng_run() {
+  local st=$1 what=$2 cmd=$3 rc
+  echo "== $what on $st (its own checkout)"
+  on "$st" "cd $ENG_CHECKOUT && $cmd" < /dev/null; rc=$?
+  [ $rc = 255 ] && echo "$st: cannot be asked (ssh exit 255)"
+  echo "$what on $st: exit $rc"
+  return $rc
+}
+
+# eng_keyed STATION NEED WHAT CMD: no round trip running there, then key room there for NEED keys, then CMD
+eng_keyed() {
+  local st=$1 need=$2 what=$3 cmd=$4 b rc
+  b=$(busy "$st") || { echo "refused: ${b:-$st cannot be asked}; nothing was keyed"; return 2; }
+  echo "== key room on $st (tools/key_room.py, $need key(s))"
+  python3 -I "$REPO/tools/key_room.py" --station "$st" --need "$need" < /dev/null; rc=$?
+  [ $rc = 0 ] || { echo "refused: no key room on $st (key_room exit $rc); nothing was keyed"; return 2; }
+  eng_run "$st" "$what" "$cmd"
+}
+
+# eng_direct STATION WHAT CHOICE: the choice inside the take-over on the station (tools/eng_direct.py)
+eng_direct() {
+  local st=$1 what=$2; shift 2
+  eng_run "$st" "$what" "$ENG_ENTER $*"
+}
+
+# eng_direct_keyed STATION WHAT CHOICE: no round trip running there, then the choice inside the take-over; its gates
+# (the hourly cap among them) are eng_gates'
+eng_direct_keyed() {
+  local st=$1 b
+  b=$(busy "$st") || { echo "refused: ${b:-$st cannot be asked}; nothing was keyed"; return 2; }
+  eng_direct "$@"
+}
+
+# c_eng_pair [KEYER]: e15, issue #133, on both stations from saga (tools/eng_pair.py); with KEYER, the cross-station
+# coupling: KEYER keys, the other station's SDR records (eng_pair.py --cross KEYER)
+c_eng_pair() {
+  local b rc
+  b=$(busy) || { echo "refused: ${b:-a station cannot be asked}; nothing was keyed"; return 2; }
+  if [ -n "${1:-}" ]; then
+    echo "== #133 cross-station: $1 keys a sweep; the other station's SDR records it (tools/eng_pair.py --cross)"
+    python3 -I "$REPO/tools/eng_pair.py" --cross "$1" < /dev/null; rc=$?
+  else
+    echo "== #133: Har keys a sweep; Har's own SDR records it when it has one, else Gangleri's (tools/eng_pair.py)"
+    python3 -I "$REPO/tools/eng_pair.py" < /dev/null; rc=$?
+  fi
+  echo "#133 on both stations: exit $rc"
+  return $rc
+}
+
+# c_logs_compare [D]: e16, every dev and tester station's ALE word logs compared over the last D (default 24h), from
+# saga (tools/station_logs_compare.py, which checks D and exits 2 on bad use). Alex, 2026-12-06: "add this to the
+# engineering kiosks toolkit also". It keys nothing, takes no station over and needs no key room.
+c_logs_compare() {
+  local rc
+  echo "== the station word logs over the last ${1:-24h}, every dev and tester station (tools/station_logs_compare.py)"
+  if [ $# -gt 0 ]; then
+    python3 -I "$REPO/tools/station_logs_compare.py" --since "$1" < /dev/null; rc=$?
+  else
+    python3 -I "$REPO/tools/station_logs_compare.py" < /dev/null; rc=$?
+  fi
+  echo "station logs compared: exit $rc"
+  return $rc
+}
+
+c_eng() {  # eN STATION [--since UTC, e4 only] [--input A|C, e3 only]; e15 takes both stations; e16 runs on saga
+  local id=$1 st since= input=
+  case $id in e[1-9]|e1[0-6]) ;; *) echo "no choice $id"; return 2 ;; esac
+  if [ "$id" = e16 ]; then
+    if [ $# = 1 ]; then
+      c_logs_compare
+    elif [ $# = 3 ] && [ "$2" = --since ] && [ -n "$3" ]; then
+      c_logs_compare "$3"
+    else
+      echo "refused: e16 takes no ${*:2}; nothing was run"; return 2
+    fi
+    return $?
+  fi
+  if [ "$id" = e15 ]; then
+    local keyer=
+    if [ "${2:-}" = --cross ]; then
+      keyer=$(eng_station "${3:-}") \
+        || { echo "refused: e15 --cross names the keying station: e15 --cross har or e15 --cross gangleri; nothing was run"; return 2; }
+      [ $# -le 3 ] || { echo "refused: e15 takes no ${*:4}; nothing was run"; return 2; }
+    else
+      case ${2:-both} in both) ;; *) echo "refused: e15 runs on both stations: e15 or e15 both; nothing was run"; return 2 ;; esac
+      [ $# -le 2 ] || { echo "refused: e15 takes no ${*:3}; nothing was run"; return 2; }
+    fi
+    eng_after_reboot gangleri
+    eng_after_reboot har
+    c_eng_pair $keyer
+    return $?
+  fi
+  st=$(eng_station "${2:-}") || { echo "refused: name the station: $id gangleri or $id har; nothing was run"; return 2; }
+  shift 2
+  if [ $# -gt 0 ]; then
+    if [ "$id" = e4 ] && [ $# = 2 ] && [ "$1" = --since ] && [ -n "$2" ]; then
+      since=" --since $(printf '%q' "$2")"
+    elif [ "$id" = e3 ] && [ $# = 2 ] && [ "$1" = --input ] && { [ "$2" = A ] || [ "$2" = C ]; }; then
+      input=" --input $2"   # the RSPdx A/C comparison, this run only; the scanner keeps the radio table's input
+    else
+      echo "refused: $id takes no $*; nothing was run"; return 2
+    fi
+  fi
+  eng_after_reboot "$st"
+  case $id in
+    e1) eng_direct "$st" "PC checks" e1 ;;
+    e2) eng_direct "$st" "Radio identify" e2 ;;
+    e3) eng_direct "$st" "SDR clips" "e3$input" ;;
+    e4) eng_direct "$st" "Receive passband" "e4$since" ;;
+    e5) eng_direct "$st" "Radio front end" e5 ;;
+    e6) eng_direct "$st" "LDG tuner read-only walk" e6 ;;
+    e7) eng_direct_keyed "$st" "TX passband" e7 ;;
+    e8) eng_direct_keyed "$st" "TX passband sweep" e8 ;;
+    e9) eng_direct_keyed "$st" "PTT timing" e9 ;;
+    e10) eng_direct_keyed "$st" "Drive level" e10 ;;
+    e11) eng_direct_keyed "$st" "TX chain" e11 ;;
+    e12) eng_keyed "$st" 1 "Bench key and PTT line" "python3 -I tools/bench_steps.py both" ;;
+    e13) eng_direct_keyed "$st" "LDG tune walk" e13 ;;
+    e14) eng_direct_keyed "$st" "Sweep leak (#132)" e14 ;;
+  esac
+}
+
+run_choice() {  # N: run it, keep its output in its own log, end with the exit code and the log
+  local n=$1 log rc
+  log=$LOGDIR/$(date -u +%Y%m%dT%H%M%SZ)-$n${2:+-$2}.log
+  case $n in
+    1) c_status ;;
+    2) c_fresh_end gangleri har ;;
+    3) c_fresh_end gangleri ;;
+    4) c_fresh_end har ;;
+    5) c_t2 ;;
+    6) c_update_t3 ;;
+    7) c_show_t3 ;;
+    8) c_tail_fresh "${2:-}" ;;
+    9) c_ale ;;
+    10) c_idle_cpu ;;
+    e*) c_eng "$n" "${@:2}" ;;
+    *) echo "no choice $n"; return 2 ;;
+  esac > >(tee "$log") 2>&1
+  rc=$?
+  sleep 0.2   # let tee finish writing
+  echo "choice $n: exit $rc; log $log"
+  return $rc
+}
+
+menu() {
+  cat <<'EOF'
+
+  greybeard-ale test menu (docs/test-procedure.md)
+  1  Status: round trips running, Har's DUMMY LOAD, last T2 and T3
+  2  Fresh: Gangleri, then Har (stops if Gangleri is not 0)
+  3  Fresh Gangleri only
+  4  Fresh Har only
+     2 to 4 end with EMCON, ALE answers and standing grants off on each station deployed, pass or fail
+  5  T2 only (the preflight unit on Gangleri)
+  6  T3: fresh Gangleri, fresh Har, T2 on both, gale-roundtrip, the ALE leg, the station runs itself (stage 5),
+     EMCON revokes every grant (stage 5), RLSU (stage 6), the station voice step, after waiting for key room this
+     hour on both stations; stops at the first that is not 0; then EMCON, ALE answers and standing grants off on
+     both stations, pass or fail.
+  7  Show the last T3 last.txt
+  8  Show the tail of the last fresh log for a station
+  9  The ALE leg alone: Har calls Gangleri by ALE while Gangleri scans; then EMCON, ALE answers and standing grants
+     off on both stations, pass or fail
+  10 Idle CPU notice raises and clears on both kiosks (tools/idle_cpu_leg.py); refuses while a round trip runs;
+     keys nothing; reports not measured (exit 2) when a station is not idle long enough
+
+  Engineering kiosk: onboarding and characterization, on one station from its own checkout
+  (type the choice and the station, e.g. "e2 gangleri"; each asks nothing). Every choice but e12 takes the
+  station over from the appliance while it runs (tools/eng_takeover.py, tools/eng_direct.py):
+  e1   PC checks (scripts/m4_measure.sh --pc)
+  e2   Radio identify, on CAT (tools/radio_identify.py --cat)
+  e3   SDR clips, an unkeyed SDR capture (rsp2-record; "e3 gangleri --input A" or "--input C" for that input)
+  e4   Receive passband and noise floor (tools/rx_passband.py; "e4 gangleri --since UTC" for recordings since)
+  e5   Radio front end, raw, on CAT (tools/radio_frontend.py --cat --raw)
+  e6   LDG tuner read-only walk (tools/ldg_tuner_walk.py --take-over)
+  Keyed into the dummy load through eng_gates; e7 to e11 and e14 take an SDR capture through each key and need
+  the station's own SDR (e13 takes none):
+  e7   TX passband, a 110A burst (gale_tx.py, -6 dBFS)
+  e8   TX passband, swept tone (make_sweep; tx_passband's sweep reading and iq_leak)
+  e9   PTT timing (a 1000 Hz tone)
+  e10  Drive level (make_stairs; the SDR and the radio's meter)
+  e11  TX chain, every 110A payload mode, decoded from the capture; 2400V and 3G ALE left out
+  e12  Bench key, then PTT line (tools/bench_steps.py; the appliance path)
+  e13  LDG tune walk (tools/ldg_tune_walk.py --take-over)
+  e14  Sweep leak check, #132 (iq_leak, Gangleri)
+  e15  Har's sweep leak on Har's own SDR, else Gangleri's, #133 (tools/eng_pair.py)
+       "e15 --cross har" or "--cross gangleri": that station keys, the other station's SDR records (coupling)
+  On saga, keying nothing and taking no station over:
+  e16  Every dev and tester station's ALE word logs compared over the last 24h (tools/station_logs_compare.py);
+       "e16 --since 6h" for another delta (m, h or d)
+  q  Quit
+EOF
+}
+
+self_update "$@"
+if [ $# -ge 1 ]; then
+  run_choice "$@"
+  exit $?
+fi
+while :; do
+  menu
+  read -r -p "choice: " n || exit 0
+  case $n in
+    q|Q) exit 0 ;;
+    [1-9]|10) run_choice "$n" ;;
+    e*) run_choice $n ;;
+    *) echo "no choice $n" ;;
+  esac
+done

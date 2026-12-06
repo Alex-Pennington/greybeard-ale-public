@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Fixed-channel 141B Appendix C RLSU link endpoint, subordinate to gale-rx."""
+
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import re
+import select
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+# MIL-STD-188-141B Notice 1 §§C.5.2.4.2.1, .3, .10 and .10.2.
+CALL_LISTEN_S = 2.0
+TRAFFIC_LISTEN_S = 0.8
+REPLY_S = 0.920
+REPLY_MIN_S = REPLY_S * 0.9
+REPLY_MAX_S = REPLY_S * 1.1
+# Appendix C Table C-XLII. The caller observes both propagation legs.
+PROPAGATION_MAX_S = 192 / 2400
+BW0_PROCESS_S = 128 / 2400
+CALLER_REPLY_MAX_S = REPLY_MAX_S + 2 * PROPAGATION_MAX_S
+# The live decoder reads one 40 ms block at a time.
+BW0_READ_BLOCK_S = 0.040
+# Without --prepare-reply (a radio head), the answer is ordered no earlier than the traffic listen has run to within one
+# read block of TRAFFIC_LISTEN_S after the call's end (tick), and its audio must start by REPLY_MAX_S. The order lead
+# can be at most the difference; past it the reply can never start inside its window. With --prepare-reply (gale-key)
+# the reply is scheduled to REPLY_S by gale-key itself and the lead is not used.
+ORDER_LISTEN_S = TRAFFIC_LISTEN_S - BW0_READ_BLOCK_S
+ORDER_LEAD_MAX_MS = round((REPLY_MAX_S - ORDER_LISTEN_S) * 1000, 3)
+# §C.5.2.4.2.3: commence traffic 4 slots after the start of LE_Call.
+TRAFFIC_START_S = 3.6
+BW0_CONTINUATION_S = 1216 / 2400
+ADDRESS = re.compile(r"[A-Z0-9]{1,15}")
+HERE = Path(__file__).resolve().parent
+
+
+def link_id(caller, responder):
+    # §C.5.2.2.2, using 32-bit unsigned products.
+    return (((caller * 0x13C6EF & 0xFFFFFFFF) >> 4)
+            + ((responder * 0x13C6EF & 0xFFFFFFFF) >> 15)) & 63
+
+
+class Endpoint:
+    def __init__(self, args):
+        self.args = args
+        self.addresses = json.loads(Path(args.addresses).read_text())
+        if (not isinstance(self.addresses, dict) or args.self not in self.addresses or
+                any(not ADDRESS.fullmatch(k) or type(v) is not int or not 0 <= v < 60 * 32
+                    for k, v in self.addresses.items()) or
+                len(set(self.addresses.values())) != len(self.addresses)):
+            raise ValueError("invalid RLSU address table")
+        self.mine = self.addresses[args.self]
+        self.peers = {number: name for name, number in self.addresses.items()}
+        self.client = None
+        self.frame = None
+        self.attempt = None
+        self.linked = None
+        self.sequence = 0
+        self.hold = False
+        self.scan = None
+        self.quiet_since = None
+        self.quiet_end = None
+        self.feed = None
+
+    def say(self, line):
+        if self.client is not None:
+            self.client.sendall((line + "\n").encode("ascii"))
+
+    def clock(self, sample):
+        try:
+            rec = json.loads(Path(self.args.clock_file).read_text())
+            if rec["pid"] == self.feed.pid and rec["rate"] == self.args.rate:
+                stamp = rec["utc_end"] + (sample - rec["sample_end"]) / rec["rate"]
+                return stamp if math.isfinite(stamp) else None
+        except (OSError, KeyError, TypeError, ValueError):
+            pass
+        return None
+
+    def tx(self, peer, state, arguments):
+        self.sequence += 1
+        path = Path(self.args.tx_dir) / f"ale-{os.getpid()}-{self.sequence}.wav"
+        command = [self.args.generator, "BW0", *arguments, "--lead-ms", "10", "--tail-ms", "10",
+                   "--out", str(path)]
+        try:
+            metadata = json.loads(subprocess.check_output(command, timeout=1))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            self.fail(peer, "could not render RLSU waveform")
+            return
+        self.frame = {"number": str(self.sequence), "peer": peer, "state": state, "wav": path,
+                      "lead": metadata["start_s"], "pdu_s": metadata["symbols_n"] / 2400,
+                      "timeout": time.monotonic() + metadata["seconds"] + 20}
+        self.say(f"TX {self.sequence} {state} {peer} {path} {round(metadata['seconds'] * 1000)} at={time.time():.3f}")
+
+    def fail(self, peer, reason):
+        self.attempt = None
+        self.say(f"FAILED {peer} {reason}")
+
+    def linked_at(self, peer, role, ready, reply_ms):
+        self.attempt = None
+        self.linked = {"peer": peer, "role": role, "ready": ready, "reply_ms": reply_ms,
+                       "until": ready + self.args.idle_s, "reported": False}
+
+    def command(self, line):
+        fields = line.split()
+        if not fields:
+            return
+        verb, *values = fields
+        if verb == "LINK" and values:
+            peer = values[0]
+            if peer not in self.addresses or peer == self.args.self:
+                self.say(f"FAILED {peer} no RLSU address for peer")
+            elif self.attempt or self.frame or self.linked or self.hold:
+                self.say(f"FAILED {peer} RLSU endpoint is busy")
+            else:
+                self.attempt = {"peer": peer, "role": "caller", "phase": "listen",
+                                "until": time.time() + 15}
+        elif verb == "STATUS":
+            link = self.linked
+            peers = f"{link['peer']}({link['role']})" if link and link["reported"] else "-"
+            self.say(f"STATUS ready links={peers}")
+        elif verb == "HOLD":
+            if self.frame is None and self.attempt is None and not self.hold:
+                self.hold = True
+                self.say("HELD")
+        elif verb == "UNHOLD":
+            self.hold = False
+        elif verb == "ACTIVITY" and self.linked and values == [self.linked["peer"]]:
+            self.linked["until"] = time.time() + self.args.idle_s
+        elif verb == "RELEASE" and values:
+            peer = values[0]
+            if self.linked and self.linked["peer"] == peer:
+                self.linked = None
+                # Appendix C permits omitting the asynchronous release PDU.
+                self.say(f"UNLINKED {peer} operator released fixed-channel link")
+            elif self.attempt and self.attempt["peer"] == peer and self.frame is None:
+                self.fail(peer, "operator cancelled RLSU call")
+        elif verb in ("TXDONE", "TXFAIL") and self.frame and values and values[0] == self.frame["number"]:
+            self.tx_done(verb, dict(x.split("=", 1) for x in values[1:] if "=" in x))
+
+    def tx_done(self, verb, terms):
+        frame, self.frame = self.frame, None
+        peer = frame["peer"]
+        attempt = self.attempt
+        if verb != "TXDONE" or attempt is None:
+            self.fail(peer, "RLSU frame was not keyed")
+            return
+        try:
+            audio_start = float(terms["start"]) + frame["lead"]
+        except (KeyError, ValueError):
+            self.fail(peer, "no measured RLSU playback start")
+            return
+        if not math.isfinite(audio_start):
+            self.fail(peer, "invalid RLSU playback start")
+            return
+        if frame["state"] == "calling":
+            attempt["phase"] = "reply"
+            attempt["call_end"] = audio_start + frame["pdu_s"]
+            attempt["until"] = (attempt["call_end"] + CALLER_REPLY_MAX_S + 1472 / 2400
+                                + BW0_PROCESS_S + BW0_READ_BLOCK_S)
+        else:
+            interval = audio_start - attempt["call_end"]
+            if not REPLY_MIN_S <= interval <= REPLY_MAX_S:
+                self.fail(peer, f"RLSU reply started at {interval * 1000:.1f} ms outside its response window")
+                return
+            self.linked_at(peer, "called", attempt["call_end"] - BW0_CONTINUATION_S + TRAFFIC_START_S,
+                           interval * 1000)
+
+    def receive(self, record):
+        if "level_dbfs" in record:
+            end = self.clock(record["end_sample"])
+            if end is not None and record["level_dbfs"] < self.args.busy_dbfs:
+                if self.quiet_since is None:
+                    self.quiet_since = end - record["samples"] / self.args.rate
+                self.quiet_end = end
+            else:
+                self.quiet_since = self.quiet_end = None
+            return
+        if record.get("verdict") != "pass" or not self.client:
+            return
+        pdu = record["pdu"]
+        start, end = self.clock(record["start_sample"]), self.clock(record["end_sample"])
+        if start is None or end is None:
+            return
+        kind = pdu["pdu"]
+        if kind == "RLSU_Scanning_Call":
+            self.scan = end if pdu["called_address"] == self.mine else None
+            return
+        attempt = self.attempt
+        if kind == "RLSU_Call" and not (attempt or self.frame or self.linked or self.hold):
+            sender = pdu["caller_member"] * 32 + pdu["caller_group"]
+            peer = self.peers.get(sender)
+            if (peer and sender != self.mine and pdu["called_member"] == self.mine // 32 and
+                    pdu["call_type"] == 1 and self.scan is not None and abs(start - self.scan) < 0.04):
+                self.scan = None
+                self.say(f"CALLED {peer} to={self.args.self} end={end:.6f}")
+                self.attempt = {"peer": peer, "role": "called", "phase": "answer",
+                                "call_end": end, "until": end + REPLY_MAX_S}
+        elif kind == "RLSU_Handshake" and attempt and attempt["phase"] == "reply":
+            peer = attempt["peer"]
+            interval = start - attempt["call_end"]
+            if (pdu["link_id"] == link_id(self.mine, self.addresses[peer]) and
+                    pdu["command"] == 1 and pdu["argument"] == self.args.channel):
+                if not REPLY_MIN_S <= interval <= CALLER_REPLY_MAX_S:
+                    self.fail(peer, f"RLSU reply arrived at {interval * 1000:.1f} ms outside its response window")
+                    return
+                self.linked_at(peer, "caller", attempt["call_end"] - BW0_CONTINUATION_S + TRAFFIC_START_S,
+                               interval * 1000)
+
+    def tick(self):
+        now = time.time()
+        if self.frame is not None:
+            if (self.args.prepare_reply and self.frame["state"] == "responding" and self.attempt):
+                end = self.attempt["call_end"]
+                clear = (self.quiet_since is not None and self.quiet_since <= end + 0.08
+                         and self.quiet_end >= max(end + TRAFFIC_LISTEN_S, now - 0.12))
+                until = min(self.quiet_end + 0.12, end + REPLY_MAX_S) if clear else 0.0
+                if until != self.frame.get("clear_until"):
+                    self.frame["clear_until"] = until
+                    self.say(f"RLSU_CLEAR {self.frame['number']} until={until:.6f}")
+            if time.monotonic() >= self.frame["timeout"]:
+                peer = self.frame["peer"]
+                self.frame = None
+                self.fail(peer, "RLSU key result timed out")
+            return
+        attempt = self.attempt
+        if attempt:
+            peer = attempt["peer"]
+            if now >= attempt["until"]:
+                self.fail(peer, "RLSU channel or response window elapsed")
+            elif attempt["phase"] == "listen" and self.quiet_since is not None and self.quiet_end >= now - 0.12:
+                if self.quiet_end - self.quiet_since >= CALL_LISTEN_S:
+                    member, group = divmod(self.addresses[peer], 32)
+                    own_member, own_group = divmod(self.mine, 32)
+                    self.tx(peer, "calling", ["pdu=call", "call_type=1", "channels=1",
+                                              f"called_member={member}", f"called_group={group}",
+                                              f"caller_member={own_member}", f"caller_group={own_group}"])
+            elif attempt["phase"] == "answer":
+                end = attempt["call_end"]
+                lead = self.args.order_lead_ms / 1000
+                order_at = end + REPLY_S - lead
+                if self.args.prepare_reply:
+                    lid = link_id(self.addresses[peer], self.mine)
+                    self.tx(peer, "responding", ["pdu=handshake", "command=1",
+                                                 f"link_id={lid}", f"argument={self.args.channel}"])
+                elif now > end + REPLY_MAX_S - lead:
+                    self.fail(peer, "RLSU reply can no longer start inside its response window")
+                elif (now >= order_at and self.quiet_since is not None and self.quiet_since <= end + 0.08
+                      and self.quiet_end >= max(end + ORDER_LISTEN_S, now - 0.12)):
+                    lid = link_id(self.addresses[peer], self.mine)
+                    self.tx(peer, "responding", ["pdu=handshake", "command=1",
+                                                 f"link_id={lid}", f"argument={self.args.channel}"])
+        link = self.linked
+        if link and now >= link["until"]:
+            self.linked = None
+            self.say(f"UNLINKED {link['peer']} RLSU link idle")
+        elif link and not link["reported"] and now >= link["ready"]:
+            link["reported"] = True
+            self.say(f"LINKED {link['peer']} {link['role']} protocol=rlsu reply_ms={link['reply_ms']:.1f}")
+
+    def run(self):
+        a = self.args
+        cat = [sys.executable, "-I", str(HERE / "live_110a.py"), "cat", "--group", a.group,
+               "--port", str(a.rtp_port), "--sample-clock-file", a.clock_file]
+        if a.iface:
+            cat += ["--iface", a.iface]
+        with socket.socket() as server:
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            server.bind(("127.0.0.1", a.port))
+            server.listen(1)
+            self.feed = subprocess.Popen(cat, stdout=subprocess.PIPE)
+            try:
+                decode = subprocess.Popen([a.decoder, "--bw0-stream", str(a.rate), "--bw0-levels"],
+                                          stdin=self.feed.stdout, stdout=subprocess.PIPE)
+                self.feed.stdout.close()
+                try:
+                    return self.loop(server, decode)
+                finally:
+                    if decode.poll() is None:
+                        decode.terminate()
+                    decode.wait(timeout=3)
+                    decode.stdout.close()
+            finally:
+                if self.feed.poll() is None:
+                    self.feed.terminate()
+                self.feed.wait(timeout=3)
+                if self.client:
+                    self.client.close()
+                if self.frame:
+                    self.frame["wav"].unlink(missing_ok=True)
+
+    def loop(self, server, decode):
+        pending = {decode.stdout: b""}
+        while self.feed.poll() is None and decode.poll() is None:
+            readable, _, _ = select.select([server, *pending], [], [], 0.01)
+            for stream in readable:
+                if stream is server:
+                    client, _ = server.accept()
+                    if self.client:
+                        client.close()
+                    else:
+                        self.client = client
+                        client.settimeout(0.2)
+                        pending[client] = b""
+                    continue
+                data = os.read(stream.fileno(), 4096)
+                if not data:
+                    return 0 if stream is self.client else 1
+                pending[stream] += data
+                if len(pending[stream]) > 65536:
+                    raise ValueError("RLSU input line is too long")
+                while b"\n" in pending[stream]:
+                    line, pending[stream] = pending[stream].split(b"\n", 1)
+                    if stream is self.client:
+                        self.command(line.decode("ascii"))
+                    else:
+                        self.receive(json.loads(line))
+            self.tick()
+        return 1
+
+
+def order_lead_valid(lead_ms, prepare_reply):
+    """True when --order-lead-ms can be used: finite and not negative, and at most ORDER_LEAD_MAX_MS where the reply
+    is ordered after the listen (no --prepare-reply)."""
+    return math.isfinite(lead_ms) and 0 <= lead_ms and (prepare_reply or lead_ms <= ORDER_LEAD_MAX_MS)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--self", required=True)
+    for key in ("addresses", "decoder", "generator", "group", "clock-file", "tx-dir"):
+        parser.add_argument("--" + key, required=True)
+    for key in ("port", "rtp-port", "channel"):
+        parser.add_argument("--" + key, type=int, required=True)
+    parser.add_argument("--iface", default="")
+    parser.add_argument("--rate", type=int, choices=[48000], default=48000)
+    parser.add_argument("--busy-dbfs", type=float, required=True)
+    parser.add_argument("--order-lead-ms", type=float, required=True)
+    parser.add_argument("--idle-s", type=float, default=30)
+    parser.add_argument("--prepare-reply", action="store_true")
+    a = parser.parse_args()
+    if not (0 <= a.channel <= 127 and -120 <= a.busy_dbfs <= 0 and
+            order_lead_valid(a.order_lead_ms, a.prepare_reply) and 0 < a.idle_s <= 300):
+        parser.error("invalid channel, occupancy threshold, order lead or idle timeout")
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        return Endpoint(a).run()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"ale-rlsu: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

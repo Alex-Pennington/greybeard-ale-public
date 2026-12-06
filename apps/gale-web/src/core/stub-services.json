@@ -1,0 +1,173 @@
+{
+  "_about": "The stub core's practice service tables (dev and tests only). Data, as the station's tables are: the stub's code names no service. Each entry is the core's services_list entry (the core's docs/api.md, Services) less what the stub works out (worked, keys, listen_only, addresses, own_error), plus `practice`: the stub's own scan plans, the channels marked auto, the calls its identity file starts with, its word log and the channel the station controller chooses for its sends. Every label, call and value is made up.",
+  "services": [
+    {
+      "service": "mars",
+      "display_name": "MARS",
+      "can_turn_on": true,
+      "transmit": true,
+      "listen_only_without_call": false,
+      "identity": false,
+      "station_id": false,
+      "id": null,
+      "formats": [
+        "16L_P2P_FULL",
+        "ACP127_PLAINDRESS"
+      ],
+      "encryption": true,
+      "acks": "core",
+      "automatic_modes": [
+        "machine",
+        "routing",
+        "auto_qsl"
+      ],
+      "waveforms": [
+        "110a"
+      ],
+      "payload_modes": ["600S", "75S", "75L"],
+      "trim": null,
+      "park_channel": "PRAC-A",
+      "reference_old_s": 259200,
+      "names_private": true,
+      "practice": {
+        "plans": {
+          "day": [
+            [
+              "PRAC-A",
+              "PRAC-B"
+            ],
+            [
+              "PRAC-C"
+            ],
+            [
+              "PRAC-D",
+              "PRAC-E"
+            ]
+          ],
+          "night": [
+            [
+              "PRAC-N1"
+            ],
+            [
+              "PRAC-N2",
+              "PRAC-N3"
+            ]
+          ]
+        },
+        "auto": [],
+        "calls": null,
+        "log": "station",
+        "channel": "PRAC-A",
+        "originator": "MARS STATION"
+      }
+    },
+    {
+      "service": "amateur",
+      "display_name": "Amateur",
+      "can_turn_on": true,
+      "transmit": true,
+      "listen_only_without_call": true,
+      "identity": true,
+      "station_id": true,
+      "id": {
+        "interval_s": 600,
+        "margin_s": 30,
+        "form": "cw",
+        "wpm": 20
+      },
+      "formats": [
+        "PLAIN"
+      ],
+      "encryption": false,
+      "acks": "none",
+      "automatic_modes": [
+        "ale"
+      ],
+      "waveforms": [
+        "110a"
+      ],
+      "trim": "auto_only",
+      "park_channel": "PRAC-HFL-1",
+      "reference_old_s": 259200,
+      "names_private": false,
+      "practice": {
+        "plans": {
+          "hfn": [
+            [
+              "PRAC-HFL-1",
+              "PRAC-HFL-2"
+            ],
+            [
+              "PRAC-HFL-3",
+              "PRAC-HFL-4"
+            ],
+            [
+              "PRAC-HFL-5",
+              "PRAC-HFL-6"
+            ],
+            [
+              "PRAC-HFL-7",
+              "PRAC-HFL-8",
+              "PRAC-HFL-9"
+            ]
+          ]
+        },
+        "auto": [
+          "PRAC-HFL-2",
+          "PRAC-HFL-3",
+          "PRAC-HFL-4",
+          "PRAC-HFL-5",
+          "PRAC-HFL-6",
+          "PRAC-HFL-7",
+          "PRAC-HFL-8",
+          "PRAC-HFL-9"
+        ],
+        "calls": [
+          "N0CALL"
+        ],
+        "log": "own",
+        "channel": "PRAC-HFL-2",
+        "words": [
+          {
+            "age": 345600,
+            "len": 3,
+            "channel": "PRAC-HFL-3",
+            "caller": "N0HAM1",
+            "called": [
+              "N0HAM2"
+            ],
+            "kind": "call",
+            "sinad": 12.4,
+            "amd": [
+              "PRACTICE HAM QSO OLD"
+            ]
+          },
+          {
+            "age": 93600,
+            "len": 4,
+            "channel": "PRAC-HFL-5",
+            "caller": "N0HAM2",
+            "called": [
+              "N0CALL"
+            ],
+            "kind": "call",
+            "sinad": 14.0,
+            "amd": [
+              "PRACTICE HAM CHECK IN"
+            ]
+          },
+          {
+            "age": 1800,
+            "len": 3,
+            "channel": "PRAC-HFL-2",
+            "caller": "N0HAM3",
+            "called": [],
+            "kind": "sounding",
+            "sinad": 10.1,
+            "amd": []
+          }
+        ]
+      }
+    }
+  ]
+}

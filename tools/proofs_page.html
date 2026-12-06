@@ -1,0 +1,142 @@
+<title>Skywave to Bit Proofs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: one reading column. The signal path first, then one section per test set,
+   each file a row: name, state, what came out. */
+:root {
+  --bg: #f2f5f7; --panel: #ffffff; --ink: #15232d; --muted: #4d5f6c; --line: #d3dce3;
+  --accent: #0c5a78;
+  --pass: #14653c; --pass-bg: #dcf2e4;
+  --part: #7d4a00; --part-bg: #fcebc5;
+  --none: #56636d; --none-bg: #e4eaee;
+  --fail: #9c241c; --fail-bg: #fbdfdb;
+  --air: #0c5a78; --air-bg: #d3eaf3;
+  --text: "Atkinson Hyperlegible", "Segoe UI", Verdana, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f171d; --panel: #17222a; --ink: #e8eff3; --muted: #a0b2be; --line: #2a3944;
+    --accent: #72c5e2;
+    --pass: #84d9a9; --pass-bg: #143524;
+    --part: #f1c670; --part-bg: #3a2d0d;
+    --none: #adbac3; --none-bg: #243039;
+    --fail: #f3a098; --fail-bg: #411f1c;
+    --air: #7ccbe6; --air-bg: #11333f;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f171d; --panel: #17222a; --ink: #e8eff3; --muted: #a0b2be; --line: #2a3944;
+  --accent: #72c5e2;
+  --pass: #84d9a9; --pass-bg: #143524;
+  --part: #f1c670; --part-bg: #3a2d0d;
+  --none: #adbac3; --none-bg: #243039;
+  --fail: #f3a098; --fail-bg: #411f1c;
+  --air: #7ccbe6; --air-bg: #11333f;
+  color-scheme: dark;
+}
+body { background: var(--bg); color: var(--ink); font-family: var(--text); font-size: 1.0625rem; line-height: 1.6; }
+.wrap { max-width: 54rem; margin: 0 auto; padding-block: 2rem 4rem;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 2.5rem; }
+h1, h2, h3, p, ol, figure { margin: 0; }
+h1 { font-size: 2rem; line-height: 1.2; text-wrap: balance; }
+h2 { font-size: 1.375rem; line-height: 1.3; text-wrap: balance; }
+h3 { font-size: 1.0625rem; line-height: 1.35; overflow-wrap: anywhere; }
+header { display: flex; flex-direction: column; gap: .5rem; }
+.lede { max-width: 38rem; }
+.meta, .what, .decoder, .detail, .expected, .stage-note { color: var(--muted); }
+.meta, .decoder, .detail, .expected { font-size: .9375rem; }
+a { color: var(--accent); }
+a:focus-visible, summary:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+section { display: flex; flex-direction: column; gap: .875rem; }
+
+.pill { display: inline-block; padding: .125rem .625rem; border-radius: 999px; font-size: .875rem; font-weight: 700; white-space: nowrap; }
+.pass .pill, .pill.pass { color: var(--pass); background: var(--pass-bg); }
+.partial .pill, .pill.partial { color: var(--part); background: var(--part-bg); }
+.none .pill, .pill.none { color: var(--none); background: var(--none-bg); }
+.fail .pill, .pill.fail { color: var(--fail); background: var(--fail-bg); }
+span.pill.air-yes { color: var(--air); background: var(--air-bg); }
+span.pill.air-no { color: var(--none); background: var(--none-bg); }
+/* What a second receiver has shown on air: partly (amber) or fully (blue). */
+span.pill.other-partial { color: var(--part); background: var(--part-bg); }
+span.pill.other-pass { color: var(--air); background: var(--air-bg); }
+span.pill.bench { color: var(--pass); background: var(--pass-bg); }
+.marks { display: flex; flex-wrap: wrap; gap: .375rem; }
+.legend { color: var(--muted); max-width: 40rem; }
+.asks ol { margin: 0; padding-left: 1.5rem; display: flex; flex-direction: column; gap: .375rem; max-width: 44rem; }
+.asks p { max-width: 44rem; }
+
+.stages { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: .625rem; }
+.stage { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .75rem .875rem;
+  display: flex; flex-direction: column; gap: .25rem; align-items: flex-start; min-width: 0; }
+.stage-name { font-weight: 700; }
+.stage-note { font-size: .9375rem; line-height: 1.45; }
+/* A requirement with numbered steps spans the row; each step carries its own mark. */
+.stage.wide { grid-column: 1 / -1; }
+.steps { margin: .25rem 0; padding-left: 1.5rem; display: flex; flex-direction: column; gap: .375rem; }
+.step .pill { margin-right: .25rem; }
+.step.pass .pill { color: var(--pass); background: var(--pass-bg); }
+.step.none .pill { color: var(--none); background: var(--none-bg); }
+/* A step's small table: each row carries its own result mark, whatever the step's mark. */
+.step-table { margin-top: .5rem; }
+.step-table table { font-size: .9375rem; }
+.step .step-table .pill.pass { color: var(--pass); background: var(--pass-bg); }
+.step .step-table .pill.partial { color: var(--part); background: var(--part-bg); }
+.step .step-table .pill.fail { color: var(--fail); background: var(--fail-bg); }
+
+.tablebox { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: .5rem .75rem .5rem 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: .875rem; color: var(--muted); font-weight: 700; }
+td.num { white-space: nowrap; }
+
+.controls label { display: inline-flex; gap: .5rem; align-items: center; cursor: pointer; }
+.controls input { width: 1.125rem; height: 1.125rem; accent-color: var(--accent); }
+
+.set-head { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: baseline; }
+.score { font-weight: 700; font-variant-numeric: tabular-nums; }
+details { border-top: 1px solid var(--line); }
+summary { cursor: pointer; padding: .625rem 0; color: var(--accent); font-weight: 700; }
+/* A note starts collapsed: its first sentence (or "Notes") shows, the rest opens on a click. */
+details.note { border-top: 0; align-self: stretch; }
+details.note > summary { padding: 0; color: var(--muted); font-weight: 400; }
+.stage details.note > summary { font-size: .9375rem; line-height: 1.45; }
+details.note[open] > summary { margin-bottom: .25rem; }
+details.note > .what + .what { margin-top: .5rem; }
+.rows { display: flex; flex-direction: column; }
+.row { padding: .875rem 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: .5rem; min-width: 0; }
+.row-head { display: flex; flex-wrap: wrap; gap: .25rem .75rem; align-items: baseline; }
+.mode { color: var(--muted); font-size: .9375rem; }
+.decoded { margin: 0; font-family: var(--mono); font-size: .9375rem; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: .625rem .75rem; }
+.expected code { font-family: var(--mono); font-size: .875rem; overflow-wrap: anywhere; }
+.audios { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; }
+.audio { display: flex; flex-direction: column; gap: .25rem; min-width: 0; }
+.audio figcaption { font-size: .9375rem; font-weight: 700; }
+audio { width: 17rem; max-width: 100%; }
+footer { color: var(--muted); font-size: .9375rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+</style>
+<div class="wrap">
+{{CONTENT}}
+</div>
+<script>
+(function () {
+  var box = document.getElementById("only-open");
+  if (!box) return;
+  function apply() {
+    var on = box.checked;
+    document.querySelectorAll(".row").forEach(function (r) { r.hidden = on && r.dataset.status === "pass"; });
+    document.querySelectorAll(".set").forEach(function (s) {
+      var d = s.querySelector("details.files");
+      var left = s.querySelectorAll('.row:not([data-status="pass"])').length;
+      s.hidden = on && left === 0;
+      if (d && on && left > 0) d.open = true;
+    });
+  }
+  box.addEventListener("change", apply);
+  apply();
+})();
+</script>

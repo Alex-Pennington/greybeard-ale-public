@@ -1,0 +1,40 @@
+; gale-web: the station's steps (bench, dummy load, PTT line, first on air).
+PAGE GW-STEPS
+TITLE Station steps
+KIND screen
+SCREENS GW-STEPS STEPS
+HELP ? guide
+SEE GW-CHANNELS RADIO EMCON
+BEGIN_TEXT
+The four steps that bring a new station's transmitter into use, in order:
+the dummy load, the bench key, the PTT line and the first key on air. The
+screen shows each step's state as the station controller reports it: done
+or not, why not, how old, and which step is next. A step held now shows
+its service, channel and the seconds it has left. No screen shows a
+frequency or a call.
+
+Each step is two acts. Open the step: the station controller checks every
+gate it has and asks its question. Then type the answer it asks for and
+press y. Nothing is keyed or written until both acts are made, on the same
+screen, within the question's life (at most 120 s).
+
+  Dummy load    type DUMMY LOAD   the radio feeds a dummy load, now
+  Bench         type y            keys a 5 s tone into the dummy load
+  PTT line      type IT KEYED     the bench key went to transmit and back
+  First on air  type ON AIR       keys the radio on air, the first time
+
+The bench and first-on-air steps key the radio, on the service and channel
+the screen names; the station controller claims and tunes the radio for
+them, and the answer comes when the key ends. The other two key nothing.
+
+A wrong answer is refused: nothing is keyed or written, and the step must be
+opened again. Leaving the screen, or answering No, cancels the step and
+frees the radio. Under EMCON no step keys. A dummy-load step holds for one
+bench session, at most an hour, and only on the day it was made: make it
+again to renew it.
+
+No step is ever taken by itself: no schedule, no automatic mode. A station
+whose radio keys itself, with no keying service, shows each step's reason
+and takes none. In training no step is taken: the radio is the real
+station's.
+END

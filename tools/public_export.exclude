@@ -1,0 +1,10 @@
+# Paths that never go into the public greybeard-ale repo. Read by tools/public_export.sh.
+# One repo-relative path per line: a directory excludes everything under it. No globs.
+# Every entry must exist at the exported ref, so a misspelt entry stops the export
+# instead of letting the real path through.
+
+# The MELPe code Alex was given; MARS members side-load it (Alex, 2026-12-05).
+third_party/melpe
+
+# All of sources/ (Alex, 2026-12-06, issue #150: "None: all of sources/ private").
+sources

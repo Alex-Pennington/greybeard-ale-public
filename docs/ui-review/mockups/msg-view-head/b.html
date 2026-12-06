@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mockup: MSG-VIEW head, alternative B</title>
+<!--
+  UI review Phase 5, Task 5.7 (docs/ui-review/PLAN.md, "Phase 5: mockups"; SUMMARY.md entry 16).
+  Alternative B: the head written as the message's heading, in the order the standard's heading
+  gives it: precedence and DTG, then from, then to (AM 6 Net Plan Annex J (FOUO), J.1.3, Table J-1,
+  format lines 5 to 7, PDF p.6; cited by title, section and page only). The rest of today's head
+  follows it, unchanged. Values come from the row the screen already has (prec, dtg, from, to), with
+  made-up calls in the stub's shapes. The words are the new profile's sheet
+  (apps/gale-web/sheets/new/msg.json). The look is the new profile's amber look
+  (sheets/new/frame.json), copied as values. Static: no request of any kind. Never imported by the
+  app and never run by a test; removed when the layout is built (Phase 7).
+-->
+<style>
+  :root {
+    --amber: #ffb000; --bg: #0b0906; --bright: #ffd27a; --dim: #a8740a; --fg: #ffb000;
+    --green: #5bd16b; --line: #4a3608; --magenta: #d24bd2; --magenta-fg: #ffffff; --panel: #16110a;
+    --red: #ff4a3a; --sel-bg: #ffb000; --sel-fg: #0b0906;
+    --font: 'IBM Plex Mono', monospace; --locked-border: dashed;
+    font-family: var(--font); font-size: 16px; line-height: 1.4;
+    background: var(--bg); color: var(--fg);
+  }
+  * { box-sizing: border-box; font-style: normal; }
+  body { margin: 0; min-width: 1280px; }
+  .mock { border: 1px dashed var(--magenta); color: var(--magenta); padding: 0.3em 2ch; margin: 0.5em 2ch; }
+  .mock b { color: var(--magenta-fg); }
+  .screen { padding: 0.5em 2ch; }
+  .h1 { font-size: 1.1em; font-weight: 700; margin: 0 0 0.6em; color: var(--bright); }
+  .heading { border: 1px solid var(--line); padding: 0.3em 1ch; margin-bottom: 0.5em; display: grid; grid-template-columns: auto auto auto auto; justify-content: start; gap: 0.1em 3ch; }
+  .heading span.l { color: var(--dim); }
+  .heading span.v { color: var(--bright); }
+  .head { display: grid; grid-template-columns: repeat(4, auto); justify-content: start; gap: 0.1em 3ch; margin-bottom: 0.5em; }
+  .head span:nth-child(odd) { color: var(--dim); }
+  .dim { color: var(--dim); }
+  .actions { display: flex; flex-wrap: wrap; gap: 0 2ch; border-top: 1px solid var(--line); margin-top: 1em; padding: 0.2em 2ch; }
+  .actions b { color: var(--bright); }
+  .help { color: var(--dim); min-height: 1.4em; padding: 0 2ch; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="mock" data-testid="mock-note">Mockup, not the app: MSG-VIEW head, alternative B (UI review, Task 5.7). Fake data. Only the keys drawn here work. Mockup keys: <b>1</b>, <b>2</b>, <b>3</b> show another message.</div>
+
+<section class="screen" data-testid="screen-MSG-VIEW">
+  <h1 class="h1" data-testid="view-title"></h1>
+  <div class="heading" data-testid="view-heading">
+    <span class="l">Urgency (PREC)</span><span class="v" data-testid="view-heading-prec"></span>
+    <span class="l">DTG</span><span class="v" data-testid="view-heading-dtg"></span>
+    <span class="l">From</span><span class="v" data-testid="view-heading-from"></span>
+    <span></span><span></span>
+    <span class="l">To</span><span class="v" data-testid="view-heading-to"></span>
+    <span></span><span></span>
+  </div>
+  <div class="head" data-testid="view-head"></div>
+  <p class="dim" data-testid="mock-view-note">The tabs and the message text below the head are as today: this mockup draws the head only.</p>
+</section>
+
+<div class="actions" data-testid="action-bar"></div>
+<div class="help" data-testid="help-line"></div>
+
+<script>
+(function () {
+  'use strict';
+  var T0 = 1795579860; // 2026-11-25 04:11Z
+  // Fake messages in the stub's shapes: two received (InboxRow), one sent (with its receipt).
+  var MSGS = [
+    { id: 'AAM493-7', direction: 'in', record: 3, dtg: '3290411', prec: 'R', from: 'AAM493', to: 'AAM491', state: 'READ', delivery_state: 'unconfirmed', qsl: [], tag: '', created_at: T0 - 1800, updated_at: T0 - 1800 },
+    { id: 'AAM494-2', direction: 'in', record: 2, dtg: '3290352', prec: 'P', from: 'AAM494', to: 'AAM491', state: 'READ', delivery_state: 'unconfirmed', qsl: [], tag: '', created_at: T0 - 2400, updated_at: T0 - 2400 },
+    { id: 'AAM491-17', direction: 'out', record: 14, dtg: '3290411', prec: 'O', from: 'AAM491', to: 'AAM492', core_state: 'acked', delivery_state: 'next_hop_receipted', receipted: true, receipt: { by: 'AAM492', at: T0 + 240, receipt_id: 'AAM492-9' }, qsl: [], tag: '', created_at: T0, updated_at: T0 + 240 }
+  ];
+  var W = {
+    'prec-R': 'Routine', 'prec-P': 'Priority', 'prec-O': 'Immediate', 'prec-Z': 'Flash',
+    'in-state-READ': 'Read', 'in-state-QSL': 'Got it',
+    'delivery-unconfirmed': 'Unconfirmed', 'delivery-next_hop_receipted': 'Next hop receipted',
+    'out-state-acked': 'Frame ACK received'
+  };
+  var S = { i: 0, help: '' };
+  var $ = function (id) { return document.querySelector('[data-testid="' + id + '"]'); };
+  function when(s) { var iso = new Date(s * 1000).toISOString(); return iso.slice(0, 10) + ' ' + iso.slice(11, 16) + 'Z'; }
+  function precText(p) { return W['prec-' + p] + ' (' + p + ')'; }
+  function pair(head, label, value, tid) {
+    var a = document.createElement('span'); a.textContent = label;
+    var b = document.createElement('span'); b.textContent = value; if (tid) b.setAttribute('data-testid', tid);
+    head.appendChild(a); head.appendChild(b);
+  }
+  function key(k, label) { var s = document.createElement('span'); s.setAttribute('data-testid', 'action-' + k); var b = document.createElement('b'); b.textContent = k; s.appendChild(b); s.appendChild(document.createTextNode(' ' + label)); return s; }
+  function render() {
+    var m = MSGS[S.i], inbound = m.direction === 'in';
+    $('view-title').textContent = (inbound ? 'From ' + m.from : 'To ' + m.to) + ': ' + m.id;
+    // The heading, in the standard's order: precedence and DTG, from, to.
+    $('view-heading-prec').textContent = precText(m.prec);
+    $('view-heading-dtg').textContent = m.dtg;
+    $('view-heading-from').textContent = m.from;
+    $('view-heading-to').textContent = m.to;
+    // The rest of today's head, unchanged in order.
+    var head = $('view-head'); head.textContent = '';
+    pair(head, 'Record (#)', String(m.record), 'view-head-record');
+    pair(head, 'Received', when(m.created_at), 'view-head-received');
+    pair(head, 'Stored', when(m.updated_at), 'view-head-stored');
+    if (inbound) pair(head, 'State', W['in-state-' + m.state] + ' (' + m.state + ') · ' + W['delivery-' + m.delivery_state], 'view-state');
+    else {
+      pair(head, 'State', W['out-state-' + m.core_state] + ' (' + m.core_state.toUpperCase() + ') - ' + 'Station receipt (QSL) from ' + m.receipt.by + ' at ' + when(m.receipt.at) + '; the frame ACK also came back', 'view-state');
+      pair(head, 'Station receipt (QSL)', 'Station receipt (QSL) from ' + m.receipt.by + ' at ' + when(m.receipt.at) + ' (its row ' + m.receipt.receipt_id + ')', 'view-receipt');
+    }
+    pair(head, 'Tag', m.tag || '-', 'view-tag');
+    pair(head, 'Got it by (QSL)', m.qsl.length ? m.qsl.join(', ') : '-', 'view-head-qsl');
+    if (!inbound) pair(head, 'Delivery status', W['delivery-' + m.delivery_state], 'view-delivery');
+    var bar = $('action-bar'); bar.textContent = '';
+    if (inbound) bar.appendChild(key('k', 'Got it (QSL)'));
+    $('help-line').textContent = S.help;
+    document.body.setAttribute('data-mock-state', m.id + ':' + (inbound ? m.state : m.core_state));
+  }
+  document.addEventListener('keydown', function (e) {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    var m = MSGS[S.i];
+    if (e.key === '1' || e.key === '2' || e.key === '3') { S.i = Number(e.key) - 1; S.help = ''; }
+    else if (e.key === 'k' && m.direction === 'in') {
+      // As the core's qsl mark: this station is added to the message's QSL set, nothing is sent.
+      if (m.qsl.indexOf('AAM491') < 0) m.qsl.push('AAM491');
+      m.state = 'QSL';
+      S.help = '';
+    } else return;
+    e.preventDefault();
+    render();
+  });
+  render();
+})();
+</script>
+</body>
+</html>

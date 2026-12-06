@@ -1,0 +1,21 @@
+{
+  "DeveloperToolsAvailability": 1,
+  "RemoteDebuggingAllowed": true,
+  "URLBlocklist": ["*", "devtools://*"],
+  "URLAllowlist": ["127.0.0.1:4101", "file:///opt/gale/kiosk/wait.html", "file:///opt/gale/kiosk/wait.js",
+                   "file:///opt/gale/kiosk/wait.css", "file:///run/gale-kiosk/state.js"],
+  "DownloadRestrictions": 3,
+  "PrintingEnabled": false,
+  "PasswordManagerEnabled": false,
+  "AutofillAddressEnabled": false,
+  "AutofillCreditCardEnabled": false,
+  "TranslateEnabled": false,
+  "BrowserSignin": 0,
+  "SyncDisabled": true,
+  "MetricsReportingEnabled": false,
+  "SafeBrowsingProtectionLevel": 0,
+  "SearchSuggestEnabled": false,
+  "SpellcheckEnabled": false,
+  "DefaultNotificationsSetting": 2,
+  "DefaultGeolocationSetting": 2
+}

@@ -1,0 +1,235 @@
+{
+ "schema_version": 1,
+ "generated_utc": "2026-12-05T05:46:59Z",
+ "template_version": "cd4b520ba8eb",
+ "label": "har",
+ "call": null,
+ "approval_state": "unknown",
+ "grant": {
+  "status": "unknown",
+  "wording_version": "unknown"
+ },
+ "rows": [
+  {
+   "id": "headroom",
+   "title": "Headroom",
+   "group": "PC",
+   "status": "not run",
+   "reason": null,
+   "waits_on": null,
+   "results": [],
+   "date": null,
+   "script": "e1 (python3 -I tools/eng_direct.py e1); e1 (python3 -I tools/eng_direct.py e1); e1 (python3 -I tools/eng_direct.py e1); no kiosk choice; scripts/m4_measure.sh (without --pc)",
+   "commit": null
+  },
+  {
+   "id": "time",
+   "title": "Time",
+   "group": "PC",
+   "status": "not run",
+   "reason": null,
+   "waits_on": null,
+   "results": [],
+   "date": null,
+   "script": "e1 (python3 -I tools/eng_direct.py e1); e1 (python3 -I tools/eng_direct.py e1)",
+   "commit": null
+  },
+  {
+   "id": "sound_card_clock",
+   "title": "The sound card's clock",
+   "group": "PC",
+   "status": "not run",
+   "reason": null,
+   "waits_on": null,
+   "results": [],
+   "date": null,
+   "script": "e1 (python3 -I tools/eng_direct.py e1)",
+   "commit": null
+  },
+  {
+   "id": "devices",
+   "title": "The devices",
+   "group": "PC",
+   "status": "not applicable",
+   "reason": "the CAT serial port (tools/station_devices.py): no CAT serial port on this PC; the audio devices (tools/station_devices.py): no sound card on this PC; the SDR (tools/station_devices.py): no SDR fitted",
+   "waits_on": null,
+   "results": [],
+   "date": null,
+   "script": null,
+   "commit": null
+  },
+  {
+   "id": "power",
+   "title": "Power",
+   "group": "PC",
+   "status": "blocked",
+   "reason": "UPS present and on-battery detection: the power-management primitive does not exist yet",
+   "waits_on": "us",
+   "results": [],
+   "date": null,
+   "script": null,
+   "commit": null
+  },
+  {
+   "id": "radio_identify",
+   "title": "Identify the radio and read its frequency and mode over CAT",
+   "group": "radio read",
+   "status": "not run",
+   "reason": null,
+   "waits_on": null,
+   "results": [],
+   "date": null,
+   "script": "e2 (python3 -I tools/radio_identify.py --cat)",
+   "commit": null
+  },
+  {
+   "id": "front_end",
+   "title": "Front-end settings",
+   "group": "radio read",
+   "status": "not run",
+   "reason": null,
+   "waits_on": null,
+   "results": [],
+   "date": null,
+   "script": "e5 (python3 -I tools/radio_frontend.py --cat --raw)",
+   "commit": null
+  },
+  {
+   "id": "rx_passband",
+   "title": "Receive passband and noise floor",
+   "group": "radio read",
+   "status": "not run",
+   "reason": null,
+   "waits_on": null,
+   "results": [],
+   "date": null,
+   "script": "e4 (python3 -I tools/rx_passband.py)",
+   "commit": null
+  },
+  {
+   "id": "sdr_overload",
+   "title": "SDR overload",
+   "group": "radio read",
+   "status": "not applicable",
+   "reason": "samples at full scale and the RSP2's overloads over an unkeyed capture: no SDR fitted",
+   "waits_on": null,
+   "results": [],
+   "date": null,
+   "script": null,
+   "commit": null
+  },
+  {
+   "id": "tx_bandpass",
+   "title": "Transmit bandpass",
+   "group": "radio keyed",
+   "status": "pass",
+   "reason": null,
+   "waits_on": null,
+   "results": [
+    {
+     "label": "e15 status",
+     "value": "pass"
+    },
+    {
+     "label": "e15 carrier, median dBc",
+     "value": "-32.26"
+    },
+    {
+     "label": "e15 carrier offset, Hz",
+     "value": "10.57"
+    },
+    {
+     "label": "e15 opposite sideband, worst dBc",
+     "value": "-15.31"
+    },
+    {
+     "label": "e15 opposite sideband, worst band, Hz",
+     "value": "2900-3000"
+    },
+    {
+     "label": "e15 passband -3 dB, Hz",
+     "value": "450-2350"
+    },
+    {
+     "label": "e15 passband -6 dB, Hz",
+     "value": "350-2450"
+    },
+    {
+     "label": "e15 noise, dBFS/Hz",
+     "value": "-127.43"
+    },
+    {
+     "label": "e15 sender PTT lead, ms",
+     "value": "100"
+    },
+    {
+     "label": "e15 sender audio, s",
+     "value": "20.4"
+    },
+    {
+     "label": "e15 window from the sender's PTT times",
+     "value": "yes"
+    },
+    {
+     "label": "e15 recording station's clock offset, us",
+     "value": "-0.56"
+    },
+    {
+     "label": "e15 sending station's clock offset, us",
+     "value": "0.99"
+    }
+   ],
+   "date": "2026-12-05",
+   "script": "e15 (python3 -I tools/eng_pair.py)",
+   "commit": "16e1816f4b58"
+  },
+  {
+   "id": "ptt",
+   "title": "PTT",
+   "group": "radio keyed",
+   "status": "blocked",
+   "reason": "the hardware line keys and unkeys (tools/bench_steps.py, the PTT LINE step): ptt.method radio-head: the engineering kiosk keys an RTS or DTR line only (tools/eng_gates.py, through tools/gale_key.py PTT_LINES); key-up and key-down time of a keyed 1000 Hz tone, from the station's own SDR: ptt.method radio-head: the engineering kiosk keys an RTS or DTR line only (tools/eng_gates.py, through tools/gale_key.py PTT_LINES), receiver.kind none: the step captures the station's own SDR with rsp2-record at fixed gain (its receive-only ale-scan row in the radio table, tools/eng_direct.py), and rsp2-record drives the RSP2 only (SDRplay API)",
+   "waits_on": "us",
+   "results": [],
+   "date": null,
+   "script": null,
+   "commit": null
+  },
+  {
+   "id": "drive_level",
+   "title": "Drive level",
+   "group": "radio keyed",
+   "status": "blocked",
+   "reason": "ALC onset by the station's own SDR, the drive stepped up: ptt.method radio-head: the engineering kiosk keys an RTS or DTR line only (tools/eng_gates.py, through tools/gale_key.py PTT_LINES), receiver.kind none: the step captures the station's own SDR with rsp2-record at fixed gain (its receive-only ale-scan row in the radio table, tools/eng_direct.py), and rsp2-record drives the RSP2 only (SDRplay API); ALC onset by the radio's meter over CAT, the drive stepped up: ptt.method radio-head: the engineering kiosk keys an RTS or DTR line only (tools/eng_gates.py, through tools/gale_key.py PTT_LINES), receiver.kind none: the step captures the station's own SDR with rsp2-record at fixed gain (its receive-only ale-scan row in the radio table, tools/eng_direct.py), and rsp2-record drives the RSP2 only (SDRplay API)",
+   "waits_on": "us",
+   "results": [],
+   "date": null,
+   "script": null,
+   "commit": null
+  },
+  {
+   "id": "whole_chain",
+   "title": "The whole chain",
+   "group": "radio keyed",
+   "status": "blocked",
+   "reason": "each 110A payload mode the amateur table lists, decoded from the station's own SDR: ptt.method radio-head: the engineering kiosk keys an RTS or DTR line only (tools/eng_gates.py, through tools/gale_key.py PTT_LINES), receiver.kind none: the step captures the station's own SDR with rsp2-record at fixed gain (its receive-only ale-scan row in the radio table, tools/eng_direct.py), and rsp2-record drives the RSP2 only (SDRplay API); uncoded 2400V: ptt.method radio-head: the engineering kiosk keys an RTS or DTR line only (tools/eng_gates.py, through tools/gale_key.py PTT_LINES), receiver.kind none: the step captures the station's own SDR with rsp2-record at fixed gain (its receive-only ale-scan row in the radio table, tools/eng_direct.py), and rsp2-record drives the RSP2 only (SDRplay API), e11 leaves 2400V out: tools/gale_melpe.py is a stdin-to-stdout MELPe codec and writes no modem file on its own; 3G ALE: ptt.method radio-head: the engineering kiosk keys an RTS or DTR line only (tools/eng_gates.py, through tools/gale_key.py PTT_LINES), receiver.kind none: the step captures the station's own SDR with rsp2-record at fixed gain (its receive-only ale-scan row in the radio table, tools/eng_direct.py), and rsp2-record drives the RSP2 only (SDRplay API), a station sends 3G ALE only in choice 6's two-station RLSU step (docs/ale3g.md), so e11 leaves it out",
+   "waits_on": "us",
+   "results": [],
+   "date": null,
+   "script": null,
+   "commit": null
+  },
+  {
+   "id": "tuner",
+   "title": "Tuner",
+   "group": "radio keyed",
+   "status": "blocked",
+   "reason": "the tuner read back, nothing keyed: tuner.kind unknown; the RF path protocol (ANT2 receive-only step, keyed step): ptt.method radio-head: the engineering kiosk keys an RTS or DTR line only (tools/eng_gates.py, through tools/gale_key.py PTT_LINES); a tune walk into the dummy load: ptt.method radio-head: the engineering kiosk keys an RTS or DTR line only (tools/eng_gates.py, through tools/gale_key.py PTT_LINES)",
+   "waits_on": "us",
+   "results": [],
+   "date": null,
+   "script": null,
+   "commit": null
+  }
+ ]
+}

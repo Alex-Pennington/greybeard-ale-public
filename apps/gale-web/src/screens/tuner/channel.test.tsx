@@ -1,0 +1,211 @@
+// TUNER's channel view (rule 7, contract_rev 3; docs/ldg-tuner.md 5.4 and 5.7; gale-term
+// tuner_lines as built), rendered against the stub core and its stub tuner. The core's own calls
+// (tuner_channel, tuner_pre_tx, tuner_post_tx) are sent here as the core's forwarder would, on the
+// stub tuner itself: no key sends them, and the client cannot. Display only. No text on the
+// screen carries a frequency.
+import { cleanup, fireEvent, render, screen, waitFor as rtlWaitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { App } from '../../App';
+import { makeApi } from '../../core/api';
+import { StubCore, StubTransport } from '../../core/stub';
+import type { FrameState } from '../../state/frame';
+import { forgetRemembered } from '../msg/MsgList';
+import { channelLines } from './Tuner';
+import { overrideWords, rev3, rule7, TUNER_CORE_CALLS } from './common';
+import { t as sheetT } from '../../sheet';
+
+/** The block follows the core's status, polled every 1 s: wait up to 3 s, as training.test.tsx does. */
+const waitFor = <T,>(f: () => T) => rtlWaitFor(f, { timeout: 3000 });
+
+afterEach(() => {
+  cleanup();
+  forgetRemembered();
+});
+
+/** The range's lower bound, as docs/ldg-tuner.md 5.8 uses it: a format example, not a channel. */
+const LOWER_BOUND_HZ = 1_800_000;
+
+function setup(core = new StubCore(), initial: Partial<FrameState> = {}) {
+  const t = new StubTransport(core, 0);
+  render(<App transport={t} initial={{ screen: 'TUNER', layer: 'station', ...initial }} />);
+  return { core, t };
+}
+const key = (k: string) => fireEvent.keyDown(window, { key: k });
+const help = () => screen.getByTestId('help-line').textContent;
+const pane = () => screen.getByTestId('tuner-channel').textContent ?? '';
+const body = () => screen.getByTestId('tuner-body').textContent ?? '';
+const screenText = () => screen.getByTestId('screen-TUNER').textContent ?? '';
+/** What the core's forwarder sends (section 5.7), straight to the stub tuner. */
+const core7 = (core: StubCore, cmd: string, args?: Record<string, number>) => core.tuner.request(args ? { cmd, args } : { cmd });
+const named = (core: StubCore, rx: 1 | 2, tx: 1 | 2) => core7(core, 'tuner_channel', { freq_hz: LOWER_BOUND_HZ, ant_rx: rx, ant_tx: tx });
+const operatorCalls = (core: StubCore) => core.calls.filter((c) => String(c.cmd).startsWith('tuner_') && c.cmd !== 'tuner_status');
+
+describe('TUNER channel view', () => {
+  it('rev 3 with no channel named: the port and who set it, and "none named yet"', async () => {
+    setup();
+    await waitFor(() => expect(pane()).toMatch(/Antenna {2}-, set by: unknown \(none sent since open, or the tuner said another\)/));
+    expect(pane()).toMatch(/Channel antennas: none named yet \(the core names them on a channel change\)/);
+    expect(body()).not.toMatch(/refused-antenna/);
+  });
+
+  it('a channel with ant_rx 1 and ant_tx 2: RX, TX, the port, recalled on; tune and store blocked off ant_tx', async () => {
+    const core = new StubCore();
+    expect(named(core, 1, 2).ok).toBe(true);
+    setup(core);
+    await waitFor(() => expect(pane()).toMatch(/Channel antennas: RX 1 \/ TX 2 {3}tuner on antenna 1 {3}recalled on 1/));
+    expect(pane()).toMatch(/Antenna {2}1, set by the core's channel change \(tuner_channel, ant_rx\)/);
+    expect(body()).toMatch(/tuner not on ant_tx \(2\): tune and store are refused \(refused-antenna\)/);
+    expect(screenText()).not.toMatch(/hz|freq|1800000|1\.8/i);
+  });
+
+  it('the core\'s pre-transmit switch: on ant_tx, set by tuner_pre_tx, and post_tx puts ant_rx back', async () => {
+    const core = new StubCore();
+    named(core, 1, 2);
+    expect(core7(core, 'tuner_pre_tx').result).toMatchObject({ antenna: 2, role: 'ant_tx', switched: true });
+    setup(core);
+    await waitFor(() => expect(pane()).toMatch(/Antenna {2}2, set by the core before a transmit \(tuner_pre_tx, ant_tx\)/));
+    expect(pane()).toMatch(/on ant_tx for a transmit: the core's tuner_post_tx puts ant_rx \(1\) back/);
+    expect(body()).not.toMatch(/refused-antenna/);
+    expect(core7(core, 'tuner_post_tx').ok).toBe(true);
+    await waitFor(() => expect(pane()).toMatch(/Antenna {2}1, set by the core after a transmit \(tuner_post_tx, ant_rx\)/));
+    expect(pane()).not.toMatch(/pending|override|for a transmit/);
+  });
+
+  it('a refused return to ant_rx: pending since its first try, the reason on the error row; cleared by an ok post_tx', async () => {
+    const core = new StubCore();
+    named(core, 1, 2);
+    core7(core, 'tuner_pre_tx');
+    core.tuner.keyed = true;
+    expect(core7(core, 'tuner_post_tx').ok).toBe(false);
+    const first = (core.tuner.block().channel as Record<string, unknown>).post_tx_pending_since;
+    core.tuner.now += 30;
+    core7(core, 'tuner_post_tx'); // a retry keeps the first try's time
+    expect((core.tuner.block().channel as Record<string, unknown>).post_tx_pending_since).toBe(first);
+    setup(core);
+    await waitFor(() => expect(pane()).toMatch(/RX on antenna 2 \(ant_tx\): return to ant_rx pending since \d\d:\d\d:\d\dZ/));
+    expect(pane()).toContain(`pending since ${String(first).slice(11, 19)}Z`);
+    expect(body()).toMatch(/Error {4}last: refused-keyed: simulated: keyed; ant1 refused/);
+    core.tuner.keyed = false;
+    expect(core7(core, 'tuner_post_tx').ok).toBe(true);
+    key('g');
+    await waitFor(() => expect(pane()).not.toMatch(/pending/));
+  });
+
+  it('1 and 2 under a channel: the operator\'s override, said on the help line and in the pane', async () => {
+    const core = new StubCore();
+    named(core, 1, 2);
+    setup(core);
+    await waitFor(() => expect(pane()).toMatch(/recalled on 1/));
+    key('2');
+    await waitFor(() => expect(help()).toBe("antenna 2: done; it isn't this channel's ant_rx (1), so the next channel change puts ant_rx back"));
+    await waitFor(() => expect(pane()).toMatch(/Antenna {2}2, set by the operator \(tuner_antenna: keys 1 and 2\)/));
+    expect(pane()).toMatch(/RX 1 \/ TX 2 {3}tuner on antenna 2 {3}not recalled there yet/);
+    expect(pane()).toMatch(/an override: the next channel change puts ant_rx \(1\) back/);
+    key('1');
+    await waitFor(() => expect(help()).toBe('antenna 1: done'));
+    expect(operatorCalls(core)).toEqual([{ cmd: 'tuner_antenna', port: 2 }, { cmd: 'tuner_antenna', port: 1 }]);
+  });
+
+  it('rev 2: no port_by line; the pre-transmit switch is inferred from the recall on ant_tx', async () => {
+    const core = new StubCore();
+    core.tuner.contractRev = 2;
+    named(core, 1, 2);
+    core7(core, 'tuner_pre_tx');
+    setup(core);
+    await waitFor(() => expect(pane()).toMatch(/Channel antennas: RX 1 \/ TX 2 {3}tuner on antenna 2 {3}recalled on 2/));
+    expect(pane()).not.toMatch(/^Antenna /m);
+    expect(pane()).not.toMatch(/set by/);
+    expect(pane()).toMatch(/on ant_tx for a transmit/);
+  });
+
+  it('a daemon before rev 2: the rule is not served, and says which revision it is', async () => {
+    const core = new StubCore();
+    core.tuner.contractRev = null;
+    setup(core);
+    await waitFor(() => expect(pane()).toBe('Channel antennas: the per-channel antenna rule is not served: this tuner daemon is contract_rev 1 (absent), and rule 7 needs 2'));
+  });
+
+  it('forward power read (fwd_w): relays refused now, and a relay key gets the tuner\'s refusal', async () => {
+    const core = new StubCore();
+    core.tuner.fwdW = 3;
+    setup(core);
+    await waitFor(() => expect(body()).toMatch(/Relays \(r b 1 2\)\s*refused now: the tuner reads forward power \(3\.00 W at \d\d:\d\d:\d\dZ\): RF is on/));
+    key('1');
+    await waitFor(() => expect(help()).toBe('antenna 1 refused: refused-keyed: the tuner reads forward power (3.00 W): RF is on; ant1 refused'));
+  });
+
+  it('a refusal the rev 2 daemon added shows in plain words beside its own text', async () => {
+    const core = new StubCore();
+    core.tuner.txUnlocked = true;
+    named(core, 1, 2);
+    expect((core.tuner.request({ cmd: 'tuner_store' }).error as unknown as { code: string }).code).toBe('refused-antenna');
+    setup(core);
+    await waitFor(() => expect(body()).toMatch(/Error {4}last: refused-antenna: store goes on the channel's ant_tx \(2\)/));
+    expect(body()).toMatch(/not on this channel's TX antenna: tune and store go only on ant_tx/);
+  });
+
+  it('s: the question names the channel\'s ant_tx, read afresh in its check', async () => {
+    const core = new StubCore();
+    setup(core);
+    await screen.findByTestId('tuner-channel');
+    named(core, 1, 2); // named after the screen was drawn
+    key('s');
+    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toMatch(/a store goes on this channel's ant_tx \(2\), and the daemon refuses it on any other port\./));
+    fireEvent.keyDown(screen.getByTestId('confirm'), { key: 'n' });
+    expect(operatorCalls(core)).toEqual([]);
+  });
+
+  it('in training the view still shows the antennas, and every changing key is refused', async () => {
+    const core = new StubCore();
+    named(core, 1, 2);
+    core.training = true;
+    setup(core);
+    await waitFor(() => expect(pane()).toMatch(/RX 1 \/ TX 2/));
+    key('2');
+    await waitFor(() => expect(help()?.startsWith(`antenna 2: ${sheetT('tuner.training')}`)).toBe(true));
+    expect(operatorCalls(core)).toEqual([]);
+    expect(core.tuner.relays.antenna).toBe(1);
+  });
+
+  it('the core\'s calls are not the operator\'s: no api function, no key, and the stub core neither answers nor forwards them', async () => {
+    const core = new StubCore();
+    const api = makeApi(new StubTransport(core, 0)) as unknown as Record<string, unknown>;
+    for (const c of TUNER_CORE_CALLS) expect(api[c], c).toBeUndefined();
+    let forwarded = 0;
+    core.tunerForward = async () => {
+      forwarded += 1;
+      return { ok: true, protocol: 'ldg-tuner/1', result: {} };
+    };
+    for (const c of TUNER_CORE_CALLS) {
+      const r = await core.handleAsync({ cmd: c });
+      expect(r.ok, c).toBe(false);
+      expect(String(r.error), c).toMatch(/not in this core|unknown cmd/);
+    }
+    expect(forwarded).toBe(0);
+    setup(new StubCore());
+    await screen.findByTestId('tuner-channel');
+    const bar = screen.getByTestId('action-bar').textContent ?? '';
+    expect(bar).not.toMatch(/channel|pre|post/i);
+  });
+});
+
+describe('channel helpers (gale-term tuner_rule7, tuner_rev3, tuner_override_words)', () => {
+  it('reads only 1 and 2 as ports, and rev 3 fields only from rev 3', () => {
+    expect(rule7({ contract_rev: 3, channel: { ant_rx: true, ant_tx: '2', recalled_on: 2 } }).channel).toEqual({ ant_rx: null, ant_tx: null, recalled_on: 2 });
+    expect(rule7({ contract_rev: 1, channel: { ant_rx: 1, ant_tx: 2, recalled_on: 1 } })).toEqual({ served: false, rev: 1, channel: null });
+    expect(rev3({ contract_rev: 2, relays: { port_by: 'pre_tx' } })).toBeNull();
+    expect(rev3({ contract_rev: 3, relays: { port_by: 'someone' }, channel: null })).toEqual({ portBy: 'unknown', pending: false, since: null });
+    expect(rev3({ contract_rev: 3, relays: { port_by: 'toString' } })?.portBy).toBe('unknown');
+    expect(rev3({ contract_rev: 3, relays: {}, channel: { post_tx_pending: 'yes', post_tx_pending_since: '2026-11-25T18:00:00.000Z' } })).toEqual({ portBy: 'unknown', pending: false, since: null });
+  });
+
+  it('override words: none on ant_rx; a transmit only on ant_tx by pre_tx (rev 3) or with its recall (rev 2)', () => {
+    const ch = { ant_rx: 1 as const, ant_tx: 2 as const, recalled_on: 2 as const };
+    expect(overrideWords(ch, 1, 'channel')).toBeNull();
+    expect(overrideWords(ch, 2, 'pre_tx')).toMatch(/^on ant_tx for a transmit/);
+    expect(overrideWords(ch, 2, 'operator')).toMatch(/^an override/);
+    expect(overrideWords(ch, 2, null)).toMatch(/^on ant_tx for a transmit/);
+    expect(overrideWords({ ...ch, recalled_on: null }, 2, null)).toMatch(/^an override/);
+    expect(channelLines(null)).toEqual([]);
+  });
+});

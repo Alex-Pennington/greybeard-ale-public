@@ -1,0 +1,43 @@
+; gale-web: the channel plan, by label, beside the channel table of record.
+PAGE GW-CHANNELS
+TITLE Channels
+KIND screen
+SCREENS GW-CHANNELS CHANNELS
+HELP ? guide
+SEE GW-SCHEDULE RADIO TUNER
+BEGIN_TEXT
+The channels this station uses, each by its plan label (a designator),
+with its everyday label, service, use and tuner ports. No screen shows a
+frequency: that is the station controller's channel table of record,
+and this box keeps channel labels only. Each channel is of one service. A net, a schedule
+and a send take the service of their channel, and a message goes only on
+a channel of its own service.
+
+The screen also shows the station controller's table of record. Each
+channel the table holds shows the table's mode (USB, for example), for
+reading only: this box never sets a mode. A row of the table this box
+does not hold yet is listed after the plan, marked not loaded. A row
+whose label is not a designator this box takes stays not loaded. The
+line above the list says when the table was read, or why it isn't
+shown (no table of record, or the controller not answering).
+
+r reloads: the station controller reads its table of record again, and
+this box's labels follow it. A channel the table holds in another
+service moves to the table's service. A channel loaded from the table
+and no longer in it is kept, and named. The reload is refused while the
+radio is claimed or a send waits, and when a file of the table is
+refused; nothing changes then. Nothing is keyed and nothing is sent.
+In training the reload is refused: the table is the real station's.
+
+A channel of the table of record keeps the table's service, and is not
+removed by hand: it leaves with the table. Its label, use and tuner
+ports can still be changed here.
+
+A channel's label is what a net, a schedule and the tuner go by. When the
+radio is set to a channel through the tuner, nets that name that channel
+take check-ins from stations heard on it.
+
+Labels come from the channel plan loaded on this box. A channel with no
+label is shown by its place in the scan plan, as W1C2 (window 1, channel
+2).
+END

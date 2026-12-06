@@ -1,0 +1,31 @@
+{
+ "note": "Ground truth for T9 (uror groupsio/MARS-S4538-3G-ALE/, one zip). Keyed by each WAV's sha256: the file names are not written here (two carry a frequency). start_s is the first TLC symbol (BW3: first preamble symbol), as the Python reference found it, independent of ale3g-detect. How each count and type was established: docs/ale3g.md, 'Ground truth'.",
+ "start_tolerance_s": 0.1,
+ "files": [
+  {"sha256": "1d1702c152320690d360f253cc645e1fcc7d58c728b459812795defb07cf1111", "label": "BW1 file (HDL ACK)",
+   "bursts": [["BW1", 0.29]]},
+  {"sha256": "e1dd9f995e9a14e2c986cf23adb07f91101b2438add8f6f650c2ff168a437b49", "label": "BW2 file (24 packets)",
+   "bursts": [["BW2", 0.67]]},
+  {"sha256": "9ae732fda800bebfcd9f6e15050fd1fea9a5b8552664cd94b3771b6d4c55db2f", "label": "file named BW2 6 packets (holds a BW3)",
+   "bursts": [["BW3", 0.37]]},
+  {"sha256": "137ed54da933fafb1e65265dafa851bc21edd859d076506814bf41e44eabce2c", "label": "BW3 file (n = 160)",
+   "bursts": [["BW3", 0.14]]},
+  {"sha256": "e89e870b8df4897f2904f9100454fab194eb60feace3d1548b21a22a9dacd7a2", "label": "BW3 file (n = 480)",
+   "bursts": [["BW3", 0.18]]},
+  {"sha256": "9a56efae10ef1cab7ef95648302d36f56880a809a9e55b80d9662bdc27d9a48e", "label": "BW3 file (n = 512)",
+   "bursts": [["BW3", 0.68], ["BW3", 9.11]]},
+  {"sha256": "f4b8a38173266bb0376b9f23d9782a20e21b1048a17a4a00322e577e77ebcde2", "label": "BW4 file (LDL ACK)",
+   "bursts": [["BW4", 2.00], ["BW4", 6.59]]},
+  {"sha256": "50988687d2f6954e702fb4a3fb6400c088b500c42e98e6f9156225060b58fff1", "label": "BW5 file (FLSU)",
+   "bursts": [["BW5", 0.28], ["BW5", 2.04]]},
+  {"sha256": "ad763b855a06e89879c85b36d51291ea27beccd0fb0998f1d33a522256efd2d6", "label": "BW6 file",
+   "bursts": [["BW6", 0.40], ["BW6", 0.90], ["BW6", 2.72]]},
+  {"sha256": "879b2baa2d283d4a54b148338a1d23dbc2082e546f59a6cfbe0da360305c963e", "label": "On-air recording A",
+   "bursts": [["BW5", 0.68], ["BW2", 2.27], ["BW1", 3.97], ["BW2", 5.94], ["BW1", 7.64], ["BW1", 9.60]]},
+  {"sha256": "7c575e294352e815cead7b54f13d02719e5f4e220b31dc13ad547cb8ebee2597", "label": "On-air recording B",
+   "bursts": [["BW5", 1.70], ["BW5", 2.72], ["BW5", 3.73], ["BW5", 4.74], ["BW5", 5.76], ["BW5", 6.77], ["BW5", 7.78],
+              ["BW5", 8.80], ["BW5", 9.81], ["BW5", 10.82], ["BW5", 11.84], ["BW5", 12.85], ["BW5", 13.86], ["BW5", 14.88]]},
+  {"sha256": "1389edefee8f822a06c49f49be1b2e4688c29ff1d08e98898a0c77a4c3e77606", "label": "On-air recording C",
+   "bursts": [["BW4", 0.22], ["BW3", 1.34], ["BW4", 8.86], ["BW3", 9.98], ["BW4", 17.50]]}
+ ]
+}

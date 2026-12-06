@@ -14,13 +14,18 @@ The input was 37 mono 16-bit PCM WAVs at 48 kHz (665,522,816 bytes). The receive
 its defaults, with automatic mode detection, variant 0, and payload output disabled.
 Anonymous IDs follow the private inventory order. The original filenames are omitted.
 
-**17/37 clean files**, including **14** with zero re-encode mismatches.
-The decoder reported at least one burst with EOM and a passing clean gate in **23/37 files**.
-A file counts as clean if it contains one burst with a header-derived mode consistent
-with its label when present, an EOM, a passing decoder clean gate, and a nonzero
-comparison count. Errors are exact hard-decision coded-bit mismatches over compared
-bits after erasures are excluded. The original payload is unknown. EOM and re-encode
-agreement cannot establish that the decoded payload equals the transmitted payload.
+**23 of 30 labelled recordings decoded cleanly with EOM on their first burst.** The
+seven failures were on US, VS or S. Every labelled M, L and VL recording passed on
+its first burst. The 30 labels cover the requested matrix once each.
+
+The stricter whole-file rule gives **17 of 37 clean files**, including **14** with zero
+re-encode mismatches. R23, R25, R29, R32, R33 and R36 each had a zero-mismatch clean
+first burst. Only their later detections exclude them from the strict count.
+The strict rule requires exactly one burst, a header-derived mode consistent with
+any label, EOM, the decoder's clean gate and a nonzero comparison count. Errors are
+exact hard-decision coded-bit mismatches after erasures are excluded. The original
+payload is unknown. EOM and re-encode agreement cannot establish that the decoded
+payload equals the transmitted payload.
 
 | File | Label mode | Detected mode | EOM | Blocks | Errors / compared | Clean file | Observations |
 |---|---|---|---|---:|---:|---|---|
@@ -104,13 +109,65 @@ cell. A detected mode counts even when the EOM or clean gate fails.
 - Files with multiple detected bursts: R05, R16, R23, R25, R29, R31, R32, R33, R36, R37.
 - Exact file copies: none.
 
-All 30 labelled files had an EOM on the first burst in their labelled mode. In nine of
-these files the receiver subsequently reported an alternate mode with no EOM. These are
-candidate false acquisitions after the primary burst, rather than evidence of a second
-recording for that combination. The seven labelled files whose primary bursts failed the
-clean gate need further investigation. Four unlabelled files had no acquired burst. A
-missing acquisition cannot tell us whether a preamble was present and missed or absent
-from the recording. The available evidence does not settle those causes.
+All 30 labelled files had an EOM on their first burst in the labelled mode. Nine
+(R16, R23, R25, R29, R31, R32, R33, R36 and R37) also reported alternate modes
+without EOM after their first burst. These are decoder false acquisitions in
+trailing audio. They account for 12 additional candidates across the nine files.
+They do not establish a second transmission or a duplicate input combination.
+
+The receiver skips detections inside the burst it just decoded and resumes
+searching after EOM. A candidate over the sync threshold bypasses the extra probe
+check used for weaker candidates. A fixed post-EOM holdoff would hide nearby valid
+bursts and would still admit false locks later in a long tail. An acquisition fix
+needs corroboration from the new candidate's independent header and probes,
+scaled to the number of frames available for short bursts. It needs tests with
+back-to-back valid bursts, a truncated second burst, these nine tails, and
+noise-only controls. This report changes no search thresholds.
+
+
+#### Seven labelled first-burst failures
+
+Receiver block SNR is post-equalizer. At each file’s measured median and minimum,
+I used the same rate and interleaver in appc_sim with AWGN and CCIR poor Watterson
+fading, five fixed seeds (7001–7005) per point, 48 kHz, and four blocks’ worth of
+input payload before EOM. This is a short stress probe. Simulator SNR is set at
+channel input in 3 kHz, so matching the number does not recreate the receiver
+estimate or the recording’s time-varying impairment. Each result is exact
+and clean trials out of five, in AWGN / poor order. Block numbers are one-based.
+None of these primary bursts reported timing recovery or erased symbols.
+
+| File | Mode | Block SNR min / median / max (dB) | Lowest SNR block | Highest raw mismatch (block) | Clean exact at median | Clean exact at min | Evidence and lean |
+|---|---|---:|---:|---:|---:|---:|---|
+| R09 | 3200S | 7.7 / 43.1 / 44.1 | 39 | 0.20% (39) | 5/5 / 5/5 | 0/5 / 0/5 | Localized capture or tracking dip. The SNR gate alone refused. At the minimum, AWGN still decoded all five payloads exactly, with no clean passes. |
+| R10 | 3200US | 0.8 / 42.7 / 44.5 | 312 | 8.01% (311) | 5/5 / 5/5 | 0/5 / 0/5 | Localized capture or tracking dip. Both channels passed at the median and neither recovered at the minimum. The dip also coincided with raw and soft disagreement. |
+| R12 | 3200VS | 14.8 / 37.4 / 37.8 | 42 | 6.38% (42) | 5/5 / 3/5 | 5/5 / 0/5 | A localized impairment amplified by poor-channel sensitivity. The worst block crossed both re-encode gates. Poor-channel trials were exact at both levels, but the clean gate rejected some at the median and all at the minimum. |
+| R16 | 4800US | 2.3 / 42.9 / 44.9 | 169 | 6.51% (168) | 5/5 / 5/5 | 0/5 / 0/5 | Localized capture or tracking dip. Both channels passed at the median and neither recovered at the minimum. The peak mismatch was one block before the SNR minimum. |
+| R31 | 8000VS | 4.8 / 41.6 / 42.8 | 89 | 4.69% (88) | 5/5 / 0/5 | 0/5 / 0/5 | Decoder or mode margin in poor fading. The clean failure is reproducible on poor at the median; the recording also has two blocks below the SNR gate. |
+| R35 | 9600US | -0.2 / 41.0 / 42.5 | 494 | 8.53% (494) | 5/5 / 2/5 | 0/5 / 0/5 | Decoder or mode margin in poor fading plus localized impairment. Poor reproduced failure at the median. The recording had 11 low-SNR blocks and five over the hard-disagreement gate. |
+| R37 | 9600VS | 12.8 / 37.8 / 38.1 | 87 | 8.88% (87) | 5/5 / 0/5 | 0/5 / 0/5 | Decoder or mode margin in poor fading plus localized impairment. Poor recovered no exact payload at the median, while AWGN passed. Three recording blocks were below the SNR gate and two exceeded both disagreement gates. |
+
+The evidence points to short-lived impairments or receiver tracking sensitivity
+rather than uniformly poor signal levels. It does not distinguish a physical
+recording defect from receiver tracking behavior during a real fade.
+
+#### Unacquired recordings
+
+These files have no labelled or detected mode, so there is no mode-matched simulation
+point or receiver block SNR to report. I measured 300–3000 Hz power in 250 ms Hann
+windows relative to full-scale RMS. The 10th percentile is a quiet-window proxy,
+not an independent noise measurement. The spectral width is the median central 90%
+of band energy in windows at or above median level.
+
+| File | Quiet proxy (dBFS) | Median (dBFS) | 95th percentile (dBFS) | Width (Hz) | Evidence and lean |
+|---|---:|---:|---:|---:|---|
+| R01 | −75.0 | −17.7 | −17.7 | 2104 | Strong broadband audio preceded or followed by quiet intervals. An acquisition miss or an input with no usable Appendix C preamble remains possible. |
+| R03 | −17.8 | −17.7 | −17.7 | 2100 | Nearly constant broadband level and no quiet reference. The evidence leans toward input with no separable Appendix C burst, but does not rule out a detector miss. |
+| R04 | −17.8 | −17.7 | −17.7 | 2092 | Nearly constant broadband level and no quiet reference. Same input lean as R03. |
+| R19 | −17.8 | −17.7 | −17.7 | 2100 | Nearly constant broadband level and no quiet reference. Same input lean as R03. |
+
+The median in-band share of total energy was 97.8–98.1%. The files were neither
+silent nor dominated by a single tone. Signal level alone cannot identify a
+modem preamble or establish a recording defect.
 
 **T8** (two 110B Appendix C recordings from the groups.io DVdevelopment depository, about 38 dB SNR;
 greybeard-ale's `tools/fetch_testdata.py` fetches them).

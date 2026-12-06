@@ -320,6 +320,7 @@ struct BlockDecode {
   std::vector<uint8_t> bits;
   double raw_ber = -1;
   double soft_ber = -1;  // share of total |LLR| on coded bits the decoded codeword disagrees with
+  long errors = 0;       // hard decisions that disagree with re-encoding
   long nbits = 0;        // coded bits the two BERs are counted over (erasures left out)
 };
 
@@ -365,6 +366,7 @@ BlockDecode decode_block_raw(const Mode& m, const std::vector<FrameRec>& frames,
     }
   }
   out.raw_ber = tot ? double(bad) / tot : 1.0;
+  out.errors = bad;
   out.nbits = tot;
   out.soft_ber = stot > 0 ? sbad / stot : 1.0;
   return out;
@@ -1665,6 +1667,9 @@ std::vector<Burst> decode_audio(const std::vector<float>& x_in, double rate, con
               auto t = decode_block(m, frames, b * size_t(fpb), w);
               bu.blocks[b].raw_ber = t.raw_ber;
               bu.blocks[b].soft_ber = t.soft_ber;
+              bu.blocks[b].reencode_errors = t.errors;
+              bu.blocks[b].reencode_compared = t.nbits;
+              bu.blocks[b].erased = count_erased(frames, b * size_t(fpb), fpb);
               all_bits.insert(all_bits.end(), t.bits.begin(), t.bits.end());
             }
             long e0 = find_eom(all_bits, 0);
@@ -1679,6 +1684,8 @@ std::vector<Burst> decode_audio(const std::vector<float>& x_in, double rate, con
       }
       br.raw_ber = bd.raw_ber;
       br.soft_ber = bd.soft_ber;
+      br.reencode_errors = bd.errors;
+      br.reencode_compared = bd.nbits;
       br.erased = count_erased(frames, f0, fpb);
       bu.blocks.push_back(br);
       long from = long(all_bits.size());
@@ -1729,6 +1736,8 @@ std::vector<Burst> decode_audio(const std::vector<float>& x_in, double rate, con
         br.snr_db = 10 * std::log10(1.0 / std::max(ssum / fpb, 1e-6));
         br.raw_ber = bd.raw_ber;
         br.soft_ber = bd.soft_ber;
+        br.reencode_errors = bd.errors;
+        br.reencode_compared = bd.nbits;
         br.erased = count_erased(fb, f0, fpb);
         blocksB.push_back(br);
         long from = long(bitsB.size());
@@ -1818,7 +1827,13 @@ std::string burst_json(const Burst& b, int index, const std::string& payload_pat
   o << "],\"block_soft_ber\":[";
   o.precision(6);
   for (size_t i = 0; i < b.blocks.size(); ++i) o << (i ? "," : "") << b.blocks[i].soft_ber;
-  o << "],\"bytes\":" << b.bytes.size() << ",\"bits\":" << b.bits.size()
+  long reencode_errors = 0, reencode_compared = 0;
+  for (const auto& block : b.blocks) {
+    reencode_errors += block.reencode_errors;
+    reencode_compared += block.reencode_compared;
+  }
+  o << "],\"reencode_errors\":" << reencode_errors << ",\"reencode_compared\":" << reencode_compared
+    << ",\"bytes\":" << b.bytes.size() << ",\"bits\":" << b.bits.size()
     << ",\"eom\":" << (b.eom_seen ? "true" : "false") << ",\"end_reason\":\"" << b.end_reason << "\""
     << ",\"variant\":" << b.variant << ",\"variant_settled\":" << (b.variant_settled ? "true" : "false")
     << ",\"variant_name\":\"" << variant_name(b.variant) << "\""

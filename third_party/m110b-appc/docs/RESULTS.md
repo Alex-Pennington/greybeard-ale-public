@@ -7,6 +7,168 @@ The simulator numbers below come from the test transmitter, the Watterson two-pa
 
 No payload content is recorded here or anywhere in the repo.
 
+### RapidM recording set
+
+Local appc_rx from public base 4d4484a, with the exact-count reporting change in this revision.
+The input was 37 mono 16-bit PCM WAVs at 48 kHz (665,522,816 bytes). The receiver ran at
+its defaults, with automatic mode detection, variant 0, and payload output disabled.
+Anonymous IDs follow the private inventory order. The original filenames are omitted.
+
+**23 of 30 labelled recordings decoded cleanly with EOM on their first burst.** The
+seven failures were on US, VS or S. Every labelled M, L and VL recording passed on
+its first burst. The 30 labels cover the requested matrix once each.
+
+The stricter whole-file rule gives **17 of 37 clean files**, including **14** with zero
+re-encode mismatches. R23, R25, R29, R32, R33 and R36 each had a zero-mismatch clean
+first burst. Only their later detections exclude them from the strict count.
+The strict rule requires exactly one burst, a header-derived mode consistent with
+any label, EOM, the decoder's clean gate and a nonzero comparison count. Errors are
+exact hard-decision coded-bit mismatches after erasures are excluded. The original
+payload is unknown. EOM and re-encode agreement cannot establish that the decoded
+payload equals the transmitted payload.
+
+| File | Label mode | Detected mode | EOM | Blocks | Errors / compared | Clean file | Observations |
+|---|---|---|---|---:|---:|---|---|
+| R01 | — | — | — | 0 | — | No | No burst detected |
+| R02 | — | 4800US | No | 11 | 742 / 8448 | No | signal lost |
+| R03 | — | — | — | 0 | — | No | No burst detected |
+| R04 | — | — | — | 0 | — | No | No burst detected |
+| R05.1 | — | 12800US | Yes | 1351 | — | No | 1 timing recoveries; 41 erased symbols; clean gate refused |
+| R05.2 | — | 3200L | No | 0 | — | No | signal lost |
+| R05.3 | — | 8000VL | No | 0 | — | No | end of input |
+| R06 | — | 9600L | No | 0 | — | No | end of input |
+| R07 | 3200L | 3200L | Yes | 36 | 0 / 663422 | Yes | 1 timing recoveries; 65 erased symbols |
+| R08 | 3200M | 3200M | Yes | 72 | 0 / 663552 | Yes | — |
+| R09 | 3200S | 3200S | Yes | 145 | 9 / 668160 | No | clean gate refused |
+| R10 | 3200US | 3200US | Yes | 1285 | 41 / 657920 | No | clean gate refused |
+| R11 | 3200VL | 3200VL | Yes | 18 | 0 / 663552 | Yes | — |
+| R12 | 3200VS | 3200VS | Yes | 438 | 98 / 672768 | No | clean gate refused |
+| R13 | 4800L | 4800L | Yes | 35 | 0 / 967680 | Yes | — |
+| R14 | 4800M | 4800M | Yes | 71 | 0 / 981504 | Yes | — |
+| R15 | 4800S | 4800S | Yes | 159 | 0 / 1099008 | Yes | — |
+| R16.1 | 4800US | 4800US | Yes | 1285 | 52 / 986880 | No | clean gate refused |
+| R16.2 | 4800US | 4800VL | No | 0 | — | No | signal lost |
+| R17 | 4800VL | 4800VL | Yes | 17 | 19 / 940032 | Yes | — |
+| R18 | 4800VS | 4800VS | Yes | 431 | 0 / 993024 | Yes | — |
+| R19 | — | — | — | 0 | — | No | No burst detected |
+| R20 | 6400L | 6400L | Yes | 34 | 0 / 1253376 | Yes | — |
+| R21 | 6400M | 6400M | Yes | 70 | 0 / 1290240 | Yes | — |
+| R22 | 6400S | 6400S | Yes | 157 | 0 / 1446912 | Yes | — |
+| R23.1 | 6400US | 6400US | Yes | 1287 | 0 / 1317888 | No | burst passed clean gate |
+| R23.2 | 6400US | 9600L | No | 0 | — | No | signal lost |
+| R23.3 | 6400US | 8000US | No | 0 | — | No | end of input |
+| R24 | 6400VL | 6400VL | Yes | 16 | 129 / 1179648 | Yes | — |
+| R25.1 | 6400VS | 6400VS | Yes | 429 | 0 / 1317888 | No | burst passed clean gate |
+| R25.2 | 6400VS | 3200M | No | 0 | — | No | signal lost |
+| R26 | 8000L | 8000L | Yes | 33 | 0 / 1520640 | Yes | — |
+| R27 | 8000M | 8000M | Yes | 77 | 0 / 1774080 | Yes | — |
+| R28 | 8000S | 8000S | Yes | 156 | 0 / 1796915 | Yes | 1 timing recoveries; 41 erased symbols |
+| R29.1 | 8000US | 8000US | Yes | 1286 | 0 / 1646080 | No | burst passed clean gate |
+| R29.2 | 8000US | 9600US | No | 12 | 1583 / 18432 | No | signal lost |
+| R30 | 8000VL | 8000VL | Yes | 15 | 255 / 1382400 | Yes | — |
+| R31.1 | 8000VS | 8000VS | Yes | 431 | 209 / 1655040 | No | clean gate refused |
+| R31.2 | 8000VS | 3200L | No | 0 | — | No | signal lost |
+| R32.1 | 9600L | 9600L | Yes | 32 | 0 / 1769472 | No | burst passed clean gate |
+| R32.2 | 9600L | 6400L | No | 0 | — | No | end of input |
+| R33.1 | 9600M | 9600M | Yes | 75 | 0 / 2073600 | No | burst passed clean gate |
+| R33.2 | 9600M | 3200VL | No | 0 | — | No | signal lost |
+| R33.3 | 9600M | 9600VS | No | 3 | 1207 / 13824 | No | end of input |
+| R34 | 9600S | 9600S | Yes | 155 | 0 / 2142720 | Yes | — |
+| R35 | 9600US | 9600US | Yes | 1287 | 672 / 1976832 | No | clean gate refused |
+| R36.1 | 9600VL | 9600VL | Yes | 14 | 0 / 1548288 | No | burst passed clean gate |
+| R36.2 | 9600VL | 6400VS | No | 4 | 1035 / 12288 | No | signal lost |
+| R37.1 | 9600VS | 9600VS | Yes | 431 | 848 / 1986048 | No | clean gate refused |
+| R37.2 | 9600VS | 6400VL | No | 0 | — | No | signal lost |
+| R37.3 | 9600VS | 4800US | No | 12 | 826 / 9216 | No | signal lost |
+
+#### Coverage
+
+The requested matrix is the five rates from 3200 through 9600 bps crossed with US, VS, S, M,
+L and VL, as encoded in the Appendix C mode table in src/tables.h and src/tables.cpp.
+Cells are detected files / clean files. A file with conflicting header modes has no assigned
+cell. A detected mode counts even when the EOM or clean gate fails.
+
+| Rate (bps) | US | VS | S | M | L | VL | Total |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 3200 | 1 / 0 | 1 / 0 | 1 / 0 | 1 / 1 | 1 / 1 | 1 / 1 | 6 / 3 |
+| 4800 | 1 / 0 | 1 / 1 | 1 / 1 | 1 / 1 | 1 / 1 | 1 / 1 | 6 / 5 |
+| 6400 | 0 / 0 | 0 / 0 | 1 / 1 | 1 / 1 | 1 / 1 | 1 / 1 | 4 / 4 |
+| 8000 | 0 / 0 | 0 / 0 | 1 / 1 | 1 / 1 | 1 / 1 | 1 / 1 | 4 / 4 |
+| 9600 | 1 / 0 | 0 / 0 | 1 / 1 | 0 / 0 | 1 / 0 | 0 / 0 | 3 / 1 |
+| **Total** | 3 / 0 | 2 / 1 | 5 / 4 | 4 / 4 | 5 / 4 | 4 / 4 | 23 / 17 |
+
+- Expected combinations absent from labels: none.
+- Combinations repeated in labels: none.
+- Expected combinations absent from unambiguous decoder detections: 6400US, 6400VS, 8000US, 8000VS, 9600VS, 9600M, 9600VL.
+- Combinations detected in multiple files: none.
+- Expected combinations absent from all header candidates: none.
+- Header candidates repeated across files, including conflicting detections: 3200L (R05, R07, R31), 3200M (R08, R25), 3200VL (R11, R33), 4800US (R02, R16, R37), 4800VL (R16, R17), 6400L (R20, R32), 6400VL (R24, R37), 6400VS (R25, R36), 8000US (R23, R29), 8000VL (R05, R30), 9600L (R06, R23, R32), 9600US (R29, R35), 9600VS (R33, R37).
+- Header candidates outside the requested matrix: 12800US.
+- Files without one assignable header mode: R01, R03, R04, R05, R16, R19, R23, R25, R29, R31, R32, R33, R36, R37.
+- Files with a label and a disagreeing detected mode: R16, R23, R25, R29, R31, R32, R33, R36, R37.
+- Files with multiple detected bursts: R05, R16, R23, R25, R29, R31, R32, R33, R36, R37.
+- Exact file copies: none.
+
+All 30 labelled files had an EOM on their first burst in the labelled mode. Nine
+(R16, R23, R25, R29, R31, R32, R33, R36 and R37) also reported alternate modes
+without EOM after their first burst. These are decoder false acquisitions in
+trailing audio. They account for 12 additional candidates across the nine files.
+They do not establish a second transmission or a duplicate input combination.
+
+The receiver skips detections inside the burst it just decoded and resumes
+searching after EOM. A candidate over the sync threshold bypasses the extra probe
+check used for weaker candidates. A fixed post-EOM holdoff would hide nearby valid
+bursts and would still admit false locks later in a long tail. An acquisition fix
+needs corroboration from the new candidate's independent header and probes,
+scaled to the number of frames available for short bursts. It needs tests with
+back-to-back valid bursts, a truncated second burst, these nine tails, and
+noise-only controls. This report changes no search thresholds.
+
+
+#### Seven labelled first-burst failures
+
+Receiver block SNR is post-equalizer. At each file’s measured median and minimum,
+I used the same rate and interleaver in appc_sim with AWGN and CCIR poor Watterson
+fading, five fixed seeds (7001–7005) per point, 48 kHz, and four blocks’ worth of
+input payload before EOM. This is a short stress probe. Simulator SNR is set at
+channel input in 3 kHz, so matching the number does not recreate the receiver
+estimate or the recording’s time-varying impairment. Each result is exact
+and clean trials out of five, in AWGN / poor order. Block numbers are one-based.
+None of these primary bursts reported timing recovery or erased symbols.
+
+| File | Mode | Block SNR min / median / max (dB) | Lowest SNR block | Highest raw mismatch (block) | Clean exact at median | Clean exact at min | Evidence and lean |
+|---|---|---:|---:|---:|---:|---:|---|
+| R09 | 3200S | 7.7 / 43.1 / 44.1 | 39 | 0.20% (39) | 5/5 / 5/5 | 0/5 / 0/5 | Localized capture or tracking dip. The SNR gate alone refused. At the minimum, AWGN still decoded all five payloads exactly, with no clean passes. |
+| R10 | 3200US | 0.8 / 42.7 / 44.5 | 312 | 8.01% (311) | 5/5 / 5/5 | 0/5 / 0/5 | Localized capture or tracking dip. Both channels passed at the median and neither recovered at the minimum. The dip also coincided with raw and soft disagreement. |
+| R12 | 3200VS | 14.8 / 37.4 / 37.8 | 42 | 6.38% (42) | 5/5 / 3/5 | 5/5 / 0/5 | A localized impairment amplified by poor-channel sensitivity. The worst block crossed both re-encode gates. Poor-channel trials were exact at both levels, but the clean gate rejected some at the median and all at the minimum. |
+| R16 | 4800US | 2.3 / 42.9 / 44.9 | 169 | 6.51% (168) | 5/5 / 5/5 | 0/5 / 0/5 | Localized capture or tracking dip. Both channels passed at the median and neither recovered at the minimum. The peak mismatch was one block before the SNR minimum. |
+| R31 | 8000VS | 4.8 / 41.6 / 42.8 | 89 | 4.69% (88) | 5/5 / 0/5 | 0/5 / 0/5 | Decoder or mode margin in poor fading. The clean failure is reproducible on poor at the median; the recording also has two blocks below the SNR gate. |
+| R35 | 9600US | -0.2 / 41.0 / 42.5 | 494 | 8.53% (494) | 5/5 / 2/5 | 0/5 / 0/5 | Decoder or mode margin in poor fading plus localized impairment. Poor reproduced failure at the median. The recording had 11 low-SNR blocks and five over the hard-disagreement gate. |
+| R37 | 9600VS | 12.8 / 37.8 / 38.1 | 87 | 8.88% (87) | 5/5 / 0/5 | 0/5 / 0/5 | Decoder or mode margin in poor fading plus localized impairment. Poor recovered no exact payload at the median, while AWGN passed. Three recording blocks were below the SNR gate and two exceeded both disagreement gates. |
+
+The evidence points to short-lived impairments or receiver tracking sensitivity
+rather than uniformly poor signal levels. It does not distinguish a physical
+recording defect from receiver tracking behavior during a real fade.
+
+#### Unacquired recordings
+
+These files have no labelled or detected mode, so there is no mode-matched simulation
+point or receiver block SNR to report. I measured 300–3000 Hz power in 250 ms Hann
+windows relative to full-scale RMS. The 10th percentile is a quiet-window proxy,
+not an independent noise measurement. The spectral width is the median central 90%
+of band energy in windows at or above median level.
+
+| File | Quiet proxy (dBFS) | Median (dBFS) | 95th percentile (dBFS) | Width (Hz) | Evidence and lean |
+|---|---:|---:|---:|---:|---|
+| R01 | −75.0 | −17.7 | −17.7 | 2104 | Strong broadband audio preceded or followed by quiet intervals. An acquisition miss or an input with no usable Appendix C preamble remains possible. |
+| R03 | −17.8 | −17.7 | −17.7 | 2100 | Nearly constant broadband level and no quiet reference. The evidence leans toward input with no separable Appendix C burst, but does not rule out a detector miss. |
+| R04 | −17.8 | −17.7 | −17.7 | 2092 | Nearly constant broadband level and no quiet reference. Same input lean as R03. |
+| R19 | −17.8 | −17.7 | −17.7 | 2100 | Nearly constant broadband level and no quiet reference. Same input lean as R03. |
+
+The median in-band share of total energy was 97.8–98.1%. The files were neither
+silent nor dominated by a single tone. Signal level alone cannot identify a
+modem preamble or establish a recording defect.
+
 **T8** (two 110B Appendix C recordings from the groups.io DVdevelopment depository, about 38 dB SNR;
 greybeard-ale's `tools/fetch_testdata.py` fetches them).
 - Before the readings in `docs/SPEC-NOTES.md` were corrected, every block of both recordings

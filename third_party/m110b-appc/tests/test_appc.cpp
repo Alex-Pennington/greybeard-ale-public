@@ -150,6 +150,12 @@ static bool loopback(const Mode& m, int agc, uint64_t seed, double out_rate, std
     *why = "mode " + mode_name(b.mode);
     return false;
   }
+  if (m.rate == Rate::R3200 && m.intlv == Intlv::US) {
+    const auto json = burst_json(b, 0, "");
+    CHECK(json.find("\"reencode_errors\":0") != std::string::npos);
+    CHECK(json.find("\"reencode_compared\":" + std::to_string(b.blocks.size() * intlv_size(m)) + ",")
+          != std::string::npos);
+  }
   if (!b.eom_seen || b.bytes != pay || !b.clean) {
     *why = burst_json(b, 0, "");
     return false;

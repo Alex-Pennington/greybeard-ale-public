@@ -72,6 +72,11 @@ Prints one JSON line per burst on stdout, then a summary line:
 {"type":"summary","file":"net.wav","sample_rate":48000,"duration_s":60.000,"bursts":1,"clean":1}
 ```
 
+Burst JSON also gives exact `reencode_errors` and `reencode_compared` totals from the
+reported decode pass. They compare received hard decisions with the re-encoded
+coded bits, excluding erasures. A compared count of zero means there was no
+comparison (for example, in uncoded 12800 mode).
+
 With `--out-dir DIR` each burst's bytes go to `DIR/<wav name>_bNNN_<mode>.bin`. Exit status is 0
 when the file was read, whatever was found, and 2 when it could not be read (an error line is printed).
 

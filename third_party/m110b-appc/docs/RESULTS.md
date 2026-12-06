@@ -7,6 +7,111 @@ The simulator numbers below come from the test transmitter, the Watterson two-pa
 
 No payload content is recorded here or anywhere in the repo.
 
+### RapidM recording set
+
+Local appc_rx from public base 4d4484a, with the exact-count reporting change in this revision.
+The input was 37 mono 16-bit PCM WAVs at 48 kHz (665,522,816 bytes). The receiver ran at
+its defaults, with automatic mode detection, variant 0, and payload output disabled.
+Anonymous IDs follow the private inventory order. The original filenames are omitted.
+
+**17/37 clean files**, including **14** with zero re-encode mismatches.
+The decoder reported at least one burst with EOM and a passing clean gate in **23/37 files**.
+A file counts as clean if it contains one burst with a header-derived mode consistent
+with its label when present, an EOM, a passing decoder clean gate, and a nonzero
+comparison count. Errors are exact hard-decision coded-bit mismatches over compared
+bits after erasures are excluded. The original payload is unknown. EOM and re-encode
+agreement cannot establish that the decoded payload equals the transmitted payload.
+
+| File | Label mode | Detected mode | EOM | Blocks | Errors / compared | Clean file | Observations |
+|---|---|---|---|---:|---:|---|---|
+| R01 | — | — | — | 0 | — | No | No burst detected |
+| R02 | — | 4800US | No | 11 | 742 / 8448 | No | signal lost |
+| R03 | — | — | — | 0 | — | No | No burst detected |
+| R04 | — | — | — | 0 | — | No | No burst detected |
+| R05.1 | — | 12800US | Yes | 1351 | — | No | 1 timing recoveries; 41 erased symbols; clean gate refused |
+| R05.2 | — | 3200L | No | 0 | — | No | signal lost |
+| R05.3 | — | 8000VL | No | 0 | — | No | end of input |
+| R06 | — | 9600L | No | 0 | — | No | end of input |
+| R07 | 3200L | 3200L | Yes | 36 | 0 / 663422 | Yes | 1 timing recoveries; 65 erased symbols |
+| R08 | 3200M | 3200M | Yes | 72 | 0 / 663552 | Yes | — |
+| R09 | 3200S | 3200S | Yes | 145 | 9 / 668160 | No | clean gate refused |
+| R10 | 3200US | 3200US | Yes | 1285 | 41 / 657920 | No | clean gate refused |
+| R11 | 3200VL | 3200VL | Yes | 18 | 0 / 663552 | Yes | — |
+| R12 | 3200VS | 3200VS | Yes | 438 | 98 / 672768 | No | clean gate refused |
+| R13 | 4800L | 4800L | Yes | 35 | 0 / 967680 | Yes | — |
+| R14 | 4800M | 4800M | Yes | 71 | 0 / 981504 | Yes | — |
+| R15 | 4800S | 4800S | Yes | 159 | 0 / 1099008 | Yes | — |
+| R16.1 | 4800US | 4800US | Yes | 1285 | 52 / 986880 | No | clean gate refused |
+| R16.2 | 4800US | 4800VL | No | 0 | — | No | signal lost |
+| R17 | 4800VL | 4800VL | Yes | 17 | 19 / 940032 | Yes | — |
+| R18 | 4800VS | 4800VS | Yes | 431 | 0 / 993024 | Yes | — |
+| R19 | — | — | — | 0 | — | No | No burst detected |
+| R20 | 6400L | 6400L | Yes | 34 | 0 / 1253376 | Yes | — |
+| R21 | 6400M | 6400M | Yes | 70 | 0 / 1290240 | Yes | — |
+| R22 | 6400S | 6400S | Yes | 157 | 0 / 1446912 | Yes | — |
+| R23.1 | 6400US | 6400US | Yes | 1287 | 0 / 1317888 | No | burst passed clean gate |
+| R23.2 | 6400US | 9600L | No | 0 | — | No | signal lost |
+| R23.3 | 6400US | 8000US | No | 0 | — | No | end of input |
+| R24 | 6400VL | 6400VL | Yes | 16 | 129 / 1179648 | Yes | — |
+| R25.1 | 6400VS | 6400VS | Yes | 429 | 0 / 1317888 | No | burst passed clean gate |
+| R25.2 | 6400VS | 3200M | No | 0 | — | No | signal lost |
+| R26 | 8000L | 8000L | Yes | 33 | 0 / 1520640 | Yes | — |
+| R27 | 8000M | 8000M | Yes | 77 | 0 / 1774080 | Yes | — |
+| R28 | 8000S | 8000S | Yes | 156 | 0 / 1796915 | Yes | 1 timing recoveries; 41 erased symbols |
+| R29.1 | 8000US | 8000US | Yes | 1286 | 0 / 1646080 | No | burst passed clean gate |
+| R29.2 | 8000US | 9600US | No | 12 | 1583 / 18432 | No | signal lost |
+| R30 | 8000VL | 8000VL | Yes | 15 | 255 / 1382400 | Yes | — |
+| R31.1 | 8000VS | 8000VS | Yes | 431 | 209 / 1655040 | No | clean gate refused |
+| R31.2 | 8000VS | 3200L | No | 0 | — | No | signal lost |
+| R32.1 | 9600L | 9600L | Yes | 32 | 0 / 1769472 | No | burst passed clean gate |
+| R32.2 | 9600L | 6400L | No | 0 | — | No | end of input |
+| R33.1 | 9600M | 9600M | Yes | 75 | 0 / 2073600 | No | burst passed clean gate |
+| R33.2 | 9600M | 3200VL | No | 0 | — | No | signal lost |
+| R33.3 | 9600M | 9600VS | No | 3 | 1207 / 13824 | No | end of input |
+| R34 | 9600S | 9600S | Yes | 155 | 0 / 2142720 | Yes | — |
+| R35 | 9600US | 9600US | Yes | 1287 | 672 / 1976832 | No | clean gate refused |
+| R36.1 | 9600VL | 9600VL | Yes | 14 | 0 / 1548288 | No | burst passed clean gate |
+| R36.2 | 9600VL | 6400VS | No | 4 | 1035 / 12288 | No | signal lost |
+| R37.1 | 9600VS | 9600VS | Yes | 431 | 848 / 1986048 | No | clean gate refused |
+| R37.2 | 9600VS | 6400VL | No | 0 | — | No | signal lost |
+| R37.3 | 9600VS | 4800US | No | 12 | 826 / 9216 | No | signal lost |
+
+#### Coverage
+
+The requested matrix is the five rates from 3200 through 9600 bps crossed with US, VS, S, M,
+L and VL, as encoded in the Appendix C mode table in src/tables.h and src/tables.cpp.
+Cells are detected files / clean files. A file with conflicting header modes has no assigned
+cell. A detected mode counts even when the EOM or clean gate fails.
+
+| Rate (bps) | US | VS | S | M | L | VL | Total |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 3200 | 1 / 0 | 1 / 0 | 1 / 0 | 1 / 1 | 1 / 1 | 1 / 1 | 6 / 3 |
+| 4800 | 1 / 0 | 1 / 1 | 1 / 1 | 1 / 1 | 1 / 1 | 1 / 1 | 6 / 5 |
+| 6400 | 0 / 0 | 0 / 0 | 1 / 1 | 1 / 1 | 1 / 1 | 1 / 1 | 4 / 4 |
+| 8000 | 0 / 0 | 0 / 0 | 1 / 1 | 1 / 1 | 1 / 1 | 1 / 1 | 4 / 4 |
+| 9600 | 1 / 0 | 0 / 0 | 1 / 1 | 0 / 0 | 1 / 0 | 0 / 0 | 3 / 1 |
+| **Total** | 3 / 0 | 2 / 1 | 5 / 4 | 4 / 4 | 5 / 4 | 4 / 4 | 23 / 17 |
+
+- Expected combinations absent from labels: none.
+- Combinations repeated in labels: none.
+- Expected combinations absent from unambiguous decoder detections: 6400US, 6400VS, 8000US, 8000VS, 9600VS, 9600M, 9600VL.
+- Combinations detected in multiple files: none.
+- Expected combinations absent from all header candidates: none.
+- Header candidates repeated across files, including conflicting detections: 3200L (R05, R07, R31), 3200M (R08, R25), 3200VL (R11, R33), 4800US (R02, R16, R37), 4800VL (R16, R17), 6400L (R20, R32), 6400VL (R24, R37), 6400VS (R25, R36), 8000US (R23, R29), 8000VL (R05, R30), 9600L (R06, R23, R32), 9600US (R29, R35), 9600VS (R33, R37).
+- Header candidates outside the requested matrix: 12800US.
+- Files without one assignable header mode: R01, R03, R04, R05, R16, R19, R23, R25, R29, R31, R32, R33, R36, R37.
+- Files with a label and a disagreeing detected mode: R16, R23, R25, R29, R31, R32, R33, R36, R37.
+- Files with multiple detected bursts: R05, R16, R23, R25, R29, R31, R32, R33, R36, R37.
+- Exact file copies: none.
+
+All 30 labelled files had an EOM on the first burst in their labelled mode. In nine of
+these files the receiver subsequently reported an alternate mode with no EOM. These are
+candidate false acquisitions after the primary burst, rather than evidence of a second
+recording for that combination. The seven labelled files whose primary bursts failed the
+clean gate need further investigation. Four unlabelled files had no acquired burst. A
+missing acquisition cannot tell us whether a preamble was present and missed or absent
+from the recording. The available evidence does not settle those causes.
+
 **T8** (two 110B Appendix C recordings from the groups.io DVdevelopment depository, about 38 dB SNR;
 greybeard-ale's `tools/fetch_testdata.py` fetches them).
 - Before the readings in `docs/SPEC-NOTES.md` were corrected, every block of both recordings

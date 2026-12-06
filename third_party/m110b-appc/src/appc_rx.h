@@ -65,7 +65,9 @@ struct BlockReport {
   double snr_db = 0;      // post-equalizer SNR (probe errors, or the second pass's MMSE design), block mean
   double raw_ber = -1;    // hard-decision vs re-encoded disagreement (-1 when uncoded)
   double soft_ber = -1;   // share of |LLR| mass the decoded codeword disagrees with (-1 when uncoded)
-  int erased = 0;         // data symbols erased (lost in a gap in the recording)
+  long reencode_errors = 0;    // disagreeing hard decisions
+  long reencode_compared = 0;  // compared coded bits, excluding erasures
+  int erased = 0;             // data symbols erased (lost in a gap in the recording)
 };
 
 struct Burst {

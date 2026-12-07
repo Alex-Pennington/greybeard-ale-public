@@ -350,7 +350,52 @@ static void test_found_under_sync_threshold() {
   CHECK(noise_bursts.empty());
 }
 
+static void test_post_eom_acquisition() {
+  TxConfig first;
+  first.mode = {Rate::R3200, Intlv::US};
+  first.tail_silence_s = 0;
+  TxConfig second = first;
+  second.mode = {Rate::R9600, Intlv::US};
+  second.lead_silence_s = 0.02;
+  const std::vector<uint8_t> a(20, 0x39);
+  const std::vector<uint8_t> b(25, 0x6c);
+  const auto first_audio = tx_passband(first, a);
+  const auto second_audio = tx_passband(second, b);
+
+  Rng rng(384);
+  std::vector<float> noise(size_t(2 * kTxRate));
+  for (auto& v : noise) v = float(0.08 * rng.gauss());
+  CHECK(decode_audio(noise, kTxRate, RxConfig()).empty());
+
+  // Keep the trailer far enough from the preceding burst to avoid any
+  // ambiguity about timing, but retain only its preamble and no mini-probe.
+  auto trailer = second_audio;
+  const size_t header = size_t(second.lead_silence_s * kTxRate) +
+                        4 * (kSyncLen + kModeBlockLen);
+  trailer.resize(header);
+  trailer.insert(trailer.end(), noise.begin(), noise.end());
+
+  auto truncated = first_audio;
+  truncated.insert(truncated.end(), trailer.begin(), trailer.end());
+  const auto one = decode_audio(truncated, kTxRate, RxConfig());
+  CHECK(one.size() == 1 && one[0].eom_seen && one[0].bytes == a);
+
+  auto back_to_back = first_audio;
+  back_to_back.insert(back_to_back.end(), second_audio.begin(), second_audio.end());
+  back_to_back.insert(back_to_back.end(), trailer.begin(), trailer.end());
+  const auto two = decode_audio(back_to_back, kTxRate, RxConfig());
+  CHECK(two.size() == 2);
+  if (two.size() >= 2) {
+    CHECK(two[0].eom_seen && two[0].bytes == a);
+    CHECK(two[1].eom_seen && two[1].bytes == b);
+  }
+}
+
 int main(int argc, char** argv) {
+  if (argc > 1 && std::string(argv[1]) == "--post-eom") {
+    test_post_eom_acquisition();
+    return g_fail ? 1 : 0;
+  }
   bool quick = argc > 1 && std::string(argv[1]) == "--quick";
   test_tables();
   test_real_air_readings();

@@ -9,7 +9,34 @@ No payload content is recorded here or anywhere in the repo.
 
 ### RapidM recording set
 
-Local appc_rx from public base 4d4484a, with the exact-count reporting change in this revision.
+#### Post-EOM acquisition rerun (public issue #4)
+
+All 37 recordings completed with exit 0 using the same private inventory and receiver defaults.
+The first-burst outcome was unchanged for every recording, including the four with no acquisition.
+The comparison covered detected mode, header origin, EOM, the clean gate, termination reason,
+block count, erasures, timing recovery, and re-encode mismatch and comparison counts.
+
+**23 of 30 labelled first bursts still pass.** The strict whole-file count rose from
+**17/37 to 23/37**. Strict clean files with zero re-encode mismatches rose from **14 to 20**.
+R23, R25, R29, R32, R33 and R36 changed to clean under the whole-file rule because their
+zero-mismatch first bursts now stand alone.
+
+| Recordings | Trailing acquisitions before | After |
+|---|---:|---:|
+| R16, R25, R29, R31, R32, R36 (six labelled recordings) | 1 each | 0 each |
+| R23, R33, R37 (three labelled recordings) | 2 each | 0 each |
+| All nine affected labelled recordings | 12 | 0 |
+| R05 (unlabelled, first burst still fails the clean gate) | 2 | 0 |
+
+After an EOM, a new candidate's mode header and early mini-probes must corroborate its sync
+using the channel fitted to that candidate. The check uses up to 12 complete probes, capped by
+the first interleaver block and available data. It does not impose a holdoff. CTest exercises
+two adjacent valid bursts, a truncated preamble after EOM, and noise-only controls. Its
+existing 31-mode simulator loopback also passed.
+
+#### Baseline before the post-EOM acquisition check
+
+Local appc_rx from public base 4d4484a, with the exact-count reporting change from issue #3.
 The input was 37 mono 16-bit PCM WAVs at 48 kHz (665,522,816 bytes). The receiver ran at
 its defaults, with automatic mode detection, variant 0, and payload output disabled.
 Anonymous IDs follow the private inventory order. The original filenames are omitted.
@@ -115,7 +142,7 @@ without EOM after their first burst. These are decoder false acquisitions in
 trailing audio. They account for 12 additional candidates across the nine files.
 They do not establish a second transmission or a duplicate input combination.
 
-The receiver skips detections inside the burst it just decoded and resumes
+The baseline receiver skips detections inside the burst it just decoded and resumes
 searching after EOM. A candidate over the sync threshold bypasses the extra probe
 check used for weaker candidates. A fixed post-EOM holdoff would hide nearby valid
 bursts and would still admit false locks later in a long tail. An acquisition fix

@@ -1,4 +1,5 @@
 // Unit tests and clean-channel loopback for every rate/interleaver combination.
+#include <cmath>
 #include <cstdio>
 #include <numeric>
 #include <string>
@@ -260,6 +261,95 @@ static void test_gap_in_recording() {
   std::printf("bursts with a gap in the recording decoded clean: %d/%d\n", ok, n);
 }
 
+// The number after "key": in a burst JSON line (-1 when the key is not there).
+static long json_long(const std::string& json, const std::string& key) {
+  const std::string k = "\"" + key + "\":";
+  const size_t at = json.find(k);
+  return at == std::string::npos ? -1 : std::stol(json.substr(at + k.size()));
+}
+
+// reencode_errors counts coded bits whose hard decision disagrees with the re-encoded codeword, and
+// reencode_compared the coded bits compared, erasures left out. A clean loopback only shows them at
+// 0, which a count stuck at 0 would pass too. Here a known set of coded bits is sent wrong: the
+// symbol is replaced by the constellation point whose bit group differs in exactly one bit. That
+// point is a valid symbol, so the equalizer is undisturbed, and on a clean channel its hard decision
+// is that wrong bit with full confidence. Six such symbols per 256-symbol frame are well inside what
+// the rate-3/4 code corrects, so the payload still decodes exact and the re-encoded codeword is the
+// one sent: the count must be exactly the bits flipped. Then a gap in the recording erases symbols,
+// and the compared bits must drop by exactly bits-per-symbol times the symbols erased.
+static void test_reencode_counts() {
+  for (Rate rate : {Rate::R3200, Rate::R4800}) {
+    const Mode m{rate, Intlv::US};
+    TxConfig tc;
+    tc.mode = m;
+    Rng r(31 + uint64_t(rate));
+    std::vector<uint8_t> pay(100);
+    for (auto& b : pay) b = uint8_t(r.next_u32());
+    auto sym = tx_symbols(tc, pay);
+    const int bps = bits_per_symbol(rate), M = 1 << bps, fpb = intlv_frames(m.intlv);
+    const auto scr = scrambler_frame(3, tc.scram);
+    // walk the data frames as tx_symbols lays them out
+    const int ib = info_bits_per_block(m);
+    const int nblocks = int((pay.size() * 8 + 32 + size_t(ib) - 1) / size_t(ib));
+    size_t at = size_t(kSyncLen + kModeBlockLen);
+    long flipped = 0;
+    int frame_in_super = 0;
+    for (int f = 0; f < nblocks * fpb; ++f) {
+      ++frame_in_super;
+      for (int j = 0; j < 6; ++j) {
+        const int s = 10 + 41 * j;
+        cf& y = sym[at + size_t(s)];
+        int v = -1;
+        for (int c = 0; c < M; ++c)
+          if (map_symbol(rate, c, scr[size_t(s)]) == y) v = c;
+        CHECK(v >= 0);
+        if (v < 0) continue;
+        y = map_symbol(rate, v ^ (1 << (j % bps)), scr[size_t(s)]);  // one coded bit wrong
+        ++flipped;
+      }
+      at += size_t(kDataLen) + size_t(frame_in_super == kFramesPerSuper ? kModeBlockLen : kProbeLen);
+      if (frame_in_super == kFramesPerSuper) frame_in_super = 0;
+    }
+    // pulse-shape exactly as tx_baseband does
+    const int sps = 4;
+    auto h = rrc_taps(sps, 0.35, 8);
+    const int lead = int(tc.lead_silence_s * kTxRate), tail = int(tc.tail_silence_s * kTxRate);
+    std::vector<cf> up(size_t(lead) + sym.size() * sps + h.size() + size_t(tail), cf(0));
+    for (size_t i = 0; i < sym.size(); ++i) up[size_t(lead) + i * sps] = sym[i] * float(sps);
+    auto bb = fir_same(up, h);
+    for (auto& v : bb) v *= 1.f / std::sqrt(float(sps));
+    auto bursts = decode_audio(upconvert(bb, tc.level), kTxRate, RxConfig());
+    CHECK(bursts.size() == 1);
+    if (bursts.size() != 1) continue;
+    const Burst& b = bursts[0];
+    const std::string json = burst_json(b, 0, "");
+    const long errors = json_long(json, "reencode_errors"), compared = json_long(json, "reencode_compared");
+    std::printf("re-encode count %s: %ld coded bits sent wrong, reencode_errors %ld of %ld compared\n",
+                mode_name(m).c_str(), flipped, errors, compared);
+    CHECK(b.eom_seen && b.bytes == pay);  // decoded exact: the re-encoded codeword is the one sent
+    CHECK(int(b.blocks.size()) == nblocks);
+    CHECK(flipped == 6L * nblocks * fpb && flipped > 0);
+    CHECK(errors == flipped);
+    CHECK(compared == long(b.blocks.size()) * intlv_size(m));  // nothing erased
+  }
+  // Erasures: a gap in the recording zeroes the LLRs of the symbols it took; those coded bits are
+  // not compared.
+  std::vector<uint8_t> pay;
+  int nb = 0;
+  const Mode m{Rate::R3200, Intlv::L};
+  Burst b = gap_trial(m, 25, 48 * 20, 0.37, 7, &pay, &nb);
+  CHECK(nb == 1 && b.eom_seen && b.bytes == pay);
+  long erased = 0;
+  for (const auto& blk : b.blocks) erased += blk.erased;
+  const std::string json = burst_json(b, 0, "");
+  const long compared = json_long(json, "reencode_compared");
+  const long full = long(b.blocks.size()) * intlv_size(m);
+  std::printf("re-encode count %s with a gap: %ld symbols erased, reencode_compared %ld of %ld coded bits\n",
+              mode_name(m).c_str(), erased, compared, full);
+  CHECK(erased > 0);
+  CHECK(compared == full - erased * bits_per_symbol(m.rate));
+}
+
 // --variant auto: at low SNR no block says which variant was sent (every variant re-encodes near the
 // 0.07-0.09 floor), so the receiver must not lock one; it decodes with variant 0. When a block does
 // say (well above the floor), the receiver takes the variant sent.
@@ -407,6 +497,7 @@ int main(int argc, char** argv) {
   test_fec();
   test_low_snr_burst_followed_to_its_end();
   test_gap_in_recording();
+  test_reencode_counts();
   test_variant_auto();
   test_found_under_sync_threshold();
   int pass = 0, total = 0;

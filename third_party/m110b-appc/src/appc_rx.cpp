@@ -1093,11 +1093,20 @@ int count_erased(const std::vector<FrameRec>& frames, size_t f0, int fpb) {
 // complex gain (template_fit), best of +-2 T/2 for clock drift. Returns the mean match. One unknown per
 // probe, so noise barely fits it, where the differential sync metric of noise reaches that of a burst
 // at 2-3 dB (docs/RESULTS.md, "Detection below the sync threshold").
-double probe_presence(const std::vector<cf>& r, long k_sync, int base, int nprobes) {
+double probe_presence(const std::vector<cf>& r, long k_sync, int base, int nprobes,
+                      const Mode* header_mode = nullptr, double min_header = 0) {
+  if (!nprobes) return 0;
   static const std::vector<cd> sync = psk_seq(std::vector<uint8_t>(kSyncSyms.begin(), kSyncSyms.end()));
   static const std::vector<cd> p31 = probe_seq(+1);  // the gain takes the sign
   std::vector<cd> g;
   if (probe_fit(r, k_sync, base, sync, &g) <= 0) return 0;
+  if (header_mode) {
+    const auto header = psk_seq(mode_block(*header_mode));
+    double best = 0;
+    for (int d = -2; d <= 2; ++d)
+      best = std::max(best, template_fit(r, k_sync + kSyncLen, base + d, header, g, nullptr));
+    if (best < min_header) return 0;
+  }
   double sum = 0;
   for (int j = 1; j <= nprobes; ++j) {
     const long pk = k_sync + kSyncLen + kModeBlockLen + long(j) * kDataLen + long(j - 1) * kProbeLen;
@@ -1267,7 +1276,10 @@ std::vector<Burst> decode_audio(const std::vector<float>& x_in, double rate, con
     const long k_sync = (n0 - start2) / kSps;  // symbol index of first sync symbol in r (2k = sample)
     // (n0 - start2) is a multiple of 2*... make sure sample index 2*k_sync == (n0-start2)/2
     long ref_off = (n0 - start2) / 2 - 2 * k_sync;  // 0 or 1 depending on parity
-    if (dt.metric < cfg.detect_threshold) {
+    const bool after_eom = !bursts.empty() && bursts.back().eom_seen;
+    if (after_eom) {
+      extend_r(n0 + long(kSyncLen + kModeBlockLen + 64) * kSps);
+    } else if (dt.metric < cfg.detect_threshold) {
       // under the sync threshold: only a burst whose probes are there. The check needs the preamble
       // and 12 frames only; the whole stream is built for the bursts that pass (a long recording
       // gives thousands of candidates under the threshold).
@@ -1277,8 +1289,10 @@ std::vector<Burst> decode_audio(const std::vector<float>& x_in, double rate, con
         std::fprintf(stderr, "presence n0=%ld metric=%.3f probes=%.4f\n", n0, dt.metric, pp);
       if (pp < cfg.probe_presence_min) continue;
     }
-    r.reserve(size_t((N - start2) / 2 + 1));
-    extend_r(N);
+    if (!after_eom) {
+      r.reserve(size_t((N - start2) / 2 + 1));
+      extend_r(N);
+    }
 
     Mode override_mode;
     bool have_override = false;
@@ -1382,6 +1396,22 @@ std::vector<Burst> decode_audio(const std::vector<float>& x_in, double rate, con
     std::vector<uint8_t> all_bits;
     int locked = cfg.variant;  // -1 until chosen
     std::vector<std::vector<uint8_t>> uncoded_streams(3);
+    if (after_eom && !have_override) {
+      // A high sync peak alone cannot establish a new burst after a
+      // completed message. Cross-check this header and its own early probes
+      // against the channel fitted independently on this candidate's sync.
+      // US and other short interleavers need only their first block. Near
+      // EOF only count probes that are fully present.
+      const long after_header = N - n0 - long(kSyncLen + kModeBlockLen) * kSps;
+      const int available = int(std::max(0L, after_header) / (kFrameLen * kSps));
+      const int nprobes = std::min({12, intlv_frames(m.intlv), available});
+      extend_r(n0 + long(kSyncLen + kModeBlockLen + nprobes * kFrameLen + 4) * kSps);
+      const double match = probe_presence(r, k_sync, int(ref_off), nprobes, &m, cfg.probe_presence_min);
+      if (match < cfg.probe_presence_min) continue;
+      r.reserve(size_t((N - start2) / 2 + 1));
+      extend_r(N);
+    }
+
     const int fpb = intlv_frames(m.intlv);
     double prev_sigma2 = -1;
     int frame_in_super = 0;

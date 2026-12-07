@@ -367,8 +367,13 @@ static void test_post_eom_acquisition() {
   for (auto& v : noise) v = float(0.08 * rng.gauss());
   CHECK(decode_audio(noise, kTxRate, RxConfig()).empty());
 
-  // Keep the trailer far enough from the preceding burst to avoid any
-  // ambiguity about timing, but retain only its preamble and no mini-probe.
+  auto noisy_tail = first_audio;
+  noisy_tail.insert(noisy_tail.end(), noise.begin(), noise.end());
+  const auto noise_control = decode_audio(noisy_tail, kTxRate, RxConfig());
+  CHECK(noise_control.size() == 1 && noise_control[0].eom_seen && noise_control[0].bytes == a);
+
+  // Retain the second preamble but no mini-probe. The remaining samples
+  // are noise, so sync alone can still present a strong candidate here.
   auto trailer = second_audio;
   const size_t header = size_t(second.lead_silence_s * kTxRate) +
                         4 * (kSyncLen + kModeBlockLen);

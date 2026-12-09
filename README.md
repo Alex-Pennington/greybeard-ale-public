@@ -20,6 +20,8 @@ The radio side of the appliance, run headless on the station computer:
 
 The message core that sits beside it is [phoenix_nest_mars](https://github.com/Alex-Pennington/phoenix_nest_mars).
 
+**Why it looks like a terminal:** the operator screen is the thinnest layer on top of the ALE, modem and controller layers, and it is text so that one script can test every change. See [docs/why-a-terminal.md](docs/why-a-terminal.md).
+
 ## How to get a station (alpha)
 
 You don't need to build anything to join the alpha.

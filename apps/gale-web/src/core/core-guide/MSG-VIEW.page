@@ -21,6 +21,15 @@ there is no key here. EVENTS is its history, oldest first. PROPS lists
 precedence, key name (never the key itself), source, destination, ALE
 address, data rate and checksum.
 
+The head is written as the message heading, in the order of the standard's
+format lines 5 to 7 (AM 6 Net Plan Annex J, J.1.3, Table J-1): precedence
+and DTG, then From, then To. The record number, the times, the state, the
+tag and who has QSLed follow it.
+
+A message you sent also shows Arrived?: Frame ACK, Delivery and Station
+receipt (QSL), the same three marks as in Waiting to send (OUTBOX), each from
+its own field of the message.
+
 r starts a reply. Compose opens with the sender as To and the original
 Subject; you write the text. Nothing goes out until you send it there.
 

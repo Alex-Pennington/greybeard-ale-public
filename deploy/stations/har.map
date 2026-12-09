@@ -110,7 +110,15 @@ key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  ale-link  ~/gr
 key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  s5066-node  ~/greybeard-ale/build/rx-bin/s5066-node
 key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  s5066-air  radio
 key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  appa-tx-spool  /run/greybeard/tx/appa-tx/spool.wav
+# The scanner's decode lag (docs/rx-scheduler.md, "The scanner's lag"): a decode waits while ale-scan trails its radio by more
+# than 30 s, the backlog at which the scanner itself starts handing work to its overflow engine (src/decode_route.h).
+# The path is the one deploy/units/60-greybeard-scan-lag.conf gives ale-scan (--fresh makes %t the station user's runtime dir).
+key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  defer-lag-s  30
+key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  scanner-lag-file  %t/ale-scan.lag.json
 key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  draws-ssh-hold  yes
+# no hourly key cap on the dev station (Alex, 2026-12-07: "during dev there is no key limit on dummy loads"): the
+# controller's count of its orders to draws-send is not held to the table's keys_per_hour; max_key_s still is
+key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  key-per-hour  off
 
 # ---- outgoing audio in RAM (issue #98; docs/gale-tx.md, "Outgoing audio in RAM"; Alex, 2026-12-02: "Outgoing audio
 # only"): every outgoing burst is written and read in /run/greybeard/tx, a tmpfs, so no burst for the Pi touches Har's
@@ -207,6 +215,7 @@ local /etc/systemd/system/gale-kiosk-fallback.service
 # ---- user units: ale-engine, ale-lqa, ale-health -----------------------------------------------
 run   greybeard-ale:scripts/ale_engine_station.sh
 run   greybeard-ale:scripts/ale_records_station.sh
+run   greybeard-ale:scripts/ale_catchup_station.sh
 run   greybeard-ale:scripts/lib_store.sh
 run   greybeard-ale:tools/modem_verdict.py
 run   greybeard-ale:tools/store_catchup.py
@@ -223,6 +232,13 @@ local ~/.config/systemd/user/ale-engine.service
 local ~/.config/systemd/user/ale-lqa.service
 local ~/.config/systemd/user/ale-health.service
 local ~/.config/systemd/user/ale-scan.service
+
+# The timer schedules the catch-up oneshot. Verify its running files without starting it.
+local ~/.config/systemd/user/ale-catchup.service
+local ~/.config/systemd/user/ale-catchup.timer
+job user ale-catchup.service  ~/.config/systemd/user/ale-catchup.service greybeard-ale:scripts/ale_catchup_station.sh greybeard-ale:scripts/lib_store.sh
+job user ale-catchup.service  greybeard-ale:tools/scan_set.py greybeard-ale:tools/store_catchup.py
+unit user ale-catchup.timer  ~/.config/systemd/user/ale-catchup.timer
 
 # ---- greybeard-health (user units): the dev box's read-only health sampler, once a minute ---------
 # tools/health_sample.py runs in place; it writes only under ~/.local/state/greybeard-health/.
@@ -243,7 +259,8 @@ unit system gale-rx.service  greybeard-ale:tools/radio_mode.py greybeard-ale:too
 unit system gale-rx.service  ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf /etc/greybeard-ale/radios.json /etc/greybeard-ale/services/amateur.json /etc/greybeard-ale/channels/amateur.json /etc/systemd/system/gale-rx.service ~/greybeard-ale/build/rx-bin/ale-link
 unit system gale-rx.service  ~/greybeard-ale/build/rx-bin/ale3g-gen ~/greybeard-ale/build/rx-bin/ale3g-decode
 unit system gale-rx.service  /etc/systemd/system/gale-rx.service.d/greybeard-tx.conf
-unit system gale-live-110a.service  greybeard-ale:tools/live_110a.py ~/greybeard-ale/build/rx-bin/m110_lan /etc/systemd/system/gale-live-110a.service
+# live-110a imports content_check.py once, for its content check; the check's tools run anew for each burst
+unit system gale-live-110a.service  greybeard-ale:tools/live_110a.py greybeard-ale:tools/content_check.py ~/greybeard-ale/build/rx-bin/m110_lan /etc/systemd/system/gale-live-110a.service
 unit system gale-appa-tx.service  greybeard-ale:tools/appa_tx.py greybeard-ale:tools/live_110a.py ~/greybeard-ale/build/rx-bin/m110_lan /etc/systemd/system/gale-appa-tx.service
 unit system draws-rtprecv.service   /usr/local/bin/draws-rtp /etc/systemd/system/draws-rtprecv.service /etc/draws-station/rtp.env
 # on the Pi: draws-txwav and draws-ptt start for each job, so they are in no unit line
@@ -261,7 +278,7 @@ unit system gale-kiosk-state.service  greybeard-ale:apps/gale-web/kiosk/gale-kio
 unit user ale-engine.service  greybeard-ale:scripts/ale_engine_station.sh greybeard-ale:scripts/lib_store.sh greybeard-ale:build/ale-engine ~/.config/systemd/user/ale-engine.service
 unit user ale-lqa.service     greybeard-ale:scripts/ale_records_station.sh greybeard-ale:scripts/lib_store.sh greybeard-ale:tools/lqa_db.py greybeard-ale:tools/ale_schedule.py greybeard-ale:tools/channels.py
 unit user ale-lqa.service     greybeard-ale:tools/merge_plan.py greybeard-ale:tools/qrg_plan.py greybeard-ale:tools/scan_set.py greybeard-ale:tools/services.py ~/.config/systemd/user/ale-lqa.service
-unit user ale-scan.service    greybeard-ale:scripts/ale_scan_gangleri.sh greybeard-ale:tools/sdr_input.py greybeard-ale:build/ale-scan greybeard-ale:tools/daylog.py ~/.config/systemd/user/ale-scan.service
+unit user ale-scan.service    greybeard-ale:scripts/ale_scan_gangleri.sh greybeard-ale:tools/sdr_input.py greybeard-ale:build/ale-scan greybeard-ale:tools/daylog.py ~/.config/systemd/user/ale-scan.service ~/.config/systemd/user/ale-scan.service.d/60-greybeard-scan-lag.conf
 
 # ---- the station's time (Alex, 2026-12-01: "The station Pi should be disciplined by gpsd with PPS, and both stations
 # should take their time from it"): chrony, which --fresh installs where it is missing (its package line), takes the Pi
@@ -287,6 +304,7 @@ copy  /etc/systemd/system/gale-rx.service.d/50-greybeard-eng.conf  greybeard-ale
 copy  /etc/systemd/system/gale-live-110a.service.d/50-greybeard-eng.conf  greybeard-ale:deploy/units/50-greybeard-eng.conf  root:root 0644
 copy  /etc/systemd/system/gale-appa-tx.service.d/50-greybeard-eng.conf  greybeard-ale:deploy/units/50-greybeard-eng.conf  root:root 0644
 copy  ~/.config/systemd/user/ale-scan.service.d/50-greybeard-eng.conf  greybeard-ale:deploy/units/50-greybeard-eng.conf  rayven:rayven 0644
+copy  ~/.config/systemd/user/ale-scan.service.d/60-greybeard-scan-lag.conf  greybeard-ale:deploy/units/60-greybeard-scan-lag.conf  rayven:rayven 0644
 copy  ~/.config/systemd/user/ale-engine.service.d/50-greybeard-eng.conf  greybeard-ale:deploy/units/50-greybeard-eng.conf  rayven:rayven 0644
 copy  ~/.config/systemd/user/ale-lqa.service.d/50-greybeard-eng.conf  greybeard-ale:deploy/units/50-greybeard-eng.conf  rayven:rayven 0644
 copy  ~/.config/systemd/user/ale-health.service.d/50-greybeard-eng.conf  greybeard-ale:deploy/units/50-greybeard-eng.conf  rayven:rayven 0644

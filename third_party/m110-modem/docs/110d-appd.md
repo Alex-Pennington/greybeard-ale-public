@@ -235,6 +235,9 @@ pre-equaliser one-tap path.
 
 ## Overview
 
+The transmitter for these waveforms, and the interop set run both ways, are in
+`docs/110d-appd-tx.md`.
+
 `m110d_rx` decodes one 3 kHz Appendix D single-tone transmission from a WAV file [1], or with
 `--stream` every transmission in a continuous feed on stdin (see "Streaming input"). It
 reports the Waveform ID (WID), the interleaver, the constraint length, acquisition and EOM

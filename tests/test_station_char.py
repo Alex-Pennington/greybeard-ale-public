@@ -975,6 +975,9 @@ while argv[i] == "-o":
     i += 2
 cmd = argv[i + 1]
 fail = os.environ.get("FAKE_FAIL", "")
+if cmd == "uname -m" and fail != "unreachable":
+    print(os.environ.get("FAKE_ARCH", "aarch64"))
+    sys.exit(0)
 m = re.match(r"^cd (\S+) && scripts/m4_measure\.sh --pc --out (\S+)$", cmd)
 if m:
     tree, out = m.groups()
@@ -994,7 +997,7 @@ if m:
         with open(os.environ["FAKE_REPORT"]) as a, open(os.path.join(out, "step0-pc.json"), "w") as b:
             b.write(a.read())
     sys.exit(int(os.environ.get("FAKE_RC", "0")))
-if fail == "unreachable":
+if fail == "unreachable" or (fail == "stop-unreachable" and "still running" in cmd):
     sys.exit(255)
 if fail == "code-capture" and "rtl_fm" in cmd and " -M am " in cmd:
     sys.exit(255)
@@ -1595,7 +1598,7 @@ class ScannerPause:
         return held
 
     def pause_ssh(self):
-        return [c[-1] for c in self.all_calls() if c[0] == "ssh"]
+        return [c[-1] for c in self.all_calls() if c[0] == "ssh" and c[-1] != sc.SCAN_ARCH_PROBE]
 
     STOPPED = f"{LABEL}: the station's long-running scanner was running: stopped it for this run (tools/tester_scan.py stop)"
     RESTARTED = f"{LABEL}: restarted the station's long-running scanner (tools/tester_scan.py start)"
@@ -1630,7 +1633,7 @@ class ScannerPause:
         self.assertEqual(os.listdir(self.home), [])
 
     def test_pause_a_scanner_that_cannot_be_stopped_refuses_the_run(self):
-        res, text = self.record_it(FAKE_FAIL="unreachable")
+        res, text = self.record_it(FAKE_FAIL="stop-unreachable")
         self.assertIsNone(res)
         self.assertIn("the station cannot be reached over ssh (exit 255); nothing was recorded", text)
         self.assertEqual(self.pause_ssh(), [ts.STOP])
@@ -2149,14 +2152,14 @@ if m:
                              "--", sys.executable, "-I", os.environ["FAKE_ALE_SCAN"], *rest.split()],
                             cwd=tree, env=dict(os.environ, HOME=os.environ["FAKE_HOME"])).returncode)
 """
-FAKE_SSH_SCAN = FAKE_SSH.replace('if fail == "unreachable":', SCAN_RUN.strip("\n") + '\nif fail == "unreachable":', 1)
+FAKE_SSH_SCAN = FAKE_SSH.replace('if fail == "unreachable" or', SCAN_RUN.strip("\n") + '\nif fail == "unreachable" or', 1)
 
 
-def aarch64_elf(path):
+def aarch64_elf(path, machine=183):
     """A file with an AArch64 ELF header, standing in for the cross-built ale-scan."""
     head = bytearray(64)
     head[:7] = b"\x7fELF\x02\x01\x01"
-    head[18:20] = (183).to_bytes(2, "little")
+    head[18:20] = machine.to_bytes(2, "little")
     with open(path, "wb") as f:
         f.write(bytes(head))
     os.chmod(path, 0o755)
@@ -2215,6 +2218,16 @@ class TestRecordScan(ScannerPause, RecordBase):
         self.assertEqual(sorted(os.listdir(os.path.join(self.root, LABEL))), ["profile.json", "results.json"])
         return text
 
+    def test_x86_scan_copies_the_matching_binary(self):
+        x86 = os.path.join(self.tmp.name, "x86")
+        os.mkdir(x86)
+        aarch64_elf(os.path.join(x86, "ale-scan"), machine=62)
+        result, why = self.record_scan(FAKE_ARCH="x86_64", GALE_X86_OUT=x86)
+        self.assertIsNotNone(result, why)
+        copied = [call for call in self.calls() if call[0] == "scp"][0]
+        self.assertIn(os.path.join(x86, "ale-scan"), copied)
+        self.assertNotIn(os.path.join(self.pi, "ale-scan"), copied)
+
     def test_a_scan_fills_its_row_with_counts_only(self):
         res, lines = self.record_scan()
         self.assertIsNotNone(res, lines)
@@ -2249,10 +2262,10 @@ class TestRecordScan(ScannerPause, RecordBase):
         # the remote steps: mktemp, one scp of three files in, the run, summary.json alone back, rm
         calls = self.calls()
         ssh = [c[-1] for c in calls if c[0] == "ssh"]
-        self.assertEqual(ssh[0], sc.SCAN_REMOTE_MAKE)
+        self.assertEqual(ssh[0], sc.SCAN_ARCH_PROBE)
         remote = ssh[-1][len("rm -rf -- "):]
         self.assertRegex(remote, r"^" + re.escape(self.home) + r"/gale-scan\.[A-Za-z0-9]{6}$")
-        self.assertEqual(ssh, [sc.SCAN_REMOTE_MAKE,
+        self.assertEqual(ssh, [sc.SCAN_ARCH_PROBE, sc.SCAN_REMOTE_MAKE,
                                f"cd {remote} && python3 -I scan_summary.py --seconds 1.5 --out summary.json -- "
                                "./ale-scan --source rtlsdr --plan hfn-rtlsdr",
                                f"rm -rf -- {remote}"])
@@ -2348,7 +2361,7 @@ class TestRecordScan(ScannerPause, RecordBase):
         self.assertEqual(v["ALE words heard"], "0")
         self.assert_clean()
 
-    def test_refused_before_any_ssh(self):
+    def test_refused_before_any_remote_change(self):
         p = rtl_profile()
         p["access"]["ssh_host"] = ALIAS
         p["receiver"]["kind"] = "rsp2"
@@ -2365,7 +2378,8 @@ class TestRecordScan(ScannerPause, RecordBase):
         shutil_copy = __import__("shutil").copy
         shutil_copy("/bin/true", os.path.join(self.pi, "ale-scan"))  # this host's own: not AArch64
         self.assert_nothing("is not an AArch64 ELF")
-        self.assertEqual(self.calls(), [])
+        self.assert_nothing("unsupported station architecture", FAKE_ARCH="unknown")
+        self.assertEqual([c[-1] for c in self.calls()], [sc.SCAN_ARCH_PROBE] * 3)
 
     def test_ssh_and_scp_failures_record_nothing_and_remove_the_scratch(self):
         self.assert_nothing("cannot be reached over ssh", FAKE_FAIL="make")

@@ -485,7 +485,7 @@ feature("precedence", "Precedence (message urgency)",
         "One field: the message precedence (Routine, Priority, Immediate, Flash): Compose's PRECEDENCE field, the INBOX/OUTBOX column, MSG-VIEW's row, the SEARCH field `prec`.",
         [("Urgency", r"\b[Uu]rgency\b"), ("Precedence", r"\b[Pp]recedence\b|\bPRECEDENCE\b")],
         "ACP 127(G) pdf p27 (PRECEDENCE: ROUTINE, PRIORITY, IMMEDIATE, FLASH with prosign letters); ACP 121(I) pdf p37-39; ACP 167(I) pdf p160 defines Precedence; "
-        "AM 6 Net Plan Annex J (Message Procedures, MAR2016, FOUO) pdf p6 and Annex I (Text Message Formats and Reports, SEP 2019, FOUO) pdf p21 use \"precedence\". No standard uses \"urgency\" for it.",
+        "AM 6 Net Plan Annex J (Message Procedures, MAR2016, FOUO) pdf p6 and Annex I (Text Message Formats and Reports, SEP 2019, Distribution A) pdf p21. No standard uses \"urgency\" for it.",
         "The standard's name is precedence. \"Urgency\" is a plain-English rename of a standard term: converge on \"Precedence\" everywhere.")
 feature("outbox", "Messages waiting to go",
         "One screen: MSG-OUTBOX (screens.ts:34), F5, status strip counter st-queued.",
@@ -502,7 +502,7 @@ feature("resends", "Parts asked for again",
         "One screen: RESENDS (screens.ts:44), F11.",
         [("Parts asked for again (RESENDS)", r"Parts asked for again"), ("Resends / RESENDS", r"\b(Resends|RESENDS)\b|resend queue"),
          ("send it again", r"[Ss]end (it|them) again")],
-        "ACP 167(I) pdf p174: \"Retransmission. The repetition of a message which was previously transmitted\"; AM 6 Net Plan Annex J (Message Procedures, MAR2016, FOUO) pdf p9 carries Request Retransmission and ZVR (retransmit this message); "
+        "ACP 167(I) pdf p174: \"Retransmission. The repetition of a message which was previously transmitted\"; AM 6 Net Plan Annex J (Message Procedures, MAR2016, FOUO) pdf p9; "
         "the UI uses RETRANSMIT (View) for whole messages and RESENDS for parts: two names for related acts.")
 feature("book", "Station / address book",
         "One store: the core's station book (core/calls.ts book_list); BOOK screen and the address lookups in Compose, FormEdit, BBS-ROUTES read the same call.",
@@ -532,8 +532,8 @@ feature("training", "Training (practice) mode",
         "ACP 167(I) pdf p202 defines \"Training. The process in which a receiving modem achieves equalization with a transmitting modem\"; "
         "pdf p106 defines \"Exercise, Communications\" for traffic sent to evaluate procedures and training. "
         "TRAINING for practice traffic collides with the standard's modem meaning; the standard's term for practice traffic is exercise. "
-        "MARS: AM 6 Net Plan Annex I (Text Message Formats and Reports, SEP 2019, FOUO) pdf p3 says MARS refers to exercises as COMEX (EXER/OPER header field).",
-        "Converge on the standard's term for practice traffic, exercise (MARS: COMEX). The UI already uses \"Exercise\" in the SCHEDULE column.")
+        "AM 6 Net Plan Annex I (Text Message Formats and Reports, SEP 2019, Distribution A) pdf p3.",
+        "Converge on the standard's term for practice traffic, exercise. The UI already uses \"Exercise\" in the SCHEDULE column.")
 feature("scanner", "The radio / scanner",
         "One subsystem: the scanner (screens.ts:53 RADIO), title-bar state word, MAIN strip.",
         [("scanner", r"\b[Ss]canner\b"), ("radio side", r"\bradio side\b"), ("RADIO (id)", r"\(RADIO\)|\bRADIO\b")],
@@ -550,11 +550,11 @@ feature("key-service", "The keying service",
 feature("call-sign", "Call sign",
         "The station identity string.",
         [("call sign", r"\b[Cc]all signs?\b"), ("callsign", r"\b[Cc]allsigns?\b"), ("call (alone)", r"\b(Your|This|its|own|the) call\b|\bcall not set|\bMachine call\b|^Call$")],
-        "ACP 167(I) pdf p59 spells it \"Call Sign\" (two words); AM 6 Net Plan Annex A (Army MARS Call Sign System, APR2018, FOUO) pdf p1 contents (A.1.2) and AM 6 Net Plan of 4 Jan 2021 pdf p4 (4.1.1) do the same.")
+        "ACP 167(I) pdf p59 spells it \"Call Sign\" (two words), as does AM 6 Net Plan of 4 Jan 2021 pdf p4 (4.1.1). Also cited: AM 6 Net Plan Annex A (Army MARS Call Sign System, APR2018, FOUO) A.1.2, pdf p1.")
 feature("receipt", "Receipt / acknowledgement",
         "One act: the station receipt (QSL) and the frame ACK.",
         [("QSL", r"\bQSL\b|auto QSL"), ("receipt", r"\breceipts?\b"), ("ACK", r"\bACKs?\b"), ("acknowledge", r"[Aa]cknowledg")],
-        "ACP 131(F) pdf p35: QSL = \"I am acknowledging receipt\"; ACP 167(I) pdf p39 defines Acknowledgement. A frame ACK is a 5066/ARQ term (S5066 Main pdf p3). AM 6 Annex J (Message Procedures, MAR2016, FOUO) lists ZEV, \"request you acknowledge message\" (pdf p9).")
+        "ACP 131(F) pdf p35: QSL = \"I am acknowledging receipt\"; ACP 167(I) pdf p39 defines Acknowledgement. A frame ACK is a 5066/ARQ term (S5066 Main pdf p3). AM 6 Net Plan Annex J (Message Procedures, MAR2016, FOUO) pdf p9.")
 feature("recordings", "Recordings",
         "One screen: CAPTURES (screens.ts:57).",
         [("Recordings", r"\bRecordings?\b|\brecordings?\b"), ("CAPTURES / captures", r"\bCAPTURES\b|\b[Cc]aptures?\b")],
@@ -981,7 +981,7 @@ NOT_DETERMINABLE = [
     "Text the core sends at run time (guide pages, error replies, message bodies, state words the core supplies) is not in the UI source; the audit cannot see it. The stub core (core/stub-*.ts, core/stub.ts) stands in for the core; its spellings are listed as \"stub core\" and are the real core's only to the extent the stub mirrors docs/api.md. api.md:1132 (read-only, phoenix_nest_mars) says a bool setting's type is yes/no.",
     "Which spelling an operator actually sees on a setting row depends on the core's `choices` for that row; the UI draws the core's value (screens/settings/rows.ts:138 falls back to yes/no for a bool).",
     "Whether a standard binds the on/off or yes/no spelling of a field in a terminal appliance: none found in ACP 121, 125, 127, 131, 167, MIL-STD-188-141B, STANAG 5066 Main or MIL-STD-187-721D text. ACP 131(F) pdf p175-176 fixes AFFIRMATIVE (Yes) and NEGATIVE (No) as operating signals for procedure, which is not a field format. The NISP baseline catalogue (352 pp) was searched only for which standards govern the HF link (STANAG 5066, ACP 127, MIL-STD-188-141); it does not specify UI wording.",
-    "AM 6 documents: several are FOUO. They are cited here by title, annex and PDF page only; no text, frequency or call sign from them is copied into this file. The AM 6 files were searched for EMCON, radio silence, QSL, inbox/outbox, machine mode and on/off: none found, so those terms rest on the ACP/MIL-STD basis above.",
+    "AM 6 documents: several are FOUO. They are cited here by title, annex and PDF page only; no text, frequency or call sign from them is copied into this file. EMCON, radio silence, QSL, inbox/outbox, machine mode and on/off rest on the ACP/MIL-STD basis above.",
     "The standards page numbers are PDF page indexes in the library files (pdftotext), not the printed page numbers.",
 ]
 
@@ -1058,7 +1058,7 @@ def render_md(d):
     w("")
     w("## C. Yes/no and on/off spellings")
     w("")
-    w("Standard basis: none found for any on-screen display of a yes/no or on/off value. ACP 131(F) pdf p175-176 fixes AFFIRMATIVE (Yes) / NEGATIVE (No) as operating signals for procedure, not as a field format. One format is fixed for message form fields: AM 6 Net Plan Annex I (Message Forms, DEC 2017, FOUO) pdf p21 writes yes/no report fields as single letters Y and N between slashes; so \"Y / N\" is the standard form for a form field's answer in the message text, and the form-field rows below match it. See NOT DETERMINABLE.")
+    w("Standard basis: none found for any on-screen display of a yes/no or on/off value. ACP 131(F) pdf p175-176 fixes AFFIRMATIVE (Yes) / NEGATIVE (No) as operating signals for procedure, not as a field format. For message form fields: AM 6 Net Plan Annex I (Message Forms, DEC 2017, FOUO) pdf p21. See NOT DETERMINABLE.")
     w("")
     fam = {}
     for s_ in d["values"]["sites"]:
@@ -1129,21 +1129,38 @@ def same_words(names, results):
         if not p:
             return None
         md, d = results[p]
-        return (md + render_json(d)).replace("apps/gale-web/sheets/%s/" % p, "apps/gale-web/sheets/<profile>/")
+        return (md + render_json(d)).replace("apps/gale-web/sheets/%s/" % p, "apps/gale-web/sheets/<profile>/").replace(
+            "apps/gale-web/lang/en/%s/" % p, "apps/gale-web/lang/en/<profile>/")
     first = names[0]
     return {p: results[first] if p and neutral(p) == neutral(first) else results[p] for p in names}
+
+
+def _features_summary(fs):
+    """Each feature with its names counted, not cited: the hits (file:line and string) stay in the full file."""
+    return [dict(f, names=[{k: v for k, v in n.items() if k != "hits"} for n in f["names"]]) for f in fs]
+
+
+def _values_summary(v):
+    return {k: x for k, x in v.items() if k != "sites"}
+
+
+# The per-string detail: naming.json keeps the counts and each feature's names; the hits, the polysemy rows and the
+# value sites go to local/ui-audit/naming.full.json.
+DETAIL = {"features": _features_summary, "polysemy": None, "values": _values_summary}
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--src", default=os.path.join(REPO, DEFAULT_SRC))
     ap.add_argument("--out", default=os.path.join(REPO, DEFAULT_OUT))
+    ap.add_argument("--full-out", default=None, help="where naming.full.json (every hit, untracked) goes")
     ap.add_argument("--check", action="store_true", help="exit 1 if the files on disk differ from a fresh run")
     a = ap.parse_args(argv)
     names = sheetmod.profiles(a.src)
     results = {p: (render_md(x), x) for p in names for x in [build(a.src, p)]}
     md, d = sheetmod.combine(names, same_words(names, results), insert_after=1)
-    files = {"naming.md": md, "naming.json": render_json(d)}
+    tracked, full = sheetmod.split_full(d, DETAIL)
+    files = {"naming.md": md, "naming.json": render_json(tracked)}
     if a.check:
         bad = [n for n, t in files.items() if not os.path.exists(os.path.join(a.out, n)) or open(os.path.join(a.out, n), encoding="utf-8").read() != t]
         for n in bad:
@@ -1153,6 +1170,7 @@ def main(argv=None):
     for n, t in files.items():
         with open(os.path.join(a.out, n), "w", encoding="utf-8") as fh:
             fh.write(t)
+    sheetmod.write_full(sheetmod.full_dir(a.full_out, a.out, os.path.join(REPO, DEFAULT_OUT)), "naming", full, indent=1, sort_keys=True)
     print("wrote %s (%d features flagged, %d screen-name rows, %d value sites)" % (
         a.out, sum(1 for f in d["features"] if f["flagged"]), len(d["screen_names"]), len(d["values"]["sites"])))
     return 0

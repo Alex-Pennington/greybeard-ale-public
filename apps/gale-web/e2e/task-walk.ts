@@ -12,7 +12,7 @@
 // Determinism: the stub's clock is the wall clock, so every time, date and age read off a screen is
 // normalised (normalise) before it goes in the record. Two runs on the same tree write the same files.
 import { expect, type Page } from '@playwright/test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -88,8 +88,8 @@ export function normalise(s: string): string {
 export const STD = {
   am6JSchematic: { doc: 'AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)', section: 'J.1.3 The ACP Schematic', page: 'J-3 (PDF 4)', why: 'the message as ACP format lines, as the view shows it' },
   am6JPlaindress: { doc: 'AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)', section: 'J.1.4.1 PLAINDRESS', page: 'J-4 (PDF 5)', why: 'the message type the station sends' },
-  am6JTable1: { doc: 'AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)', section: 'Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams', page: 'J-5 (PDF 6)', why: 'precedence, DTG and the end of message in the ACP-127 schematic' },
-  am6JAcp131: { doc: 'AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)', section: 'J.1.2.4 ACP-131; J.2 Common operating signals used in the handling of messages', page: 'J-3 (PDF 4); J-8 (PDF 9)', why: 'operating signals come from ACP 131' },
+  am6JTable1: { doc: 'AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)', section: 'Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams', page: 'J-5 (PDF 6)', why: 'the precedence and DTG the screens show' },
+  am6JAcp131: { doc: 'AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)', section: 'J.1.2.4 ACP-131; J.2 Common operating signals used in the handling of messages', page: 'J-3 (PDF 4); J-8 (PDF 9)', why: 'the operating signals the screens name' },
   am6IGenadmin: { doc: 'AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019)', section: 'GENADMIN Message, Table 1 GENADMIN Schematic', page: 'I-3 (PDF 3)', why: 'MSGID, SUBJ and GENTEXT, the sets the form fills and the view shows' },
   acp127Dtg: { doc: 'ACP 127(G)', section: 'para 113, Date-Time Group', page: '1-4 (PDF 14)', why: 'the DTG of the message' },
   acp127Eom: { doc: 'ACP 127(G)', section: 'para 114, End-of-Message indicator', page: '1-4 (PDF 14)', why: 'NNNN ends the message' },
@@ -237,6 +237,11 @@ export class TaskWalk {
 const here = dirname(fileURLToPath(import.meta.url));
 /** docs/ui-review at the repo root; GALE_TASK_WALK_OUT puts the record somewhere else. */
 export const OUT_DIR = process.env.GALE_TASK_WALK_OUT ?? resolve(here, '../../../docs/ui-review');
+/** The checked-in record, and where a check run writes its own (local/ is untracked). */
+const RECORD_DIR = resolve(here, '../../../docs/ui-review');
+const CHECK_DIR = resolve(here, '../../../local/ui-audit/walk');
+/** GALE_TASK_WALK_CHECK=1: write the record under local/ui-audit/walk/ and compare it byte for byte with the checked-in one. */
+const CHECK = process.env.GALE_TASK_WALK_CHECK === '1';
 
 function md(list: TaskRecord[]): string {
   const out: string[] = [
@@ -281,20 +286,31 @@ function md(list: TaskRecord[]): string {
  * test-results/walk-tasks.<profile>.partial.json instead, so it never leaves the checked-in record
  * half-written or wrong). The walk's state is then cleared for the next profile.
  */
-export function writeRecord(profile: string): string {
+export function writeRecord(profile: string, lang: string | null = null): string {
   const list = Object.keys(TASKS).map((id) => records.get(id)).filter((r): r is TaskRecord => !!r);
   const json = `${JSON.stringify({ generatedBy: 'apps/gale-web/e2e/walk.spec.ts', tasks: list }, null, 2)}\n`;
-  const partial = list.length !== Object.keys(TASKS).length || failed.size > 0;
+  // A record in a test language is never the checked-in one: it goes under test-results.
+  const partial = list.length !== Object.keys(TASKS).length || failed.size > 0 || lang !== null;
   records.clear();
   failed.clear();
   if (partial) {
-    const p = join('test-results', `walk-tasks.${profile}.partial.json`);
+    const p = join('test-results', `walk-tasks.${profile}${lang ? `.${lang}` : ''}.partial.json`);
     mkdirSync(dirname(p), { recursive: true });
     writeFileSync(p, json);
     return p;
   }
-  mkdirSync(OUT_DIR, { recursive: true });
-  writeFileSync(join(OUT_DIR, `walk-tasks.${profile}.json`), json);
-  writeFileSync(join(OUT_DIR, `walk-tasks.${profile}.md`), `${md(list)}\n`);
-  return OUT_DIR;
+  const dir = CHECK ? CHECK_DIR : OUT_DIR;
+  const files = [
+    [`walk-tasks.${profile}.json`, json],
+    [`walk-tasks.${profile}.md`, `${md(list)}\n`],
+  ] as const;
+  mkdirSync(dir, { recursive: true });
+  for (const [name, text] of files) writeFileSync(join(dir, name), text);
+  if (CHECK) {
+    const differ = files.filter(([name, text]) => !existsSync(join(RECORD_DIR, name)) || readFileSync(join(RECORD_DIR, name), 'utf8') !== text).map(([name]) => name);
+    if (differ.length) {
+      throw new Error(`the walk record differs from docs/ui-review: ${differ.join(', ')} (this run's: ${CHECK_DIR}); read the diff, then run the walk without GALE_TASK_WALK_CHECK and commit it`);
+    }
+  }
+  return dir;
 }

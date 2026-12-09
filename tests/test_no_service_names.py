@@ -54,6 +54,11 @@ WORLD_DOC = "docs/amateur-world.md"        # a document's file name (the identit
 RETIRED_PLAN = "amateur-plan"              # the name of a retired host-file key, accepted and ignored
 RETIRED_SETTINGS = "GALE_AMATEUR_*"        # the name of the retired scan-launcher settings, refused
 ALLOWED = {
+    # Generated spellings of the core's existing API command, not a service selector.
+    "apps/gale-web/src/core/core-api.gen.ts": ("'mars_import',", "mars_import: { class: 'change' },"),
+    "apps/gale-web/src/core/stub-roundtrip.ts": (REPO_NAME,),
+    "apps/gale-web/src/core/stub.ts": (REPO_NAME,),
+    "apps/gale-web/src/screens/steps/Steps.tsx": (REPO_NAME,),
     "scripts/build_image.sh": (REPO_NAME, CORE_NAME),
     "scripts/install_core.sh": (REPO_NAME, CORE_NAME),
     "scripts/install_gale_term.sh": (REPO_NAME, CORE_NAME),
@@ -63,12 +68,37 @@ ALLOWED = {
     "tools/gale_rx.py": (REPO_NAME,),
     "tools/radio_head.py": (REPO_NAME,),                   # the unit's README, in the core's repository
     "tools/gale_term.py": (REPO_NAME,),
+    "tools/agent_walk.py": (REPO_NAME, "side-loaded by MARS members"),
+    "tools/deploy_station.py": ("MARS members side-load",),
+    "tools/voice_leg.py": ("MARS members side-load",),
+    "tools/rtp_send.py": (REPO_NAME,),            # reference to the unit wire implementation
+    "tools/sis.py": (REPO_NAME,),                 # reference to the address packing implementation
+    "tools/ale_leg.py": ("what a real MARS link does",),  # the roadmap quotation
+    "tools/fresh_station.py": (REPO_NAME,),
+    "tools/t1_inputs.py": (REPO_NAME,),
+    "tools/build_pi_scan.sh": (REPO_NAME,),
+    "scripts/m4_measure.sh": (REPO_NAME,),   # the core's repository: the Pi 5 build's toolchain (lines 35 and 101)
+    "tools/station_char.py": ("plans/amateur/hfn-rtlsdr",),  # the fixed receiver replay plan
+    "tools/tester_scan.py": ("plans/amateur/hfn-rtlsdr",),  # receiver-plan path in the module docstring
+    "tools/ldg_tuner.py": (PROGRAM_NAME,),
     "tools/ale3g_tables.py": (SHARE_FOLDER,),
     "tools/fetch_testdata.py": (SHARE_FOLDER,),
     "tools/qrg_plan.py": (PROGRAM_NAME,),
     "tools/checkerboard.py": ("MARS region frequency matrix",),  # the source document's name
     # The published proofs page's wording, word for word (a cited document's title, and the core).
     "tools/proofs_report.py": ("the MARS Data Modem Primer", "which the MARS core uses"),
+    # The UI audit (tools/ui_audit): the core's repository, which it reads with git show, and the
+    # titles and verified quotes of the AM 6 documents it cites (--verify-standards checks the quotes
+    # word for word against the library, so they cannot be reworded).
+    "tools/ui_audit/coreref.py": (REPO_NAME,),
+    "tools/ui_audit/simplecase.py": (REPO_NAME,),
+    "tools/ui_audit/editable.py": (REPO_NAME, "call sign by the Chief Army MARS",
+                                   "Technical Standards for MARS Stations", "MARS Global Address Book"),
+    "tools/ui_audit/keymap.py": (REPO_NAME, "the Army MARS AM 6 set", "B Joint MARS Enterprise"),
+    "tools/ui_audit/naming.py": (REPO_NAME, "Army MARS Call Sign System"),
+    # The vocabulary audit's own search term: it looks for service names in the interface's text,
+    # as WORDS does here in code. The term, its label and its pattern, exactly.
+    "tools/ui_audit/vocab.py": (REPO_NAME, r'"MARS / SHARES / CFARS", r"\b(MARS|SHARES|CFARS)\b"'),
 }
 TEST_IMPORT = re.compile(r"""(?:from|import|require)\s*\(?\s*['"][^'"\n]*\.test(?:\.tsx?)?['"]""")
 
@@ -126,6 +156,21 @@ class NoServiceNames(unittest.TestCase):
             baseline = json.load(f)
         for path in NEVER:
             self.assertNotIn(path, baseline)
+
+    def test_proper_names_still_count_service_literals(self):
+        examples = {
+            "apps/gale-web/src/core/core-api.gen.ts": "'mars_import',\nmars_import: { class: 'change' },",
+            "apps/gale-web/src/core/stub.ts": REPO_NAME,
+            "tools/ldg_tuner.py": PROGRAM_NAME,
+            "tools/agent_walk.py": "side-loaded by MARS members",
+            "tools/voice_leg.py": "MARS members side-load",
+            "tools/ui_audit/vocab.py": r'"MARS / SHARES / CFARS", r"\b(MARS|SHARES|CFARS)\b"',
+            "tools/ui_audit/naming.py": "Army MARS Call Sign System",
+        }
+        for path, name in examples.items():
+            with self.subTest(path=path):
+                self.assertEqual(count(path, name + "\nservice = 'mars'\n"), 1)
+                self.assertGreater(count("tools/service_route.py", name), 0)
 
     def test_a_kiosk_test_is_a_test(self):
         for rel in ("apps/gale-web/src/core/stub.test.ts", "apps/gale-web/src/screens/compose.test.tsx",

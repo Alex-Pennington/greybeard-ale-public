@@ -111,9 +111,9 @@ SEV_ORDER = {"high": 0, "medium": 1, "low": 2, "info": 3}
 # path is under the library root; pdf is the 1-based PDF page; printed is the page number printed on it.
 # ----------------------------------------------------------------------------------------------------------
 STANDARDS = {
-    # Army MARS first: for a MARS operator screen AM 6 comes before the generic ACPs. library 'munin' = read in place on
+    # The AM 6 set first, ahead of the generic ACPs. library 'munin' = read in place on
     # munin ~/claude/references (not re-verifiable by --verify-standards). Marked FOUO ones are cited by title, annex,
-    # section and page, with at most a few words quoted, and carry no frequency or call sign.
+    # section and page, with no text quoted, and carry no frequency or call sign.
     "AM6-ADDR": dict(
         doc="AM 6 Net Plan (final, 4 Jan 2021)", library="munin", path="AM 6 Net Plan final 4 Jan 2021.pdf",
         section="2.1.4 Automatic Link Establishment (ALE) in the HF WAN", pdf=6, printed="2",
@@ -139,7 +139,7 @@ STANDARDS = {
         doc="AM 6 Net Plan Annex J, Message Procedures (Mar 2016; FOUO, cited by title)", library="munin",
         path="AM 6 FOUO Net Plan Annex J Message  Procedures MAR2016.pdf",
         section="J.1.5 Multiple Page Messages", pdf=5, printed="J-4",
-        quote="separate station serial number"),
+        quote=""),
     "NTIA-ADDR": dict(
         doc="NTIA HF ALE Radio Application Handbook", path="n2ckh-library/NTIA_HIGH_FREQUENCY_ALE_RADIO_APPLICATION_HANDBOOK.pdf",
         section="6.2.2 Network Implementation, 'Station and network addresses'", pdf=120, printed="117",
@@ -992,12 +992,25 @@ def verify_standards(root):
     return 1 if bad else 0
 
 
+def _row_counts(rows):
+    out = {}
+    for r in rows:
+        out[r["severity"]] = out.get(r["severity"], 0) + 1
+    return dict(total=len(rows), by_severity=out)
+
+
+# The per-row detail: editable.json keeps the counts, the rules, the core facts and the lost anchors; the rows go to
+# local/ui-audit/editable.full.json.
+DETAIL = {"rows": _row_counts}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="UI audit 5: editable versus read-only")
     ap.add_argument("--out", default=DEFAULT_OUT)
     ap.add_argument("--core-repo", default=coreref.DEFAULT_REPO)
     ap.add_argument("--core-ref", default=None, help="the phoenix_nest_mars commit to read (default: the one the committed output records)")
     ap.add_argument("--no-core", action="store_true")
+    ap.add_argument("--full-out", default=None, help="where editable.full.json (every row, untracked) goes")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--verify-standards", metavar="DIR")
     a = ap.parse_args(argv)
@@ -1016,7 +1029,8 @@ def main(argv=None):
         results[p] = (render_md(r_), r_)
     t_md, rep = sheetmod.combine(names, results, insert_after=1)
     rows, lost = rep["rows"], rep["lost_anchors"]
-    t_js = json.dumps(rep, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    tracked, full = sheetmod.split_full(rep, DETAIL)
+    t_js = json.dumps(tracked, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     if a.check:
         bad = [n for n, t in (("editable.md", t_md), ("editable.json", t_js))
                if not os.path.isfile(os.path.join(a.out, n)) or open(os.path.join(a.out, n), encoding="utf-8").read() != t]
@@ -1027,6 +1041,7 @@ def main(argv=None):
     for n, t in (("editable.md", t_md), ("editable.json", t_js)):
         with open(os.path.join(a.out, n), "w", encoding="utf-8") as fh:
             fh.write(t)
+    sheetmod.write_full(sheetmod.full_dir(a.full_out, a.out, DEFAULT_OUT), "editable", full, indent=2, sort_keys=True)
     cnt = {s: sum(1 for r in rows if r["severity"] == s) for s in SEV_ORDER}
     print("rows %d: high %d medium %d low %d readings %d; unmapped %d; lost anchors %d" % (
         len(rows), cnt["high"], cnt["medium"], cnt["low"], cnt["info"],

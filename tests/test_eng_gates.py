@@ -108,7 +108,10 @@ class Base(unittest.TestCase):
         self.services = self.mkdir("services")
         for n in ("amateur", "test-svc"):
             with open(os.path.join(SERVICE_FIXTURES, n + ".json")) as f:
-                self.put(os.path.join(self.services, n + ".json"), f.read())
+                table = json.load(f)
+            if n == "amateur":
+                table["keying"]["step0_bench"] = True
+            self.put(os.path.join(self.services, n + ".json"), json.dumps(table))
         self.channels = self.mkdir("channels")
         for svc, rows in ROWS.items():
             self.put(os.path.join(self.channels, svc + ".json"),
@@ -284,6 +287,30 @@ class Gangleri(Base):
         self.assertEqual(seen, [(os.path.join(self.gk_state, "DUMMY_LOAD_CONFIRMED"), True,
                                  {"radio_table": None, "channels_dir": None})])
 
+    def test_step0_service_is_explicit_and_unique(self):
+        path = os.path.join(self.services, "amateur.json")
+        with open(path) as f:
+            table = json.load(f)
+        self.assertEqual(eng_gates.bench_gate("TEST2B", self.services, self.channels, os.getuid())[0]["service"],
+                         "amateur")
+        second = os.path.join(self.services, "test-svc.json")
+        with open(second) as f:
+            other = json.load(f)
+        other["transmit"] = True
+        other["keying"]["step0_bench"] = True
+        other["radio"]["bands_hz"] = other["radio"]["data_segments_hz"] = [[SVC_FREQ, SVC_FREQ + 4000]]
+        self.put(second, json.dumps(other))
+        with self.assertRaisesRegex(eng_gates.Refused, "exactly one"):
+            eng_gates.bench_gate("TEST2B", self.services, self.channels, os.getuid())
+        table["keying"].pop("step0_bench")
+        self.put(path, json.dumps(table))
+        self.assertEqual(eng_gates.bench_gate("TEST1", self.services, self.channels, os.getuid())[0]["service"],
+                         "test-svc")
+        other["keying"].pop("step0_bench")
+        self.put(second, json.dumps(other))
+        with self.assertRaisesRegex(eng_gates.Refused, "exactly one"):
+            eng_gates.bench_gate("TEST2B", self.services, self.channels, os.getuid())
+
     def test_amateur_only(self):
         self.assertIn("not a amateur channel", self.refused(label="TEST1"))  # test-svc's
         self.assertIn("not a amateur channel", self.refused(label="TESTNONE"))
@@ -293,7 +320,7 @@ class Gangleri(Base):
 
     def test_no_amateur_table(self):
         os.unlink(os.path.join(self.services, "amateur.json"))
-        self.assertIn("no table for service", self.refused())
+        self.assertIn("exactly one service table", self.refused())
 
     def test_the_maximum_key_time(self):
         write_wav(self.wav, 9.5)  # 9.5 s plus the 1 s margin is over the host file's 10 s
@@ -427,7 +454,14 @@ class Gangleri(Base):
 
     def test_last_holds_the_key_s_times_and_a_refusal_clears_it(self):
         t = time.time()
-        self.assertEqual(self.key()[0], 0)
+        ready = gale_key.LinePtt.ready
+
+        def slow_ready(ptt):
+            time.sleep(0.12)
+            return ready(ptt)
+
+        with unittest.mock.patch.object(gale_key.LinePtt, "ready", slow_ready):
+            self.assertEqual(self.key()[0], 0)
         last = self.station.last
         self.assertLessEqual(t, last["t_on"])
         self.assertLess(last["t_on"], last["t_off"])
@@ -560,10 +594,27 @@ class Har(Base):
         st.hc = types.SimpleNamespace(max_key_s=3.0)  # gale-key's host file, when there is one
         self.assertEqual(st.max_key_s({"keying": {"max_key_s": 30}}), 3.0)
 
+    def test_the_unit_keys_cap_counts_only_the_services_own_keys(self):
+        gale_rx.ensure_private(self.pdir)
+        now = time.time()
+        a, b = {"service": "AMARS", "keying": {"keys_per_hour": 3}}, {"service": "AFMARS", "keying": {"keys_per_hour": 3}}
+        # AMARS's three keys fill its cap; AFMARS has one; two old lines with no service count for neither
+        gale_rx.write_unit_keys(self.keys, [(now - 10, "AMARS")] * 3 + [(now - 9, "AFMARS"), (now - 8, None),
+                                                                       (now - 7, None)])
+        with self.assertRaises(eng_gates.Refused) as cm:
+            self.station.cap(a, now)
+        self.assertIn("keys_per_hour (3) is used up", str(cm.exception))
+        self.assertIsNone(self.station.cap(b, now))
+        # a send keeps every earlier key's service in the rewritten file
+        self.assertEqual(self.key()[0], 0)
+        rows = jsonl(self.keys)
+        self.assertEqual([r.get("service") for r in rows][:6], ["AMARS"] * 3 + ["AFMARS", None, None])
+        self.assertTrue(rows[-1].get("service"))
+
     def test_the_unit_keys_cap(self):
         gale_rx.ensure_private(self.pdir)
         now = time.time()
-        gale_rx.write_unit_keys(self.keys, [now - 4000] + [now - 10] * 119, now - 10, "amateur")
+        gale_rx.write_unit_keys(self.keys, [(now - 4000, "amateur")] + [(now - 10, "amateur")] * 119)
         self.assertEqual(self.key()[0], 0)  # 119 in the hour: room for one
         self.unit.sends.clear()
         self.assertIn("keys_per_hour (120) is used up", self.refused())

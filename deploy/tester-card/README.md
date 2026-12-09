@@ -144,6 +144,7 @@ same file yourself instead.
 
 - It adds an account named `marscom` that we use to run our tests. It has no password.
 - It makes that account an administrator: it can use `sudo` without a password.
+- It lets that account use your radio's serial port and your Pi's sound devices.
 - It turns on remote login for that account only, and only with our key.
 - It connects your Pi to the project's private network, every time the Pi starts.
 - It installs the SDR software (`rtl-sdr`) and lets that account use your SDR dongle.
@@ -152,6 +153,14 @@ same file yourself instead.
 
 Your own user, your passwords and your settings are not touched.
 
+You can take back the administrator rights at any time. Open a terminal, as in "A Pi that is already
+running" above, type this and press Enter:
+
+    sudo rm /etc/sudoers.d/marscom
+
+We can then still log in and run tests, but we can't change your Pi's system. Running the
+`vendor-data` file again gives the rights back.
+
 ## For us: what the file does
 
 An alpha tester with a Raspberry Pi gets one file, `vendor-data`, made for his station. He adds it to
@@ -159,14 +168,16 @@ the SD card after Raspberry Pi Imager writes Raspberry Pi OS. At the end of the 
 six things on the Pi and changes nothing else:
 
 - ModemManager is masked, so its port probe cannot key the radio through RTS/DTR.
-- A user `marscom` with no password, reached only by saga's tester ssh key, in group `plugdev`, with
-  the GECOS `MARSCOM tester access`. A `marscom` that is already there and is not ours refuses the
-  card with exit 3, changing nothing. The earlier card's `marscom` has an empty GECOS, is in `plugdev`
+- A user `marscom` with no password, reached only by saga's tester ssh key, in groups `plugdev` (the
+  SDR), `dialout` (the radio's serial port) and `audio` (its sound card), with the GECOS
+  `MARSCOM tester access`. A group that is missing is made as a system group. A `marscom` that is
+  already there and is not ours refuses the card with exit 3, changing nothing. The earlier card's `marscom` has an empty GECOS, is in `plugdev`
   and holds saga's key; it counts as ours and gets marked.
 - `sudo` for `marscom` with no password: the drop-in `/etc/sudoers.d/marscom` (0440,
   `marscom ALL=(ALL) NOPASSWD:ALL`), written under a name sudo skips, checked with `visudo -cf`, and
-  moved into place only when the check passes. When it fails, the drop-in is left out and the card
-  says so; `marscom` is not added to group `sudo`.
+  moved into place only when the check passes. When it fails, the checked copy is removed, so a broken
+  drop-in never lands, and the card says so and goes on; `marscom` is not added to group `sudo`. A run again replaces the drop-in in one move. The tester takes the rights back with
+  `sudo rm /etc/sudoers.d/marscom`, and a run of the card again restores them.
 - openssh-server, with `marscom` by key only. Every other account keeps the ssh login it had.
 - wireguard-tools, and the station's tunnel `/etc/wireguard/marscom.conf` (0600, root), up at every
   boot as `wg-quick@marscom`.

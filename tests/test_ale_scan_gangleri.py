@@ -1361,6 +1361,14 @@ class Unit(unittest.TestCase):
         self.assertNotIn("GALE_SCAN_LOG", unit)
         self.assertLess(unit.rindex("Environment="), unit.index("ExecStart="))
 
+    def test_lag_file_option(self):
+        r, unit = self.render("--lag-file", "/run/user/1000/ale-scan.lag.json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('Environment="GALE_SCAN_LAG_FILE=/run/user/1000/ale-scan.lag.json"\n', unit)
+        self.assertLess(unit.index("Environment="), unit.index("ExecStart="))
+        r, unit = self.render("--lag-file", "lag.json")
+        self.assertEqual(r.returncode, 2)
+
     def test_full_store_layout(self):
         g = "/srv/greybeard-store/greybeard-ale/gangleri/"
         r, unit = self.render("--terminal-dir", g.rstrip("/"), "--scan-log", g + "scan-log/ale-scan.log",

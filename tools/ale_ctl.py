@@ -40,6 +40,13 @@ import sys
 import threading
 import time
 
+from services import ALE_FOLLOW_ON_MODE, ALE_WAVEFORM, AQC_ALE_WAVEFORM
+
+try:
+    import channels
+except ImportError:  # a legacy controller may still read the core's plan
+    channels = None
+
 try:
     import scan_set  # the network's scan plan: the scanning call's length (Tsc)
 except ImportError:  # pragma: no cover - a host without it calls single-channel
@@ -51,8 +58,14 @@ INDIVIDUAL_RE = re.compile(r"[A-Z0-9]{1,15}")  # an individual address: no wildc
 # end=: the call's end as ale-link decoded it, and at=: when it announced a frame, each on the wall clock (docs/ale-link.md,
 # "The answer's timing"); an older ale-link gives neither.
 CALLED_RE = re.compile(r"^CALLED (\S+) to=(\S+)(?: end=(\d+(?:\.\d+)?))?$")
+# ale_rlsu.py's traffic listen for a prepared reply (its listen_line): until the time the channel reads clear to (0
+# while it does not), the quiet run's span ("-" with none), the highest 40 ms block from the call's end to 0.9 s after
+# it and the busy threshold. Logged, never waited on: no busy check holds a response (141B Notice 1 C.5.2.4.2.1,
+# C.5.2.4.2.3).
+RLSU_CLEAR_RE = re.compile(r"^until=(\d+\.\d+) quiet_since=(-|\d+\.\d+) quiet_end=(-|\d+\.\d+) "
+                           r"max_dbfs=(-|-?\d+(?:\.\d+)?) busy_dbfs=(-?\d+(?:\.\d+)?)$")
 CALLED_FRESH_S = 5.0  # a response answers the call ale-link reported this recently
-TX_RE = re.compile(r"^TX (\d+) (calling|acknowledging|responding|terminating) (\S+) (\S+) (\d+)(?: at=(\d+(?:\.\d+)?))?$")
+TX_RE = re.compile(r"^TX (\d+) (calling|acknowledging|responding|terminating|channel-offer|channel-reply) (\S+) (\S+) (\d+)(?: at=(\d+(?:\.\d+)?))?$")
 # A caller's LINKED: where the response started, after the call's end, and Twr (docs/ale-link.md, "The reply's start")
 REPLY_RE = re.compile(r"(?:^| )reply=(-?\d+(?:\.\d+)?) twr=(\d+(?:\.\d+)?) early=(\d+(?:\.\d+)?|unbounded) "
                       r"unmeasured=([a-z_]+(?:,[a-z_]+)*)(?: |$)")
@@ -65,7 +78,8 @@ ANSWER_MODE = "ale"           # the standing mode the called station's answer ke
 # SILENT_MAX_S (3 Twa), ale-link is stopped, every claim held for a link is released, and ale-link is started again. A
 # linked claim whose peer ale-link's STATUS does not list, STATUS_MISSING_MAX replies running, is ended too: ale-link
 # holds no such link. The limits on a key are unchanged: max_key_s, gale-key's per-key cap and the Pi's TX_MAX_SECONDS.
-LINK_STATES = ("linking", "answering", "linked", "releasing", "ending")
+LINK_STATES = ("linking", "answering", "linked", "moving", "releasing", "ending")
+FOLLOW_ON_TIMEOUT_S = 60
 TWA_S = 30.0                  # Twa, ale-link's --twa-ms default (Table A-XV)
 STATUS_EVERY_S = 5.0
 SILENT_MAX_S = 3 * TWA_S
@@ -78,6 +92,8 @@ STATUS_RE = re.compile(r"^STATUS (\S+) links=(\S+)")
 # alone), so it is released at once.
 TWA_WHY = "no activity for Twa"
 TWAS_WAIT_S = 10.0
+AQC_UNDECLARED_RESOURCE = 15  # MIL-STD-188-141B Appendix A, Table A-XXXIX
+
 CONNECT_S = 5.0               # ale-link's control socket must answer within this of its start
 RESTART_S = 10.0              # after ale-link ends or fails to start, the next try
 FEED_RESTART_S = 2.0          # after the receive feed ends (no packets for 2 s), the next try
@@ -116,6 +132,21 @@ def utc_s(text):
 
 def number(x):
     return x if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+
+
+def listen_fields(m, end):
+    """An RLSU_CLEAR line's fields (RLSU_CLEAR_RE match m): clear (the channel read clear to a later time), and until,
+    quiet_since and quiet_end in ms after the call's end (Unix seconds end; absolute Unix seconds when None, and None
+    where the line has none), max_dbfs (None: no block) and busy_dbfs."""
+    def at(x):
+        if x == "-":
+            return None
+        t = float(x)
+        return round((t - end) * 1000.0, 1) if end is not None else t
+    until = float(m.group(1))
+    return {"clear": until > 0, "until_ms": at(m.group(1)) if until > 0 else None,
+            "quiet_since_ms": at(m.group(2)), "quiet_end_ms": at(m.group(3)),
+            "max_dbfs": None if m.group(4) == "-" else float(m.group(4)), "busy_dbfs": float(m.group(5))}
 
 
 def key_lead(rep=None, unit_times=None, what=None):
@@ -368,6 +399,14 @@ class Manager:
     def program(self):
         return (self.r.conf.get("ale-link") or "").strip()
 
+    def aqc_enabled(self, service):
+        """Whether the station works the service with AQC-ALE: its table lists aqc-ale beside ale among its
+        waveforms (a per-service option, docs/ale-aqc.md), and the station runs the 2G ale-link, not RLSU."""
+        table = (getattr(self.r, "tables", None) or {}).get(service)
+        waveforms = (table or {}).get("radio", {}).get("waveforms") or []
+        return (not self.r.conf.get("ale-rlsu-addresses")
+                and ALE_WAVEFORM in waveforms and AQC_ALE_WAVEFORM in waveforms)
+
     def radio_tx(self, radio, active):
         """Report the radio head's outstanding key order to the 2G level detector."""
         if self.r.conf.get("ale-rlsu-addresses") or not self.r.unit() or radio != self.r.cat_radio():
@@ -421,7 +460,7 @@ class Manager:
         table = self.r.tables.get(svc)
         if table is None:
             return f"no table for service `{svc}`"
-        if "ale" not in (table["radio"].get("waveforms") or []):
+        if ALE_WAVEFORM not in (table["radio"].get("waveforms") or []):
             return f"service {svc} does not list ale among its waveforms (its table)"
         return address_of(table, self.r.local_dir())[1]
 
@@ -475,6 +514,8 @@ class Manager:
         self.claims(mono)
         arq = getattr(self.r, "arq", None)
         for c in list(self.r.claims.values()):  # the end key's BREAK over: its TWAS now
+            if c.get("ale") == "moving":
+                self.poll_follow_on(c, mono)
             if c.get("arq_break") is not None and (arq is None or arq.break_over(c, mono)):
                 self.release(c, c.pop("arq_break"))
         self.endings(mono)
@@ -520,7 +561,7 @@ class Manager:
         peers = set() if m.group(2) == "-" else {x.split("(", 1)[0] for x in m.group(2).split(",")}
         for c in self.link_claims():
             peer = c["to"]
-            if c.get("ale") not in ("linked", "releasing") or peer in peers:
+            if c.get("ale") not in ("linked", "moving", "releasing") or peer in peers:
                 self.missing.pop(peer, None)
                 continue
             self.missing[peer] = self.missing.get(peer, 0) + 1
@@ -533,6 +574,8 @@ class Manager:
         svc, addr = want
         link = [self.program(), "--self", addr, "--control", f"127.0.0.1:{self.port()}", "--tx-dir", self.outbox(),
                 "--rate", "48000"]
+        if self.aqc_enabled(svc):
+            link.extend(("--aqc-resource", str(AQC_UNDECLARED_RESOURCE)))
         src = self.source()[4:].split(":")
         lag = os.path.join(self.r.pdir, LAG_FILE)
         feed = [sys.executable, "-I", os.path.join(HERE, "live_110a.py"), "cat", "--group", src[0], "--port", src[1],
@@ -547,8 +590,9 @@ class Manager:
                     "--clock-file", os.path.join(self.r.pdir, "ale-rlsu-clock.json"),
                     "--channel", conf["ale-rlsu-channel"], "--busy-dbfs", conf["ale-rlsu-busy-dbfs"],
                     "--order-lead-ms", conf["ale-rlsu-order-lead-ms"], "--prepare-reply"]
-            # Every reply is prepared: ordered at once and keyed at its time once the listen clears. gale-key holds it
-            # at its PTT (rlsu_gate); a radio head holds it at draws-txwav's go? (gale_rx unit_rlsu_release).
+            # Every reply is prepared: ordered at once and keyed at its time (920 ms after the call's end) whatever the
+            # traffic listen reads. gale-key holds it at its PTT (rlsu_gate); a radio head holds it at draws-txwav's go?
+            # (gale_rx unit_rlsu_release).
             if len(src) > 2 and src[2]:
                 link.extend(("--iface", src[2]))
             feed = None
@@ -614,7 +658,7 @@ class Manager:
     def link_mode(self, svc):
         """The standing mode an automatic link claim's frames key under: the first granted mode of
         svc other than ale (Alex, 2026-11-30: ale covers the answer to a call alone), or None."""
-        modes = sorted(m for m in self.r.grants.get(svc, ()) if m != ANSWER_MODE)
+        modes = sorted(m for m in self.r.grants.get(svc, ()) if m not in (ANSWER_MODE, ALE_FOLLOW_ON_MODE))
         return modes[0] if modes else None
 
     def claims(self, mono):
@@ -632,7 +676,12 @@ class Manager:
                 and self.proc.service == c["service"]:
             c["ale"] = "linking"
             c["scan_call_ms"] = self.scan_call_ms(c["service"])
-            self.proc.send(f"LINK {c['to']}" + (f" SCAN {c['scan_call_ms']:.0f}" if c["scan_call_ms"] else ""))
+            command = f"LINK {c['to']}"
+            if c["scan_call_ms"]:
+                command += f" SCAN {c['scan_call_ms']:.0f}"
+            if self.aqc_enabled(c["service"]):
+                command += f" AQC {AQC_UNDECLARED_RESOURCE}"
+            self.proc.send(command)
             self.r.log("ale-link-asked", kind=c["kind"], service=c["service"], channel=c["ale_channel"],
                        scan_call_ms=c["scan_call_ms"])
         if c.get("ale") == "start" and mono - c["since_mono"] > CONNECT_S + RESTART_S + 5:
@@ -664,6 +713,8 @@ class Manager:
         table = self.r.tables.get(svc)
         if why is None:
             why = self.r.table_refusal(table, row, self.control(c))
+        if why is None and c.get("follow_on_role") and not self.follow_on_candidates(c, label):
+            why = "no eligible follow-on traffic channel"
         if why is None:
             why = self.r.claim_tune(c, row)
         if why:
@@ -688,7 +739,7 @@ class Manager:
             c["arq_break"] = why
             self.r.log("ale-release-after-break", kind=c["kind"], why=why)
             return False
-        if c.get("ale") in ("linking", "linked") and self.proc is not None:
+        if c.get("ale") in ("linking", "linked", "moving") and self.proc is not None:
             c["ale"] = "releasing"
             self.proc.send(f"RELEASE {c['to']}")
             self.r.log("ale-release", kind=c["kind"], why=why)
@@ -698,10 +749,12 @@ class Manager:
             return True
         return False
 
-    def control(self, c):
+    def control(self, c, *, state=None):
         """The control and standing mode a claim's frames key under: an operator's claim, local; an
         automatic link claim, its service's first granted mode other than ale; the answer claim,
         ale, which covers its one frame, the answer."""
+        if state == "channel-reply":
+            return {"control": "automatic", "standing": ALE_FOLLOW_ON_MODE}
         if c["kind"] == "operator":
             return {"control": "local", "standing": None}
         if c.get("owner") == "ale":
@@ -721,6 +774,8 @@ class Manager:
         if c.get("ale_protocol"):
             e["protocol"] = c["ale_protocol"]
             e["reply_ms"] = c.get("ale_rlsu_reply_ms")
+        if "ale_aqc_resource" in c:
+            e["aqc_resource"] = c["ale_aqc_resource"]
         if e["role"] == "caller" and c.get("ale_reply"):
             e.update(c["ale_reply"])
         if e["role"] == "caller" and c.get("scan_call_ms") is not None:
@@ -784,6 +839,10 @@ class Manager:
         rest = parts[2] if len(parts) > 2 else ""
         if word == "LINKED":
             self.on_linked(peer, rest)
+        elif word == "CHANNEL_OFFER":
+            self.on_channel_offer(peer, rest)
+        elif word == "CHANNEL_RESULT":
+            self.on_channel_result(peer, rest)
         elif word in ("FAILED", "UNLINKED"):
             self.on_ended(word, peer, rest)
         elif word == "CALLED":
@@ -794,8 +853,12 @@ class Manager:
             self.r.log("ale-called", ok=True, service=self.proc.service if self.proc else None)
         elif word == "RLSU_CLEAR" and self.r.conf.get("ale-rlsu-addresses"):
             frame = self.frames.get(peer)
-            if frame and frame.get("rlsu_latest") and re.fullmatch(r"until=\d+\.\d+", rest):
-                frame["rlsu_clear_until"] = min(float(rest[6:]), frame["rlsu_latest"])
+            m = RLSU_CLEAR_RE.match(rest)
+            if frame and frame.get("rlsu_latest") and m:
+                was = frame.get("rlsu_listen")
+                frame["rlsu_listen"] = listen = listen_fields(m, frame.get("rlsu_end"))
+                if was is None or was["clear"] != listen["clear"]:
+                    self.r.log("ale-rlsu-listen", frame=peer, **listen)
         elif word == "HELD":
             self.held = True
         elif word == "STATUS":
@@ -823,9 +886,16 @@ class Manager:
             c, why = self.answer_claim(peer)
         elif c is None:
             why = f"no claim of this controller asks for a link to {peer}"
-        if why is None and c.get("owner") == "ale":
+        if why is None and c.get("owner") == "ale" and state != "channel-reply":
             why = self.answer_refusal(c, state, peer)
-        if why is None and self.arq_first(c):
+        follow_on = state in ("channel-offer", "channel-reply")
+        transaction = c.get("follow_on") if c is not None and follow_on and c.get("ale") == "moving" else None
+        if why is None and follow_on and (not transaction or transaction.get("frame") != state):
+            why = "no authorized follow-on transaction for this frame"
+        if why is None and state == "channel-reply" and (
+                c.get("owner") != "ale" or ALE_FOLLOW_ON_MODE not in self.r.grants.get(c["service"], ())):
+            why = "no standing grant for the follow-on reply"
+        if why is None and not follow_on and self.arq_first(c):
             # ALE link frames first (docs/station-controller.md, "ALE frames before a held ARQ frame"): the ARQ
             # frame the PTT owner holds under the claim, not yet on the air, is withdrawn, and this frame waits
             # only for the owner's answer to it (arq_over). Its other checks are made now and again then.
@@ -840,10 +910,12 @@ class Manager:
                                why="the ARQ frame held under the claim, not on the air, is withdrawn for it")
                     return
         if why is None:
-            why = self.frame_refusal(c, path)
+            why = self.frame_refusal(c, path, state=state) if follow_on else self.frame_refusal(c, path)
         if why:
             self.refuse_frame(n, c, state, peer, path, why)
             return
+        if transaction is not None:
+            transaction.pop("frame")
         self.order_frame(n, c, state, peer, path, ms, at)
 
     def arq_first(self, c):
@@ -887,13 +959,15 @@ class Manager:
     def order_frame(self, n, c, state, peer, path, ms, at):
         """The frame passed every check: ordered from the PTT owner under claim c."""
         digest = self.r.sha256_of(path)
-        ctl = self.control(c)
+        ctl = self.control(c, state=state) if state == "channel-reply" else self.control(c)
         order = {"cmd": "key", "kind": "air", "wav": path, "wav_sha256": digest, "service": c["service"],
                  "channel": c["ale_channel"], "control": ctl["control"], "final": False, "claim": c["claim"]}
         if ctl["standing"]:
             order["standing"] = ctl["standing"]
         if ctl["standing"] == ANSWER_MODE:
             order["ale_answer"] = {"to": self.proc.address, "peer": peer}
+        elif ctl["standing"] == ALE_FOLLOW_ON_MODE:
+            order["ale_follow_on"] = {"to": self.proc.address, "peer": peer}
         self.frames[n] = {"claim": c["claim"], "file": path, "peer": peer, "state": state, "ms": ms}
         if state == "responding" and self.r.conf.get("ale-rlsu-addresses"):
             got = self.called.get(peer) or ()
@@ -903,7 +977,7 @@ class Manager:
                 self.refuse_frame(n, c, state, peer, path, "RLSU reply has no call end time")
                 return
             order["rlsu_reply"] = {"frame": n, "target": end + 0.920, "latest": end + 1.012}
-            self.frames[n]["rlsu_latest"] = order["rlsu_reply"]["latest"]
+            self.frames[n].update(rlsu_latest=order["rlsu_reply"]["latest"], rlsu_end=end)
         if c.get("owner") == "ale":
             # The answer's stamps (docs/ale-link.md, "The answer's timing"): the call's end as ale-link decoded it, its
             # TX, and the order, each on this host's wall clock.
@@ -917,6 +991,11 @@ class Manager:
         threading.Thread(target=self.r.ask_thread, args=("ale", n, order, self.r.order_timeout()), daemon=True).start()
 
     def rlsu_ready(self, n, claim):
+        """A prepared RLSU reply's go at its PTT: True while frame n under claim is ordered, the claim and the ale grant
+        hold and its latest start has not passed, else None. The traffic listen is not waited on: §C.5.2.4.2.3 has
+        the responder listen about 800 ms "to determine occupancy" and then key its response at §C.5.2.4.2.10.2's
+        time, and Table C-XXXII sends it on FinishedListening with no branch that withholds it; listen before transmit
+        (§C.5.2.4.2.1) binds a scanning call or a sound. The first go logs what the listen read (ale-rlsu-ready)."""
         frame = self.frames.get(n)
         if frame is None or frame["claim"] != claim or not frame.get("rlsu_latest"):
             return None
@@ -925,7 +1004,18 @@ class Manager:
                 ANSWER_MODE not in self.r.grants.get(c["service"], ()) or
                 time.time() >= frame["rlsu_latest"]):
             return None
-        return time.time() < frame.get("rlsu_clear_until", 0.0)
+        if not frame.get("rlsu_ready_logged"):
+            frame["rlsu_ready_logged"] = True
+            self.r.log("ale-rlsu-ready", frame=n, **self.rlsu_listen(n))
+        return True
+
+    def rlsu_listen(self, n):
+        """What the traffic listen read for prepared reply n, for the logs and gale-key's refusal: the last RLSU_CLEAR
+        (listen_fields), or {"rlsu_clear": "absent"} when ale_rlsu.py sent none; None for no such frame."""
+        frame = self.frames.get(n)
+        if frame is None:
+            return None
+        return dict(frame.get("rlsu_listen") or {"rlsu_clear": "absent"})
 
     def answer_refusal(self, c, state, peer):
         """The ale grant covers one frame (Alex, 2026-11-30): the answer to an individual call whose
@@ -969,7 +1059,7 @@ class Manager:
         self.r.log("ale-answer-claim", kind="automatic", service=svc, channel=row["label"])
         return c, None
 
-    def frame_refusal(self, c, path, arq_held_ok=False):
+    def frame_refusal(self, c, path, arq_held_ok=False, *, state=None):
         """The controller's own check of each frame, before gale-key's: the claim is granted and not
         keying, the radio is on the claim's channel in its service, the service's table allows the
         key there (send sequence step 1, the automatic segments for an automatic one), the tuner has
@@ -985,7 +1075,8 @@ class Manager:
         row, why = self.r.channel_of(c["service"], c.get("ale_channel"))
         if why:
             return why
-        why = self.r.table_refusal(self.r.tables[c["service"]], row, self.control(c))
+        control = self.control(c, state=state) if state == "channel-reply" else self.control(c)
+        why = self.r.table_refusal(self.r.tables[c["service"]], row, control)
         if why:
             return why
         if self.r.tuner_busy():
@@ -1065,12 +1156,126 @@ class Manager:
         if c is not None and c.get("ale") == "ending":
             self.r.release(c, c.get("ending_why") or "ALE: unlinked")  # its courtesy TWAS is done: keyed or not
 
+    def fail_follow_on(self, c, why):
+        c.pop("follow_on", None)
+        self.note(c, "failed", why)
+        self.release(c, why)
+
+    def follow_on_candidates(self, c, calling):
+        if channels is None:
+            return []
+        svc = c["service"]
+        rows = (self.r.channel_tables or {}).get(svc, [])
+        return channels.follow_on(rows, self.r.tables[svc], calling, c["follow_on_role"],
+                                  automatic=c["kind"] == "automatic")
+
+    def begin_follow_on(self, c):
+        candidates = self.follow_on_candidates(c, c["ale_channel"])
+        if "ale_aqc_resource" not in c or not candidates:
+            self.fail_follow_on(c, "follow-on requires an AQC link and an eligible traffic channel")
+            return
+        row = candidates[0]
+        units = row["dial_hz"] // channels.ALE_DIAL_UNIT_HZ
+        mode = row["mode"]
+        c["ale"] = "moving"
+        c["follow_on"] = {"channel": row["label"], "frame": "channel-offer", "phase": "offer",
+                          "wire": (units, units, mode, mode),
+                          "deadline": self.clock() + FOLLOW_ON_TIMEOUT_S}
+        self.note(c, "moving", "")
+        self.proc.send(f"CHANNEL {c['to']} {units} {units} {mode} {mode}")
+
+    def on_channel_offer(self, peer, offer):
+        c = self.claim_for(peer)
+        if (c is None or c.get("ale") not in ("linked", "moving") or c.get("owner") != "ale" or
+                "ale_aqc_resource" not in c or not self.aqc_enabled(c["service"])):
+            return
+        svc = c["service"]
+        if ALE_FOLLOW_ON_MODE not in self.r.grants.get(svc, ()) or c.get("keyed") or c.get("send"):
+            return
+        match = re.fullmatch(r"([0-9]{1,7}) ([0-9]{1,7}) (USB|LSB) (USB|LSB)", offer)
+        if (match is None and offer != "invalid-command") or channels is None:
+            return
+        wire = None
+        if match is not None:
+            rx, tx, rx_mode, tx_mode = match.groups()
+            wire = (int(rx), int(tx), rx_mode, tx_mode)
+        if c["ale"] == "moving":
+            transaction = c["follow_on"]
+            if (transaction["phase"] == "listen" and c["ale_channel"] == transaction["channel"] and
+                    not self.r.tuner_busy() and (wire is None or wire == transaction["wire"])):
+                transaction.update(frame="channel-reply", phase="verify")
+                self.proc.send(f"CHANNEL-REPLY {peer} " + ("NAK" if wire is None else "ACK"))
+            return
+        rows = (self.r.channel_tables or {}).get(svc, [])
+        candidates = [
+            row for role in ("data", "voice") if wire is not None
+            for row in channels.follow_on(rows, self.r.tables[svc], c["ale_channel"], role,
+                                          automatic=role == "data", wire=wire)
+        ]
+        target = candidates[0]["label"] if len(candidates) == 1 else None
+        c["ale"] = "moving"
+        c["follow_on"] = {"channel": target, "frame": "channel-reply", "phase": "offer",
+                          "wire": wire, "deadline": self.clock() + FOLLOW_ON_TIMEOUT_S}
+        self.note(c, "moving", "")
+        self.proc.send(f"CHANNEL-REPLY {peer} " + ("ACK" if target else "NAK"))
+
+    def poll_follow_on(self, c, mono):
+        transaction = c["follow_on"]
+        if mono >= transaction["deadline"]:
+            self.fail_follow_on(c, "follow-on channel exchange timed out")
+        elif transaction["phase"] == "wait-tuner" and not self.r.tuner_busy():
+            rx, tx, rx_mode, tx_mode = transaction["wire"]
+            transaction.update(phase="verify", frame="channel-offer")
+            self.proc.send(f"CHANNEL {c['to']} {rx} {tx} {rx_mode} {tx_mode}")
+
+    def on_channel_result(self, peer, result):
+        c = self.claim_for(peer)
+        if c is None or c.get("ale") != "moving":
+            return
+        transaction = c["follow_on"]
+        phase = transaction["phase"]
+        if phase not in ("offer", "verify"):
+            return
+        called = c.get("owner") == "ale"
+        accepted_result = "reply sent" if called else "accepted"
+        if result != accepted_result or "frame" in transaction or not transaction["channel"]:
+            self.fail_follow_on(c, "follow-on channel offer failed: " + result[:120])
+            return
+        if phase == "verify":
+            at = self.r.at or {}
+            if at.get("service") != c["service"] or at.get("channel") != transaction["channel"]:
+                self.fail_follow_on(c, "the radio left the follow-on channel")
+                return
+            c.pop("follow_on")
+            c["ale"] = "linked"
+            self.note(c, "linked", "")
+            return
+
+        label = transaction["channel"]
+        row, why = self.r.channel_of(c["service"], label)
+        if why is None and row["mode"] is None:
+            why = "this station cannot tune the follow-on channel mode"
+        if why is None and c.get("keyed"):
+            why = "the radio is still keyed"
+        if why is None:
+            why = self.r.claim_tune(c, row)
+        if why is not None:
+            self.fail_follow_on(c, why)
+            return
+        c["ale_channel"] = label
+        transaction["phase"] = "listen" if called else "wait-tuner"
+
     def on_linked(self, peer, rest):
         role = rest.split(" ", 1)[0]
         lqa = dict(x.split("=", 1) for x in rest.split()[1:] if "=" in x)
         c = self.claim_for(peer)
         self.links[peer] = {"role": role, "since": self.r.now_text(), "rx": lqa.get("rx"), "tx": lqa.get("tx"),
                             "claim": c["claim"] if c else None}
+        resource = lqa.get("aqc_resource")
+        if resource is not None and re.fullmatch(r"(?:[0-9]|1[0-5])", resource):
+            self.links[peer]["aqc_resource"] = int(resource)
+            if c is not None:
+                c["ale_aqc_resource"] = int(resource)
         m = REPLY_RE.search(rest)
         if c is not None and self.r.conf.get("ale-rlsu-addresses") and lqa.get("protocol") == "rlsu":
             c["ale_protocol"] = "rlsu"
@@ -1095,8 +1300,12 @@ class Manager:
                               "reply_tx_start_ms": c.get("ale_call_start_up_ms") if "tx_start" in not_in else None,
                               "reply_rx_path_ms": lag[0] if lag and lag[1] else None}
         if c is not None:
-            if c.get("ale") != "releasing":
-                c["ale"] = "linked"
+            if c.get("ale") in ("moving", "releasing"):
+                return
+            if role == "caller" and c.get("follow_on_role"):
+                self.begin_follow_on(c)
+                return
+            c["ale"] = "linked"
             self.note(c, "linked", "")
         self.r.log("ale-linked", ok=True, kind=role, service=self.proc.service if self.proc else None)
         if c is None:  # a link no claim holds (its claim ended): end it
@@ -1173,20 +1382,41 @@ class Manager:
         c = self.r.claims.get(name) if name else None
         out = []
         for peer, l in sorted(self.links.items()):
+            if c and c["claim"] == l["claim"] and c.get("ale") == "moving":
+                continue
             out.append({"radio": name, "service": self.proc.service if self.proc else None,
                         "channel": c.get("ale_channel") if c and c["claim"] == l["claim"] else (self.r.at or {}).get("channel"),
                         "to": peer, "role": l["role"], "claim": l["claim"], "since": l["since"],
                         "lqa": {"rx": l["rx"], "tx": l["tx"]}})
+            if "aqc_resource" in l:
+                out[-1]["aqc_resource"] = l["aqc_resource"]
         return out
+
+    def follow_on_choices(self):
+        if channels is None:
+            return []
+        choices = []
+        for svc, rows in (getattr(self.r, "channel_tables", None) or {}).items():
+            if not self.aqc_enabled(svc) or svc not in self.r.tables:
+                continue
+            for row in rows:
+                if row.get("ale_role") != "calling":
+                    continue
+                for role in ("data", "voice"):
+                    if channels.follow_on(rows, self.r.tables[svc], row["label"], role, automatic=False):
+                        choices.append({"service": svc, "channel": row["label"], "role": role})
+        return choices
 
     def view(self):
         name, why = self.radio()
         return {"radio": name, "running": self.proc is not None and self.proc.connected(),
                 "service": self.proc.service if self.proc else None, "why": self.why if self.proc is None else "",
-                "last": list(self.last),
+                "last": list(self.last), "follow_on": self.follow_on_choices() if name else [],
                 "call_handoffs": [{"from": peer, "to": got[0], "controller_utc": got[3]}
                                   for peer, got in self.called.items() if len(got) == 4 and got[2] is not None],
                 "rx_level": list(self.levels), "key_leads": list(self.leads)}
 
     def claim_linked(self, c):
+        if c.get("ale") == "moving":
+            return []
         return [p for p, l in self.links.items() if l["claim"] == c["claim"]]

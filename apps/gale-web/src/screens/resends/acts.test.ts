@@ -3,6 +3,7 @@
 // after the y), refused NOW under EMCON, and reach the core only after the yes. A names exactly
 // the rows it sends and this hour's room, and sends each of them by its request id. d asks and
 // is not traffic.
+import { t as expectedSheetText } from '../../sheet';
 import { withYes } from '../../core/yes';
 import { describe, expect, it } from 'vitest';
 import { makeApi } from '../../core/api';
@@ -52,7 +53,7 @@ describe.each(SENDS)('RESENDS traffic gate: %s', (_name, run) => {
     await run(r, NOW);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toMatch(/^not sent: the core's route is not gale-tx WAV files/);
+    expect(r.notes.at(-1)).toBe(t('resends-acts.send-refused') + ': ' + t('gate.route-not-wav', { route: 'STANAG 5066 node' }));
     expect(r.calls('parts_queue_send')).toHaveLength(0);
   });
 
@@ -72,11 +73,11 @@ describe.each(SENDS)('RESENDS traffic gate: %s', (_name, run) => {
     await run(r, NOW);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe(`not sent: ${emconNow()}`);
+    expect(r.notes.at(-1)).toBe(t('resends-acts.not-sent', { why: emconNow() }));
     await run(r, NET);
     await r.asked();
     expect(r.c.open).not.toBeNull();
-    expect(r.c.open!.lines.join('\n')).toMatch(/When: at the net slot \(the next to sit\)/);
+    expect(r.c.open!.lines.join('\n')).toContain(t('resends-acts.when-net', { net: t('resends.next-to-sit') }));
     await r.c.yes(r.c.open!);
     expect(r.calls('parts_queue_send').every((x) => x.when === 'NET')).toBe(true);
     expect(r.core.partAsks.filter((a) => a.state === 'held').length).toBeGreaterThan(0);
@@ -113,15 +114,46 @@ describe.each(SENDS)('RESENDS traffic gate: %s', (_name, run) => {
   });
 });
 
+const partState = (part: number, state: string) =>
+  t('resends-acts.part-state', { part, state: t(`resends-acts.state.${state}`) });
+
+function dropLine(station: string, request: string, parts: number[], words: string) {
+  return t('resends-acts.drop-line', {
+    station, request, what: 'tape PRAC1', words,
+    parts: t('resends-acts.part-word', {
+      word: t(parts.length === 1 ? 'resends-acts.part' : 'resends-acts.parts'), list: parts.join(' '),
+    }),
+    verb: t(parts.length === 1 ? 'resends-acts.it-is' : 'resends-acts.they-are'),
+  });
+}
+
+const namedRequests = (...requests: [string, string, string][]) => t('resends-acts.all-named', {
+  n: requests.length, more: '',
+  list: requests.map(([request, station, parts]) => t('resends-acts.all-row', {
+    request, row: t('resends-acts.row', {
+      what: 'tape PRAC1', word: t(parts.includes(' ') ? 'resends-acts.parts' : 'resends-acts.part'), parts, station,
+    }),
+  })).join(', '),
+});
+const bothRequests = () => namedRequests(['AAM492-41', 'AAM492', '2 3'], ['AAM493-12', 'AAM493', '2']);
+const partVerb = (part: number, verb: string) => t('resends-acts.verb', {
+  parts: t('resends-acts.part-word', { word: t('resends-acts.part'), list: part }),
+  verb: t(`resends-acts.${verb}`),
+});
+const flaggedRequest = (request: string) => t('resends-acts.left-head', { request, what: partVerb(4, 'waits-for-you') });
+
 describe('RESENDS s', () => {
   it('sends the one request by id, NOW, and says what went', async () => {
     const r = rig();
     askResend(r.ask, r.api, await r.row('AAM492-41'), NOW, noop);
     await r.asked();
-    expect(r.c.open!.lines.join('\n')).toMatch(/Resend tape PRAC1 parts 2 3 for AAM492, as asked in request AAM492-41\./);
+    expect(r.c.open!.lines).toContain(t('resends-acts.send-resend', {
+      row: t('resends-acts.row', { what: 'tape PRAC1', word: t('resends-acts.parts'), parts: '2 3', station: 'AAM492' }),
+      request: 'AAM492-41',
+    }));
     // Written before the question: what went is in the question; the y keys it.
     expect(r.calls('parts_queue_send')).toEqual([{ cmd: 'parts_queue_send', request: 'AAM492-41', when: 'NOW', service: 'mars' }]);
-    expect(r.c.open!.lines).toContain('request AAM492-41: 2 send(s) for 2 station(s)');
+    expect(r.c.open!.lines).toContain(t('resends-acts.result', { what: t('resends-acts.what-request', { request: 'AAM492-41' }), sends: 2, stations: 2 }));
     await r.c.yes(r.c.open!);
     // The send result's own words, between its {what} and {note} where the profile draws them.
     expect(r.notes.at(-1)).toContain(t('confirm.asked-of-gale-key', { what: '\u0000', note: '\u0000' }).split('\u0000').find((x) => x.length > 2) ?? '');
@@ -133,7 +165,7 @@ describe('RESENDS s', () => {
     const r = rig();
     askResend(r.ask, r.api, await r.row('AAM494-8'), { when: 'NET', net: 'PRACTICE NET' }, noop);
     await r.asked();
-    expect(r.c.open!.lines.join('\n')).toMatch(/asked again after two resends \(FLAGGED\): this sends it once more/);
+    expect(r.c.open!.lines.join('\n')).toContain(expectedSheetText('resends-acts.send-flagged'));
     await r.c.yes(r.c.open!);
     expect(r.calls('parts_queue_send')).toEqual([{ cmd: 'parts_queue_send', request: 'AAM494-8', when: 'NET', net: 'PRACTICE NET', service: 'mars' }]);
     expect(r.notes.at(-1)).toContain(sheetT('resends-acts.result-held', { net: ' (PRACTICE NET)' }));
@@ -148,7 +180,7 @@ describe('RESENDS s', () => {
     askResend(r.ask, r.api, row, NOW, noop);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toMatch(/^unknown: check Waiting to send \(OUTBOX\)/);
+    expect(r.notes.at(-1)).toContain(t('confirm.unknown-send'));
   });
 });
 
@@ -167,7 +199,7 @@ describe('RESENDS: a resend carries its service (the core\'s docs/api.md, "Servi
     askResend(r.ask, r.api, await r.row('AAM493-12'), NOW, noop, BY_STATION);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe('not sent: AAM493 is not in the address book: pick the service for it first');
+    expect(r.notes.at(-1)).toBe(t('resends-acts.not-sent', { why: 'AAM493 is not in the address book: pick the service for it first' }));
     expect(r.calls('parts_queue_send')).toHaveLength(0);
   });
   it('A: every request goes with its station\'s service; one with none known refuses them all', async () => {
@@ -181,7 +213,7 @@ describe('RESENDS: a resend carries its service (the core\'s docs/api.md, "Servi
     askResendAll(r2.ask, r2.api, NOW, noop, BY_STATION);
     await r2.asked();
     expect(r2.c.open).toBeNull();
-    expect(r2.notes.at(-1)).toBe('not sent: request AAM493-12: AAM493 is not in the address book: pick the service for it first');
+    expect(r2.notes.at(-1)).toBe(t('resends-acts.all-no-service', { request: 'AAM493-12', why: 'AAM493 is not in the address book: pick the service for it first' }));
     expect(r2.calls('parts_queue_send')).toHaveLength(0);
   });
   it('A: requests of two services are refused as one send (one send is one service)', async () => {
@@ -190,7 +222,9 @@ describe('RESENDS: a resend carries its service (the core\'s docs/api.md, "Servi
     askResendAll(r.ask, r.api, NOW, noop, (st) => (st === 'AAM493' ? { service: 'amateur', text: 'Amateur (from the address book)' } : { service: 'mars', text: 'MARS (from the address book)' }));
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toMatch(new RegExp(`^not sent: crossing: ${sheetT('resends-acts.all-what').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} is Amateur, and what it goes with is MARS`));
+    expect(r.notes.at(-1)).toBe(t('resends-acts.send-refused') + ': ' + t('services.refuse-crossing', {
+      what: t('resends-acts.all-what'), a: 'Amateur', b: 'MARS', note: t('services.no-crossing'),
+    }));
     expect(r.calls('parts_queue_send')).toHaveLength(0);
   });
 });
@@ -200,11 +234,10 @@ describe('RESENDS A: exactly the rows it names, and the cap room', () => {
     const r = rig();
     askResendAll(r.ask, r.api, NOW, noop);
     await r.asked();
-    const text = r.c.open!.lines.join('\n');
-    expect(text).toMatch(/^2 send\(s\) go now, for these 2 request\(s\), and only these: AAM492-41 \(tape PRAC1 parts 2 3 for AAM492\), AAM493-12 \(tape PRAC1 part 2 for AAM493\)\./m); // part 2 (pooled, to ALL) and part 3
-    expect(text).toMatch(/^Room this hour: 12 of 12\.$/m);
-    expect(text).toMatch(/Left for you \(asked for again after two resends, FLAGGED; s sends each\): AAM494-8: part 4 waits for you\./);
-    expect(r.c.open!.spec.question).toBe('Send exactly these?');
+    expect(r.c.open!.lines).toContain(t('resends-acts.all-head-all', { sends: 2, named: bothRequests() }));
+    expect(r.c.open!.lines).toContain(t('resends-acts.all-room', { room: t('resends-acts.room', { room: 12, per: 12 }) }));
+    expect(r.c.open!.lines).toContain(t('resends-acts.all-left', { list: flaggedRequest('AAM494-8') }));
+    expect(r.c.open!.spec.question).toBe(sheetT('resends-acts.all-question'));
   });
 
   it('sends each named request by id, skipping one a pooled send already answered; never the flagged one', async () => {
@@ -212,7 +245,7 @@ describe('RESENDS A: exactly the rows it names, and the cap room', () => {
     askResendAll(r.ask, r.api, NOW, noop);
     await r.asked();
     expect(r.calls('parts_queue_send')).toEqual([{ cmd: 'parts_queue_send', request: 'AAM492-41', when: 'NOW', service: 'mars' }]);
-    expect(r.c.open!.lines).toContain('resend all: 2 send(s); 1 request(s) already answered by a pooled send or no longer waiting');
+    expect(r.c.open!.lines).toContain([t('resends-acts.all-done', { sent: 2, held: '' }), t('resends-acts.all-answered', { n: 1 })].join('; '));
     await r.c.yes(r.c.open!);
     expect(r.core.partAsks.find((a) => a.request === 'AAM494-8')!.state).toBe('flagged');
   });
@@ -223,10 +256,14 @@ describe('RESENDS A: exactly the rows it names, and the cap room', () => {
     expect((await r.row('AAM492-41')).state).toBe('WAIT');
     askResendAll(r.ask, r.api, NOW, noop);
     await r.asked();
-    const text = r.c.open!.lines.join('\n');
-    expect(text).toMatch(/^1 send\(s\) go now, for these 1 request\(s\), and only these: AAM493-12 /m);
+    expect(r.c.open!.lines).toContain(t('resends-acts.all-head-all', { sends: 1, named: namedRequests(['AAM493-12', 'AAM493', '2']) }));
     // W2 review N6: AAM492-41 is left, but AAM493-12's pooled send for part 2 answers its part 2 too.
-    expect(text).toMatch(/Left for you .*: AAM492-41: part 4 waits for you, part 2 goes anyway, in the pooled send for AAM493-12, part 3 stays waiting; AAM494-8: part 4 waits for you\./);
+    const left = [
+      flaggedRequest('AAM492-41'),
+      t('resends-acts.left-goes', { what: partVerb(2, 'goes'), requests: 'AAM493-12' }),
+      t('resends-acts.left-stays', { what: partVerb(3, 'stays') }),
+    ].join(', ');
+    expect(r.c.open!.lines).toContain(t('resends-acts.all-left', { list: [left, flaggedRequest('AAM494-8')].join('; ') }));
     expect(r.calls('parts_queue_send').map((x) => x.request)).toEqual(['AAM493-12']);
     expect(r.core.partAsks.filter((a) => a.state === 'flagged')).toHaveLength(2);
     // What the question said is what the core did.
@@ -263,7 +300,7 @@ describe('RESENDS A: exactly the rows it names, and the cap room', () => {
     await r.asked();
     expect(r.c.open).toBeNull();
     expect(r.calls('parts_queue_send')).toHaveLength(1);
-    expect(r.notes.at(-1)).toMatch(/^unknown: check Waiting to send \(OUTBOX\) and RESENDS: no reply for request AAM492-41; 0 send\(s\) went before it/);
+    expect(r.notes.at(-1)).toBe(t('resends-acts.all-lost', { unknown: t('confirm.unknown-send'), request: 'AAM492-41', sent: 0 }));
   });
 
   it('a FLAGGED row is never sent by A, even from a core that gives no flagged list', async () => {
@@ -299,7 +336,7 @@ describe('RESENDS A: exactly the rows it names, and the cap room', () => {
       askResend(r.ask, r.api, await r.row('AAM492-41'), NOW, noop);
       await r.asked();
       const text = r.c.open!.lines.join('\n');
-      expect(text, done).toMatch(/^Room this hour: 1 of 2\. When: now\.$/m);
+      expect(r.c.open!.lines, done).toContain(t('resends-acts.send-cap', { cap: t('resends-acts.room', { room: 1, per: 2 }), when: t('resends-acts.when-now') }));
       expect(text, done).not.toMatch(/waits?:/);
       expect(r.calls('parts_list'), done).toHaveLength(1);
     }
@@ -340,10 +377,14 @@ describe('RESENDS A: exactly the rows it names, and the cap room', () => {
     await r.asked();
     // W3 review N5: what waits doesn't go by itself; the operator presses again after the reset.
     const at = resetsText(r.core.partAsks.find((a) => a.request === 'AAM495-30')!.at + 3600);
-    expect(r.c.open!.lines.join('\n')).toMatch(new RegExp(`^1 send\\(s\\) go now; 1 waits: press s or A again after ${at} \\(HELD-CAP\\)\\. For these 2 request\\(s\\)`, 'm'));
-    expect(r.c.open!.lines.join('\n')).toMatch(/^Room this hour: 1 of 2\.$/m);
-    const wrote = r.c.open!.lines.find((l) => l.startsWith('resend all:'))!;
-    expect(wrote).toMatch(/resend all: 1 send\(s\);.*1 waits: press s or A again after \d\d:\d\dZ$/);
+    const wait = t('resends-acts.wait', { n: 1, verb: t('resends-acts.waits'), at });
+    expect(r.c.open!.lines).toContain(t('resends-acts.all-head-some', { room: 1, wait, named: bothRequests() }));
+    expect(r.c.open!.lines).toContain(t('resends-acts.all-room', { room: t('resends-acts.room', { room: 1, per: 2 }) }));
+    const done = t('resends-acts.all-done', { sent: 1, held: '' });
+    const wrote = r.c.open!.lines.find((l) => l.startsWith(done))!;
+    const replyAt = wrote.match(/\b\d{2}:\d{2}Z\b/)?.[0];
+    expect(replyAt).toBeDefined();
+    expect(wrote).toBe([done, t('resends-acts.all-answered', { n: 1 }), t('resends-acts.wait', { n: 1, verb: t('resends-acts.waits'), at: replyAt ?? '' })].join('; '));
     expect(wrote).not.toMatch(/until|by itself/);
   });
 
@@ -353,7 +394,7 @@ describe('RESENDS A: exactly the rows it names, and the cap room', () => {
     askResendAll(r.ask, r.api, NOW, noop);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe('nothing sent: what waits was asked for again after two resends (FLAGGED: AAM494-8); s sends each');
+    expect(r.notes.at(-1)).toBe(sheetT('resends-acts.all-flagged', { list: "AAM494-8" }));
   });
 
   it('counts pooled sends once: two stations asking for one part is one send', () => {
@@ -379,11 +420,11 @@ describe('RESENDS d', () => {
     await r.asked();
     expect(r.c.open).not.toBeNull();
     expect(r.c.open!.spec.gate).toBeUndefined();
-    expect(r.c.open!.lines.join('\n')).toMatch(/Nothing is sent\./);
+    expect(r.c.open!.lines).toContain(t('resends-acts.drop-nothing-sent'));
     expect(r.calls('parts_queue_drop')).toHaveLength(0);
     await r.c.yes(r.c.open!);
     expect(r.calls('parts_queue_drop')).toEqual([{ cmd: 'parts_queue_drop', request: 'AAM494-8' }]);
-    expect(r.notes.at(-1)).toBe('dropped 1 part(s) AAM494 asked for (request AAM494-8)');
+    expect(r.notes.at(-1)).toBe(sheetT('resends-acts.dropped', { n: "1", station: "AAM494", request: "AAM494-8" }));
     expect((await r.row('AAM494-8')).state).toBe('DROPPED');
     expect(r.calls('parts_queue_send')).toHaveLength(0);
   });
@@ -411,7 +452,12 @@ describe('W2 review leftovers (N2, N3, N6, N7)', () => {
     await r.asked();
     // No room: nothing is written to key, so nothing is asked; the line says what waits.
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toMatch(/request AAM492-41: 0 send\(s\) for 0 station\(s\); 2 wait: press s or A again after \d\d:\d\dZ$/);
+    const at = r.notes.at(-1)?.match(/\b\d{2}:\d{2}Z\b/)?.[0];
+    expect(at).toBeDefined();
+    expect(r.notes.at(-1)).toBe([
+      t('resends-acts.result', { what: t('resends-acts.what-request', { request: 'AAM492-41' }), sends: 0, stations: 0 }),
+      t('resends-acts.wait', { n: 2, verb: t('resends-acts.wait-pl'), at: at ?? '' }),
+    ].join('; '));
   });
   it('N2: with no room this hour, A\'s headline says nothing goes now and all wait', async () => {
     const r = rig();
@@ -429,7 +475,14 @@ describe('W2 review leftovers (N2, N3, N6, N7)', () => {
     r.core.partAsks.find((a) => a.request === 'AAM495-30')!.at = r.core.partAsks[0].asked + 2000;
     askResend(r.ask, r.api, await r.row('AAM492-41'), NOW, noop);
     await r.asked();
-    expect(r.c.open!.lines.join('\n')).toMatch(/Room this hour: 1 of 2: 1 go now \(HELD-CAP for the rest\); 1 waits: press s or A again after \d\d:\d\dZ\. When: now\./);
+    const at = resetsText(r.core.partAsks.find((a) => a.request === 'AAM495-30')!.at + 3600);
+    expect(r.c.open!.lines).toContain(t('resends-acts.send-cap', {
+      cap: t('resends-acts.cap-some', {
+        base: t('resends-acts.room', { room: 1, per: 2 }), room: 1,
+        wait: t('resends-acts.wait', { n: 1, verb: t('resends-acts.waits'), at }),
+      }),
+      when: t('resends-acts.when-now'),
+    }));
   });
   it('N3: s reads the queue in its own check: a row answered since the screen read it is refused, not asked', async () => {
     const r = rig();
@@ -440,7 +493,7 @@ describe('W2 review leftovers (N2, N3, N6, N7)', () => {
     await r.asked();
     expect(r.calls('parts_queue').length).toBe(before + 1);
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe('not sent: nothing left to send in AAM493-12 (SENT)');
+    expect(r.notes.at(-1)).toBe(t('resends-acts.nothing-left', { request: 'AAM493-12', state: 'SENT' }));
   });
   it('N3: s reads EMCON from the queue as it is now, not as the screen last read it', async () => {
     const r = rig();
@@ -449,7 +502,7 @@ describe('W2 review leftovers (N2, N3, N6, N7)', () => {
     askResend(r.ask, r.api, stale, NOW, noop);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe(`not sent: ${emconNow()}`);
+    expect(r.notes.at(-1)).toBe(t('resends-acts.not-sent', { why: emconNow() }));
   });
   it('N3: the question shows the row as it is now (FLAGGED since the screen read it)', async () => {
     const r = rig();
@@ -457,7 +510,7 @@ describe('W2 review leftovers (N2, N3, N6, N7)', () => {
     r.core.partAsks.find((a) => a.request === 'AAM493-12')!.state = 'flagged';
     askResend(r.ask, r.api, stale, NOW, noop);
     await r.asked();
-    expect(r.c.open!.lines.join('\n')).toMatch(/asked again after two resends \(FLAGGED\): this sends it once more/);
+    expect(r.c.open!.lines.join('\n')).toContain(expectedSheetText('resends-acts.send-flagged'));
   });
   it('N6: d names only the parts the core will drop, and says the rest are not touched', async () => {
     const r = rig();
@@ -467,11 +520,11 @@ describe('W2 review leftovers (N2, N3, N6, N7)', () => {
     askDrop(r.ask, r.api, await r.row('AAM492-41'), noop);
     await r.asked();
     const text = r.c.open!.lines.join('\n');
-    expect(text).toMatch(/^Drop parts 3 4 of tape PRAC1 that AAM492 asked for in request AAM492-41 \(part 3 waiting, part 4 asked for again \(FLAGGED\)\): they are not resent to it\.$/m);
-    expect(text).toMatch(/^Not touched: part 2 sent\.$/m);
+    expect(text).toContain(dropLine('AAM492', 'AAM492-41', [3, 4], [partState(3, 'waiting'), partState(4, 'flagged')].join(', ')));
+    expect(text).toContain(t('resends-acts.drop-kept', { words: partState(2, 'sent') }));
     expect(r.calls('parts_list').map((c) => c.all)).toEqual(['Y']);
     await r.c.yes(r.c.open!);
-    expect(r.notes.at(-1)).toBe('dropped 2 part(s) AAM492 asked for (request AAM492-41)');
+    expect(r.notes.at(-1)).toBe(sheetT('resends-acts.dropped', { n: "2", station: "AAM492", request: "AAM492-41" }));
     const st = (n: number) => r.core.partAsks.find((a) => a.request === 'AAM492-41' && a.part === n)!.state;
     expect([st(2), st(3), st(4)]).toEqual(['sent', 'dropped', 'dropped']);
   });
@@ -482,7 +535,7 @@ describe('W2 review leftovers (N2, N3, N6, N7)', () => {
     askDrop(r.ask, r.api, stale, noop);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe('not dropped: nothing left to drop in AAM493-12: part 2 sent');
+    expect(r.notes.at(-1)).toBe(t('resends-acts.drop-nothing', { request: 'AAM493-12', parts: partState(2, 'sent') }));
   });
   it('ruling 3: d reads each part\'s own state (parts_list), right even when one station asks twice for the same part', async () => {
     const r = rig();
@@ -493,12 +546,12 @@ describe('W2 review leftovers (N2, N3, N6, N7)', () => {
     askDrop(r.ask, r.api, await r.row('AAM492-41'), noop);
     await r.asked();
     const text = r.c.open!.lines.join('\n');
-    expect(text).toMatch(/^Drop part 3 of tape PRAC1 that AAM492 asked for in request AAM492-41 \(part 3 waiting\): it is not resent to it\.$/m);
-    expect(text).toMatch(/^Not touched: part 2 sent\.$/m);
+    expect(text).toContain(dropLine('AAM492', 'AAM492-41', [3], partState(3, 'waiting')));
+    expect(text).toContain(t('resends-acts.drop-kept', { words: partState(2, 'sent') }));
     r.c.no();
     askDrop(r.ask, r.api, await r.row('AAM492-50'), noop);
     await r.asked();
-    expect(r.c.open!.lines[0]).toBe('Drop part 2 of tape PRAC1 that AAM492 asked for in request AAM492-50 (part 2 waiting): it is not resent to it.');
+    expect(r.c.open!.lines[0]).toBe(dropLine('AAM492', 'AAM492-50', [2], partState(2, 'waiting')));
     await r.c.yes(r.c.open!);
     expect(r.core.partAsks.filter((a) => a.part === 2 && a.station === 'AAM492').map((a) => `${a.request}:${a.state}`)).toEqual(['AAM492-41:sent', 'AAM492-50:dropped']);
   });
@@ -511,8 +564,8 @@ describe('W2 review leftovers (N2, N3, N6, N7)', () => {
     push(3, 'waiting');
     askDrop(r.ask, r.api, await r.row('AAM496-7'), noop);
     await r.asked();
-    expect(r.c.open!.lines[0]).toBe('Drop part 3 of tape PRAC1 that AAM496 asked for in request AAM496-7 (part 3 waiting): it is not resent to it.');
-    expect(r.c.open!.lines[1]).toBe('Not touched: part 1 held for the net slot, part 2 dropped.');
+    expect(r.c.open!.lines[0]).toBe(dropLine('AAM496', 'AAM496-7', [3], partState(3, 'waiting')));
+    expect(r.c.open!.lines[1]).toBe(t('resends-acts.drop-kept', { words: [partState(1, 'held'), partState(2, 'dropped')].join(', ') }));
     await r.c.yes(r.c.open!);
     expect(r.core.partAsks.filter((a) => a.request === 'AAM496-7').map((a) => a.state)).toEqual(['held', 'dropped', 'dropped']);
   });
@@ -524,7 +577,7 @@ describe('W2 review leftovers (N2, N3, N6, N7)', () => {
     askDrop(r.ask, r.api, await r.row('AAM492-41'), noop);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toMatch(/^not dropped: the parts list can't be read/);
+    expect(r.notes.at(-1)).toBe(t('resends-acts.drop-unread', { why: 'no reply from the core' }));
   });
   it('N7: d drops the row it was given, not the first one in the queue', async () => {
     const r = rig();

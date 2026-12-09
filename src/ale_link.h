@@ -21,6 +21,7 @@
 
 #pragma once
 
+#include "ale_aqc.h"
 #include "freq_shift.h"
 #include "Modem/ale2g_modem.h"
 #include "FSK/ale_waveform.h"
@@ -46,6 +47,7 @@ namespace gale::alelink {
 constexpr double TW = 392.0 / 3.0;  // on-air word, 130.67 ms
 constexpr double TRW = 392.0;       // redundant word: one 49-symbol frame (3 Tw)
 constexpr double TLWW = TRW;        // last word wait
+constexpr double AQC_PSK_TAIL_MS = 56;  // optional post-PART2 sequence and guards, A.5.8.1.6.1
 constexpr double TDRW = 2 * TRW;    // detect redundant word period, 784 ms
 constexpr double TS_MAX = 50000;     // maximum scan period Ts max, 50 s (Table A-XV): the longest scanning call
 // A frame is over when its audio has gone Tlww plus end_ms past its last word (docs/ale-link.md, "The
@@ -195,6 +197,7 @@ struct RxWord {
     double sinad_db = 0;
     double t_end = 0;        // ms, when the word ended (to the chunk the driver pushed)
     double offset_hz = 0;
+    bool aqc = false;
 };
 
 // 48 kHz to 8 kHz: windowed-sinc low-pass at 3.4 kHz, then every sixth sample.
@@ -252,10 +255,12 @@ class Rx {
 public:
     using Callback = std::function<void(const RxWord&)>;
 
-    Rx(const std::vector<double>& offsets, unsigned max_fec, Callback cb) : max_fec_(max_fec), cb_(std::move(cb)) {
+    Rx(const std::vector<double>& offsets, unsigned max_fec, Callback cb, bool aqc_enabled = false)
+        : max_fec_(max_fec), cb_(std::move(cb)) {
         for (double off : offsets) branches_.push_back(std::make_unique<Branch>(off));
         for (auto& b : branches_) {
             Branch* bp = b.get();
+            if (aqc_enabled) bp->demod.set_alternate_word_validator(aqc::receive_word);
             bp->demod.set_word_callback([this, bp](const ale::ALEWord& w) { word(w, bp->offset_hz); });
         }
     }
@@ -284,7 +289,8 @@ private:
 
     void word(const ale::ALEWord& w, double off) {
         // The same slot from another branch (within half a word): already reported.
-        if (t_ - last_valid_t_ < TRW / 2 && w.valid) return;
+        const bool clean_aqc_takeover = w.alternate_format && w.fec_errors == 0 && last_valid_corrected_;
+        if (t_ - last_valid_t_ < TRW / 2 && w.valid && !clean_aqc_takeover) return;
         RxWord r;
         r.type = w.type;
         r.payload = w.raw_payload & 0x1FFFFF;
@@ -295,8 +301,11 @@ private:
         r.sinad_db = w.sinad_db;
         r.t_end = t_;
         r.offset_hz = off;
-        if (r.valid) last_valid_t_ = t_;
-        else if (t_ - last_any_t_ < TRW / 2) return;
+        r.aqc = w.alternate_format;
+        if (r.valid) {
+            last_valid_t_ = t_;
+            last_valid_corrected_ = r.fec > 0;
+        } else if (t_ - last_any_t_ < TRW / 2) return;
         last_any_t_ = t_;
         cb_(r);
     }
@@ -306,6 +315,7 @@ private:
     std::vector<std::unique_ptr<Branch>> branches_;
     std::vector<int16_t> shifted_;
     double t_ = 0, last_valid_t_ = -1e18, last_any_t_ = -1e18;
+    bool last_valid_corrected_ = false;
 };
 
 // Channel busy on level (listen before transmit, A.5.4.7): the power of each block of
@@ -433,6 +443,9 @@ struct Frame {
                                   // its calling cycle (CMD, TIS, TWAS); -1 when the first valid word
                                   // is not a TO word, or no such word follows
     int words = 0, valid_words = 0;
+    std::optional<aqc::UnitKind> aqc_kind;
+    unsigned aqc_resource = 15;
+    std::optional<aqc::MeetMe> aqc_channel;
 };
 
 inline Frame parse_frame(const std::vector<RxWord>& ws) {
@@ -509,6 +522,58 @@ inline Frame parse_frame(const std::vector<RxWord>& ws) {
     return f;
 }
 
+inline Frame parse_aqc_frame(const std::vector<RxWord>& words) {
+    Frame frame;
+    LqaMeter meter;
+    std::vector<std::uint32_t> raw;
+    bool baseline_command_word = false;
+    for (const auto& word : words) {
+        ++frame.words;
+        meter.add(word.valid && !word.uncorrectable, word.unanimous, word.sinad_db);
+        if (!word.valid) continue;
+        if (!word.aqc) {
+            if (raw.size() < 4) return {};
+            baseline_command_word = true;
+        }
+        if (!frame.valid_words) {
+            frame.t_first_end = word.t_end;
+            frame.first_fec = word.fec;
+        }
+        frame.t_last_end = word.t_end;
+        ++frame.valid_words;
+        raw.push_back((static_cast<unsigned>(word.type) << 21) | word.payload);
+    }
+    if (raw.size() == 8) {
+        const auto target = aqc::read_address(raw[0], raw[1]);
+        const auto source = aqc::read_address(raw[2], raw[3]);
+        if (target && target->type == aqc::Type::to && target->first_data == 1 &&
+            target->second_data == 15 && source && source->type == aqc::Type::inlink &&
+            source->first_data == 9 && source->second_data == 14) {
+            frame.aqc_channel = aqc::read_meetme({raw[4], raw[5], raw[6], raw[7]});
+            // The validated envelope can be rejected without accepting
+            // any dial or mode from a failed command section.
+            frame.aqc_kind = aqc::UnitKind::channel_definition;
+            frame.to.push_back(target->address);
+            frame.from = source->address;
+            frame.measured = meter.result();
+            return frame;
+        }
+    }
+    if (baseline_command_word) return {};
+    const auto decoded = aqc::read_unit_frame(raw);
+    if (!decoded) return {};
+    frame.aqc_kind = decoded->kind;
+    frame.from = decoded->source.address;
+    if (decoded->source.type == aqc::Type::tis) frame.concl = PreambleType::TIS;
+    if (decoded->source.type == aqc::Type::twas) frame.concl = PreambleType::TWAS;
+    if (decoded->destination) {
+        frame.to.push_back(decoded->destination->address);
+        frame.aqc_resource = decoded->destination->second_data;
+    }
+    frame.measured = meter.result();
+    return frame;
+}
+
 // ---------------------------------------------------------------- the controller
 
 struct Config {
@@ -521,6 +586,8 @@ struct Config {
     double retry_jitter_ms = 2000;  // a repeated call waits a random 0 to this long more, so two
                                     // stations whose calls crossed do not cross again (our choice)
     double end_ms = 150;            // after the last word plus Tlww: decode allowance before a frame is over
+    bool aqc_enabled = false;      // accept individual AQC setup frames as well as baseline
+    std::uint16_t aqc_resources = 1u << aqc::undeclared_resource;
     bool lqa = true;                // calls ask for LQA (KA1 = 1); acknowledgments carry ours
     bool twas_on_twa = true;        // Twa expiry sends a TWAS (A.5.5.3.5.2, recommended)
     bool phase = true;              // replies keep the received redundant word phase (Trwp, Annex B)
@@ -551,7 +618,7 @@ struct ReplyStart {
 };
 
 struct Event {
-    enum Kind { LINKED, FAILED, UNLINKED, CALLED, AMD, TX_START, TX_END, FRAME, STATE, HELD } kind;
+    enum Kind { LINKED, FAILED, UNLINKED, CALLED, AMD, TX_START, TX_END, FRAME, STATE, HELD, CHANNEL_OFFER, CHANNEL_RESULT } kind;
     std::string peer;
     std::string text;  // reason, AMD text, or detail
     bool caller = false;
@@ -572,13 +639,15 @@ inline const char* kind_name(Event::Kind k) {
         case Event::FRAME: return "FRAME";
         case Event::STATE: return "STATE";
         case Event::HELD: return "HELD";
+        case Event::CHANNEL_OFFER: return "CHANNEL_OFFER";
+        case Event::CHANNEL_RESULT: return "CHANNEL_RESULT";
     }
     return "?";
 }
 
 class Controller {
 public:
-    enum class Hs { NONE, LBT, CALL_TX, WAIT_RESPONSE, ACK_TX, RESPOND_TX, WAIT_ACK, TERM_TX };
+    enum class Hs { NONE, LBT, CALL_TX, WAIT_RESPONSE, ACK_TX, RESPOND_TX, WAIT_ACK, TERM_TX, CHANNEL_TX, CHANNEL_WAIT, CHANNEL_DECIDE, CHANNEL_REPLY_TX };
 
     static const char* hs_name(Hs h) {
         switch (h) {
@@ -590,12 +659,18 @@ public:
             case Hs::RESPOND_TX: return "responding";
             case Hs::WAIT_ACK: return "awaiting acknowledgment";
             case Hs::TERM_TX: return "terminating";
+            case Hs::CHANNEL_TX: return "channel-offer";
+            case Hs::CHANNEL_WAIT: return "channel-wait";
+            case Hs::CHANNEL_DECIDE: return "channel-decide";
+            case Hs::CHANNEL_REPLY_TX: return "channel-reply";
         }
         return "?";
     }
 
     struct Link {
         bool caller = false;
+        bool aqc = false;
+        unsigned aqc_resource = aqc::undeclared_resource;
         double since = 0, last_activity = 0;
         Lqa rx, tx;
         std::optional<ReplyStart> reply;  // a link we called: where the response started
@@ -652,15 +727,51 @@ public:
     // made is reported again at once. scan_ms above 0: `peer` may be scanning, so the call opens
     // with a scanning call of that length (Tsc, A.5.5.3.1), at most Ts max (Table A-XV), and waits
     // Twrt = Twr + Tt for the response; 0: a single-channel call (Tsc = 0, Annex B).
-    void link(const std::string& peer, double now, const std::string& amd = "", double scan_ms = 0) {
+    void link(const std::string& peer, double now, const std::string& amd = "", double scan_ms = 0,
+              bool use_aqc = false, unsigned resource = aqc::undeclared_resource) {
+        if (use_aqc && !aqc::supports_resource(cfg_.aqc_resources, resource)) {
+            fail(peer, "requested AQC resource is unavailable locally", now);
+            return;
+        }
+        if (use_aqc && (!cfg_.aqc_enabled || !amd.empty() ||
+                        !aqc::make_address(aqc::Type::tis, cfg_.self, 0, 0) ||
+                        !aqc::make_address(aqc::Type::to, peer, 0, 0))) {
+            fail(peer, "AQC requires enabled setup, individual AQC addresses and no inline AMD", now);
+            return;
+        }
         if (links_.count(peer)) {
             emit_linked(peer, now);
             return;
         }
         for (auto& r : requests_)
             if (r.peer == peer) return;  // already asked
-        requests_.push_back({peer, amd, now, std::clamp(scan_ms, 0.0, TS_MAX)});
+        requests_.push_back({peer, amd, now, std::clamp(scan_ms, 0.0, TS_MAX), use_aqc, resource});
         start_next(now);
+    }
+
+    bool offer_channel(const std::string& peer, const aqc::MeetMe& channel, double now) {
+        const auto link = links_.find(peer);
+        if (hs_ != Hs::NONE || tx_ || tx_out_ || held_ || hold_asked_ || link == links_.end() ||
+            !link->second.aqc || !link->second.caller) return false;
+        auto words = aqc::make_channel_definition(peer, cfg_.self, channel);
+        if (!words) return false;
+        hs_peer_ = peer;
+        hs_caller_ = true;
+        deadline_ = now + cfg_.busy_max_ms;
+        set_hs(Hs::CHANNEL_TX, now);
+        tx_ = TxFrame{std::move(*words), now};
+        return true;
+    }
+
+    bool reply_channel(const std::string& peer, bool accepted, double now) {
+        if (hs_ != Hs::CHANNEL_DECIDE || hs_peer_ != peer || !linked(peer) || now >= deadline_)
+            return false;
+        const auto words = aqc::make_inlink_reply(cfg_.self, accepted);
+        if (!words) return false;
+        channel_reply_accepted_ = accepted;
+        set_hs(Hs::CHANNEL_REPLY_TX, now);
+        tx_ = TxFrame{{words->begin(), words->end()}, reply_time(channel_offer_end_, now)};
+        return true;
     }
 
     // End the link to `peer` with a TWAS frame (A.5.5.3.5). Not linked: reported as such.
@@ -680,7 +791,10 @@ public:
             push({Event::UNLINKED, peer, "not linked", false, {}, {}, now});
             return;
         }
-        terms_.push_back(peer);
+        if (hs_peer_ == peer && !tx_out_ && (hs_ == Hs::CHANNEL_WAIT || hs_ == Hs::CHANNEL_DECIDE ||
+                hs_ == Hs::CHANNEL_TX || hs_ == Hs::CHANNEL_REPLY_TX))
+            channel_result("released", now);
+        terms_.push_back({peer, links_.at(peer).aqc, false});
         start_next(now);
     }
 
@@ -695,6 +809,15 @@ public:
 
     // A word decoded, valid or not (an on-grid word that failed is counted for BER only).
     void on_word(const RxWord& w, double now) {
+        // The tracker can replace a weak cold-lock anchor. When the
+        // earlier candidate overlaps the clean AQC word, discard it
+        // before classifying the frame.
+        if (w.valid && w.aqc && w.fec == 0 && frame_.size() == 1 &&
+            frame_.front().valid && frame_.front().fec > 0 &&
+            w.t_end - last_valid_end_ < TRW - ale::TTONE_MS) {
+            frame_.clear();
+            held_invalid_.clear();
+        }
         if (frame_.empty() || (w.valid && last_valid_end_ >= 0 && w.t_end - last_valid_end_ > 1.5 * TRW)) {
             if (!frame_.empty()) finish_frame(now);
         }
@@ -706,6 +829,11 @@ public:
         held_invalid_.clear();
         frame_.push_back(w);
         last_valid_end_ = w.t_end;
+        // AQC's fixed address form can complete a frame without waiting
+        // Tlww. Only a successfully parsed, complete transaction qualifies.
+        complete_aqc_ = cfg_.aqc_enabled &&
+                        ((w.aqc && w.type == PreambleType::FROM) || w.type == PreambleType::CMD) &&
+                        parse_aqc_frame(frame_).aqc_kind.has_value();
         last_busy_ = std::max(last_busy_, w.t_end);
     }
 
@@ -738,12 +866,18 @@ public:
                 deadline_ = t_end + cfg_.twr_ms + (hs_scan_ms_ > 0 ? cfg_.tt_ms : 0.0) + TDRW + cfg_.end_ms;
                 break;
             case Hs::RESPOND_TX:
+                if (hs_aqc_ && hs_aqc_refused_) {
+                    set_hs(Hs::NONE, t_end);
+                    break;
+                }
                 set_hs(Hs::WAIT_ACK, t_end);
                 deadline_ = t_end + cfg_.twr_ms + TDRW + cfg_.end_ms;
                 break;
             case Hs::ACK_TX: {
                 Link& l = links_[hs_peer_];
                 l.caller = true;
+                l.aqc = hs_aqc_;
+                l.aqc_resource = hs_aqc_resource_;
                 l.since = l.last_activity = t_end;
                 l.rx = peer_lqa_rx_;
                 l.tx = peer_lqa_tx_;
@@ -754,6 +888,13 @@ public:
                 drop_request(p);
                 break;
             }
+            case Hs::CHANNEL_TX:
+                set_hs(Hs::CHANNEL_WAIT, t_end);
+                deadline_ = t_end + cfg_.twr_ms + TDRW + cfg_.end_ms;
+                break;
+            case Hs::CHANNEL_REPLY_TX:
+                channel_result(channel_reply_accepted_ ? "reply sent" : "rejection sent", t_end);
+                break;
             case Hs::TERM_TX: {
                 const std::string p = hs_peer_;
                 links_.erase(p);
@@ -789,11 +930,15 @@ public:
                 set_hs(Hs::NONE, now);
                 fail(p, "not keyed: " + why, now);
                 break;
+            case Hs::CHANNEL_TX:
+            case Hs::CHANNEL_REPLY_TX:
+                channel_result("not keyed: " + why, now);
+                break;
             case Hs::TERM_TX: {
                 links_.erase(p);
                 set_hs(Hs::NONE, now);
                 if (!term_reason_.empty())
-                    push({Event::UNLINKED, p, term_reason_ + " (TWAS not keyed: " + why + ")", false, {}, {}, now});
+                    push({Event::UNLINKED, p, term_reason_ + (hs_aqc_ ? " (INLINK not keyed: " : " (TWAS not keyed: ") + why + ")", false, {}, {}, now});
                 break;
             }
             default:
@@ -812,11 +957,11 @@ public:
             for (auto it = links_.begin(); it != links_.end();) {
                 if (now - it->second.last_activity >= cfg_.twa_ms && !(hs_ == Hs::TERM_TX && hs_peer_ == it->first)) {
                     const std::string p = it->first;
+                    const bool aqc = it->second.aqc;
                     it = links_.erase(it);
                     push({Event::UNLINKED, p, "no activity for Twa", false, {}, {}, now});
                     if (cfg_.twas_on_twa) {
-                        terms_.push_back(p);
-                        twa_terms_.push_back(p);
+                        terms_.push_back({p, aqc, true});
                     }
                 } else {
                     ++it;
@@ -833,6 +978,16 @@ public:
                 } else if (!busy(now) && now - last_busy_ >= cfg_.twt_ms && now >= lbt_not_before_) {
                     send_call(now);
                 }
+                break;
+            case Hs::CHANNEL_WAIT:
+                if (!linked(hs_peer_) || now >= receive_deadline(deadline_))
+                    channel_result("no reply", now);
+                break;
+            case Hs::CHANNEL_DECIDE:
+            case Hs::CHANNEL_TX:
+            case Hs::CHANNEL_REPLY_TX:
+                if (!tx_out_ && (!linked(hs_peer_) || now >= deadline_))
+                    channel_result("expired", now);
                 break;
             case Hs::WAIT_RESPONSE:
             case Hs::WAIT_ACK:
@@ -851,6 +1006,9 @@ public:
     // The frame to transmit now, if any. The driver transmits it and calls on_tx_done().
     std::optional<std::vector<uint32_t>> take_tx(double now) {
         if (!tx_ || tx_out_ || held_ || now < tx_->not_before) return std::nullopt;
+        if (hs_ == Hs::CHANNEL_TX && now < last_busy_ + cfg_.twt_ms) return std::nullopt;
+        if ((hs_ == Hs::CHANNEL_TX || hs_ == Hs::CHANNEL_REPLY_TX) &&
+            (busy(now) || now >= deadline_)) return std::nullopt;
         auto w = std::move(tx_->words);
         tx_.reset();
         tx_out_ = true;
@@ -864,11 +1022,21 @@ public:
             if (!t || x < *t) t = x;
         };
         if (!frame_.empty()) take(receive_deadline(frame_end()));
-        if (tx_ && !tx_out_ && !held_) take(tx_->not_before);
+        if (tx_ && !tx_out_ && !held_) {
+            if (hs_ == Hs::CHANNEL_TX) {
+                if (!level_busy_ && frame_.empty()) take(std::max(tx_->not_before, last_busy_ + cfg_.twt_ms));
+            } else if (hs_ != Hs::CHANNEL_REPLY_TX || (!level_busy_ && frame_.empty())) {
+                take(tx_->not_before);
+            }
+        }
         if (hs_ == Hs::LBT) take(std::max(last_busy_ + cfg_.twt_ms, lbt_not_before_));
         if ((hs_ == Hs::WAIT_RESPONSE || hs_ == Hs::WAIT_ACK) &&
             (frame_.empty() || first_valid_end() > deadline_))
             take(receive_deadline(deadline_));
+        if (hs_ == Hs::CHANNEL_WAIT) take(receive_deadline(deadline_));
+        if (hs_ == Hs::CHANNEL_DECIDE ||
+            (!tx_out_ && (hs_ == Hs::CHANNEL_TX || hs_ == Hs::CHANNEL_REPLY_TX)))
+            take(deadline_);
         if (cfg_.twa_ms > 0)
             for (const auto& [p, l] : links_) take(l.last_activity + cfg_.twa_ms);
         return t;
@@ -884,6 +1052,8 @@ private:
         std::string peer, amd;
         double t;
         double scan_ms = 0;  // the scanning call's length, Tsc; 0: single channel
+        bool use_aqc = false;
+        unsigned resource = aqc::undeclared_resource;
     };
 
     bool busy(double) const { return level_busy_ || !frame_.empty() || tx_out_ || held_; }
@@ -898,8 +1068,11 @@ private:
         push({Event::HELD, "", "", false, {}, {}, now});
     }
 
-    // The frame's end: Tlww plus the decode allowance past its last valid word.
-    double frame_end() const { return last_valid_end_ + TLWW + cfg_.end_ms; }
+    // Wait for a trailing PSK sequence where AQC identifies the last
+    // word. Incomplete and baseline frames keep the normal Tlww.
+    double frame_end() const {
+        return last_valid_end_ + (complete_aqc_ ? AQC_PSK_TAIL_MS : TLWW) + cfg_.end_ms;
+    }
 
     // A driver that reports audio may catch up before the clock backstop.
     // The frame and reply still have to meet their original sample-time limits.
@@ -927,6 +1100,12 @@ private:
         }
     }
 
+    void channel_result(const std::string& result, double now) {
+        push({Event::CHANNEL_RESULT, hs_peer_, result, hs_caller_, {}, {}, now});
+        tx_.reset();
+        set_hs(Hs::NONE, now);
+    }
+
     void fail(const std::string& peer, const std::string& why, double now) {
         push({Event::FAILED, peer, why, false, {}, {}, now});
     }
@@ -945,24 +1124,26 @@ private:
     void start_next(double now) {
         if (hs_ != Hs::NONE || tx_ || tx_out_ || hold_asked_) return;
         while (!terms_.empty()) {
-            const std::string p = terms_.front();
+            auto term = std::move(terms_.front());
             terms_.pop_front();
-            const bool twa = std::find(twa_terms_.begin(), twa_terms_.end(), p) != twa_terms_.end();
-            twa_terms_.erase(std::remove(twa_terms_.begin(), twa_terms_.end(), p), twa_terms_.end());
+            const auto& p = term.peer;
+            const bool twa = term.expired;
             if (!twa && !links_.count(p)) continue;
             hs_peer_ = p;
             hs_caller_ = true;
-            term_reason_ = twa ? "TWAS sent after Twa" : "released";
+            hs_aqc_ = term.aqc;
+            term_reason_ = twa ? "" : "released";
             set_hs(Hs::TERM_TX, now);
+            if (hs_aqc_) {
+                auto words = aqc::make_unit_departure(p, cfg_.self);
+                tx_ = TxFrame{std::move(*words), now};
+                return;
+            }
             // "TO JOE, TO JOE, TWAS SAM" (A.5.5.3.5).
             std::vector<uint32_t> w = leading_call(p);
             auto c = address_words(PreambleType::TWAS, cfg_.self);
             w.insert(w.end(), c.begin(), c.end());
             tx_ = TxFrame{w, now};
-            if (twa) {
-                // Twa already unlinked it: the TWAS is a courtesy; no UNLINKED again.
-                term_reason_.clear();
-            }
             return;
         }
         if (requests_.empty()) return;
@@ -976,6 +1157,8 @@ private:
         hs_caller_ = true;
         hs_amd_ = requests_.front().amd;
         hs_scan_ms_ = requests_.front().scan_ms;
+        hs_aqc_ = requests_.front().use_aqc;
+        hs_aqc_resource_ = requests_.front().resource;
         tries_ = 0;
         lbt_start_ = now;
         lbt_not_before_ = now;
@@ -1018,6 +1201,15 @@ private:
 
     void send_call(double now) {
         ++tries_;
+        if (hs_aqc_) {
+            const auto pairs = static_cast<unsigned>(std::ceil(hs_scan_ms_ / (2 * TRW)));
+            auto words = aqc::make_unit_call(hs_peer_, cfg_.self, pairs, hs_aqc_resource_, 15);
+            peer_lqa_rx_ = peer_lqa_tx_ = Lqa{};
+            reply_.reset();
+            set_hs(Hs::CALL_TX, now);
+            tx_ = TxFrame{std::move(*words), now};
+            return;
+        }
         // [TO JO, TO JO, ...,] TO JOE, TO JOE, [CMD LQA], [CMD AMD...], TIS SAM (A.5.5.3, Figure A-29):
         // a scanning call first when the called station may be scanning (Tcc = Tsc + Tlc, Table A-XV).
         std::vector<uint32_t> w = scanning_call(hs_peer_, hs_scan_ms_);
@@ -1076,7 +1268,7 @@ private:
         r.decoded_ms = f.t_first_end - last_tx_end_;
         r.lag_ms = cfg_.rx_lag_ms + (f.first_fec == 0 ? DEMOD_COMMIT_MS : 0.0);
         r.ms = r.decoded_ms - TRW - r.lag_ms;
-        r.first_lost = f.lead_slots < 0 || size_t(f.lead_slots) < leading_call(cfg_.self).size();
+        r.first_lost = !f.aqc_kind && (f.lead_slots < 0 || size_t(f.lead_slots) < leading_call(cfg_.self).size());
         r.call_end_played = last_tx_played_;
         return r;
     }
@@ -1098,7 +1290,12 @@ private:
         held_invalid_.clear();
         const double last = last_valid_end_;
         last_valid_end_ = -1;
-        Frame f = parse_frame(ws);
+        complete_aqc_ = false;
+        const bool has_aqc = std::any_of(ws.begin(), ws.end(), [](const RxWord& word) {
+            return word.valid && word.aqc;
+        });
+        if (has_aqc && !cfg_.aqc_enabled) return;
+        Frame f = has_aqc ? parse_aqc_frame(ws) : parse_frame(ws);
         if (!f.valid_words) return;
         {
             std::string to;
@@ -1110,17 +1307,61 @@ private:
                           f.measured.sinad, f.has_lqa ? " lqa" : "", f.amd.empty() ? "" : " amd");
             push({Event::FRAME, f.from, b, false, {}, {}, last, f.t_first_end - TRW});
         }
+        if (f.aqc_kind == aqc::UnitKind::channel_definition) {
+            const auto link = links_.find(f.from);
+            if (hs_ == Hs::NONE && !held_ && !hold_asked_ && link != links_.end() &&
+                link->second.aqc && !link->second.caller && f.to.front() == cfg_.self) {
+                hs_peer_ = f.from;
+                channel_offer_end_ = last;
+                deadline_ = last + cfg_.twr_ms;
+                activity(f.from, last);
+                set_hs(Hs::CHANNEL_DECIDE, now);
+                std::string offer = "invalid-command";
+                if (f.aqc_channel) {
+                    const auto& channel = *f.aqc_channel;
+                    offer = std::to_string(channel.receive_units) + " " + std::to_string(channel.transmit_units) +
+                            (channel.receive_lsb ? " LSB" : " USB") + (channel.transmit_lsb ? " LSB" : " USB");
+                }
+                push({Event::CHANNEL_OFFER, f.from, std::move(offer), false, {}, {}, last});
+            }
+            return;
+        }
+        if (f.aqc_kind == aqc::UnitKind::inlink_ack || f.aqc_kind == aqc::UnitKind::inlink_nak) {
+            if (hs_ == Hs::CHANNEL_WAIT && hs_peer_ == f.from && linked(f.from) &&
+                f.t_first_end > last_tx_end_ && last <= deadline_) {
+                activity(f.from, last);
+                channel_result(f.aqc_kind == aqc::UnitKind::inlink_ack ? "accepted" : "rejected", now);
+            }
+            return;
+        }
+        if (f.aqc_kind == aqc::UnitKind::departure) {
+            const auto link = links_.find(f.from);
+            if (link != links_.end() && link->second.aqc && f.to.size() == 1 && f.to.front() == cfg_.self) {
+                links_.erase(link);
+                push({Event::UNLINKED, f.from, "terminated by peer (AQC INLINK)", false, {}, {}, now});
+            }
+            return;
+        }
         if (f.concl == PreambleType::UNKNOWN || f.from.empty()) return;  // no conclusion: not acted on
         const bool to_me = std::find(f.to.begin(), f.to.end(), cfg_.self) != f.to.end();
         if (!f.from.empty()) {
             auto it = links_.find(f.from);
             if (it != links_.end()) it->second.last_activity = std::max(it->second.last_activity, last);
         }
-        if (!to_me) return;
+        if (has_aqc) {
+            if (f.aqc_kind == aqc::UnitKind::conclusion) {
+                if (hs_ != Hs::WAIT_ACK || !hs_aqc_ || f.from != hs_peer_) return;
+            } else if (!to_me || !aqc::valid_resource(f.aqc_resource)) {
+                return;
+            }
+        } else if (!to_me) {
+            return;
+        }
         if (!f.amd.empty()) push({Event::AMD, f.from, f.amd, false, {}, {}, last});
 
         // The handshake under way.
-        if (hs_ == Hs::WAIT_RESPONSE && f.from == hs_peer_) {
+        if (hs_ == Hs::WAIT_RESPONSE && f.from == hs_peer_ && has_aqc == hs_aqc_ &&
+            (!has_aqc || f.aqc_kind == aqc::UnitKind::response)) {
             if (f.t_first_end > deadline_) return;  // too late
             if (f.concl == PreambleType::TWAS) {  // the called station refused (A.5.5.3.3)
                 const std::string p = hs_peer_;
@@ -1132,6 +1373,22 @@ private:
             peer_lqa_rx_ = f.measured;
             if (f.has_lqa) peer_lqa_tx_ = f.their_lqa;
             reply_ = reply_start(f);
+            if (has_aqc) {
+                const auto selected = static_cast<std::uint16_t>(1u << f.aqc_resource);
+                if (!aqc::supports_resource(cfg_.aqc_resources, f.aqc_resource) ||
+                    !aqc::select_resource(hs_aqc_resource_, selected)) {
+                    const auto peer = hs_peer_;
+                    set_hs(Hs::NONE, now);
+                    drop_request(peer);
+                    fail(peer, "unsupported AQC response resource", now);
+                    return;
+                }
+                hs_aqc_resource_ = f.aqc_resource;
+                auto ack = aqc::make_unit_ack(cfg_.self, 15, 15);
+                set_hs(Hs::ACK_TX, now);
+                tx_ = TxFrame{std::move(*ack), reply_time(last, now)};
+                return;
+            }
             // Acknowledgment: TO JOE, TO JOE, [CMD LQA], TIS SAM (A.5.5.3.4, Figure A-31).
             std::vector<uint32_t> w = leading_call(hs_peer_);
             if (cfg_.lqa) w.push_back(lqa_word(f.measured, false));
@@ -1141,7 +1398,8 @@ private:
             tx_ = TxFrame{w, reply_time(last, now)};
             return;
         }
-        if (hs_ == Hs::WAIT_ACK && f.from == hs_peer_) {
+        if (hs_ == Hs::WAIT_ACK && f.from == hs_peer_ && has_aqc == hs_aqc_ &&
+            (!has_aqc || f.aqc_kind == aqc::UnitKind::conclusion)) {
             if (f.t_first_end <= deadline_) {
                 const std::string p = hs_peer_;
                 if (f.concl == PreambleType::TWAS) {
@@ -1151,6 +1409,8 @@ private:
                 }
                 Link& l = links_[p];
                 l.caller = false;
+                l.aqc = hs_aqc_;
+                l.aqc_resource = hs_aqc_resource_;
                 l.since = l.last_activity = last;
                 l.rx = f.measured;
                 if (f.has_lqa) l.tx = f.their_lqa;
@@ -1163,9 +1423,14 @@ private:
             }
             // Late: a new call (A.5.5.3.4 NOTE 1), read below.
         }
+        if (has_aqc && f.aqc_kind != aqc::UnitKind::call) return;
         // Termination by the peer (A.5.5.3.5).
         if (f.concl == PreambleType::TWAS) {
-            if (links_.erase(f.from)) push({Event::UNLINKED, f.from, "terminated by peer (TWAS)", false, {}, {}, now});
+            const auto link = links_.find(f.from);
+            if (link != links_.end() && !link->second.aqc) {
+                links_.erase(link);
+                push({Event::UNLINKED, f.from, "terminated by peer (TWAS)", false, {}, {}, now});
+            }
             return;
         }
         // A new individual call to us (A.5.5.3.2): answer it, unless a handshake of our own
@@ -1188,8 +1453,24 @@ private:
         push({Event::CALLED, f.from, f.has_lqa && f.lqa_ka1 ? "lqa asked" : "", false, {}, {}, last});
         hs_peer_ = f.from;
         hs_caller_ = false;
+        hs_aqc_ = has_aqc;
         peer_lqa_rx_ = f.measured;
         peer_lqa_tx_ = Lqa{};
+        if (has_aqc) {
+            const auto selected = aqc::select_resource(f.aqc_resource, cfg_.aqc_resources);
+            hs_aqc_refused_ = !selected;
+            hs_aqc_resource_ = selected.value_or(f.aqc_resource);
+            auto words = aqc::make_unit_response(f.from, cfg_.self, hs_aqc_resource_, 15, 15,
+                selected ? aqc::Type::tis : aqc::Type::twas);
+            if (!words) {
+                set_hs(Hs::NONE, now);
+                fail(f.from, "the local address cannot answer AQC", now);
+                return;
+            }
+            set_hs(Hs::RESPOND_TX, now);
+            tx_ = TxFrame{std::move(*words), reply_time(last, now)};
+            return;
+        }
         // Response: TO SAM, TO SAM, [CMD LQA], TIS JOE (A.5.5.3.3, Figure A-30).
         std::vector<uint32_t> w = leading_call(f.from);
         if (f.has_lqa && f.lqa_ka1) w.push_back(lqa_word(f.measured, false));
@@ -1204,6 +1485,9 @@ private:
     std::string hs_peer_, hs_amd_, term_reason_;
     double hs_scan_ms_ = 0;  // the call under way's scanning call, Tsc (0: single channel)
     bool hs_caller_ = false;
+    bool hs_aqc_ = false;
+    bool hs_aqc_refused_ = false;
+    unsigned hs_aqc_resource_ = aqc::undeclared_resource;
     unsigned tries_ = 0;
     double lbt_start_ = 0, lbt_not_before_ = 0, deadline_ = 0, last_tx_end_ = -1e18;
     std::optional<ReplyStart> reply_;  // the response to the call under way: where it started
@@ -1222,11 +1506,18 @@ private:
     bool held_ = false, hold_asked_ = false;  // the station's modem holds the radio, or asks to
     std::vector<RxWord> frame_, held_invalid_;
     double last_valid_end_ = -1;
+    double channel_offer_end_ = 0;
+    bool channel_reply_accepted_ = false;
+    bool complete_aqc_ = false;
     double heard_ = -1;  // the newest sample heard (heard()); -1: the driver does not report it
     Lqa peer_lqa_rx_, peer_lqa_tx_;
     std::deque<Request> requests_;
-    std::deque<std::string> terms_;
-    std::vector<std::string> twa_terms_;
+    struct Termination {
+        std::string peer;
+        bool aqc;
+        bool expired;
+    };
+    std::deque<Termination> terms_;
     std::map<std::string, Link> links_;
     std::vector<Event> events_;
 };

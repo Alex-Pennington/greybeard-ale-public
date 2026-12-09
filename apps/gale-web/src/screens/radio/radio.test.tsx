@@ -2,6 +2,8 @@
 // App against the stub core, by keys and mouse. RADIO's h, H and r act at once through inStore,
 // with expect_store; c and p ask one question (jsdom events are untrusted, so the yes is proven
 // by running the asked act here and in the Playwright walk). Nothing else changes anything.
+import { screenDef } from '../../screens';
+import { fmt, keyWords, sheet, t as expectedSheetText } from '../../sheet';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../../App';
@@ -16,10 +18,14 @@ import { askRecord, parseRecord } from './acts';
 import { parseHold } from './direct';
 import { captureRows, nameTime, noSourceNote, sourceText } from './Captures';
 import { agoText, channelText, storeLine } from './common';
-import { sheet } from '../../sheet';
 import { clockLine } from './Health';
 import { radioClockText } from './Radio';
 import { txMatches, txRows } from './Calls';
+
+const escapePattern = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const slotPattern = (text: string, pattern: string) => new RegExp('^' +
+  text.split('\u0000').map(escapePattern).join(pattern) + '$');
+const secondsAgoPattern = escapePattern(fmt('radio-ago-s', { n: '\u0001' })).replace('\u0001', '\\d+');
 
 afterEach(() => {
   cleanup();
@@ -51,7 +57,7 @@ describe('keys and layers', () => {
       key('q');
       key(letter);
       expect(id()).toBe('MAIN');
-      expect(help()).toMatch(/under Station setup: press F8 first/);
+      expect(help()).toBe(expectedSheetText('note.station-only', { what: screenDef(sid).label }));
       key('F8');
       key(letter);
       expect(id()).toBe(sid);
@@ -66,9 +72,12 @@ describe('keys and layers', () => {
       key('F1');
       // The core's own page for the screen (src/core/core-guide), by its title.
       const title = /^TITLE (.*)$/m.exec(CORE_PAGES[`./core-guide/${sid}.page`])![1];
-      await waitFor(() => expect(bodyText()).toContain(`Guide: ${title} (`));
+      await waitFor(() => expect(screen.getByTestId('guide-page').textContent).toContain(title));
       key('Escape');
       expect(id()).toBe(sid);
+      // The rail is on MAIN only: the bar's q Start goes back to it.
+      fireEvent.click(screen.getByTestId('action-q'));
+      expect(id()).toBe('MAIN');
     }
   });
 });
@@ -76,23 +85,23 @@ describe('keys and layers', () => {
 describe('RADIO', () => {
   it('shows INCOMING, the plan, the window and its channels by name', async () => {
     setup({ layer: 'station', screen: 'RADIO' });
-    await waitFor(() => expect(screen.getByTestId('radio-view').textContent).toMatch(/^INCOMING/));
-    expect(screen.getByTestId('radio-incoming').textContent).toMatch(/^AAM492 called this station on PRAC-A, \d+ s ago/);
+    await waitFor(() => expect(screen.getByTestId('radio-view').textContent).toBe(expectedSheetText('radio.viewword.incoming')));
+    expect(screen.getByTestId('radio-incoming').textContent).toMatch(slotPattern(expectedSheetText('radio-incoming', { caller: 'AAM492', channel: 'PRAC-A', ago: '\u0000', clock: '\u0000' }), '.+'));
     expect(screen.getByTestId('radio-plan').textContent).toBe('day');
-    expect(screen.getByTestId('radio-window').textContent).toBe('1 of 3');
+    expect(screen.getByTestId('radio-window').textContent).toBe(expectedSheetText('radio-window', { window: 1, windows: 3 }));
     expect(screen.getByTestId('radio-channels').textContent).toBe('PRAC-A, PRAC-B');
-    expect(screen.getByTestId('radio-hold').textContent).toMatch(/^none/);
+    expect(screen.getByTestId('radio-hold').textContent).toBe(expectedSheetText('radio-hold.none'));
   });
   it('h holds the window shown at once, with the store expected; r releases', async () => {
     const { core } = setup({ layer: 'station', screen: 'RADIO' });
     await screen.findByTestId('radio-state');
     key('h');
-    await waitFor(() => expect(help()).toMatch(/^hold window 1 for 600 s \(r releases it\): the scanner takes it/));
+    await waitFor(() => expect(help()).toBe(expectedSheetText('radio.order.ok', { done: expectedSheetText('radio.hold.done', { window: 1, seconds: 600 }) })));
     expect(core.calls.find((c) => c.cmd === 'scanner_hold')).toMatchObject({ window: 1 });
     expect(core.expected.filter((e) => e.cmd === 'scanner_hold').map((e) => e.expect_store)).toEqual(['real']);
-    await waitFor(() => expect(screen.getByTestId('radio-hold').textContent).toMatch(/^window 1, 600 s left/));
+    await waitFor(() => expect(screen.getByTestId('radio-hold').textContent).toBe(expectedSheetText('radio-hold', { window: 1, left: 600 })));
     key('r');
-    await waitFor(() => expect(help()).toMatch(/^released: scanning again/));
+    await waitFor(() => expect(help()).toBe(expectedSheetText('radio.order.ok', { done: expectedSheetText('radio.release.done') })));
     expect(core.radio.orders).toEqual(['hold 1', 'release']);
   });
   it('H takes a window and seconds typed; a bad one says why and sends nothing', async () => {
@@ -102,7 +111,7 @@ describe('RADIO', () => {
     const f = await screen.findByTestId('f-radio');
     fireEvent.change(f, { target: { value: '9' } });
     fireEvent.keyDown(f, { key: 'Enter' });
-    expect(help()).toBe('not held: the plan has 3 window(s)');
+    expect(help()).toBe(expectedSheetText('radio.order.refused', { refused: expectedSheetText('radio.hold.refused'), why: expectedSheetText('radio.hold.why.plan', { n: 3 }) }));
     fireEvent.change(f, { target: { value: '2 300' } });
     fireEvent.keyDown(f, { key: 'Enter' });
     await waitFor(() => expect(core.radio.orders).toEqual(['hold 2 300']));
@@ -117,7 +126,7 @@ describe('RADIO', () => {
     expect(id()).toBe('RADIO');
     expect(core.radio.orders).toEqual([]);
     key('g');
-    await waitFor(() => expect(help()).toBe("read again: the scanner's state"));
+    await waitFor(() => expect(help()).toBe(expectedSheetText('read-again.ok', { what: expectedSheetText('radio.again.scanner') })));
   });
   it('c and p ask one question each; nothing is ordered before the yes', async () => {
     const { core } = setup({ layer: 'station', screen: 'RADIO' });
@@ -127,9 +136,9 @@ describe('RADIO', () => {
     fireEvent.change(f, { target: { value: 'PRAC-D 120' } });
     fireEvent.keyDown(f, { key: 'Enter' });
     const q = await screen.findByTestId('confirm');
-    expect(q.textContent).toMatch(/Record PRAC-D for 120 s/);
-    expect(q.textContent).toMatch(/Nothing is transmitted/);
-    expect(q.textContent).toMatch(/Record it\?/);
+    expect(q.textContent).toContain(expectedSheetText('radio.record.title', { channel: 'PRAC-D', seconds: 120 }));
+    expect(q.textContent).toContain(expectedSheetText('radio.record.line1', { channel: 'PRAC-D', plan: 'day', seconds: 120 }));
+    expect(q.textContent).toContain(expectedSheetText('radio.record.question'));
     fireEvent.keyDown(q, { key: 'y' }); // untrusted: nothing
     expect(core.radio.orders).toEqual([]);
     expect(changes(core)).toEqual([]);
@@ -138,22 +147,22 @@ describe('RADIO', () => {
     const core = stub();
     core.radio.socket = false;
     setup({ layer: 'station', screen: 'RADIO' }, core);
-    await waitFor(() => expect(screen.getByTestId('radio-view').textContent).toMatch(/^NO SCANNER/));
+    await waitFor(() => expect(screen.getByTestId('radio-view').textContent).toBe(expectedSheetText('radio.viewword.no-scanner')));
     key('h');
-    await waitFor(() => expect(help()).toMatch(/^not held: the scanner has not said which window/));
+    await waitFor(() => expect(help()).toBe(expectedSheetText('radio.hold.no-window')));
   });
   it('a scanner that stopped answering: the last reply stays, greyed, and says so', async () => {
     const core = stub();
     core.radio.answering = false;
     setup({ layer: 'station', screen: 'RADIO' }, core);
-    await waitFor(() => expect(screen.getByTestId('radio-stale').textContent).toMatch(/^the scanner stopped answering/));
+    await waitFor(() => expect(screen.getByTestId('radio-stale').textContent).toMatch(slotPattern(expectedSheetText('radio-stale.why', { ago: '\u0000', why: 'connect: no such file' }), secondsAgoPattern)));
     expect(screen.getByTestId('screen-RADIO').className).toMatch(/stale/);
   });
   it('an unmounted store drive is said on the screen', async () => {
     const core = stub();
     core.radio.storeMounted = false;
     setup({ layer: 'station', screen: 'RADIO' }, core);
-    await waitFor(() => expect(screen.getByTestId('radio-store').textContent).toMatch(/^THE DATA STORE IS NOT MOUNTED/));
+    await waitFor(() => expect(screen.getByTestId('radio-store').textContent).toBe(expectedSheetText('radio.store.not-mounted.why', { why: 'the store drive is not mounted on ' + expectedSheetText('core.path-not-shown') })));
   });
   it('a core before 80f5721 (unknown cmd): it says the calls are not there', async () => {
     const core = stub();
@@ -205,10 +214,10 @@ describe('walk defect 15: RADIO\'s clock age is HEALTH\'s', () => {
   it('takes the clock age from station_health, and names the scanner\'s block time apart', () => {
     const now = 2_000_000_000;
     const health = { ok: true, clock: { set_by: 'wwv', wwv: { fix: true, age_s: 27 * 60, stale: false } } };
-    expect(radioClockText('wwv', now - 31 * 60, health, now)).toBe(`${clockLine(health.clock)}; the scanner's last WWV block ended 31 min ago`);
-    expect(clockLine(health.clock)).toBe('set by WWV 27 min ago');
-    expect(radioClockText('wwv', 0, null, now)).toBe('set by WWV');
-    expect(radioClockText('host', 0, health, now)).toBe("not set by WWV yet: this computer's clock");
+    expect(radioClockText('wwv', now - 31 * 60, health, now)).toBe(expectedSheetText('radio.clock.with-block', { set: clockLine(health.clock), ago: agoText(31 * 60) }));
+    expect(clockLine(health.clock)).toBe(expectedSheetText('radio.clock.set-wwv', { ago: agoText(27 * 60) }));
+    expect(radioClockText('wwv', 0, null, now)).toBe(expectedSheetText('radio.clock.wwv-set'));
+    expect(radioClockText('host', 0, health, now)).toBe(expectedSheetText('radio.clock.host'));
   });
 });
 
@@ -223,8 +232,8 @@ describe('RADIO acts (the yes, run directly)', () => {
     const { specs, ask } = captured();
     askRecord(ask, api, 'PRAC-D', 60, () => undefined);
     expect(await specs[0].check!()).toEqual({ ok: true });
-    expect((specs[0].lines as () => string[])().join(' ')).toMatch(/plan day/);
-    expect(await specs[0].act!()).toEqual({ text: 'recording PRAC-D for 60 s (window 3): the scanner takes it between visits' });
+    expect((specs[0].lines as () => string[])().join(' ')).toContain(expectedSheetText('radio.record.line1', { channel: 'PRAC-D', plan: 'day', seconds: 60 }));
+    expect(await specs[0].act!()).toEqual({ text: expectedSheetText('radio.record.done', { channel: 'PRAC-D', seconds: 60, window: 3 }) });
     expect(core.radio.orders).toEqual(['record PRAC-D 60']);
   });
   it('no plan order: the scan plan comes from the service tables, and the core refuses scanner_plan', async () => {
@@ -237,7 +246,7 @@ describe('RADIO acts (the yes, run directly)', () => {
     core.radio.socket = false;
     const { specs, ask } = captured();
     askRecord(ask, makeApi(new StubTransport(core, 0)), 'PRAC-A', 10, () => undefined);
-    expect(await specs[0].check!()).toMatchObject({ ok: false, text: expect.stringMatching(/^not recorded: no scanner answers/) });
+    expect(await specs[0].check!()).toMatchObject({ ok: false, text: expectedSheetText('radio.record.no-scanner', { refused: expectedSheetText('radio.record.refused'), why: 'no scanner socket is set (link-socket)' }) });
   });
   it('typed orders: a dial is never taken, only a name', () => {
     expect(parseRecord('PRAC-A 120')).toEqual({ ok: true, channel: 'PRAC-A', seconds: 120 });
@@ -251,8 +260,8 @@ describe('RADIO acts (the yes, run directly)', () => {
 describe('CALLS', () => {
   it('shows INCOMING and every call newest first, by channel name', async () => {
     setup({ layer: 'station', screen: 'CALLS' });
-    await waitFor(() => expect(screen.getByTestId('calls-incoming').textContent).toMatch(/^INCOMING: AAM492 called AAM491 on PRAC-A/));
-    expect(screen.getByTestId('calls-list-row-0').textContent).toMatch(/PRAC-AAAM492AAM491call/);
+    await waitFor(() => expect(screen.getByTestId('calls-incoming').textContent).toMatch(slotPattern(expectedSheetText('calls-incoming', { caller: 'AAM492', called: 'AAM491', channel: 'PRAC-A', quality: '\u0000', ago: '\u0000' }), '.+')));
+    expect(screen.getByTestId('calls-list-row-0').textContent).toContain('PRAC-AAAM492AAM491' + expectedSheetText('calls.kind.call'));
     expect(screen.getByTestId('calls-list-row-1').textContent).toMatch(/PRACTICE NET AT 1900Z/);
     expect(screen.getAllByTestId(/^calls-list-row-/)).toHaveLength(5);
   });
@@ -263,7 +272,9 @@ describe('CALLS', () => {
     key('ArrowDown');
     key('ArrowDown');
     key('Enter');
-    expect(screen.getByTestId('calls-detail').textContent).toMatch(/sounding \(I am here\) from AAM493/);
+    expect(screen.getByTestId('calls-detail-title').textContent).toBe(expectedSheetText('calls-detail-title', {
+      kind: expectedSheetText('calls.kind.sounding'), caller: 'AAM493',
+    }));
     key('/');
     fireEvent.change(screen.getByTestId('calls-filter'), { target: { value: 'aam494' } });
     expect(screen.getAllByTestId(/^calls-list-row-/)).toHaveLength(2);
@@ -274,7 +285,7 @@ describe('CALLS', () => {
     expect(document.activeElement).not.toBe(screen.getByTestId('calls-filter'));
     expect(screen.getAllByTestId(/^calls-list-row-/)).toHaveLength(2);
     key('g');
-    await waitFor(() => expect(help()).toBe('read again: the word log'));
+    await waitFor(() => expect(help()).toBe(expectedSheetText('read-again.ok', { what: expectedSheetText('radio.again.calls') })));
     key('s');
     expect(id()).toBe('HEARD');
   });
@@ -295,8 +306,8 @@ describe('HEARD', () => {
     const lastHeard = screen.getByTestId('heard-list-row-0').querySelectorAll('td')[3];
     if (asTime) expect(lastHeard.getAttribute('title')).toMatch(/^\d+ s ago$/);
     else expect(lastHeard.hasAttribute('title')).toBe(false);
-    expect(screen.getByTestId('heard-list-row-4').textContent).toMatch(/^\*AAM499Alternate NCSnot heard yet/);
-    expect(screen.getByTestId('heard-source').textContent).toMatch(/from the recent calls/);
+    expect(screen.getByTestId('heard-list-row-4').textContent).toContain('*AAM499Alternate NCS' + expectedSheetText('heard-list.never'));
+    expect(screen.getByTestId('heard-source').textContent).toContain(expectedSheetText('heard-source.word-log'));
   });
   it('f shows the favourites only; Enter opens CALLS on the station; nothing edits the favourites', async () => {
     const { core } = setup({ layer: 'station', screen: 'HEARD' });
@@ -316,10 +327,10 @@ describe('HEALTH', () => {
   it('shows the clock, GPS, health check, engine, scanner log and radio', async () => {
     setup({ layer: 'station', screen: 'HEALTH' });
     await screen.findByTestId('health-table');
-    expect(screen.getByTestId('health-clock').textContent).toMatch(/set by WWV 10 min ago/);
-    expect(screen.getByTestId('health-gps').textContent).toMatch(/fix, 9 satellites, pps/);
-    expect(screen.getByTestId('health-check').textContent).toMatch(/no problems/);
-    expect(screen.getByTestId('health-engine').textContent).toMatch(/connected to the radio/);
+    expect(screen.getByTestId('health-clock').textContent).toContain(expectedSheetText('radio.clock.set-wwv', { ago: agoText(600) }));
+    expect(screen.getByTestId('health-gps').textContent).toContain(expectedSheetText('radio.gps.line', { fix: expectedSheetText('radio.gps.fix'), sats: 9, source: 'pps', stale: '' }));
+    expect(screen.getByTestId('health-check').textContent).toContain(expectedSheetText('radio.health.none'));
+    expect(screen.getByTestId('health-engine').textContent).toContain(expectedSheetText('radio.engine.connected'));
     expect(screen.getByTestId('health-scanlog').textContent).toMatch(/RUNNING since/);
     // 4477ef6: one row per radio of the controller's table (radio_table.radios); the old `radio` row is not drawn beside it.
     expect(screen.queryByTestId('health-radio')).toBeNull();
@@ -359,10 +370,10 @@ describe('HEALTH', () => {
     core.radio.health.engineConnected = false;
     setup({ layer: 'station', screen: 'HEALTH' }, core);
     await screen.findByTestId('health-table');
-    expect(screen.getByTestId('health-clock').textContent).toMatch(/NOT SET/);
-    expect(screen.getByTestId('health-check').textContent).toMatch(/problem: disk 91% full/);
-    expect(screen.getByTestId('health-engine').textContent).toMatch(/NOT CONNECTED/);
-    expect(clockLine({ set_by: 'wwv', wwv: { age_s: 9 * 3600, stale: true } })).toMatch(/STALE/);
+    expect(screen.getByTestId('health-clock').textContent).toContain(expectedSheetText('radio.clock.not-set'));
+    expect(screen.getByTestId('health-check').textContent).toContain(expectedSheetText('radio.health.problem', { problem: 'disk 91% full' }));
+    expect(screen.getByTestId('health-engine').textContent).toContain(expectedSheetText('radio.engine.disconnected'));
+    expect(clockLine({ set_by: 'wwv', wwv: { age_s: 9 * 3600, stale: true } })).toBe(expectedSheetText('radio.clock.set-wwv.stale', { ago: agoText(9 * 3600) }));
   });
 });
 
@@ -370,12 +381,14 @@ describe('CAPTURES', () => {
   it('lists the recordings newest first, an open one as OPEN; the file name is never shown', async () => {
     const { core } = setup({ layer: 'station', screen: 'CAPTURES' });
     await screen.findByTestId('captures-list-row-0');
-    expect(screen.getByTestId('captures-list-row-0').textContent).toMatch(/OPENbeing written, or cut off/);
-    expect(screen.getByTestId('captures-list-row-1').textContent).toMatch(/PRAC-A.*1 burst\(s\), see Received/);
+    expect(screen.getByTestId('captures-list-row-0').textContent).toContain(expectedSheetText('captures-list.open') + expectedSheetText('captures-list.why.open'));
+    const capture = screen.getByTestId('captures-list-row-1').textContent;
+    expect(capture).toContain('PRAC-A');
+    expect(capture).toContain(expectedSheetText('captures-list.decoded.bursts', { n: 1 }));
     expect(bodyText()).not.toMatch(/PRACTICE/);
     // Playback is ruled in (2026-11-25): A plays and S stops; the opaque id is never drawn.
-    expect(screen.getByTestId('action-A').textContent).toMatch(/Play/);
-    expect(screen.getByTestId('action-S').textContent).toMatch(/Stop/);
+    expect(screen.getByTestId('action-A').textContent).toContain(keyWords('radio-CAPTURES', 'play').label);
+    expect(screen.getByTestId('action-t').textContent).toContain(keyWords('radio-CAPTURES', 'stop').label);
     expect(bodyText()).not.toMatch(/cap\d/);
     expect(changes(core)).toEqual([]);
   });
@@ -390,13 +403,13 @@ describe('CAPTURES', () => {
 
 describe('the shared helpers', () => {
   it('ages, channels, the store line, the call filter', () => {
-    expect(agoText(20)).toBe('20 s ago');
-    expect(agoText(900)).toBe('15 min ago');
+    expect(agoText(20)).toBe(fmt('radio-ago-s', { n: 20 }));
+    expect(agoText(900)).toBe(fmt('radio-ago-min', { n: 15 }));
     expect(agoText(null)).toBe('-');
     expect(channelText('')).toBe('-');
     expect(storeLine({ ok: true, store: { mounted: true } })).toBeNull();
     expect(storeLine({ ok: true })).toBeNull();
-    expect(storeLine({ ok: true, store: { mounted: false, why: 'x' } })).toMatch(/NOT MOUNTED.*\(x\)$/);
+    expect(storeLine({ ok: true, store: { mounted: false, why: 'x' } })).toBe(expectedSheetText('radio.store.not-mounted.why', { why: 'x' }));
     const rows = txRows({ transmissions: [{ caller: 'AAM492', called: ['AAM491'] }, { caller: 'AAM495', called: [] }] });
     expect(rows.filter((t) => txMatches(t, '491')).map((t) => t.caller)).toEqual(['AAM492']);
   });
@@ -405,14 +418,22 @@ describe('the shared helpers', () => {
 describe('the status strip (80f5721 status)', () => {
   it('shows in, acked and no-receipt counts, the next net, and the scanner', async () => {
     const { core } = setup();
-    await waitFor(() => expect(screen.getByTestId('st-counts').textContent).toBe('in 3  acked 0  no frame ACK 0'));
-    expect(screen.getByTestId('st-net').textContent).toMatch(/^next net PRACTICE NET \d\d:\d\dZ$/);
-    expect(screen.getByTestId('st-scanner').textContent).toBe('scanning');
+    await waitFor(() => expect(screen.getByTestId('st-counts').textContent).toBe([
+      expectedSheetText('strip.counts-in', { n: 3 }),
+      expectedSheetText('strip.counts-acked', { n: 0 }),
+      expectedSheetText('strip.counts-no-ack', { n: 0 }),
+    ].join(expectedSheetText('strip.counts-sep'))));
+    expect(screen.getByTestId('st-net').textContent).toMatch(slotPattern(expectedSheetText('strip.net-next-at', { name: 'PRACTICE NET', at: '\u0000' }), '\\d{2}:\\d{2}Z'));
+    expect(screen.getByTestId('st-scanner').textContent).toBe(expectedSheetText('strip.scanning'));
     act(() => {
       core.net = 'NET-7';
       core.practiceDecodes();
     });
-    await waitFor(() => expect(screen.getByTestId('st-net').textContent).toBe('net NET-7 open'), { timeout: 3000 });
-    await waitFor(() => expect(screen.getByTestId('st-counts').textContent).toBe('in 3  acked 0  no frame ACK 0'));
+    await waitFor(() => expect(screen.getByTestId('st-net').textContent).toBe(expectedSheetText('strip.net-open', { net: 'NET-7' })), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByTestId('st-counts').textContent).toBe([
+      expectedSheetText('strip.counts-in', { n: 3 }),
+      expectedSheetText('strip.counts-acked', { n: 0 }),
+      expectedSheetText('strip.counts-no-ack', { n: 0 }),
+    ].join(expectedSheetText('strip.counts-sep'))));
   });
 });

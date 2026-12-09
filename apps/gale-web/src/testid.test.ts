@@ -52,7 +52,7 @@ function asked(): { id: string; at: string }[] {
 describe('testids', () => {
   it('src/testid.gen.ts is current with the components', () => {
     execFileSync('node', ['scripts/gen-testids.mjs', 'check'], { cwd: ROOT, stdio: 'pipe' });
-  });
+  }, 60_000); // a TypeScript-program check: more than 5 s while other runs load the host
   it('every testid a test asks for is one the app draws', () => {
     const all = asked();
     expect(all.length).toBeGreaterThan(500);
@@ -93,7 +93,8 @@ describe('testids', () => {
 // every check, and one fault per check, each caught at the file:line or sheet key that holds it.
 
 interface Fault { check: string; at: string; msg: string }
-interface Tree { src: { file: string; text: string }[]; sheets: Record<string, Record<string, { file: string; text: string }>>; css: { file: string; text: string }[] }
+type Files = Record<string, Record<string, { file: string; text: string }>>;
+interface Tree { src: { file: string; text: string }[]; sheets: Files; langs?: Record<string, Files>; css: { file: string; text: string }[] }
 interface Checker {
   LITERAL_ALLOW: string[];
   sheetChecks(t?: Tree, held?: { check: string; file: string; match: RegExp }[]): { faults: Fault[]; held: Fault[]; stats: { allowlist: number } };
@@ -140,15 +141,32 @@ const DEMO = [
   '',
 ].join('\n');
 
-/** The fixture tree, with the sheet of each profile and the component changed as a case asks. */
-function fixture(o: { demo?: string; classic?: (s: typeof SHEET) => void; next?: (s: typeof SHEET) => void; text?: Record<string, string> } = {}): Tree {
+const part = (sheet: typeof SHEET, names: string[]) => Object.fromEntries(Object.entries(sheet).filter(([k]) => names.includes(k)));
+
+/**
+ * The fixture tree, with the sheet of each profile and the component changed as a case asks. A profile's
+ * file holds keys, layout and look, and its English file (group "en/frame") text and formats, as the real tree
+ * does. `text` replaces a profile's English file as written (a case of canonical form); `zz` adds a second
+ * language of `edit`ed words, each profile's file made from the English ones.
+ */
+function fixture(o: { demo?: string; classic?: (s: typeof SHEET) => void; next?: (s: typeof SHEET) => void; text?: Record<string, string>; zz?: (s: typeof SHEET, profile: string) => void } = {}): Tree {
   const sheet = (edit?: (s: typeof SHEET) => void) => { const s = structuredClone(SHEET); edit?.(s); return s; };
+  const files = (p: 'classic' | 'new', edit?: (s: typeof SHEET) => void): Record<string, { file: string; text: string }> => {
+    const s = sheet(edit);
+    return {
+      frame: { file: `sheets/${p}/frame.json`, text: json(part(s, ['keys', 'layout', 'look'])) },
+      'en/frame': { file: `lang/en/${p}/frame.json`, text: o.text?.[p] ?? json(part(s, ['formats', 'text'])) },
+    };
+  };
+  const langs: Record<string, Files> = {};
+  if (o.zz) {
+    const z = (p: 'classic' | 'new') => { const s = sheet(p === 'classic' ? o.classic : o.next); o.zz?.(s, p); return { frame: { file: `lang/zz/${p}/frame.json`, text: json(part(s, ['formats', 'text'])) } }; };
+    langs.zz = { classic: z('classic'), new: z('new') };
+  }
   return {
     src: [{ file: 'src/Demo.tsx', text: o.demo ?? DEMO }],
-    sheets: {
-      classic: { frame: { file: 'sheets/classic/frame.json', text: o.text?.classic ?? json(sheet(o.classic)) } },
-      new: { frame: { file: 'sheets/new/frame.json', text: o.text?.new ?? json(sheet(o.next)) } },
-    },
+    sheets: { classic: files('classic', o.classic), new: files('new', o.next) },
+    ...(o.zz ? { langs } : {}),
     css: [{ file: 'src/theme.css', text: ':root {\n  color: var(--fg);\n  background: var(--bg);\n}\n' }],
   };
 }
@@ -181,10 +199,9 @@ describe('the sheet checks (gen-testids check)', () => {
     const t = fixture({ classic: edit, next: edit });
     const f = await faults(t);
     expect(new Set(f.map((x) => x.check))).toEqual(new Set(['unused-tag']));
-    const text = t.sheets.classic.frame.text;
     expect(f.map((x) => x.at).sort()).toEqual([
-      `sheets/classic/frame.json:${line(text, '"demo-gone"')}`,
-      `sheets/classic/frame.json:${line(text, '"purge"')}`,
+      `lang/en/classic/frame.json:${line(t.sheets.classic['en/frame'].text, '"demo-gone"')}`,
+      `sheets/classic/frame.json:${line(t.sheets.classic.frame.text, '"purge"')}`,
     ].sort());
   });
 
@@ -238,7 +255,7 @@ describe('the sheet checks (gen-testids check)', () => {
     const t = fixture({ demo: unread, classic: spare, next: (s) => { (s.text as Record<string, string>)['demo-spare'] = 'Spare {n}'; } });
     const f = await faults(t);
     expect(f.map((x) => x.check)).toEqual(['slots']);
-    expect(f[0].at).toBe(`sheets/new/frame.json:${line(t.sheets.new.frame.text, '"demo-spare"')}`);
+    expect(f[0].at).toBe(`lang/en/new/frame.json:${line(t.sheets.new['en/frame'].text, '"demo-spare"')}`);
     expect(f[0].msg).toMatch(/text 'demo-spare' has slots \{n\} in new, \{\} in classic, and no call site shows its slots/);
     // Slots spread from another object: the exact tag keeps the same slots.
     const spread = DEMO.replace("t('demo-count', { n })", "t('demo-count', { ...{ n } })");
@@ -288,7 +305,7 @@ describe('the sheet checks (gen-testids check)', () => {
   });
 
   it('7 canonical: unsorted keys, a 4-space indent, no trailing newline, a key in one profile only', async () => {
-    const good = json(SHEET);
+    const good = json(part(SHEET, ['formats', 'text']));
     const cases: [string, string, RegExp][] = [
       ['unsorted', good.replace('"demo-count": "{n} messages",\n    "demo-title": "Demo"', '"demo-title": "Demo",\n    "demo-count": "{n} messages"'), /not canonical/],
       ['indent', good.replace(/^ {2}"/gm, '    "'), /not canonical/],
@@ -298,13 +315,73 @@ describe('the sheet checks (gen-testids check)', () => {
       expect(text, name).not.toBe(good);
       const f = await faults(fixture({ text: { new: text } }));
       expect(new Set(f.map((x) => x.check)), name).toEqual(new Set(['canonical']));
-      expect(f[0].at, name).toMatch(/^sheets\/new\/frame\.json:\d+$/);
+      expect(f[0].at, name).toMatch(/^lang\/en\/new\/frame\.json:\d+$/);
       expect(f.map((x) => x.msg).join('\n'), name).toMatch(re);
     }
     const t = fixture({ next: (s) => { delete (s.formats as Record<string, string>).clock; } });
     const f = (await faults(t)).filter((x) => x.check === 'canonical');
-    expect(f.map((x) => x.at)).toEqual([`sheets/classic/frame.json:${line(t.sheets.classic.frame.text, '"clock"')}`]);
+    expect(f.map((x) => x.at)).toEqual([`lang/en/classic/frame.json:${line(t.sheets.classic['en/frame'].text, '"clock"')}`]);
     expect(f[0].msg).toBe('formats.clock is in classic, not in new');
+  });
+
+  it('7 canonical: a profile file that holds words, and a language file that holds keys', async () => {
+    const t = fixture();
+    t.sheets.classic.frame.text = json(SHEET);
+    t.sheets.new['en/frame'].text = json({ ...part(SHEET, ['formats', 'text']), keys: SHEET.keys });
+    const f = (await faults(t)).filter((x) => x.check === 'canonical' && /^a (language|profile) file holds/.test(x.msg));
+    expect(f.map((x) => x.msg).sort()).toEqual([
+      'a language file holds text and formats, not keys',
+      'a profile file holds keys, layout and look, not formats',
+      'a profile file holds keys, layout and look, not text',
+    ]);
+    expect(f.map((x) => x.at.split(':')[0]).sort()).toEqual(['lang/en/new/frame.json', 'sheets/classic/frame.json', 'sheets/classic/frame.json']);
+  });
+
+  it('9 languages: a language that leaves entries out passes, and its profile may be left out', async () => {
+    const left = (s: typeof SHEET) => { delete (s.text as Record<string, string>)['demo-title']; };
+    expect(await faults(fixture({ zz: (s, p) => { if (p === 'new') left(s); } }))).toEqual([]);
+    const t = fixture({ zz: () => undefined });
+    delete t.langs!.zz.classic;
+    expect(await faults(t)).toEqual([]);
+  });
+
+  it('9 languages: an entry the default language does not have, and one with other slots', async () => {
+    const t = fixture({ zz: (s, p) => { if (p === 'new') { (s.text as Record<string, string>)['demo-extra'] = 'Extra'; s.text['demo-count'] = '{n} of {total}'; } } });
+    const f = await faults(t);
+    expect(f.map((x) => x.check).sort()).toEqual(['slots', 'unused-tag']);
+    const zz = t.langs!.zz.new.frame;
+    expect(f.find((x) => x.check === 'unused-tag')?.at).toBe(`lang/zz/new/frame.json:${line(zz.text, '"demo-extra"')}`);
+    expect(f.find((x) => x.check === 'unused-tag')?.msg).toMatch(/text 'demo-extra' is in zz, and no entry of en has it/);
+    expect(f.find((x) => x.check === 'slots')?.at).toBe(`lang/zz/new/frame.json:${line(zz.text, '"demo-count"')}`);
+    expect(f.find((x) => x.check === 'slots')?.msg).toMatch(/text 'demo-count' has slots \{n, total\} in zz, \{n\} in en \(new\)/);
+  });
+
+  it('9 languages: a language file that is not canonical, holds a section of a profile, or names no profile', async () => {
+    const t = fixture({ zz: () => undefined });
+    t.langs!.zz.new.frame.text = t.langs!.zz.new.frame.text.replace(/^ {2}"/gm, '    "');
+    t.langs!.zz.other = { frame: { file: 'lang/zz/other/frame.json', text: json({ text: {} }) } };
+    t.langs!.zz.classic.frame.text = json({ ...part(SHEET, ['formats', 'text']), look: SHEET.look });
+    const f = await faults(t);
+    expect(new Set(f.map((x) => x.check))).toEqual(new Set(['canonical']));
+    expect(f.map((x) => x.msg).sort()).toEqual([
+      'a language file holds text, formats and keys, not look',
+      expect.stringMatching(/^not canonical /),
+      'zz words a profile that does not exist: other',
+    ]);
+  });
+
+  it('9 languages: a language may word the label and help of a key, and only those, with the profile\'s slots', async () => {
+    const t = fixture({ zz: () => undefined });
+    const keys = (v: unknown) => { const f = t.langs!.zz.new.frame; f.text = json({ ...JSON.parse(f.text), keys: v }); };
+    keys({ ghost: { act: { label: 'Go' } } });
+    expect((await faults(t)).map((x) => `${x.check}: ${x.msg}`)).toEqual(["unused-tag: key 'ghost.act' is in zz, and no key of the new profile has it"]);
+    const all = SHEET.keys as unknown as Record<string, Record<string, { label: string; help?: string }>>;
+    const table = Object.keys(all)[0];
+    const act = Object.keys(all[table])[0];
+    keys({ [table]: { [act]: { key: 'q' } } });
+    expect((await faults(t)).map((x) => x.msg)).toEqual([`key '${table}.${act}' in zz holds key; a language words label and help only`]);
+    keys({ [table]: { [act]: { label: all[table][act].label, help: all[table][act].help } } });
+    expect(await faults(t)).toEqual([]);
   });
 
   it('8 text id: an output whose own text is one t() and that names no entry (data-text-id)', async () => {

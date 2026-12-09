@@ -40,15 +40,15 @@ describe('each direct act acts at once and sends nothing', () => {
     expect(r.calls('qsl')).toEqual([{ cmd: 'qsl', id: 'AAM493-7' }]);
     expect(row(r.core, 'AAM493-7').state).toBe('QSL');
     expect(r.core.outbox).toHaveLength(0);
-    expect(r.notes).toEqual(['QSL AAM493-7: marked (nothing sent; K sends the receipt)']);
+    expect(r.notes).toEqual([sheetT('do-qsl.done', { id: 'AAM493-7' })]);
   });
 
   it('x: done, and u puts it back exactly as it was: new stays new, read stays read, done stays done (N3)', async () => {
     const r = rig();
     const u = await doMark(r.api, { training: r.core.training }, { id: 'AAM493-7', state: 'NEW', read: false }, 'processed', r.say, r.after);
     expect(row(r.core, 'AAM493-7').processed).toBe(true);
-    expect(r.notes.at(-1)).toBe('AAM493-7 marked processed: u puts it back');
-    expect(u!.label).toBe('put AAM493-7 back as it was (NEW)');
+    expect(r.notes.at(-1)).toBe(sheetT('do-mark.done', { id: "AAM493-7", state: "processed" }));
+    expect(u!.label).toBe(sheetT('do-mark.undo-label', { id: "AAM493-7", was: "NEW" }));
     await u!.run({ training: r.core.training });
     expect(row(r.core, 'AAM493-7')).toMatchObject({ state: 'NEW', read: false, processed: false });
     // Read: new, then reviewed, so it stays read.
@@ -83,11 +83,11 @@ describe('each direct act acts at once and sends nothing', () => {
     const q = await withYes(() => r.api.compose_send({ template: 'GENADMIN_SIMPLE', service: 'mars', routing: 'AAM492', to: 'AAM492', subj: 'S', remarks: 'T' }));
     r.core.modem = 'STANAG 5066 node';
     await doHold(r.api, { training: r.core.training }, { id: String(q.id) }, r.say, r.after);
-    expect(r.notes.at(-1)).toMatch(/^not held: release would be refused now \(the core's route is not gale-tx/);
+    expect(r.notes.at(-1)).toBe(sheetT('do-hold.refused', { why: sheetT('gate.route-not-wav', { route: 'STANAG 5066 node' }) }));
     r.core.modem = 'loopback';
     r.core.training = true;
     await doHold(r.api, { training: r.core.training }, { id: String(q.id) }, r.say, r.after);
-    expect(r.notes.at(-1)?.startsWith(`not held: release would be refused now (${sheetT('gate.training-refused').split(':')[0]}`)).toBe(true);
+    expect(r.notes.at(-1)).toBe(sheetT('do-hold.refused', { why: sheetT('gate.training-refused') }));
     expect(r.calls('hold')).toHaveLength(0);
     expect(r.core.outbox[0].core_state).toBe('queued');
   });
@@ -105,7 +105,7 @@ describe('each direct act acts at once and sends nothing', () => {
     const r = rig();
     const u = await doCorrect(r.api, { training: r.core.training }, { id: 'AAM493-7' }, 'PRACTICE FIX\n\n', '', r.say, r.after);
     expect(row(r.core, 'AAM493-7')).toMatchObject({ corrected: true, corrected_text: 'PRACTICE FIX' });
-    expect(u!.label).toBe('remove the corrected copy again');
+    expect(u!.label).toBe(sheetT('do-correct.undo-label-remove'));
     await u!.run({ training: r.core.training });
     expect(row(r.core, 'AAM493-7').corrected).toBe(false);
   });
@@ -116,19 +116,19 @@ describe('each direct act acts at once and sends nothing', () => {
     const q = await withYes(() => r.api.compose_send({ template: 'GENADMIN_SIMPLE', service: 'mars', routing: 'AAM492', to: 'AAM492', subj: 'S', remarks: 'T' }));
     expect(await doHold(r.api, { training: r.core.training }, { id: String(q.id) }, r.say, r.after)).toBeNull();
     expect(r.core.outbox[0].core_state).toBe('held');
-    expect(r.notes.at(-1)).toBe('AAM491-17: held: l releases it (asks first)');
+    expect(r.notes.at(-1)).toBe(sheetT('do-hold.done', { id: "AAM491-17", state: "held" }));
   });
 
   it('e: export says the files', async () => {
     const r = rig();
     await doExport(r.api, { training: r.core.training }, { id: 'AAM493-7' }, r.say);
-    expect(r.notes.at(-1)).toBe('AAM493-7 exported: AAM493-7.txt in export');
+    expect(r.notes.at(-1)).toBe(sheetT('do-export.done-in', { id: "AAM493-7", files: "AAM493-7.txt", folder: "export" }));
   });
 
   it('a refusal says so on one line and gives no undo', async () => {
     const r = rig();
     expect(await doMark(r.api, { training: r.core.training }, { id: 'AAM499-1' }, 'processed', r.say, r.after)).toBeNull();
-    expect(r.notes.at(-1)).toBe('not marked: no message with that id');
+    expect(r.notes.at(-1)).toBe(sheetT('do-mark.failed', { error: 'no message with that id' }));
   });
 });
 
@@ -145,8 +145,9 @@ describe('W4 re-check: the message keys made at once check the store first', () 
     expect(await doCorrect(r.api, { training: true }, m, 'X', '', r.say, r.after)).toBeNull();
     expect(await doQsl(r.api, { training: true }, m, r.say, r.after)).toBeNull();
     await doExport(r.api, { training: true }, m, r.say);
-    for (const n of r.notes) expect(n.endsWith(sheetT('store.moved-off', { store: sheetT('store.practice') }))).toBe(true);
-    expect(r.notes).toHaveLength(5);
+    const error = sheetT('store.moved-off', { store: sheetT('store.practice') });
+    expect(r.notes).toEqual(['do-mark.failed', 'do-tag.failed', 'do-correct.failed', 'do-qsl.failed', 'do-export.failed']
+      .map((tag) => sheetT(tag, { error })));
     expect(JSON.stringify([r.core.inbox, r.core.practice!.inbox])).toBe(before);
     for (const c of ['mark', 'tag', 'correct', 'qsl', 'export']) expect(r.calls(c), c).toEqual([]);
   });

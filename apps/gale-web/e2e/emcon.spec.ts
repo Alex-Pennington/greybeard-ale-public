@@ -5,7 +5,7 @@
 // and no grant comes back. tools/emcon_leg.py walks the same keys on each station in choice 6; tools/agent_walk.py
 // t1 --emcon walks them on the real core first.
 import { expect, test } from '@playwright/test';
-import { openStub, yes } from './helpers';
+import { openByRail, openStub, yes } from './helpers';
 import { expectEntry, expectHolds, words } from './sheet';
 
 const help = (page: import('@playwright/test').Page) => page.getByTestId('help-line');
@@ -18,14 +18,14 @@ test('SETTINGS e: radio silence ON revokes every standing grant, shown on screen
   await openStub(page);
   await page.keyboard.press('F8');
   // Machine mode, granted on BBS-SETUP with its y.
-  await page.getByTestId('rail-BBS-SETUP').click();
+  await openByRail(page, 'BBS-SETUP');
   await expect(page.getByTestId('bbs-val-machine_mode')).toHaveText(words('bbs-value.off'));
   await page.getByTestId('bbs-row-machine_mode').dblclick();
   await page.getByTestId('action-s').click();
   await yes(page, { id: 'bbs-acts.mm-question' });
   await expectHolds(help(page), 'confirm.granted', { what: words('confirm.standing-grant-for', { mode: 'machine' }) });
   // Routing, granted on BBS-ROUTES with its y.
-  await page.getByTestId('rail-BBS-ROUTES').click();
+  await openByRail(page, 'BBS-ROUTES');
   await expectEntry(page.getByTestId('routes-routing'), 'bbs-value.off');
   await page.keyboard.press('o');
   await yes(page, { id: 'bbs-acts.ron-question' });
@@ -35,7 +35,7 @@ test('SETTINGS e: radio silence ON revokes every standing grant, shown on screen
   expect(await standing(page)).toEqual(['machine', 'routing']);
 
   // SETTINGS e: asked first; nothing is sent before the y.
-  await page.getByTestId('rail-SETTINGS').click();
+  await openByRail(page, 'SETTINGS');
   await expect(page.getByTestId('screen-id')).toHaveText('SETTINGS');
   await expect(page.getByTestId('settings-emcon')).toContainText(words('settings-emcon.before') + words('settings-emcon.off'));
   await expectEntry(page.getByTestId('st-emcon'), 'strip.emcon-off');
@@ -48,17 +48,17 @@ test('SETTINGS e: radio silence ON revokes every standing grant, shown on screen
   await expectEntry(page.getByTestId('st-emcon'), 'strip.emcon-on');
   expect(await standing(page)).toEqual([]);
   // The grants on screen, by service: none.
-  await page.getByTestId('rail-BBS-SETUP').click();
+  await openByRail(page, 'BBS-SETUP');
   await expect(page.getByTestId('bbs-standing')).toHaveText(words('bbs-standing') + words('keying.none'));
 
   // e again: radio silence off, asked with y; no grant comes back.
-  await page.getByTestId('rail-SETTINGS').click();
+  await openByRail(page, 'SETTINGS');
   await page.keyboard.press('e');
   await yes(page, { id: 'act.emcon.off.ask' });
   await expect(page.getByTestId('settings-emcon')).toContainText(words('settings-emcon.before') + words('settings-emcon.off'));
   await expectEntry(page.getByTestId('st-emcon'), 'strip.emcon-off');
   expect(await emconCalls(page)).toEqual(['Y', 'N']);
   expect(await standing(page)).toEqual([]);
-  await page.getByTestId('rail-BBS-SETUP').click();
+  await openByRail(page, 'BBS-SETUP');
   await expect(page.getByTestId('bbs-standing')).toHaveText(words('bbs-standing') + words('keying.none'));
 });

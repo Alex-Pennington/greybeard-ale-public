@@ -229,8 +229,8 @@ export function Guide() {
     actions = [
       {
         ...keyDef('guide', 'save-page'), changes: true,
-        run: () => askPagePut(ask, api, editor.id, editor.text, () => {
-          setEditor(null);
+        run: () => askPagePut(ask, api, editor.id, editor.text, (ok) => {
+          setEditor((current) => !ok || current === editor ? null : current);
           reload();
         }),
       },

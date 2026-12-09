@@ -1,6 +1,8 @@
 // W1 review, non-blocking points N4, N5, N6 and N9, rendered against the stub.
+import { t as expectedSheetText } from '../sheet';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
+import { openMore } from './compose/test-more';
 import { App } from '../App';
 import { StubCore, StubTransport } from '../core/stub';
 import { frameReducer, initialFrame, type FrameState } from '../state/frame';
@@ -26,16 +28,16 @@ describe('N4: send again says which text goes', () => {
     setup({ screen: 'MSG-VIEW', msg: 'AAM493-7' }, core);
     await screen.findByTestId('view-head');
     await waitFor(() => expect(screen.getByTestId('station').textContent).toBe('AAM491'));
-    key('T');
-    expect((await screen.findByTestId('tx-sends')).textContent).toBe('It sends the corrected copy (E), not the message as received.');
+    key('a');
+    expect((await screen.findByTestId('tx-sends')).textContent).toBe(expectedSheetText('view-sends.corrected'));
     fireEvent.keyDown(screen.getByTestId('f-tx-to'), { key: 'Enter', ctrlKey: true });
-    expect((await screen.findByTestId('confirm')).textContent).toContain('It sends the corrected copy (E), not the message as received.');
+    expect((await screen.findByTestId('confirm')).textContent).toContain(expectedSheetText('view-sends.corrected'));
   });
   it('without one, it says the message as received', async () => {
     setup({ screen: 'MSG-VIEW', msg: 'AAM493-7' });
     await screen.findByTestId('view-head');
-    key('T');
-    expect((await screen.findByTestId('tx-sends')).textContent).toBe('It sends the message as received.');
+    key('a');
+    expect((await screen.findByTestId('tx-sends')).textContent).toBe(expectedSheetText('view-sends.received'));
   });
 });
 
@@ -85,7 +87,7 @@ describe('N9: Compose\'s Key line comes from the template', () => {
     const base = core.formFields.bind(core);
     core.formFields = () => [...base(), { key: 'key', label: 'Key name', kind: 'key', required: false, default: 'PRACTICE-NET', hint: '', example: '' }] as ReturnType<StubCore['formFields']>;
     setup({ screen: 'MSG-COMPOSE' }, core);
-    await screen.findByTestId('shown-routing');
+    await openMore();
     expect(screen.getByTestId('shown').textContent).toContain('PRACTICE-NET');
     expect(screen.queryByTestId('shown-key')).not.toBeNull(); // the template's own row (shown-key from its key)
     for (const [k, v] of [['f-to_station', 'AAM492'], ['f-subject', 'S'], ['f-text', 'T']]) fireEvent.change(screen.getByTestId(k), { target: { value: v } });
@@ -97,6 +99,6 @@ describe('N9: Compose\'s Key line comes from the template', () => {
     await screen.findByTestId('shown-routing');
     for (const [k, v] of [['f-to_station', 'AAM492'], ['f-subject', 'S'], ['f-text', 'T']]) fireEvent.change(screen.getByTestId(k), { target: { value: v } });
     fireEvent.keyDown(screen.getByTestId('f-text'), { key: 'Enter', ctrlKey: true });
-    expect((await screen.findByTestId('confirm')).textContent).toContain('Key: none (a plain message, signed by this station)');
+    expect((await screen.findByTestId('confirm')).textContent).toContain(expectedSheetText('compose-key-plain'));
   });
 });

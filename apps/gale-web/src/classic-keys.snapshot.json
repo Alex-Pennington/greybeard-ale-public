@@ -1,0 +1,2294 @@
+{
+ "doc": "classic's key tables and layout as they were at main d1a772fc, before #166 split the sheets and before Task 4.3. classic reproduces them exactly (src/sheet.test.ts). Written from git, plus keys.main received-* and decode-* added by hand for #126 (both profiles carry the same key paths; new keys, no existing key changed; and keys.radio-SETTINGS.find, layout.settings-panels and layout.details-panels for the SETTINGS and DETAILS build of UI review Phase 7, which classic holds as data and does not draw: find is not in settings-panels, and the order is the one the screens always had; no existing entry changed).",
+ "keys": {
+  "bbs-guard": {
+   "a-add": {
+    "help": "Add a collective RI and its members.",
+    "key": "a",
+    "label": "Add"
+   },
+   "a-edit": {
+    "help": "Change the selected alias's members.",
+    "key": "Enter",
+    "label": "Edit"
+   },
+   "a-remove": {
+    "help": "Remove the selected alias: one question.",
+    "key": "Delete",
+    "label": "Remove",
+    "show": "Del"
+   },
+   "a-tab": {
+    "help": "Move to the guard list.",
+    "key": "Tab",
+    "label": "Guard list"
+   },
+   "again": {
+    "help": "Read both lists again.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "close": {
+    "help": "Close the box; nothing changes.",
+    "key": "Escape",
+    "label": "Close",
+    "show": "Esc"
+   },
+   "g-add": {
+    "help": "Add a call or RI this station delivers for.",
+    "key": "a",
+    "label": "Add"
+   },
+   "g-edit": {
+    "help": "Change the selected call or RI.",
+    "key": "Enter",
+    "label": "Edit"
+   },
+   "g-remove": {
+    "help": "Take the selected call or RI off the guard list: one question.",
+    "key": "Delete",
+    "label": "Remove",
+    "show": "Del"
+   },
+   "g-tab": {
+    "help": "Move to the RI alias map.",
+    "key": "Tab",
+    "label": "Alias map"
+   },
+   "save": {
+    "help": "Asks one question first (keyboard y). Enter in a box does the same.",
+    "key": "Ctrl+Enter",
+    "label": "Save"
+   }
+  },
+  "bbs-routes": {
+   "add": {
+    "help": "Add a rule: match, route, ALE addresses in calling order, key, schedule.",
+    "key": "a",
+    "label": "Add"
+   },
+   "again": {
+    "help": "Read the rules again.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "broadcast": {
+    "help": "The RI struck from routed traffic: one question.",
+    "key": "B",
+    "label": "Broadcast RI"
+   },
+   "close": {
+    "help": "Close the panel; nothing changes.",
+    "key": "Escape",
+    "label": "Close",
+    "show": "Esc"
+   },
+   "down": {
+    "help": "Move the selected rule down one place, at once: tried later. u moves it back. Nothing is sent.",
+    "key": "+",
+    "label": "Down"
+   },
+   "edit": {
+    "help": "Change the selected rule.",
+    "key": "Enter",
+    "label": "Edit"
+   },
+   "remove": {
+    "help": "Remove the selected rule: one question.",
+    "key": "Delete",
+    "label": "Remove",
+    "show": "Del"
+   },
+   "rerun": {
+    "help": "Run the rules over held traffic: the dry run counts first, then one question. It may go on the air.",
+    "key": "R",
+    "label": "Re-run"
+   },
+   "routing-off": {
+    "help": "Turn routing OFF, at once: nothing is sent on by the rules after this. The rules are kept.",
+    "key": "o",
+    "label": "Routing OFF"
+   },
+   "routing-on": {
+    "help": "Turn routing ON: traffic that matches is sent on by itself. Keyboard y only, on the pinned route, never in Practice traffic.",
+    "key": "o",
+    "label": "Routing ON"
+   },
+   "save-rule": {
+    "help": "Asks one question first (keyboard y). Enter in a box does the same.",
+    "key": "Ctrl+Enter",
+    "label": "Save the rule"
+   },
+   "set-it": {
+    "help": "Asks one question first (keyboard y). Enter in a box does the same.",
+    "key": "Ctrl+Enter",
+    "label": "Set it"
+   },
+   "up": {
+    "help": "Move the selected rule up one place, at once: tried earlier. u moves it back. Nothing is sent.",
+    "key": "-",
+    "label": "Up"
+   }
+  },
+  "bbs-setup": {
+   "again": {
+    "help": "Read the settings again; what was changed here and not saved is dropped.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "change": {
+    "help": "Change the field you are on (on the screen only; s saves).",
+    "key": "Enter",
+    "label": "Change"
+   },
+   "close": {
+    "help": "Close the box; nothing changes.",
+    "key": "Escape",
+    "label": "Close",
+    "show": "Esc"
+   },
+   "count-ask": {
+    "help": "The dry run counts what would go; then one question, keyboard y only. Enter in the box does the same.",
+    "key": "Ctrl+Enter",
+    "label": "Count, then ask"
+   },
+   "flip": {
+    "help": "Flip a yes/no, or move a choice on.",
+    "key": " ",
+    "label": "Flip",
+    "show": "Space"
+   },
+   "purge": {
+    "help": "Delete old processed and discarded messages: the dry run counts them first, then one question.",
+    "key": "P",
+    "label": "Purge"
+   },
+   "save": {
+    "help": "Save the fields changed here, and only those: one question, keyboard y only. Machine mode ON is asked on its own terms.",
+    "key": "s",
+    "label": "Save"
+   },
+   "set-it": {
+    "help": "Set the field on the screen (s saves it). Enter in the box does the same.",
+    "key": "Ctrl+Enter",
+    "label": "Set it"
+   }
+  },
+  "book": {
+   "add": {
+    "help": "Add an entry to the station book.",
+    "key": "a",
+    "label": "Add"
+   },
+   "add-heard": {
+    "help": "Turn on or off adding calls heard to the book by themselves (asks first).",
+    "key": "t",
+    "label": "Add heard"
+   },
+   "ale-call": {
+    "help": "Place a 2G ALE call to the picked station: pick the channel (Enter on the first row: the radio's channel, as now), then one question naming its address, the service and the channel, then y. It keys the radio.",
+    "key": "l",
+    "label": "ALE call"
+   },
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "close": {
+    "help": "Close it; nothing changes.",
+    "key": "Escape",
+    "label": "Close",
+    "show": "Esc"
+   },
+   "edit": {
+    "help": "Change the picked entry: its boxes open filled in.",
+    "key": "Enter",
+    "label": "Edit"
+   },
+   "end-link": {
+    "help": "End the ALE call placed here that is up: one question, then y; the station keys its TWAS.",
+    "key": "r",
+    "label": "End link"
+   },
+   "export": {
+    "help": "Show the book as CSV, a service column on each row (read only).",
+    "key": "X",
+    "label": "Export"
+   },
+   "import": {
+    "help": "Type or paste CSV (name, call, note, service, ...): one question, then the core adds or replaces the rows.",
+    "key": "I",
+    "label": "Import"
+   },
+   "import-save": {
+    "help": "Asks one question first (keyboard y), then the core adds or replaces the rows.",
+    "key": "Ctrl+Enter",
+    "label": "Import"
+   },
+   "pick-ask": {
+    "help": "Asks one question for a call on the picked channel, then y.",
+    "key": "Enter",
+    "label": "Call on it"
+   },
+   "pick-close": {
+    "help": "Close the pick; nothing is asked.",
+    "key": "Escape",
+    "label": "Close",
+    "show": "Esc"
+   },
+   "remove": {
+    "help": "Remove the picked entry: one question.",
+    "key": "Delete",
+    "label": "Remove",
+    "show": "Del"
+   },
+   "reread": {
+    "help": "Read the book and the ALE calls again now.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "save": {
+    "help": "Asks one question first (keyboard y). Enter in a box does the same.",
+    "key": "Ctrl+Enter",
+    "label": "Save"
+   }
+  },
+  "channels": {
+   "add": {
+    "help": "Add a channel: its designator, label, use, service and antenna ports.",
+    "key": "a",
+    "label": "Add"
+   },
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "close": {
+    "help": "Close the boxes; nothing changes.",
+    "key": "Escape",
+    "label": "Close",
+    "show": "Esc"
+   },
+   "edit": {
+    "help": "Change the picked channel: its boxes open filled in.",
+    "key": "Enter",
+    "label": "Edit"
+   },
+   "reload": {
+    "help": "Reload the station's channel table of record into the core's labels: one question.",
+    "key": "r",
+    "label": "Reload"
+   },
+   "remove": {
+    "help": "Remove the picked channel: one question. A channel of the table of record is not removed here.",
+    "key": "Delete",
+    "label": "Remove",
+    "show": "Del"
+   },
+   "reread": {
+    "help": "Read the plan again now.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "save": {
+    "help": "Asks first: a new channel or a new transmit antenna has its designator typed, then y; anything else one y. Enter in a box does the same.",
+    "key": "Ctrl+Enter",
+    "label": "Save"
+   }
+  },
+  "chat": {
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "read-again": {
+    "help": "Read station links and chat again.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "send": {
+    "help": "Open the send question for this line.",
+    "key": "Ctrl+Enter",
+    "label": "Send chat"
+   }
+  },
+  "compose": {
+   "back": {
+    "help": "Leave the field, or go back. With a message typed, asks first: it is not kept.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "leaveDropIt": {
+    "help": "Leave COMPOSE. What is typed is not kept. Nothing is sent.",
+    "key": "y",
+    "label": "Leave, drop it"
+   },
+   "pasteCopied": {
+    "help": "Paste the groups copied with y on a message (the app's own buffer) into the field.",
+    "key": "Ctrl+V",
+    "label": "Paste copied",
+    "show": "Ctrl+Shift+V"
+   },
+   "procedure": {
+    "help": "Pick the procedure the message is built and sent in, from those its kind of message may go in.",
+    "key": "Alt+r",
+    "label": "Procedure",
+    "show": "Alt+R"
+   },
+   "send": {
+    "help": "Send the message (asks first; press y on the keyboard).",
+    "key": "Ctrl+Enter",
+    "label": "Send"
+   },
+   "stay": {
+    "help": "Stay here, with the message as it is.",
+    "key": "n",
+    "label": "Stay"
+   },
+   "stay2": {
+    "help": "Stay here, with the message as it is.",
+    "key": "Escape",
+    "label": "Stay",
+    "show": "Esc"
+   },
+   "template": {
+    "help": "Pick the kind of message (the template): compose_templates.",
+    "key": "Alt+t",
+    "label": "Template",
+    "show": "Alt+T"
+   },
+   "urgency": {
+    "help": "Pick the precedence: Routine, Priority, Immediate, Flash.",
+    "key": "Alt+p",
+    "label": "Urgency",
+    "show": "Alt+P"
+   }
+  },
+  "confirm": {
+   "no": {
+    "key": "N",
+    "label": "No (default)"
+   },
+   "yes": {
+    "key": "y",
+    "label": "Yes: keyboard only"
+   }
+  },
+  "dev-confirm": {
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back"
+   },
+   "mark": {
+    "help": "Mark every pending message processed (protected).",
+    "key": "X",
+    "label": "Mark all done"
+   },
+   "transmit": {
+    "help": "Send a received message on again (protected, pinned route only).",
+    "key": "T",
+    "label": "Transmit"
+   }
+  },
+  "duty": {
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "close": {
+    "help": "Close these boxes.",
+    "key": "Escape",
+    "label": "Close",
+    "show": "Esc"
+   },
+   "entry": {
+    "help": "Write a note, COMSPOT or BEADWINDOW.",
+    "key": "a",
+    "label": "Add log entry"
+   },
+   "off": {
+    "help": "End the shift and leave a turnover.",
+    "key": "f",
+    "label": "Off duty"
+   },
+   "on": {
+    "help": "Enter the operator and an opening note.",
+    "key": "o",
+    "label": "On duty"
+   },
+   "read-again": {
+    "help": "Read duty and the log again.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "save": {
+    "help": "Ask to save this entry.",
+    "key": "Ctrl+Enter",
+    "label": "Save"
+   }
+  },
+  "fkeys": {
+   "activity": {
+    "help": "What happened (ACTIVITY).",
+    "key": "F7",
+    "label": "What happened"
+   },
+   "compose": {
+    "help": "New message (COMPOSE).",
+    "key": "F2",
+    "label": "New message"
+   },
+   "guide": {
+    "help": "The guide page for this screen.",
+    "key": "F1",
+    "label": "Guide"
+   },
+   "inbox": {
+    "help": "Received (INBOX).",
+    "key": "F3",
+    "label": "Received"
+   },
+   "layer-operate": {
+    "help": "Back to the operate keys: received, new message, waiting to send.",
+    "key": "F8",
+    "label": "Back to operate"
+   },
+   "layer-station": {
+    "help": "Station setup: machine mode, guard list, routing, reports, search, resends, the scanner, health, recordings.",
+    "key": "F8",
+    "label": "Station setup"
+   },
+   "main": {
+    "help": "The start screen (MAIN).",
+    "key": "F10",
+    "label": "Start"
+   },
+   "outbox": {
+    "help": "Waiting to send (OUTBOX).",
+    "key": "F5",
+    "label": "Waiting to send"
+   },
+   "pending": {
+    "help": "Needs action (PENDING).",
+    "key": "F4",
+    "label": "Needs action"
+   },
+   "resends": {
+    "help": "Parts asked for again (RESENDS).",
+    "key": "F11",
+    "label": "Resends"
+   },
+   "routes": {
+    "help": "Pass traffic on (ROUTING).",
+    "key": "F9",
+    "label": "Routing"
+   },
+   "search": {
+    "help": "Find a message (SEARCH).",
+    "key": "F6",
+    "label": "Find"
+   },
+   "theme": {
+    "help": "Next colour theme: amber, green, day.",
+    "key": "F12",
+    "label": "Theme"
+   }
+  },
+  "form-edit": {
+   "back": {
+    "help": "The first Esc checks the form (form_check) and leaves the field; the second goes back to the forms.",
+    "key": "Escape",
+    "label": "Check, leave the field; again: Back",
+    "show": "Esc"
+   },
+   "queue": {
+    "help": "Run the form (asks first; press y on the keyboard). The core checks it again first.",
+    "key": "Ctrl+Enter",
+    "label": "Queue it"
+   },
+   "run": {
+    "help": "Run the form (asks first; press y on the keyboard). The core checks it again first.",
+    "key": "Ctrl+Enter",
+    "label": "Run it"
+   }
+  },
+  "forms": {
+   "again": {
+    "help": "Read the forms list again.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "close": {
+    "help": "Leave the box, then close the template without changing it.",
+    "key": "Escape",
+    "label": "Close",
+    "show": "Esc"
+   },
+   "edit": {
+    "help": "Change the picked form's template on this box (asks first).",
+    "key": "E",
+    "label": "Edit template"
+   },
+   "fill": {
+    "help": "Open the picked form to fill it in.",
+    "key": "Enter",
+    "label": "Fill in"
+   },
+   "keep": {
+    "help": "Keep this template on this box (asks first; press y on the keyboard).",
+    "key": "Ctrl+Enter",
+    "label": "Keep the template"
+   },
+   "keymasters": {
+    "help": "Whose key tapes this box takes, and the cards held (KEYS).",
+    "key": "j",
+    "label": "Keymasters"
+   },
+   "put-back": {
+    "help": "Put the picked form's template back as built (asks first).",
+    "key": "R",
+    "label": "Put back"
+   }
+  },
+  "guide": {
+   "back": {
+    "help": "Back to the screen you came from.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "back-page": {
+    "help": "Back to the page before.",
+    "key": "Escape",
+    "label": "Back a page",
+    "show": "Esc"
+   },
+   "close-editor": {
+    "help": "Close the editor; the page is not changed.",
+    "key": "Escape",
+    "label": "Close, not saved",
+    "show": "Esc"
+   },
+   "down": {
+    "help": "Down a line.",
+    "key": "ArrowDown",
+    "label": "Down"
+   },
+   "edit": {
+    "help": "Edit this page on the box (Station setup). Ctrl+Enter saves, after one question.",
+    "key": "E",
+    "label": "Edit page"
+   },
+   "end": {
+    "help": "To the end.",
+    "key": "End",
+    "label": "End"
+   },
+   "next": {
+    "help": "The next first-start step: {title}.",
+    "key": "n",
+    "label": "Next step"
+   },
+   "open": {
+    "help": "Open the page picked.",
+    "key": "Enter",
+    "label": "Open"
+   },
+   "page-down": {
+    "help": "Down a page.",
+    "key": "PageDown",
+    "label": "Page down"
+   },
+   "page-up": {
+    "help": "Up a page.",
+    "key": "PageUp",
+    "label": "Page up"
+   },
+   "put-back": {
+    "help": "Put this page back as built, dropping the one written on this box (one question).",
+    "key": "R",
+    "label": "Put back as built"
+   },
+   "save-page": {
+    "help": "Write this page on the box (asks first; press y on the keyboard).",
+    "key": "Ctrl+Enter",
+    "label": "Save the page"
+   },
+   "start": {
+    "help": "The start screen (MAIN).",
+    "key": "q",
+    "label": "Start"
+   },
+   "top": {
+    "help": "To the top.",
+    "key": "Home",
+    "label": "Top"
+   },
+   "topic-next": {
+    "help": "The next topic.",
+    "key": "ArrowRight",
+    "label": "Topic"
+   },
+   "topic-prev": {
+    "help": "The topic before.",
+    "key": "ArrowLeft",
+    "label": "Topic"
+   },
+   "up": {
+    "help": "Up a line.",
+    "key": "ArrowUp",
+    "label": "Up"
+   }
+  },
+  "keys": {
+   "accept": {
+    "help": "Accept the picked station as your keymaster: type the fingerprint read to you (asks first).",
+    "key": "a",
+    "label": "Accept"
+   },
+   "accept-go": {
+    "help": "Asks first; press y on the keyboard.",
+    "key": "Ctrl+Enter",
+    "label": "Accept"
+   },
+   "again": {
+    "help": "Read the keymasters, cards, keys and cipher slot again.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "check": {
+    "help": "Check the picked card by the fingerprint read to you by voice (asks first).",
+    "key": "c",
+    "label": "Check a card"
+   },
+   "check-go": {
+    "help": "Asks first; press y on the keyboard.",
+    "key": "Ctrl+Enter",
+    "label": "Check"
+   },
+   "install": {
+    "help": "Install a cipher module from a folder (INSTALL typed, then asked).",
+    "key": "I",
+    "label": "Install cipher"
+   },
+   "load": {
+    "help": "Load a key tape from its text, pasted in a box that does not show it (LOAD typed, then asked).",
+    "key": "L",
+    "label": "Load tape"
+   },
+   "open": {
+    "help": "Open a sealed key tape from a stored message or its text (OPEN typed, then asked).",
+    "key": "O",
+    "label": "Open tape"
+   },
+   "refuse": {
+    "help": "Refuse the picked station as a keymaster (asks first).",
+    "key": "x",
+    "label": "Refuse"
+   },
+   "remove": {
+    "help": "Take the installed cipher module out; pna-aes is back (REMOVE typed, then asked).",
+    "key": "R",
+    "label": "Remove cipher"
+   },
+   "tape-close": {
+    "help": "Close the box without a change.",
+    "key": "Escape",
+    "label": "Close",
+    "show": "Esc"
+   },
+   "tape-install": {
+    "help": "Asks first: a word typed, then y on the keyboard.",
+    "key": "Ctrl+Enter",
+    "label": "Install"
+   },
+   "tape-load": {
+    "help": "Asks first: a word typed, then y on the keyboard.",
+    "key": "Ctrl+Enter",
+    "label": "Load"
+   },
+   "tape-open": {
+    "help": "Asks first: a word typed, then y on the keyboard.",
+    "key": "Ctrl+Enter",
+    "label": "Open"
+   },
+   "tape-zeroize": {
+    "help": "Asks first: a word typed, then y on the keyboard.",
+    "key": "Ctrl+Enter",
+    "label": "Zeroize"
+   },
+   "typing-close": {
+    "help": "Leave the box, then close it without a change.",
+    "key": "Escape",
+    "label": "Close",
+    "show": "Esc"
+   },
+   "zeroize": {
+    "help": "Wipe one key or a whole tape (its indicator typed again, then asked).",
+    "key": "Z",
+    "label": "Zeroize"
+   }
+  },
+  "main": {
+   "decode-close": {
+    "help": "Close the decode's details.",
+    "key": "Escape",
+    "label": "Close"
+   },
+   "decode-view": {
+    "help": "Open this decode in MSG-VIEW.",
+    "key": "Enter",
+    "label": "Open in MSG-VIEW"
+   },
+   "guide": {
+    "help": "The guide page for this screen.",
+    "key": "?",
+    "label": "Guide"
+   },
+   "received-down": {
+    "help": "Pick the next row of the Received panel.",
+    "key": "ArrowDown",
+    "label": "Pick a Received row",
+    "show": "Up/Down"
+   },
+   "received-open": {
+    "help": "Open the picked Received row: a decode's details, a message in MSG-VIEW.",
+    "key": "Enter",
+    "label": "Details"
+   },
+   "received-up": {
+    "help": "Pick the previous row of the Received panel.",
+    "key": "ArrowUp",
+    "label": "Previous Received row"
+   },
+   "trim-off": {
+    "key": "T",
+    "label": "Trim off"
+   },
+   "trim-on": {
+    "key": "T",
+    "label": "Trim the scan"
+   }
+  },
+  "msg-activity": {
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "clearView": {
+    "help": "Clear this tab on the screen only; the core's log is untouched.",
+    "key": "c",
+    "label": "Clear view"
+   },
+   "down": {
+    "help": "Down",
+    "key": "ArrowDown",
+    "label": "Down"
+   },
+   "eventsOf": {
+    "help": "Type a message id, call, serial or word: EVENTS shows the lines of the messages that match.",
+    "key": "/",
+    "label": "Events of"
+   },
+   "first": {
+    "help": "First",
+    "key": "Home",
+    "label": "First"
+   },
+   "lastTab": {
+    "help": "The tab before.",
+    "key": "ArrowLeft",
+    "label": "Last tab",
+    "show": "Left"
+   },
+   "newest": {
+    "help": "Newest",
+    "key": "End",
+    "label": "Newest"
+   },
+   "nextTab": {
+    "help": "The next tab: IN/OUT, APP, EVENTS.",
+    "key": "ArrowRight",
+    "label": "Next tab",
+    "show": "Right"
+   },
+   "pageDown": {
+    "help": "Page down",
+    "key": "PageDown",
+    "label": "Page down"
+   },
+   "pageUp": {
+    "help": "Page up",
+    "key": "PageUp",
+    "label": "Page up"
+   },
+   "up": {
+    "help": "Up",
+    "key": "ArrowUp",
+    "label": "Up"
+   }
+  },
+  "msg-inbox": {
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "doneProcessed": {
+    "help": "Mark it dealt with, at once: it leaves this list (P shows it again; u puts it back).",
+    "key": "x",
+    "label": "Done (PROCESSED)"
+   },
+   "export": {
+    "help": "The core writes it to the station's export folder, at once.",
+    "key": "e",
+    "label": "Export"
+   },
+   "find": {
+    "help": "Show only the rows holding what you type. Esc leaves the box.",
+    "key": "/",
+    "label": "Find"
+   },
+   "gotItQsl": {
+    "help": "Mark it received by this station (QSL), at once. Nothing is sent.",
+    "key": "k",
+    "label": "Got it (QSL)"
+   },
+   "gotItReceipt": {
+    "help": "QSL, and queue the receipt to the sender: traffic, asks first (press y).",
+    "key": "K",
+    "label": "Got it + receipt"
+   },
+   "hideDelivered": {
+    "help": "Hide messages confirmed received by the addressee (D).",
+    "key": "D",
+    "label": "Hide confirmed delivery"
+   },
+   "mineOnly": {
+    "help": "Show only messages for this station (M).",
+    "key": "M",
+    "label": "Mine only"
+   },
+   "new": {
+    "help": "A new message (MSG-COMPOSE).",
+    "key": "n",
+    "label": "New"
+   },
+   "read": {
+    "help": "Open the selected message (MSG-VIEW). Opening it marks it read.",
+    "key": "Enter",
+    "label": "Read"
+   },
+   "reply": {
+    "help": "A reply to its sender (MSG-COMPOSE): To, Subject and urgency filled in by the core.",
+    "key": "r",
+    "label": "Reply"
+   },
+   "showDone": {
+    "help": "Show messages already marked processed or discarded (P).",
+    "key": "P",
+    "label": "Show done"
+   }
+  },
+  "msg-list": {
+   "down": {
+    "help": "Down",
+    "key": "ArrowDown",
+    "label": "Down",
+    "show": "Up/Down"
+   },
+   "end": {
+    "help": "Last",
+    "key": "End",
+    "label": "Last"
+   },
+   "home": {
+    "help": "First",
+    "key": "Home",
+    "label": "First"
+   },
+   "pageDown": {
+    "help": "Page down",
+    "key": "PageDown",
+    "label": "Page down"
+   },
+   "pageUp": {
+    "help": "Page up",
+    "key": "PageUp",
+    "label": "Page up"
+   },
+   "undo": {
+    "help": "Undo the last change made here (nothing to undo yet).",
+    "key": "u",
+    "label": "Undo"
+   },
+   "up": {
+    "help": "Up",
+    "key": "ArrowUp",
+    "label": "Up"
+   }
+  },
+  "msg-monthly": {
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "read": {
+    "help": "Read the entered month. A blank month uses the current UTC month.",
+    "key": "g",
+    "label": "Read report"
+   }
+  },
+  "msg-outbox": {
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "cancel": {
+    "help": "Stop it going (CANCEL). Asks first.",
+    "key": "x",
+    "label": "Cancel"
+   },
+   "export": {
+    "help": "The core writes it to the station's export folder, at once.",
+    "key": "e",
+    "label": "Export"
+   },
+   "find": {
+    "help": "Show only the rows holding what you type. Esc leaves the box.",
+    "key": "/",
+    "label": "Find"
+   },
+   "hold": {
+    "help": "Keep a queued message from going until it is released (HOLD), at once. l releases it.",
+    "key": "h",
+    "label": "Hold"
+   },
+   "new": {
+    "help": "A new message (MSG-COMPOSE).",
+    "key": "n",
+    "label": "New"
+   },
+   "read": {
+    "help": "Open the selected message (MSG-VIEW).",
+    "key": "Enter",
+    "label": "Read"
+   },
+   "release": {
+    "help": "Let a held message go (RELEASE): traffic, asks first (press y).",
+    "key": "l",
+    "label": "Release"
+   },
+   "sendAgain": {
+    "help": "Put an unacked (no frame ACK), failed, cancelled, expired, written or held message back in the queue (REQUEUE): traffic, asks first (press y).",
+    "key": "R",
+    "label": "Send again"
+   }
+  },
+  "msg-pending": {
+   "allDone": {
+    "help": "Mark every message listed here processed: one question naming exactly which, keyboard y only.",
+    "key": "X",
+    "label": "All done"
+   },
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "discard": {
+    "help": "Discard the selected format error, at once (u puts it back).",
+    "key": "d",
+    "label": "Discard"
+   },
+   "discardAll": {
+    "help": "Discard every format error listed here: one question naming exactly which, keyboard y only.",
+    "key": "D",
+    "label": "Discard all"
+   },
+   "done": {
+    "help": "Mark the selected message processed, at once (u puts it back).",
+    "key": "x",
+    "label": "Done"
+   },
+   "otherList": {
+    "help": "Move between Needs action and Format errors.",
+    "key": "Tab",
+    "label": "Other list"
+   },
+   "read": {
+    "help": "Open the selected message (MSG-VIEW).",
+    "key": "Enter",
+    "label": "Read"
+   },
+   "readAgain": {
+    "help": "Ask the core for both lists again.",
+    "key": "g",
+    "label": "Read again"
+   }
+  },
+  "msg-reports": {
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "comtrafstat": {
+    "key": "2",
+    "label": "Traffic still pending (COMTRAFSTAT)"
+   },
+   "comtrafsum": {
+    "key": "3",
+    "label": "Period summary, as a draft (COMTRAFICSUM)"
+   },
+   "days": {
+    "help": "Put the cursor in the first day. Tab moves on; Esc leaves the fields.",
+    "key": "/",
+    "label": "Days"
+   },
+   "export": {
+    "help": "Write the report shown to the station's export folder, as KIND-FROM-TO.txt (an older one of that name is replaced). Nothing is sent.",
+    "key": "e",
+    "label": "Export"
+   },
+   "pageDown": {
+    "help": "Page down",
+    "key": "PageDown",
+    "label": "Page down"
+   },
+   "pageUp": {
+    "help": "Page up",
+    "key": "PageUp",
+    "label": "Page up"
+   },
+   "station_log": {
+    "key": "1",
+    "label": "Station log"
+   }
+  },
+  "msg-search": {
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "fields": {
+    "help": "Put the cursor in the first field. Tab moves on; Esc leaves the fields.",
+    "key": "/",
+    "label": "Fields"
+   },
+   "newSearch": {
+    "help": "Empty every field and box (nothing is asked until Ctrl+Enter).",
+    "key": "n",
+    "label": "New search"
+   },
+   "read": {
+    "help": "Open the selected message (MSG-VIEW).",
+    "key": "Enter",
+    "label": "Read"
+   },
+   "search": {
+    "help": "Ask the core for the messages that match (Enter in a field does the same).",
+    "key": "Ctrl+Enter",
+    "label": "Search"
+   }
+  },
+  "msg-view": {
+   "back": {
+    "help": "Back to the list.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "close": {
+    "help": "Close the tag box without changing anything.",
+    "key": "Escape",
+    "label": "Close",
+    "show": "Esc"
+   },
+   "close2": {
+    "help": "Close the editor without saving.",
+    "key": "Escape",
+    "label": "Close",
+    "show": "Esc"
+   },
+   "close3": {
+    "help": "Close without sending.",
+    "key": "Escape",
+    "label": "Close",
+    "show": "Esc"
+   },
+   "copyGroups": {
+    "help": "Copy its cipher groups (or its text when it has none) to the clipboard.",
+    "key": "y",
+    "label": "Copy groups"
+   },
+   "correct": {
+    "help": "Type a corrected copy. The message as received is kept.",
+    "key": "E",
+    "label": "Correct"
+   },
+   "discard": {
+    "help": "Mark it discarded (DISCARD), at once (u puts it back).",
+    "key": "d",
+    "label": "Discard"
+   },
+   "done": {
+    "help": "Mark it dealt with (PROCESSED), at once (u puts it back).",
+    "key": "x",
+    "label": "Done"
+   },
+   "down": {
+    "help": "Scroll down.",
+    "key": "ArrowDown",
+    "label": "Down"
+   },
+   "export": {
+    "help": "The core writes it to the station's export folder, at once.",
+    "key": "e",
+    "label": "Export"
+   },
+   "gotItQsl": {
+    "help": "Mark it received by this station (QSL), at once. Nothing is sent.",
+    "key": "k",
+    "label": "Got it (QSL)"
+   },
+   "gotItReceipt": {
+    "help": "QSL, and queue the receipt to the sender: traffic, asks first (press y).",
+    "key": "K",
+    "label": "Got it + receipt"
+   },
+   "nextTab": {
+    "help": "Next tab.",
+    "key": "ArrowRight",
+    "label": "Next tab"
+   },
+   "pageDown": {
+    "help": "Scroll a page down.",
+    "key": "PageDown",
+    "label": "Page down"
+   },
+   "pageUp": {
+    "help": "Scroll a page up.",
+    "key": "PageUp",
+    "label": "Page up"
+   },
+   "previousTab": {
+    "help": "Previous tab.",
+    "key": "ArrowLeft",
+    "label": "Previous tab"
+   },
+   "reply": {
+    "help": "A reply to its sender (MSG-COMPOSE): To, Subject and urgency filled in by the core.",
+    "key": "r",
+    "label": "Reply"
+   },
+   "saveTheCopy": {
+    "help": "Save the corrected copy, at once (u undoes it). The message as received is kept.",
+    "key": "Ctrl+Enter",
+    "label": "Save the copy"
+   },
+   "sendAgain": {
+    "help": "Send it again (RETRANSMIT): pick the values, then one question (press y). Traffic.",
+    "key": "T",
+    "label": "Send again"
+   },
+   "sendItAgain": {
+    "help": "Queue it again with these values: traffic, asks first (press y).",
+    "key": "Ctrl+Enter",
+    "label": "Send it again"
+   },
+   "setTheTag": {
+    "help": "Set the operator tag, at once (u puts the old one back). Enter in the box does the same.",
+    "key": "Ctrl+Enter",
+    "label": "Set the tag"
+   },
+   "tag": {
+    "help": "Set or clear the operator tag (one line).",
+    "key": "t",
+    "label": "Tag"
+   },
+   "up": {
+    "help": "Scroll up.",
+    "key": "ArrowUp",
+    "label": "Up"
+   }
+  },
+  "net": {
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "back-to-nets": {
+    "help": "Return to the net list.",
+    "key": "Escape",
+    "label": "Back to nets",
+    "show": "Esc"
+   },
+   "call-missing": {
+    "help": "Prepare a call-up to ALL for the stations still missing.",
+    "key": "c",
+    "label": "Call missing"
+   },
+   "call-roster": {
+    "help": "Prepare a call-up to ALL for the full roster.",
+    "key": "C",
+    "label": "Call full roster"
+   },
+   "check-in": {
+    "help": "Check a station in by hand.",
+    "key": "i",
+    "label": "Check in"
+   },
+   "check-out": {
+    "help": "Check out the selected station.",
+    "key": "o",
+    "label": "Check out"
+   },
+   "close": {
+    "help": "Ask to close the selected net.",
+    "key": "x",
+    "label": "Close net"
+   },
+   "open-by-hand": {
+    "help": "Enter the details of a new net.",
+    "key": "a",
+    "label": "Open by hand"
+   },
+   "open-slot": {
+    "help": "Ask to open the selected scheduled net.",
+    "key": "Enter",
+    "label": "Open scheduled net"
+   },
+   "pick-station-next": {
+    "help": "Move through the check-in list.",
+    "key": "j",
+    "label": "Pick station"
+   },
+   "pick-station-prev": {
+    "help": "Move through the check-in list.",
+    "key": "k",
+    "label": "Pick station"
+   },
+   "read-again": {
+    "help": "Read the nets and check-ins again.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "read-again-schedule": {
+    "help": "Read the schedule again.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "save": {
+    "help": "Ask to save these details.",
+    "key": "Ctrl+Enter",
+    "label": "Save"
+   },
+   "schedule": {
+    "help": "Pick a scheduled net to open.",
+    "key": "s",
+    "label": "Schedule"
+   }
+  },
+  "placeholder": {
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back"
+   },
+   "guide": {
+    "help": "The guide page for this screen.",
+    "key": "?",
+    "label": "Guide"
+   },
+   "main": {
+    "help": "The start screen (MAIN).",
+    "key": "q",
+    "label": "Start"
+   }
+  },
+  "radio-CALLS": {
+   "again": {
+    "help": "Read the word log again now.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "all": {
+    "help": "Clear the station filter.",
+    "key": "x",
+    "label": "All stations"
+   },
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "details": {
+    "help": "The picked transmission in full, below the list.",
+    "key": "Enter",
+    "label": "Details"
+   },
+   "done": {
+    "help": "Close the filter box; the filter stays.",
+    "key": "Escape",
+    "label": "Done",
+    "show": "Esc"
+   },
+   "filter": {
+    "help": "Show only the calls from or to a station: type part of its address.",
+    "key": "/",
+    "label": "Station"
+   },
+   "stations": {
+    "help": "Every station heard, and your favourites (HEARD).",
+    "key": "s",
+    "label": "Stations heard"
+   }
+  },
+  "radio-CAPTURES": {
+   "again": {
+    "help": "Read the recordings list again now.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "play": {
+    "help": "Play the picked recording on this box's speakers (never on the radio).",
+    "key": "A",
+    "label": "Play"
+   },
+   "stop": {
+    "help": "Stop playing.",
+    "key": "S",
+    "label": "Stop"
+   }
+  },
+  "radio-DETAILS": {
+   "again": {
+    "help": "Read the calls and stations again now.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "calls": {
+    "help": "Every call heard (CALLS).",
+    "key": "k",
+    "label": "Calls"
+   },
+   "health": {
+    "help": "The full station health (HEALTH).",
+    "key": "h",
+    "label": "Health"
+   },
+   "stations": {
+    "help": "Every station heard (HEARD).",
+    "key": "w",
+    "label": "Stations"
+   }
+  },
+  "radio-HEALTH": {
+   "again": {
+    "help": "Read the station health again now.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   }
+  },
+  "radio-HEARD": {
+   "again": {
+    "help": "Read the stations heard again now.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "fav": {
+    "help": "Show the favourites only, or every station. The favourites list comes with the box; it is not edited here.",
+    "key": "f",
+    "label": "Favourites only"
+   },
+   "fav-all": {
+    "help": "Show the favourites only, or every station. The favourites list comes with the box; it is not edited here.",
+    "key": "f",
+    "label": "All stations"
+   },
+   "open": {
+    "help": "The calls from and to the picked station (CALLS).",
+    "key": "Enter",
+    "label": "Its calls"
+   }
+  },
+  "radio-HELP": {
+   "back": {
+    "help": "Back to the screen you came from.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   }
+  },
+  "radio-HELP-frame": {
+   "back": {
+    "help": "back one screen (right click too)",
+    "key": "Esc",
+    "label": ""
+   },
+   "colour": {
+    "help": "the next colour theme",
+    "key": "F12",
+    "label": ""
+   },
+   "guide": {
+    "help": "the guide page for this screen",
+    "key": "? or F1",
+    "label": ""
+   },
+   "help": {
+    "help": "this page: every key, and the states",
+    "key": "Shift+F1",
+    "label": ""
+   },
+   "layer": {
+    "help": "Station setup, and back to Operate",
+    "key": "F8",
+    "label": ""
+   },
+   "start": {
+    "help": "the start screen (MAIN)",
+    "key": "q",
+    "label": ""
+   },
+   "text-size": {
+    "help": "text bigger, smaller, as it was",
+    "key": "Ctrl+= Ctrl+- Ctrl+0",
+    "label": ""
+   },
+   "yes": {
+    "help": "yes to a question, on the keyboard only; any other key is no",
+    "key": "y",
+    "label": ""
+   }
+  },
+  "radio-NO-DATA": {
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "go-on": {
+    "help": "Back to the screen you came from; the band stays on every screen until the drive is back.",
+    "key": "Enter",
+    "label": "Go on"
+   }
+  },
+  "radio-RADIO": {
+   "again-scanner": {
+    "help": "Read the scanner's state again now.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "again-table": {
+    "help": "Read the radio table again now.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "close": {
+    "help": "Close the box; no order is given.",
+    "key": "Escape",
+    "label": "Close",
+    "show": "Esc"
+   },
+   "hold": {
+    "help": "Stay on the window shown for {s} s (at once; r releases it). Nothing is transmitted.",
+    "key": "h",
+    "label": "Hold"
+   },
+   "hold-window": {
+    "help": "Type the window, and the seconds if not 600 (at most 900): held at once.",
+    "key": "H",
+    "label": "Hold a window"
+   },
+   "record": {
+    "help": "Type a channel by its name and the seconds (at most 900): one question, then it records.",
+    "key": "c",
+    "label": "Record"
+   },
+   "release": {
+    "help": "Scan again (at once; h holds again).",
+    "key": "r",
+    "label": "Release"
+   },
+   "submit-hold": {
+    "help": "Give the order typed. Enter in the box does the same.",
+    "key": "Ctrl+Enter",
+    "label": "Hold it"
+   },
+   "submit-record": {
+    "help": "Give the order typed. Enter in the box does the same.",
+    "key": "Ctrl+Enter",
+    "label": "Record, after a question"
+   },
+   "trim": {
+    "help": "{help} Then the core tells the scanner.",
+    "key": "T",
+    "label": "Trim"
+   },
+   "trim-off": {
+    "help": "{help} Then the core tells the scanner.",
+    "key": "T",
+    "label": "Trim off"
+   }
+  },
+  "radio-RX-LOG": {
+   "again": {
+    "help": "Read the whole log again now.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "clear": {
+    "help": "Show every stream and every result.",
+    "key": "c",
+    "label": "Clear filters"
+   },
+   "close": {
+    "help": "Back to the log.",
+    "key": "Escape",
+    "label": "Close",
+    "show": "Esc"
+   },
+   "open": {
+    "help": "The picked line's burst: its lines and why, and the recording it came from.",
+    "key": "Enter",
+    "label": "Open burst"
+   },
+   "play": {
+    "help": "Play the recording this burst came from on this box's speakers (never on the radio).",
+    "key": "A",
+    "label": "Play"
+   },
+   "result": {
+    "help": "Show one result; again for the next, round to all.",
+    "key": "r",
+    "label": "Result"
+   },
+   "stop": {
+    "help": "Stop playing.",
+    "key": "S",
+    "label": "Stop"
+   },
+   "stream": {
+    "help": "Show one radio or one of its streams; again for the next, round to all.",
+    "key": "s",
+    "label": "Stream"
+   }
+  },
+  "radio-SETTINGS": {
+   "again": {
+    "help": "Read the settings again now.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "ale-off": {
+    "help": "Stop answering ALE calls to this station (asks first).",
+    "key": "a",
+    "label": "ALE answers OFF"
+   },
+   "ale-on": {
+    "help": "Answer ALE calls to this station by itself: a standing grant, with its own y.",
+    "key": "a",
+    "label": "ALE answers ON"
+   },
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "book": {
+    "help": "The station book (BOOK).",
+    "key": "b",
+    "label": "Book"
+   },
+   "change": {
+    "help": "Change the picked setting. A locked one says why and stays as it is.",
+    "key": "Enter",
+    "label": "Change"
+   },
+   "channels": {
+    "help": "The channel plan and the channel table of record (CHANNELS): labels, modes and sources, never a frequency.",
+    "key": "c",
+    "label": "Channels"
+   },
+   "close": {
+    "help": "Close the box; nothing changes.",
+    "key": "Escape",
+    "label": "Close",
+    "show": "Esc"
+   },
+   "emcon-off": {
+    "help": "Turn radio silence (EMCON) off: sends go out again; no standing grant comes back by itself (asks first).",
+    "key": "e",
+    "label": "Radio silence OFF"
+   },
+   "emcon-on": {
+    "help": "Turn radio silence (EMCON) on: nothing is sent, and every standing grant is revoked (asks first).",
+    "key": "e",
+    "label": "Radio silence ON"
+   },
+   "find": {
+    "help": "Show only the settings whose label holds what you type. Enter or Esc leaves the box.",
+    "key": "/",
+    "label": "Find"
+   },
+   "reset": {
+    "help": "Drop your value of the picked setting: the config's or the default stands again (asks first).",
+    "key": "r",
+    "label": "Reset"
+   },
+   "save": {
+    "help": "Asks first, by the setting's gate. Enter in the box does the same.",
+    "key": "Ctrl+Enter",
+    "label": "Set"
+   },
+   "schedule": {
+    "help": "The net schedule (SCHEDULE).",
+    "key": "n",
+    "label": "Schedule"
+   },
+   "services": {
+    "help": "Turn a service off or on: the pick, then one y.",
+    "key": "s",
+    "label": "Services"
+   },
+   "steps": {
+    "help": "The station steps (STEPS): the dummy load, the first on-air key and ALE ANSWER.",
+    "key": "p",
+    "label": "Steps"
+   },
+   "svc-set": {
+    "help": "Set the services worked as picked: one y, then in force at once. Nothing keys.",
+    "key": "Ctrl+Enter",
+    "label": "Set"
+   },
+   "svc-toggle": {
+    "help": "Turn the picked service off or on in the pick (nothing is set yet).",
+    "key": " ",
+    "label": "Off / on",
+    "show": "Space"
+   }
+  },
+  "radio-TUNER": {
+   "again": {
+    "help": "Ask the core for the tuner's status again.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "antenna-1": {
+    "help": "Antenna port 1 (no RF). The tuner refuses while the radio is keyed. Under a channel it is an override: the next channel change puts ant_rx back.",
+    "key": "1",
+    "label": "Antenna 1"
+   },
+   "antenna-2": {
+    "help": "Antenna port 2 (no RF). The tuner refuses while the radio is keyed. Under a channel it is an override: the next channel change puts ant_rx back.",
+    "key": "2",
+    "label": "Antenna 2"
+   },
+   "ask-again": {
+    "help": "Ask the core for the tuner's status again.",
+    "key": "g",
+    "label": "Ask again"
+   },
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "bypass": {
+    "help": "Bypass the tuner (no RF). The tuner refuses while the radio is keyed.",
+    "key": "b",
+    "label": "Bypass"
+   },
+   "close": {
+    "help": "No tune: nothing is done.",
+    "key": "Escape",
+    "label": "Close",
+    "show": "Esc"
+   },
+   "full": {
+    "help": "A full tune (up to about 20 s): a transmit, one question, keyboard y only.",
+    "key": "f",
+    "label": "Full tune"
+   },
+   "memory": {
+    "help": "A memory tune (up to about 6 s): a transmit, one question, keyboard y only.",
+    "key": "m",
+    "label": "Memory tune"
+   },
+   "recall": {
+    "help": "The relays held for the channel the radio is on (no RF). gale-web never holds the value for that channel, so it recalls nothing and says why, naming the transmit radio and its label when the core gives them.",
+    "key": "r",
+    "label": "Recall"
+   },
+   "store": {
+    "help": "Store the relays in the tuner's memory for its channel: one question.",
+    "key": "s",
+    "label": "Store"
+   },
+   "tune": {
+    "help": "A tune puts RF on the antenna: pick memory or full, then one question, keyboard y only. Refused while TX is locked and in Practice traffic.",
+    "key": "t",
+    "label": "Tune (a transmit)"
+   }
+  },
+  "resends": {
+   "again": {
+    "help": "Ask the core for the queue again.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "drop": {
+    "help": "Drop the selected request: its parts are not resent. One question.",
+    "key": "d",
+    "label": "Drop"
+   },
+   "read": {
+    "help": "Open the message the selected request is about (MSG-VIEW).",
+    "key": "Enter",
+    "label": "Read"
+   },
+   "send": {
+    "help": "Send the selected request's parts again: traffic, one question, keyboard y only.",
+    "key": "s",
+    "label": "Send"
+   },
+   "send-all": {
+    "help": "Send every waiting request: one question naming exactly which, the sends and this hour's room; keyboard y only.",
+    "key": "A",
+    "label": "Send all"
+   },
+   "when-net": {
+    "help": "Send now, or hold the sends for the next net slot (Tab to the net box names one).",
+    "key": "w",
+    "label": "When: net slot"
+   },
+   "when-now": {
+    "help": "Send now, or hold the sends for the next net slot (Tab to the net box names one).",
+    "key": "w",
+    "label": "When: now"
+   }
+  },
+  "schedule": {
+   "add": {
+    "help": "Add a net to the schedule.",
+    "key": "a",
+    "label": "Add"
+   },
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "close": {
+    "help": "Close the boxes; nothing changes.",
+    "key": "Escape",
+    "label": "Close",
+    "show": "Esc"
+   },
+   "edit": {
+    "help": "Change the picked net: its boxes open filled in.",
+    "key": "Enter",
+    "label": "Edit"
+   },
+   "remove": {
+    "help": "Remove the picked net: one question.",
+    "key": "Delete",
+    "label": "Remove",
+    "show": "Del"
+   },
+   "reread": {
+    "help": "Read the schedule again now.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "save": {
+    "help": "Asks one question first (keyboard y). Enter in a box does the same.",
+    "key": "Ctrl+Enter",
+    "label": "Save"
+   }
+  },
+  "screens": {
+   "BBS-GUARD": {
+    "key": "g"
+   },
+   "BBS-ROUTES": {
+    "fkey": "F9",
+    "key": "u"
+   },
+   "BBS-SETUP": {
+    "key": "b"
+   },
+   "CALLS": {
+    "key": "k"
+   },
+   "CAPTURES": {
+    "key": "v"
+   },
+   "CHAT": {
+    "key": "2"
+   },
+   "DETAILS": {
+    "key": "n"
+   },
+   "DUTY": {
+    "key": "0"
+   },
+   "FORMS": {
+    "key": "f"
+   },
+   "HEALTH": {
+    "key": "h"
+   },
+   "HEARD": {
+    "key": "w"
+   },
+   "KEYS": {
+    "key": "j"
+   },
+   "MAIN": {
+    "fkey": "F10"
+   },
+   "MONTHLY": {
+    "key": "1"
+   },
+   "MSG-ACTIVITY": {
+    "fkey": "F7",
+    "key": "a"
+   },
+   "MSG-COMPOSE": {
+    "fkey": "F2",
+    "key": "c"
+   },
+   "MSG-INBOX": {
+    "fkey": "F3",
+    "key": "m"
+   },
+   "MSG-OUTBOX": {
+    "fkey": "F5",
+    "key": "o"
+   },
+   "MSG-PENDING": {
+    "fkey": "F4",
+    "key": "p"
+   },
+   "MSG-REPORTS": {
+    "key": "r"
+   },
+   "MSG-SEARCH": {
+    "fkey": "F6",
+    "key": "s"
+   },
+   "NET": {
+    "key": "z"
+   },
+   "RADIO": {
+    "key": "d"
+   },
+   "RESENDS": {
+    "fkey": "F11",
+    "key": "e"
+   },
+   "RX-LOG": {
+    "key": "y"
+   },
+   "SETTINGS": {
+    "key": "x"
+   },
+   "STATION": {
+    "key": "i"
+   },
+   "TRAINING": {
+    "key": "t"
+   },
+   "TUNER": {
+    "key": "l"
+   },
+   "guide": {
+    "fkey": "F1"
+   }
+  },
+  "setup": {
+   "set": {
+    "help": "Set this station's call (asks first; press y on the keyboard). Enter in the field does the same.",
+    "key": "Ctrl+Enter",
+    "label": "Set the call"
+   }
+  },
+  "station": {
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "change": {
+    "help": "Change the picked setting: the call, the modem mode, a service's calls, the cipher.",
+    "key": "Enter",
+    "label": "Change"
+   },
+   "close": {
+    "help": "Close the box; nothing changes.",
+    "key": "Escape",
+    "label": "Close",
+    "show": "Esc"
+   },
+   "done": {
+    "help": "You have the fingerprint: go to the start screen. i brings this screen back.",
+    "key": "Enter",
+    "label": "Done: to the start screen"
+   },
+   "reread": {
+    "help": "Read this station's settings, services and their calls, and keying file again.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "service-call": {
+    "help": "Set this station's call in a service that has calls of its own (the call typed again, then asked).",
+    "key": "a",
+    "label": "Service call"
+   },
+   "set": {
+    "help": "Asks first, by the setting's gate. Enter in the box does the same.",
+    "key": "Ctrl+Enter",
+    "label": "Set"
+   }
+  },
+  "steps": {
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "make": {
+    "help": "Ask the picked step: its question, its typed answer, then y. A step that keys keys the radio.",
+    "key": "Enter",
+    "label": "Make the step"
+   },
+   "reread": {
+    "help": "Read the steps again now.",
+    "key": "g",
+    "label": "Read again"
+   },
+   "run-test": {
+    "help": "Start the round-trip test: one question, then y. It keys both radios into their dummy loads; the dummy load must be confirmed here first.",
+    "key": "r",
+    "label": "Run test"
+   },
+   "service": {
+    "help": "Pick the service a step that keys is made in (first on-air).",
+    "key": "v",
+    "label": "Service"
+   }
+  },
+  "training": {
+   "again": {
+    "help": "Empty the practice store and fill it again with the sample traffic, as new (turns Practice traffic on if it is off): one question.",
+    "key": "R",
+    "label": "Start the practice over"
+   },
+   "back": {
+    "help": "Back one screen.",
+    "key": "Escape",
+    "label": "Back",
+    "show": "Esc"
+   },
+   "enter": {
+    "help": "A practice store of made-up traffic where nothing is sent: one question, keyboard y.",
+    "key": "t",
+    "label": "Enter Practice traffic"
+   },
+   "leave": {
+    "help": "Back to the station's own store: one question, keyboard y.",
+    "key": "t",
+    "label": "Leave Practice traffic"
+   },
+   "reread": {
+    "help": "Read Practice traffic's state from the core again.",
+    "key": "g",
+    "label": "Read again"
+   }
+  }
+ },
+ "layout": {
+  "bbs-guard.alias-columns": [
+   "ri",
+   "members"
+  ],
+  "bbs-guard.guard-columns": [
+   "id"
+  ],
+  "bbs-routes.columns": [
+   "pos",
+   "match",
+   "route",
+   "ale",
+   "key",
+   "sched",
+   "compress",
+   "processed",
+   "service"
+  ],
+  "compose-fields": [
+   "to",
+   "service",
+   "subject",
+   "text",
+   "asked",
+   "transport",
+   "payload-mode",
+   "voice",
+   "template",
+   "procedure",
+   "precedence"
+  ],
+  "compose-shown": [
+   "derived",
+   "shown",
+   "class",
+   "dtg",
+   "from",
+   "serial",
+   "route",
+   "service",
+   "key",
+   "training"
+  ],
+  "details-panels": [
+   "table",
+   "panes"
+  ],
+  "forms.columns": [
+   "form",
+   "what",
+   "template"
+  ],
+  "guide-contents": [
+   "page",
+   "title",
+   "kind",
+   "from"
+  ],
+  "guide-steps": [
+   "done",
+   "n",
+   "title",
+   "screen"
+  ],
+  "help-frame": [
+   "back",
+   "start",
+   "guide",
+   "help",
+   "layer",
+   "text-size",
+   "colour",
+   "yes"
+  ],
+  "help-states": [
+   "incoming",
+   "hold",
+   "scanning",
+   "no-radio",
+   "no-data",
+   "idle"
+  ],
+  "keys.columns": [
+   "heading",
+   "station",
+   "fingerprint",
+   "note"
+  ],
+  "main-left": [
+   "incoming",
+   "received"
+  ],
+  "main-right": [
+   "contacts",
+   "call"
+  ],
+  "main-signal": [
+   "sig-ch",
+   "sig-sinad",
+   "sig-sync"
+  ],
+  "msg-list.bar": [],
+  "net-checkin-columns": [
+   "station",
+   "via",
+   "roster",
+   "traffic",
+   "status",
+   "remark"
+  ],
+  "net-columns": [
+   "name",
+   "channel",
+   "status"
+  ],
+  "net-slot-columns": [
+   "name",
+   "time",
+   "channel",
+   "roster",
+   "state"
+  ],
+  "rail": [
+   "MAIN",
+   "MSG-INBOX",
+   "MSG-COMPOSE",
+   "NET",
+   "DUTY",
+   "MONTHLY",
+   "CHAT",
+   "MSG-OUTBOX",
+   "STATION",
+   "MSG-PENDING",
+   "MSG-SEARCH",
+   "MSG-ACTIVITY",
+   "MSG-REPORTS",
+   "BBS-SETUP",
+   "BBS-GUARD",
+   "BBS-ROUTES",
+   "TUNER",
+   "RESENDS",
+   "TRAINING",
+   "CALLS",
+   "HEARD",
+   "RADIO",
+   "HEALTH",
+   "CAPTURES",
+   "RX-LOG",
+   "DETAILS",
+   "SETTINGS",
+   "SCHEDULE",
+   "CHANNELS",
+   "BOOK",
+   "STEPS",
+   "FORMS",
+   "KEYS"
+  ],
+  "resends.columns": [
+   "message",
+   "station",
+   "parts",
+   "asked",
+   "state",
+   "request",
+   "service"
+  ],
+  "settings-panels": [
+   "services",
+   "emcon",
+   "ale",
+   "table",
+   "box"
+  ],
+  "title-bar": [
+   "screen-id",
+   "screen-label"
+  ]
+ }
+}

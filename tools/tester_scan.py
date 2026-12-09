@@ -14,12 +14,14 @@ Host alias in this host's ssh config. Every ssh and scp
 runs with station_char's options (BatchMode=yes), as the station's own user, with the alias as its own argv element.
 Nothing runs as root.
 
-On the station it keeps ~/ale-scan/: the aarch64 ale-scan (tools/build_pi_scan.sh, in GALE_PI_OUT, default
-.t/pi-scan), the plan hfn-rtlsdr (plans/amateur/hfn-rtlsdr), deploy/tester-scan/run.sh and deploy/tester-scan/view.py.
-run.sh keeps ale-scan scanning and logging to ale-scan.log, and serves view.py's page on http://127.0.0.1:8731/ (the
-station's own browser only), all under one lock, run.lock, which every process it starts holds open.
+On the station it keeps ~/ale-scan/: the matching ale-scan (uname -m selects tools/build_pi_scan.sh output
+or tools/build_x86_scan.sh output), the plan hfn-rtlsdr (plans/amateur/hfn-rtlsdr), the runner, rotating log writer, and local page from deploy/tester-scan/.
+run.sh keeps ale-scan scanning and logging to ale-scan.log, and serves view.py's page on port 8731 to the station's home
+LAN: http://<the station's LAN address>:8731/ or http://<hostname>.local:8731/ from any machine on the tester's home
+network, and http://127.0.0.1:8731/ on the station itself (never to the marscom tunnel). All of it runs under one lock,
+run.lock, which every process it starts holds open.
 
-  install  refused unless receiver.kind is rtl-sdr and the ale-scan here is an AArch64 ELF. Stops a scanner that is
+  install  refused unless receiver.kind is rtl-sdr and the ale-scan ELF matches the target. Stops a scanner that is
            running (as stop does), copies the four files with scp, sets one crontab line,
                @reboot $HOME/ale-scan/run.sh >/dev/null 2>&1
            (kept when it is the only line naming ale-scan/run.sh; else every such line is replaced by it, and every
@@ -49,6 +51,7 @@ Refused = sc.Refused
 REPO = sc.REPO
 DEPLOY = os.path.join(REPO, "deploy", "tester-scan")
 RUNNER = os.path.join(DEPLOY, "run.sh")
+LOG_WRITER = os.path.join(DEPLOY, "rotate_log.py")
 VIEW = os.path.join(DEPLOY, "view.py")
 PLAN = os.path.join(REPO, sc.SCAN_PLAN)
 REMOTE_DIR = "ale-scan"  # in the station user's home
@@ -176,10 +179,10 @@ def status(host):
 
 
 def install(host, out=print, label="station"):
-    """Copies ale-scan, the plan, run.sh and view.py to ~/ale-scan, sets the @reboot line, and (re)starts run.sh."""
+    """Copies ale-scan, the plan, runner, log writer and local page to ~/ale-scan, sets the @reboot line, and (re)starts run.sh."""
     check_host(host)
-    binary = sc.scan_binary()
-    files = [binary, PLAN, RUNNER, VIEW]
+    binary = sc.scan_binary(host)
+    files = [binary, PLAN, RUNNER, LOG_WRITER, VIEW]
     for f in files[1:]:
         if not os.path.isfile(f):
             raise Refused(f"{os.path.relpath(f, REPO)} is missing")
@@ -191,12 +194,13 @@ def install(host, out=print, label="station"):
     rc = sc.ssh_step(scp_argv(host, files), "copy")[0]
     if rc != 0:
         raise Refused(f"copying the scanner's files to the station failed (scp exit {rc})")
-    out(f"{label}: copied ale-scan, hfn-rtlsdr, run.sh and view.py to ~/{REMOTE_DIR}")
+    out(f"{label}: copied ale-scan, hfn-rtlsdr, run.sh, rotate_log.py and view.py to ~/{REMOTE_DIR}")
     rc, said = remote(host, CRON, "cron")
     if rc != 0 or said not in ("cron kept", "cron set"):
         raise unreachable(rc, "setting the @reboot crontab line")
     out(f"{label}: {said.replace('cron', 'crontab @reboot line')}")
-    out(f"{label}: {start(host)}; the page is http://127.0.0.1:{PORT}/ in the station's own browser")
+    out(f"{label}: {start(host)}; the page is http://<the station's LAN address>:{PORT}/ or "
+        f"http://<hostname>.local:{PORT}/ from the tester's home network, http://127.0.0.1:{PORT}/ on the station")
 
 
 def main(argv=None, out=print):

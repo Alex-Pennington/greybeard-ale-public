@@ -3,6 +3,7 @@
 // the core's shapes at phoenix_nest_mars 18d33ed (core/stub-settings.ts). Every value is made up.
 // jsdom's key events are untrusted, so a question's y is not pressed here: the asks are run as the
 // Confirmer would after one (check, then act), and the e2e walk presses the real y.
+import { t as expectedSheetText } from '../../sheet';
 import { withYes } from '../../core/yes';
 import { t } from '../../sheet';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -16,7 +17,7 @@ import type { ConfirmSpec } from '../../confirm/controller';
 import type { FrameState } from '../../state/frame';
 import { SCREENS } from '../../screens';
 import { forgetRemembered } from '../msg/MsgList';
-import { askAleAnswers, aleAnswersOnLines, askEmcon, emconOffLines, emconOnLines, askBookPut, askChannelPut, askChannelsReload, askCipherInstall, askReset, askCipherRemove, askIdentitySet, askKeyImport, askKeyOpen, askKeyZeroize, askSchedPut, askServices, askSet, callsOf, type Entry } from './acts';
+import { askAleFollowOnReplies, askAleAnswers, aleAnswersOnLines, askEmcon, emconOffLines, emconOnLines, askBookPut, askChannelPut, askChannelsReload, askCipherInstall, askReset, askCipherRemove, askIdentitySet, askKeyImport, askKeyOpen, askKeyZeroize, askSchedPut, askServices, askSet, callsOf, type Entry } from './acts';
 import { forgetCallPrompt } from './Identity';
 import { keyingLines } from '../Station';
 import { servicesOf } from '../../core/services';
@@ -41,6 +42,9 @@ function setup(initial: Partial<FrameState> = {}, core = new StubCore()) {
 }
 const key = (k: string, extra: Partial<KeyboardEventInit> = {}) => fireEvent.keyDown(window, { key: k, ...extra });
 const help = () => screen.getByTestId('help-line').textContent ?? '';
+const amateurCallError = (value: string) => t('rule.not-rule', {
+  what: t('act.ident.what', { name: 'Amateur' }), value, rule: t('rule.call'),
+});
 const body = () => document.body.textContent ?? '';
 const changes = (core: StubCore) => core.calls.filter((c) => (CHANGING as readonly string[]).includes(c.cmd));
 
@@ -114,22 +118,22 @@ describe('rows.ts: settings_list rows as gale-web reads them', () => {
     expect(settingOf({ key: 'max-attempts', label: 'X', class: 'operator', gate: 'none' })!.gate).toBe('none');
   });
   it('a core without the call: "not available" naming the ask; others say why', () => {
-    expect(availability({ ok: false, error: 'unknown cmd settings_list' }, 'settings_list')).toEqual({ ok: false, why: 'not available: this core has no settings_list call yet (core ask 34)', missing: true });
-    expect(availability({ ok: false, error: 'unknown cmd channels_list' }, 'channels_list').why).toMatch(/core ask 29/);
-    expect(availability({ ok: true, available: false, why: 'no store' }, 'sched_list').why).toBe('not available: no store');
+    expect(availability({ ok: false, error: 'unknown cmd settings_list' }, 'settings_list')).toEqual({ ok: false, why: t('settings.unavailable.no-call', { call: 'settings_list', ask: 34 }), missing: true });
+    expect(availability({ ok: false, error: 'unknown cmd channels_list' }, 'channels_list').why).toBe(t('settings.unavailable.no-call', { call: 'channels_list', ask: 29 }));
+    expect(availability({ ok: true, available: false, why: 'no store' }, 'sched_list').why).toBe(t('settings.unavailable', { why: 'no store' }));
   });
   it('valueProblem: range, choices, on/off, and a locked row is never sendable', () => {
     const int = settingOf({ key: 'e', type: 'int', min: 1, max: 720, unit: 'h', class: 'operator', gate: 'confirm' })!;
     expect(valueProblem(int, '0')).toBe('at least 1');
     expect(valueProblem(int, '721')).toBe('at most 720');
-    expect(valueProblem(int, '4.5')).toBe('a whole number');
+    expect(valueProblem(int, '4.5')).toBe(expectedSheetText('settings.range.int'));
     expect(valueProblem(int, '72')).toBeNull();
     const b = settingOf({ key: 'b', type: 'bool', class: 'operator', gate: 'none' })!;
     expect(b.choices).toEqual(['yes', 'no']);
     expect(valueProblem(b, 'on')).toBe('one of yes, no');
     expect(valueProblem(b, 'yes')).toBeNull();
     const a = settingOf({ key: 'service-calls', type: 'action', call: 'identity_set', class: 'operator', gate: 'none', label: 'Service calls' })!;
-    expect(valueProblem(a, 'X')).toBe('Service calls is set with identity_set, not here');
+    expect(valueProblem(a, 'X')).toBe(t('settings.problem.action', { label: 'Service calls', call: 'identity_set' }));
     const l = settingOf({ key: 'c', type: 'text', class: 'locked', why: 'set once' })!;
     expect(valueProblem(l, 'X')).toBe('locked: set once');
   });
@@ -167,24 +171,24 @@ describe('acts.ts: each change by its gate', () => {
     const { out, say } = said();
     askServices(ask, api, list, new Set(['mars', 'amateur']), () => {}, say);
     expect(asked[0].typed).toBeUndefined();
-    expect(asked[0].question).toBe('Set it?');
+    expect(asked[0].question).toBe(t('act.set.ask'));
     expect(lines(asked[0])).toEqual([
-      'Turned on: Amateur. Its channels rejoin the scan and its sends can go again.',
-      'Works: MARS, Amateur. In force now.',
+      t('act.svc.turned-on', { names: 'Amateur' }),
+      t('act.svc.works', { names: 'MARS, Amateur' }),
     ]);
     expect(core.calls.filter((c) => c.cmd === 'settings_set')).toEqual([]);
-    expect(await yes(asked[0])).toEqual({ text: 'services worked: MARS, Amateur; on: Amateur; the station controller has it', error: false });
+    expect(await yes(asked[0])).toEqual({ text: [t('act.svc.worked', { names: 'MARS, Amateur' }), t('act.svc.on', { names: 'Amateur' }), t('act.svc.told')].join('; '), error: false });
     expect(core.calls.filter((c) => c.cmd === 'settings_set').at(-1)).toEqual({ cmd: 'settings_set', key: 'services', value: 'mars amateur' });
     askServices(ask, api, servicesOf(await api.services_list()), new Set(['amateur']), () => {}, say);
-    expect(lines(asked[1])[0]).toMatch(/^Turned off: MARS\. Its channels leave the scan; every send of it is refused until it is on again/);
+    expect(lines(asked[1])[0]).toBe(t('act.svc.turned-off', { names: 'MARS' }));
     // Nothing to set (the second question was not answered): said, nothing asked.
     askServices(ask, api, servicesOf(await api.services_list()), new Set(['mars', 'amateur']), () => {}, say);
     expect(asked).toHaveLength(2);
-    expect(out.at(-1)).toBe('the services worked are as picked already: nothing to set');
+    expect(out.at(-1)).toBe(expectedSheetText('act.svc.as-picked'));
     // A table that keeps a service off: never picked on.
     const kept = list.map((x) => (x.service === 'amateur' ? { ...x, canTurnOn: false } : x));
     askServices(ask, api, kept, new Set(['mars', 'amateur']), () => {}, say);
-    expect(out.at(-1)).toBe("not set: Amateur can't be turned on here: its table is not worked on this station");
+    expect(out.at(-1)).toBe(t('act.svc.cant-on', { names: 'Amateur' }));
   });
   it("a gated change sent without confirm: the core's confirm_needed and warning are said, and nothing is set", async () => {
     const core = new StubCore();
@@ -196,8 +200,8 @@ describe('acts.ts: each change by its gate', () => {
     const { asked, ask } = asker();
     askSet(ask, api, { ...s, gate: 'none' }, 'yes', () => {}, () => {});
     // The act alone: the question's own check would stop it first (the row's gate differs).
-    expect(await yes(asked[0])).toEqual({ checked: "not set: Key by CAT command's gate changed since it was read; g reads it again" });
-    expect(await withYes(() => asked[0].act!())).toEqual({ text: "not set: the core asks for your yes first: CAT keying goes over the CAT line: a kill switch on the PTT line won't stop it.. Enter again asks it", error: true });
+    expect(await yes(asked[0])).toEqual({ checked: t('act.set.gate-changed', { label: 'Key by CAT command' }) });
+    expect(await withYes(() => asked[0].act!())).toEqual({ text: t('act.set.yes-first', { warning: "CAT keying goes over the CAT line: a kill switch on the PTT line won't stop it." }), error: true });
     expect(core.settings.op.value('cat-ptt')).toBe('no');
   });
   it('the least gates hold over the core: expire-h (gate none in the core) is typed and sent with confirm', async () => {
@@ -219,7 +223,11 @@ describe('acts.ts: each change by its gate', () => {
     askSet(ask, api, s, 'AAM498', () => {}, () => {});
     expect(asked[0].typed).toBe('AAM498');
     expect(lines(asked[0]).join('\n')).toMatch(/A new call starts its own message store/);
-    expect(await yes(asked[0])).toEqual({ text: `Station call is AAM498; ${t('act.set.restart')}; new station keys made; fingerprint PRAC NEWK EYSF INGR: read it to your keymaster by voice` });
+    expect(await yes(asked[0])).toEqual({ text: [
+      t('act.set.is', { label: s.label, value: 'AAM498' }),
+      t('act.set.restart'),
+      t('act.set.keys-made', { fingerprint: 'PRAC NEWK EYSF INGR' }),
+    ].join('; ') });
   });
   it('a value out of range is refused before any question', async () => {
     const core = new StubCore();
@@ -227,7 +235,7 @@ describe('acts.ts: each change by its gate', () => {
     const { out, say } = said();
     askSet(ask, makeApi(new StubTransport(core, 0)), (await rowsOf(core)).find((r) => r.key === 'expire-h')!, '9999', () => {}, say);
     expect(asked).toHaveLength(0);
-    expect(out).toEqual(['not set: at most 720']);
+    expect(out).toEqual([t('act.set.refused', { why: t('settings.problem.max', { max: 720 }) })]);
   });
   it('the check reads the row again: a row gone from the list since (locked by the core) stops it, and nothing is sent', async () => {
     const core = new StubCore();
@@ -236,7 +244,7 @@ describe('acts.ts: each change by its gate', () => {
     const { asked, ask } = asker();
     askSet(ask, api, s, '9', () => {}, () => {});
     core.settings.op.lock('tx-gap');
-    expect(await yes(asked[0])).toEqual({ checked: 'not set: Quiet time before keying is no longer in the settings table' });
+    expect(await yes(asked[0])).toEqual({ checked: t('act.set.gone', { label: 'Quiet time before keying' }) });
     expect(core.calls.filter((c) => c.cmd === 'settings_set')).toHaveLength(0);
   });
   it('"Only host plumbing": locked rows show only with all Y, gale-web locks them too, and the core refuses them', async () => {
@@ -272,12 +280,14 @@ describe('acts.ts: each change by its gate', () => {
     const { asked, ask } = asker();
     askReset(ask, api, (await rowsOf(core)).find((r) => r.key === 'tx-gap')!, () => {}, say);
     expect(asked).toHaveLength(0);
-    expect(out).toEqual(['Quiet time before keying has no value of yours to drop (it comes from default)']);
+    expect(out).toEqual([t('act.reset.no-value', { label: 'Quiet time before keying', source: 'default' })]);
     await withYes(() => api.settings_set({ key: 'tx-gap', value: '9' }));
     askReset(ask, api, (await rowsOf(core)).find((r) => r.key === 'tx-gap')!, () => {}, say);
     expect(asked[0].typed).toBeUndefined();
-    expect(lines(asked[0])[0]).toBe('Quiet time before keying: your value 9 s is dropped; the default, 6 s, stands again.');
-    expect(await yes(asked[0])).toMatchObject({ text: expect.stringMatching(/^Quiet time before keying is 6 s \(the default or the config's again\)/) });
+    expect(lines(asked[0])[0]).toBe(t('act.reset.drops', {
+      label: 'Quiet time before keying', now: '9 s', stands: t('act.reset.stands-def', { def: '6 s' }),
+    }));
+    expect(await yes(asked[0])).toMatchObject({ text: [t('act.set.is-reset', { label: 'Quiet time before keying', value: '6 s' }), t('act.set.kept')].join('; ') });
     expect(core.calls.at(-1)).toEqual({ cmd: 'settings_reset', key: 'tx-gap' });
   });
   it('keying_settings: what gale-key sees, read only, no frequency', async () => {
@@ -289,8 +299,12 @@ describe('acts.ts: each change by its gate', () => {
     expect(Object.keys(r.keying as object)).not.toContain('world');
     const ls = keyingLines(r);
     // No "Transmits in" line: a send carries its own service (roadmap #18).
-    expect(ls.map((l) => `${l.label}: ${l.value}`).slice(0, 5)).toEqual([
-      'PTT line: not set: the radio is not keyed', 'Key by CAT command: no', 'Engineering readouts: no', 'Station call: AAM491', expect.stringMatching(/^Written: /),
+    expect(ls).toEqual([
+      { key: 'ptt_line', label: t('keying-label.ptt-line'), value: t('keying-value.ptt-unset') },
+      { key: 'cat_ptt', label: t('keying-label.cat-ptt'), value: t('keying-yn.no') },
+      { key: 'engineering_readouts', label: t('keying-label.readouts'), value: t('keying-yn.no') },
+      { key: 'station', label: t('keying-label.station'), value: 'AAM491' },
+      { key: 'updated_at', label: t('keying-label.written'), value: expect.any(String) },
     ]);
     // A core that still sends the retired world: never drawn.
     expect(keyingLines({ ok: true, keying: { world: 'both', ptt_line: 'RTS' } }).map((l) => l.key)).not.toContain('world');
@@ -338,10 +352,10 @@ describe('acts.ts: each change by its gate', () => {
     expect(core.settings.channels.find((c) => c.name === 'PRAC-X')).toEqual({ name: 'PRAC-X', label: '', use: 'NET', source: 'entered by hand', ant_rx: 1, ant_tx: 2, service: 'amateur' });
     expect(await api.channel_remove('PRAC-X')).toMatchObject({ ok: true });
     // The core's refusals, in its words.
-    expect((await api.channel_put({ name: 'PRAC-A', label: '7345.5' })).error).toBe('label: the HFLink label, 1 to 16 letters, digits or - / . _, never a frequency');
+    expect((await api.channel_put({ name: 'PRAC-A', label: '7345.5' })).error).toBe(expectedSheetText('rule.label'));
     expect((await api.channel_put({ name: 'PRAC-A', ant_rx: 3 })).error).toBe('ant_rx: the tuner port, 1 or 2');
     expect((await api.sched_put({ name: 'Y', days: 'DAILY', time: '0100', channel: '7345.5' })).error).toBe("channel: the channel's designator (CH01, P1), never a frequency");
-    expect((await api.sched_put({ name: 'Y', days: 'SOMEDAY', time: '0100' })).error).toMatch(/^days: "SOMEDAY" isn't a day/);
+    expect((await api.sched_put({ name: 'Y', days: 'SOMEDAY', time: '0100' })).error).toBe(t('rule.day-bad', { tok: 'SOMEDAY' }));
     expect((await api.book_put({ name: 'Y', kind: 'collective', service: 'mars' })).error).toBe('members: a collective needs at least one');
     expect((await api.book_remove('NOBODY')).error).toBe('no such name in the book');
     expect((await api.channel_remove('NONE')).error).toBe('no such channel in the plan');
@@ -355,23 +369,23 @@ describe('acts.ts: each change by its gate', () => {
     const { asked, ask } = asker();
     askSchedPut(ask, api, slot as Exclude<typeof slot, string>, true, () => {});
     expect(lines(asked[0]).join('\n')).not.toMatch(/gale-rx/);
-    expect(await yes(asked[0])).toEqual({ text: 'net PRACTICE TWO added' });
+    expect(await yes(asked[0])).toEqual({ text: t('act.sched.added', { name: 'PRACTICE TWO' }) });
     // The client sends booleans as Y and N, which the core's truthy() reads.
     expect(core.calls.at(-1)).toMatchObject({ cmd: 'sched_put', name: 'PRACTICE TWO', days: 'MON,1SAT', channel: 'PRAC-A', roster: 'PRAC-NCS,PRAC-TWO', exercise: 'Y', auto_open: 'N' });
     expect(slotRows(await api.sched_list()).find((r) => r.name === 'PRACTICE TWO')).toMatchObject({ days: 'MON,1SAT', roster: 'PRAC-NCS,PRAC-TWO', state: expect.stringMatching(/upcoming|due/) });
-    expect(slotOf({ name: 'X', days: 'SOMEDAY', time: '0100' })).toMatch(/^days/);
-    expect(slotOf({ name: 'X', days: 'DAILY', time: '0100', channel: '7345.5' })).toMatch(/never a frequency/);
-    expect(slotOf({ name: 'X', days: 'DAILY', time: '0100', note: 'up on 7345.5' })).toMatch(/^note: no frequency/);
-    expect(slotOf({ name: 'X', days: 'DAILY', time: '0100', minutes: '2000' })).toMatch(/^minutes/);
+    expect(slotOf({ name: 'X', days: 'SOMEDAY', time: '0100' })).toBe(t('rule.day-bad', { tok: 'SOMEDAY' }));
+    expect(slotOf({ name: 'X', days: 'DAILY', time: '0100', channel: '7345.5' })).toBe(t('sched-problem.channel'));
+    expect(slotOf({ name: 'X', days: 'DAILY', time: '0100', note: 'up on 7345.5' })).toBe(t('sched-problem.note-freq'));
+    expect(slotOf({ name: 'X', days: 'DAILY', time: '0100', minutes: '2000' })).toBe(t('sched-problem.minutes'));
   });
   it("BOOK: station and collective entries in the core's fields, each in a service the core lists; one moved between services is typed first", async () => {
     const core = new StubCore();
     const api = makeApi(new StubTransport(core, 0));
     const svc = servicesOf(await api.services_list());
     const name = (k: string) => svc.find((x) => x.service === k)?.name ?? k;
-    expect(entryOf({ name: 'x', call: 'bad call!', service: 'mars' }, svc)).toMatch(/^call/);
-    expect(entryOf({ name: 'x', kind: 'collective', service: 'mars' }, svc)).toMatch(/^members/);
-    expect(entryOf({ name: 'x', call: 'AAM499', note: 'on 7345 kHz', service: 'mars' }, svc)).toMatch(/^note: no frequency/);
+    expect(entryOf({ name: 'x', call: 'bad call!', service: 'mars' }, svc)).toBe(t('book-problem.call', { call: 'BAD CALL!' }));
+    expect(entryOf({ name: 'x', kind: 'collective', service: 'mars' }, svc)).toBe(t('book-problem.members-none'));
+    expect(entryOf({ name: 'x', call: 'AAM499', note: 'on 7345 kHz', service: 'mars' }, svc)).toBe(t('book-problem.note-freq'));
     const e = entryOf({ name: 'prac three', call: 'prac-3', ri: 'prac3', ale: 'prac3@', service: 'mars', note: '' }, svc) as Entry;
     expect(e).toEqual({ name: 'PRAC THREE', kind: 'station', call: 'PRAC-3', ri: 'PRAC3', ale: 'PRAC3@', members: '', note: '', service: 'mars' });
     const { asked, ask } = asker();
@@ -379,12 +393,12 @@ describe('acts.ts: each change by its gate', () => {
     expect(asked[0].typed).toBeUndefined();
     // The question is worded from the entry's service (the core's docs/api.md, "Services": a message
     // takes the service of its destination's book entry, and another service is a crossing).
-    expect(lines(asked[0])).toContain('  service MARS: a message to it goes in the MARS service; one of another service is refused as a crossing');
-    expect(await yes(asked[0])).toEqual({ text: 'PRAC THREE added to the book' });
+    expect(lines(asked[0])).toContain(t('act.book.service', { service: 'MARS', was: '' }));
+    expect(await yes(asked[0])).toEqual({ text: t('act.book.added', { name: 'PRAC THREE' }) });
     expect(core.calls.at(-1)).toEqual({ cmd: 'book_put', name: 'PRAC THREE', kind: 'station', call: 'PRAC-3', ri: 'PRAC3', ale: 'PRAC3@', note: '', service: 'mars' });
     askBookPut(ask, api, { ...e, service: 'amateur' }, e, name, () => {});
     expect(asked[1].typed).toBe('PRAC THREE');
-    expect(lines(asked[1])).toContain('  service Amateur (was MARS): a message to it goes in the Amateur service; one of another service is refused as a crossing');
+    expect(lines(asked[1])).toContain(t('act.book.service', { service: 'Amateur', was: t('act.book.was', { was: 'MARS' }) }));
     expect(lines(asked[1]).join('\n')).not.toMatch(/never sends/);
     await yes(asked[1]);
     expect(entryRows(await api.book_list()).find((r) => r.name === 'PRAC THREE')!.service).toBe('amateur');
@@ -395,8 +409,8 @@ describe('acts.ts: each change by its gate', () => {
     // A service gale-web can't read is none (worlds review should-fix 9): its edit needs a pick.
     expect(entryRows({ ok: true, entries: [{ name: 'Q', world: 'other' }] })[0].service).toBe('other');
     expect(entryRows({ ok: true, entries: [{ name: 'Q' }] })[0].service).toBe('');
-    expect(entryOf({ name: 'Q', service: '' }, svc)).toBe('service: not known for this entry; pick one');
-    expect(entryOf({ name: 'Q', service: 'other' }, svc)).toBe('service: other has no table on this station');
+    expect(entryOf({ name: 'Q', service: '' }, svc)).toBe(expectedSheetText('book-problem.service'));
+    expect(entryOf({ name: 'Q', service: 'other' }, svc)).toBe(t('book-problem.service-table', { service: 'other' }));
   });
   it('CHANNELS: label, service, use and ports only; a new channel or a new transmit antenna typed first; no frequency or mode asked, sent or said', async () => {
     const core = new StubCore();
@@ -407,12 +421,12 @@ describe('acts.ts: each change by its gate', () => {
     const names = rows.map((r) => r.name);
     const svc = servicesOf(await api.services_list());
     expect(rows[0]).toMatchObject({ name: 'PRAC-A', label: 'PRAC-NET-A' });
-    expect(channelOf(edit({ name: 'PRAC-A' }), names, svc)).toMatch(/in the plan already/);
-    expect(channelOf(edit({ name: '7345' }), names, svc)).toMatch(/^designator/);
-    expect(channelOf(edit({ name: 'PRAC-D', service: '' }), names, svc)).toBe('service: pick the service this channel belongs to');
-    expect(channelOf(edit({ name: 'PRAC-D', service: 'moon' }), names, svc)).toBe('service: moon has no table on this station');
-    expect(channelOf(edit({ name: 'PRAC-D', label: '5555.5' }), names, svc)).toMatch(/^label: /);
-    expect(channelOf(edit({ name: 'PRAC-D', label: 'a b' }), names, svc)).toMatch(/^label: /);
+    expect(channelOf(edit({ name: 'PRAC-A' }), names, svc)).toBe(t('channels-problem.exists', { name: 'PRAC-A' }));
+    expect(channelOf(edit({ name: '7345' }), names, svc)).toBe(t('rule.designator'));
+    expect(channelOf(edit({ name: 'PRAC-D', service: '' }), names, svc)).toBe(expectedSheetText('channels-problem.service'));
+    expect(channelOf(edit({ name: 'PRAC-D', service: 'moon' }), names, svc)).toBe(t('channels-problem.service-table', { service: 'moon' }));
+    expect(channelOf(edit({ name: 'PRAC-D', label: '5555.5' }), names, svc)).toBe(t('rule.label'));
+    expect(channelOf(edit({ name: 'PRAC-D', label: 'a b' }), names, svc)).toBe(t('rule.label'));
     const d = channelOf(edit({ name: 'prac-d', label: 'prac-hfn-d' }), names, svc);
     expect(d).toEqual({ name: 'PRAC-D', label: 'PRAC-HFN-D', use: '', ant_rx: 1, ant_tx: 1, service: 'mars' });
     const a = channelOf(edit({ old: rows[0], name: 'PRAC-A', label: 'PRAC-NET-A', use: 'NET', ant_rx: '2' }), names, svc);
@@ -450,16 +464,25 @@ describe('acts.ts: each change by its gate', () => {
     expect(asked.map((a) => a.typed)).toEqual(['LOAD', 'OPEN', 'PRAC1']);
     const r0 = await yes(asked[0]);
     // A tape with no COMPLIANCE line is not CNSA 2.0 compliant; the label is the core's words, beside the tape.
-    expect(r0).toEqual({ text: 'loaded: tape PRACT for PRACT-NET (not CNSA 2.0 compliant): 1 key(s) added, 0 held already, 0 expired' });
+    const tapeReceipt = (tape: string, net: string, label: string) => t('act.keys.tape', {
+      tape: t('act.keys.tape-named', { tape }),
+      net: t('act.keys.for', { net }),
+      label: t('act.keys.compliance', { label }),
+      added: 1, already: 0, expired: 0,
+    });
+    expect(r0).toEqual({ text: t('act.keys.loaded', { tape: tapeReceipt('PRACT', 'PRACT-NET', 'not CNSA 2.0 compliant') }) });
     expect(core.calls.find((c) => c.cmd === 'key_import')).toMatchObject({ text: tape });
     for (const t of [...lines(asked[0]), asked[0].question, JSON.stringify(r0)]) expect(t).not.toMatch(/SECRETKEYMATERIAL/);
     // A sealed tape passed X25519: never compliant.
-    expect(await yes(asked[1])).toEqual({ text: 'opened: tape PRAC3 for PRAC3-NET (not CNSA 2.0 compliant): 1 key(s) added, 0 held already, 0 expired, from PRAC-KM (card checked)' });
-    expect(await yes(asked[2])).toEqual({ text: 'zeroized PRAC1: 1 key(s) wiped' });
+    expect(await yes(asked[1])).toEqual({ text: t('act.keys.opened', {
+      tape: tapeReceipt('PRAC3', 'PRAC3-NET', 'not CNSA 2.0 compliant'),
+      from: t('act.keys.opened-from-checked', { from: 'PRAC-KM' }),
+    }) });
+    expect(await yes(asked[2])).toEqual({ text: t('act.keys.zeroized', { which: 'PRAC1', wiped: t('act.keys.wiped', { n: 1 }) }) });
     expect(core.calls.find((c) => c.cmd === 'key_zeroize')).toMatchObject({ which: 'PRAC1' });
     // A plain tape loaded by hand whose COMPLIANCE line says so is CNSA 2.0 compliant.
     askKeyImport(ask, api, 'TAPE PRACC\n# COMPLIANCE:CNSA 2.0 COMPLIANT\nKEY 00 SECRETKEYMATERIALQX7', () => {});
-    expect(await yes(asked[3])).toEqual({ text: 'loaded: tape PRACC for PRACC-NET (CNSA 2.0 compliant): 1 key(s) added, 0 held already, 0 expired' });
+    expect(await yes(asked[3])).toEqual({ text: t('act.keys.loaded', { tape: tapeReceipt('PRACC', 'PRACC-NET', 'CNSA 2.0 compliant') }) });
   });
   it('KEYS: the cipher module is installed and removed by the operator, each typed first (v1.9)', async () => {
     const core = new StubCore();
@@ -468,26 +491,31 @@ describe('acts.ts: each change by its gate', () => {
     askCipherInstall(ask, api, '/media/prac-module', () => {});
     askCipherRemove(ask, api, 'prac-cipher', () => {});
     expect(asked.map((a) => a.typed)).toEqual(['INSTALL', 'REMOVE']);
-    expect(await yes(asked[0])).toEqual({ text: 'cipher slot: prac-cipher 2' });
-    expect(await yes(asked[1])).toEqual({ text: 'cipher slot: pna-aes 1 (built in)' });
+    expect(await yes(asked[0])).toEqual({ text: t('act.cipher.slot-line', { slot: t('act.cipher.slot', { name: 'prac-cipher', version: ' 2', builtin: '', usable: '' }) }) });
+    expect(await yes(asked[1])).toEqual({ text: t('act.cipher.slot-line', { slot: t('act.cipher.slot', { name: 'pna-aes', version: ' 1', builtin: t('act.cipher.builtin'), usable: '' }) }) });
     expect(String((await api.cipher_install('/media/bad')).error)).toMatch(/slot check/);
   });
   it("identity: a service's own calls, typed again; empty is listen only where its table says so; a reload not sent is said", async () => {
     const core = new StubCore();
     const api = makeApi(new StubTransport(core, 0));
     expect(callsOf('n0call')).toEqual(['N0CALL']);
-    expect(callsOf('A'.repeat(16), 'Amateur')).toMatch(/^Amateur call: A+ is not a call: 1 to 15 of A-Z, 0-9 and @/);
-    expect(callsOf('', 'Amateur')).toBe("type the station's Amateur call");
+    expect(callsOf('A'.repeat(16), 'Amateur')).toBe(amateurCallError('A'.repeat(16)));
+    expect(callsOf('', 'Amateur')).toBe(t('act.ident.type', { what: t('act.ident.what', { name: 'Amateur' }) }));
     const svc = { service: 'amateur', name: 'Amateur', listenOnlyWithoutCall: true };
     const { asked, ask } = asker();
     askIdentitySet(ask, api, svc, ['N0CALL', 'N0CALL@'], () => {});
     expect(asked[0].typed).toBe('N0CALL');
-    expect(lines(asked[0])).toContain('Until a call is set, Amateur is LISTEN ONLY: it never keys in it, and sends no ID.');
-    expect(await yes(asked[0])).toEqual({ text: 'Amateur call set: N0CALL, N0CALL@; the scanner has it', error: false });
+    expect(lines(asked[0])).toContain(t('act.ident.listen-only', { name: 'Amateur' }));
+    expect(await yes(asked[0])).toEqual({ text: t('act.ident.set', { name: 'Amateur', got: 'N0CALL, N0CALL@', scanner: t('act.ident.scanner-has'), err: '' }), error: false });
     expect(core.calls.find((c) => c.cmd === 'identity_set')).toMatchObject({ service: 'amateur', addresses: 'N0CALL N0CALL@' });
     core.reloadIdentityOk = false;
     askIdentitySet(ask, api, svc, ['N0CALL'], () => {});
-    expect(await yes(asked[1])).toEqual({ text: 'Amateur call set: N0CALL; the scanner was not told: the scanner could not be told: it reads the file at its next start', error: true });
+    expect(await yes(asked[1])).toEqual({ text: t('act.ident.set', {
+      name: 'Amateur', got: 'N0CALL', err: '',
+      scanner: t('act.ident.scanner-not-told', {
+        note: t('act.note', { note: 'the scanner could not be told: it reads the file at its next start' }),
+      }),
+    }), error: true });
     expect(await api.identity_set('amateur', '')).toMatchObject({ ok: true, service: 'amateur', listen_only: true });
     expect(await api.identity_get('amateur')).toMatchObject({ ok: true, service: 'amateur', addresses: [], listen_only: true });
     expect(await api.identity_get()).toMatchObject({ ok: true, identities: [{ service: 'amateur' }] });
@@ -517,7 +545,11 @@ describe("CHANNELS: the table of record and its reload (stage 3; docs/station-co
     for (const t of [...lines(asked[0]), asked[0].question, asked[0].title]) expect(t).not.toMatch(/frequency|\bmode\b|\bdial\b|\d{4,}/i);
     expect(changes(core)).toEqual([]);
     const r = await yes(asked[0]);
-    expect(r).toEqual({ text: 'reloaded: 1 added, 0 changed, 0 unchanged; not loaded (not a designator the core takes): Prac wide; naming file 1 channels' });
+    expect(r).toEqual({ text: [
+      t('act.reload.counts', { added: 1, changed: 0, same: 0 }),
+      t('act.reload.not-loadable', { names: 'Prac wide' }),
+      t('act.reload.naming', { rows: 1 }),
+    ].join('; ') });
     expect(after).toBe(1);
     expect(core.calls.filter((c) => c.cmd === 'channels_reload')).toEqual([expect.objectContaining({ cmd: 'channels_reload' })]);
     const rows = channelRows(await api.channels_list());
@@ -525,7 +557,11 @@ describe("CHANNELS: the table of record and its reload (stage 3; docs/station-co
     expect(sourceText(rows.find((x) => x.name === 'PRAC-R')!)).toBe('table of record');
     // Again: nothing changes.
     askChannelsReload(ask, api, () => {});
-    expect(await yes(asked[1])).toEqual({ text: 'reloaded: 0 added, 0 changed, 1 unchanged; not loaded (not a designator the core takes): Prac wide; naming file 1 channels' });
+    expect(await yes(asked[1])).toEqual({ text: [
+      t('act.reload.counts', { added: 0, changed: 0, same: 1 }),
+      t('act.reload.not-loadable', { names: 'Prac wide' }),
+      t('act.reload.naming', { rows: 1 }),
+    ].join('; ') });
   });
   it('a row of the table keeps the table\'s service and is not removed; its label, use and ports are the core\'s to change', async () => {
     const core = new StubCore();
@@ -536,14 +572,14 @@ describe("CHANNELS: the table of record and its reload (stage 3; docs/station-co
     const r = rows.find((x) => x.name === 'PRAC-R')!;
     const other = svc.find((x) => x.service !== r.service)!.service;
     const edit = { old: r, name: 'PRAC-R', label: 'PRAC-HFN-R', use: 'NET', ant_rx: '1', ant_tx: '1', service: other };
-    expect(channelOf(edit, rows.map((x) => x.name), svc)).toBe('service: PRAC-R is a channel of the table of record, which gives its service');
+    expect(channelOf(edit, rows.map((x) => x.name), svc)).toBe(expectedSheetText('channels-problem.service-record', { name: 'PRAC-R' }));
     expect(channelOf({ ...edit, service: r.service }, rows.map((x) => x.name), svc)).toMatchObject({ label: 'PRAC-HFN-R', service: r.service });
     // The core holds the same line.
     expect((await withYes(() => api.channel_put({ name: 'PRAC-R', service: other }))).error).toBe(`channel PRAC-R is a channel of the table of record, in service ${r.service}: the table gives its service`);
     expect((await withYes(() => api.channel_remove('PRAC-R'))).error).toBe('channel PRAC-R is a channel of the table of record: it leaves with the table');
     expect(await withYes(() => api.channel_put({ name: 'PRAC-R', label: 'prac-hfn-r' }))).toMatchObject({ ok: true, result: 'replaced' });
     const now = channelRows(await api.channels_list()).find((x) => x.name === 'PRAC-R')!;
-    expect(sourceText(now)).toBe('table of record, edited by hand');
+    expect(sourceText(now)).toBe(expectedSheetText('channels-source.edited'));
     // A reload keeps a label the operator gave.
     expect(await withYes(() => api.channels_reload())).toMatchObject({ ok: true, replaced: 1 });
     expect(channelRows(await api.channels_list()).find((x) => x.name === 'PRAC-R')).toMatchObject({ label: 'PRAC-HFN-R', source: 'table of record' });
@@ -554,30 +590,30 @@ describe("CHANNELS: the table of record and its reload (stage 3; docs/station-co
     core.settings.recordBusy = true;
     const { asked, ask } = asker();
     askChannelsReload(ask, api, () => {});
-    expect(await yes(asked[0])).toEqual({ text: 'not reloaded: the station controller: a claim is held or a send waits: reload when the radios are free', error: true });
+    expect(await yes(asked[0])).toEqual({ text: t('confirm.refused', { refused: t('act.refused.reloaded'), why: 'the station controller: a claim is held or a send waits: reload when the radios are free' }), error: true });
     core.settings.controller = false;
     const ch = await api.channels_list();
-    expect(recordText(ch)).toBe("no table of record shown: the station controller isn't answering: the table of record is not shown");
+    expect(recordText(ch)).toBe(t('channels-record.none', { why: "the station controller isn't answering: the table of record is not shown" }));
     expect(channelRows(ch).every((x) => x.held && !x.inRecord && x.mode === '')).toBe(true);
-    expect(recordText({ ok: true })).toBe('the table of record is not shown: this core does not ask the station controller for it');
+    expect(recordText({ ok: true })).toBe(expectedSheetText('channels-record.not-asked'));
   });
   it('on the screen: r asks, Del on a row of the table is refused, Enter on a row not yet loaded says r', async () => {
     const { core } = setup({ screen: 'CHANNELS' });
     await waitFor(() => expect(screen.getByTestId('channels-row-3').textContent).toMatch(/PRAC-R/));
     for (let i = 0; i < 4; i++) key('ArrowDown');
     key('Enter');
-    expect(help()).toBe("PRAC-R is in the table of record and not in the core's plan yet: r reloads it");
+    expect(help()).toBe(t('channels-say.not-held', { name: 'PRAC-R' }));
     expect(screen.queryByTestId('channels-edit')).toBeNull();
     await act(async () => { await withYes(() => core.settings.handle({ cmd: 'channels_reload' }) as never); });
     key('g');
     await waitFor(() => expect(screen.getByTestId('channels-row-3').textContent).toMatch(/PRAC-R.*USB.*table of record$/));
     key('Delete');
-    expect(help()).toBe('not removed: PRAC-R is a channel of the table of record; it leaves with the table, not from here');
+    expect(help()).toBe(expectedSheetText('channels-say.record-remove', { name: 'PRAC-R' }));
     key('Enter');
     expect((screen.getByTestId('f-service') as HTMLSelectElement).disabled).toBe(true);
     key('Escape');
     key('r');
-    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toMatch(/Reload the station's channel table of record/));
+    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(expectedSheetText('act.reload.l1')));
     expect(body()).not.toMatch(STUB_FREQ);
   });
 });
@@ -616,7 +652,7 @@ describe('the screens', () => {
     const n = screen.queryAllByTestId(/^settings-rows-row-\d+$/).findIndex((e) => /Practice row/.test(e.textContent ?? ''));
     fireEvent.click(screen.getByTestId(`settings-rows-row-${n}`));
     key('Enter');
-    expect(help()).toBe('Practice row is locked: set in appliance.conf on this box');
+    expect(help()).toBe(t('settings.locked', { label: 'Practice row', why: 'set in appliance.conf on this box' }));
     expect(screen.queryByTestId('setting-edit')).toBeNull();
     expect(screen.queryByTestId('confirm')).toBeNull();
     expect(changes(core)).toHaveLength(0);
@@ -640,8 +676,9 @@ describe('the screens', () => {
     const core = new StubCore();
     core.settings.served = false;
     setup({ screen: 'SETTINGS' }, core);
-    await waitFor(() => expect(screen.getByTestId('settings-why').textContent).toBe('not available: this core has no settings_list call yet (core ask 34)'));
-    expect(screen.getByTestId('settings-table')).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId('settings-why').textContent).toBe(t('settings.unavailable.no-call', { call: 'settings_list', ask: 34 })));
+    // The box's own lines moved to DETAILS in the new profile (ui7-keys-settings.test.tsx): none here.
+    expect(screen.queryByTestId('settings-table')).toBeNull();
   });
   it('SETTINGS n, c and b open SCHEDULE, CHANNELS and BOOK', async () => {
     setup({ screen: 'SETTINGS' });
@@ -673,7 +710,7 @@ describe('the screens', () => {
     const { core } = setup({ screen: 'BOOK' });
     await waitFor(() => expect(screen.getByTestId('book-row-0').textContent).toMatch(/PRACTICE ALL.*collective.*PRACTICE NCS, PRACTICE TWO.*mars/));
     expect(screen.getByTestId('book-row-1').textContent).toMatch(/PRACTICE NCS.*station.*PRAC-NCS.*PRACNCS.*mars.*net control.*local/);
-    await waitFor(() => expect(screen.getByTestId('book-auto').textContent).toMatch(/Add calls heard to the book: \?.*core ask 30/));
+    await waitFor(() => expect(screen.getByTestId('book-auto').textContent).toContain(t('book-auto-unavailable', { why: t('book-auto.missing') })));
     key('ArrowDown');
     key('ArrowDown');
     key('Enter');
@@ -713,8 +750,8 @@ describe('the screens', () => {
     core.radio.calls.amateur = [];
     core.radio.ownError.amateur = 'own_address.txt: line 1 is not a call';
     setup({ screen: 'STATION' }, core);
-    await waitFor(() => expect(screen.getByTestId('station-service-call').textContent).toBe('none: LISTEN ONLY'));
-    expect(screen.getByTestId('own-error').textContent).toBe('Amateur identity file: own_address.txt: line 1 is not a call');
+    await waitFor(() => expect(screen.getByTestId('station-service-call').textContent).toBe(expectedSheetText('station-service-call.listen-only')));
+    expect(screen.getByTestId('own-error').textContent).toBe(t('own-error', { name: 'Amateur', error: 'own_address.txt: line 1 is not a call' }));
     key('a');
     const box = screen.getByTestId('f-service-call') as HTMLInputElement;
     expect(document.activeElement).toBe(box);
@@ -730,7 +767,7 @@ describe('the screens', () => {
     await waitFor(() => expect(screen.getByTestId('station-service-call').textContent).toBe('N0CALL'));
     const before = core.calls.filter((c) => c.cmd === 'settings_list').length;
     key('g');
-    await waitFor(() => expect(help()).toBe('read again: settings, services and their calls, and keying file'));
+    await waitFor(() => expect(help()).toBe(expectedSheetText('station-read.ok')));
     expect(core.calls.filter((c) => c.cmd === 'settings_list').length).toBeGreaterThan(before);
   });
   it('STATION a with a call set: the box holds that call; Enter on it unchanged sets nothing (walk defect 13)', async () => {
@@ -742,7 +779,7 @@ describe('the screens', () => {
     const box = screen.getByTestId('f-service-call') as HTMLInputElement;
     await waitFor(() => expect(box.value).toBe('N0CALL'));
     fireEvent.keyDown(box, { key: 'Enter' });
-    expect(help()).toBe('the Amateur call is N0CALL already: nothing to set');
+    expect(help()).toBe(t('call-prompt.already', { name: 'Amateur', call: 'N0CALL' }));
     expect(screen.queryByTestId('confirm')).toBeNull();
     expect(core.calls.filter((c) => c.cmd === 'identity_set')).toHaveLength(0);
   });
@@ -755,16 +792,16 @@ describe('the screens', () => {
     expect(rows()[0].textContent).toMatch(/^MARSon/);
     expect(rows()[1].textContent).toMatch(/^Amateuroff/);
     // The core's `services` row opens the same pick, never the plain editor.
-    expect(screen.getByTestId('settings-rows').textContent).toMatch(/Services worked/);
+    expect(screen.getByTestId('settings-rows').textContent).toContain(core.settings.op.table.find((row) => row.key === 'services')!.label);
     key('s');
-    await waitFor(() => expect(screen.getAllByTestId('service-pick').map((x) => x.textContent)).toEqual(['[x] work', '[ ] off']));
+    await waitFor(() => expect(screen.getAllByTestId('service-pick').map((x) => x.textContent)).toEqual([expectedSheetText('service-pick.work'), expectedSheetText('service-pick.off')]));
     key('ArrowDown');
     key('ArrowDown');
     key(' ');
-    expect(screen.getAllByTestId('service-pick').map((x) => x.textContent)).toEqual(['[x] work', '[x] work']);
+    expect(screen.getAllByTestId('service-pick').map((x) => x.textContent)).toEqual([expectedSheetText('service-pick.work'), expectedSheetText('service-pick.work')]);
     key('Enter', { ctrlKey: true });
-    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toMatch(/Turned on: Amateur\. Its channels rejoin the scan/));
-    expect(screen.getByTestId('confirm').textContent).toMatch(/Set it\?/);
+    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(expectedSheetText('act.svc.turned-on', { names: 'Amateur' })));
+    expect(screen.getByTestId('confirm').textContent).toContain(expectedSheetText('act.set.ask'));
     expect(core.calls.filter((c) => c.cmd === 'settings_set')).toHaveLength(0);
   });
   it('SETTINGS: a service whose table keeps it off is shown and can never be picked on', async () => {
@@ -776,24 +813,24 @@ describe('the screens', () => {
       return r;
     };
     setup({ screen: 'SETTINGS' }, core);
-    await waitFor(() => expect(screen.getByTestId('services-rows-row-1').textContent).toMatch(/not worked on this station \(its table\)/));
+    await waitFor(() => expect(screen.getByTestId('services-rows-row-1').textContent).toContain(expectedSheetText('service-state.table')));
     key('s');
     key('ArrowDown');
     key('ArrowDown');
     key(' ');
-    expect(help()).toBe("Amateur can't be turned on here: its table is not worked on this station");
+    expect(help()).toBe(t('settings.cant-turn-on', { name: 'Amateur' }));
     expect(screen.getAllByTestId('service-pick')[1].textContent).toBe('-');
   });
   it('SETTINGS: a host-plumbing row the core calls operator is locked in the kiosk, and nothing is sent (review 2)', async () => {
     const core = new StubCore();
     core.settings.op.table.push({ key: 'store_root', group: 'Station', label: 'Data store', type: 'text', class: 'operator', gate: 'none', applies: 'restart', def: 'set' } as OpRow);
     setup({ screen: 'SETTINGS' }, core);
-    await waitFor(() => expect(screen.getByTestId('settings-rows').textContent).toContain('Data store'));
+    await waitFor(() => expect(screen.getByTestId('settings-rows').textContent).toContain(core.settings.op.table.find((row) => row.key === 'store_root')!.label));
     const n = screen.queryAllByTestId(/^settings-rows-row-\d+$/).findIndex((e) => /Data store/.test(e.textContent ?? ''));
     expect(screen.getByTestId(`settings-rows-row-${n}`).textContent).toMatch(/locked/);
     fireEvent.click(screen.getByTestId(`settings-rows-row-${n}`));
     key('Enter');
-    expect(help()).toBe(`Data store is locked: ${hostWhy()}`);
+    expect(help()).toBe(t('settings.locked', { label: 'Data store', why: hostWhy() }));
     expect(screen.queryByTestId('setting-edit')).toBeNull();
     expect(core.calls.filter((c) => c.cmd === 'settings_set')).toHaveLength(0);
   });
@@ -802,7 +839,7 @@ describe('the screens', () => {
     const h = core.handle.bind(core);
     core.handle = (req) => (req.cmd === 'services_list' ? { ok: false, error: 'no reply' } : h(req));
     setup({ screen: 'MAIN' }, core);
-    await waitFor(() => expect(screen.getByTestId('listen-only').textContent).toMatch(/^LISTEN ONLY\? status unknown/));
+    await waitFor(() => expect(screen.getByTestId('listen-only').getAttribute('data-text-id')).toBe('listen-only.unknown-why'));
     expect(screen.queryByTestId('f-service-call')).toBeNull();
   });
   it('the call box takes the keys only at startup, never mid-session (review nit)', async () => {
@@ -829,10 +866,10 @@ describe('the screens', () => {
     expect(document.activeElement).toBe(screen.getByTestId('f-label'));
     fireEvent.change(screen.getByTestId('f-label'), { target: { value: '7345.5' } });
     key('Enter', { ctrlKey: true });
-    expect(help()).toMatch(/^not saved: label: /);
+    expect(help()).toBe(t('channels-say.not-saved', { why: t('rule.label') }));
     fireEvent.change(screen.getByTestId('f-label'), { target: { value: 'prac-hfn-a' } });
     key('Enter', { ctrlKey: true });
-    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toMatch(/Save it\?/));
+    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(expectedSheetText('act.ask.save')));
     expect(screen.getByTestId('confirm').textContent).toMatch(/label PRAC-HFN-A/);
     expect(screen.getByTestId('confirm').textContent).not.toMatch(/Type PRAC-A/);
     expect(changes(core)).toHaveLength(0);
@@ -840,7 +877,7 @@ describe('the screens', () => {
     await waitFor(() => expect(screen.queryByTestId('confirm')).toBeNull());
     fireEvent.change(screen.getByTestId('f-ant_tx'), { target: { value: '2' } });
     key('Enter', { ctrlKey: true });
-    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toMatch(/Type PRAC-A, Enter, then y to save it\./));
+    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(expectedSheetText('act.type.save', { word: 'PRAC-A' })));
     expect(screen.getByTestId('confirm').textContent).toMatch(/transmit antenna 2 \(was 1\)/);
     expect(changes(core)).toHaveLength(0);
   });
@@ -851,18 +888,18 @@ describe('the screens', () => {
       askSubmit(ask, api, { form, title: form, origin: 'built in', fields: [], values: {}, fixed: {}, actions: [{ cmd }], refuse: () => {}, after: () => {} });
     }
     expect(asked.map((a) => a.typed)).toEqual(['CHANNEL', 'KEY_OPEN', 'HANDOUT_LOAD', 'RESTORE', undefined]);
-    expect(asked[0].question).toBe('Type CHANNEL, Enter, then y to run it.');
+    expect(asked[0].question).toBe(expectedSheetText('forms-gates.type-question', { form: 'CHANNEL' }));
   });
   it('MAIN at startup: listen only shows LISTEN ONLY and asks for the call, its box taking the keys once', async () => {
     const core = new StubCore();
     core.radio.worked = new Set(['mars', 'amateur']);
     core.radio.calls.amateur = [];
     setup({ screen: 'MAIN' }, core);
-    await waitFor(() => expect(screen.getByTestId('listen-only').textContent).toMatch(/^LISTEN ONLY/));
+    await waitFor(() => expect(screen.getByTestId('listen-only').getAttribute('data-text-id')).toBe('listen-only'));
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('f-service-call')));
     fireEvent.change(screen.getByTestId('f-service-call'), { target: { value: 'A'.repeat(17) } });
     fireEvent.keyDown(screen.getByTestId('f-service-call'), { key: 'Enter' });
-    expect(help()).toBe(`not set: Amateur call: ${'A'.repeat(17)} is not a call: 1 to 15 of A-Z, 0-9 and @`);
+    expect(help()).toBe(t('call-prompt.not-set', { why: amateurCallError('A'.repeat(17)) }));
     expect(screen.queryByTestId('confirm')).toBeNull();
     // A station with a call: no prompt, no LISTEN ONLY.
     cleanup();
@@ -877,7 +914,9 @@ describe('the screens', () => {
     expect(screen.getByTestId('channels-row-2').textContent).toMatch(/PRAC-C.*SCAN.*2.*1.*frequency card/);
     expect(screen.getByTestId('channels-row-3').textContent).toMatch(/PRAC-R.*NET.*USB.*table of record, not loaded: r reloads/);
     expect(screen.getByTestId('channels-row-4').textContent).toMatch(/Prac wide.*LSB.*table of record, not loaded: not a designator the core takes/);
-    expect(screen.getByTestId('channels-record').textContent).toMatch(/^table of record: 2 channels, read 2026-11-29T15:00:00.000Z$/);
+    expect(screen.getByTestId('channels-record').textContent).toBe(t('channels-record', {
+      n: 2, read: t('channels-record.read', { at: '2026-11-29T15:00:00.000Z' }), refused: '',
+    }));
     expect(body()).toMatch(/ServiceModeAnt RX/);
     expect(body()).not.toMatch(STUB_FREQ);
     key('ArrowDown');
@@ -888,15 +927,17 @@ describe('the screens', () => {
   it('KEYS: the keys held, the cipher slot, and the key tape and cipher keys; the tape box never shows its text', async () => {
     setup({ screen: 'KEYS' });
     // Each key with the core's CNSA 2.0 label beside it: keys held (keys_list) and keys now (rally_status).
-    await waitFor(() => expect(screen.getByTestId('keys-tape').textContent).toMatch(/Keys held: PRAC1 \(PRACTICE-NET, not CNSA 2\.0 compliant\)\./));
-    await waitFor(() => expect(screen.getByTestId('keys-now').textContent).toBe('Keys now: PRA01 (PRACTICE-NET, not CNSA 2.0 compliant).'));
+    await waitFor(() => expect(screen.getByTestId('keys-tape').textContent).toContain(t('keys-tape', { held: 'PRAC1' + t('keys.key-beside', { beside: 'PRACTICE-NET, not CNSA 2.0 compliant' }) })));
+    await waitFor(() => expect(screen.getByTestId('keys-now').textContent).toBe(t('keys-now', {
+      keys: 'PRAC1' + t('keys.key-beside', { beside: 'PRACTICE-NET, not CNSA 2.0 compliant' }),
+    })));
     await waitFor(() => expect(screen.getByTestId('keys-cipher').textContent).toMatch(/Cipher slot: pna-aes \(built in\), version 1/));
     for (const k of ['L', 'O', 'Z', 'I', 'R']) expect(screen.getByTestId(`action-${k}`)).toBeTruthy();
     key('L');
     expect((screen.getByTestId('f-tape') as HTMLTextAreaElement).style.getPropertyValue('-webkit-text-security')).toBe('disc');
     key('Escape');
     key('R');
-    expect(help()).toMatch(/the built-in pna-aes is in the slot: nothing to remove/);
+    expect(help()).toContain(expectedSheetText('keys.nothing-to-remove'));
   });
   it('no screen draws a frequency, CHANNELS included, against a core that leaks them: lists, editors, questions and refusals', async () => {
     const skip = new Set(['guide']);
@@ -963,8 +1004,26 @@ describe('the screens', () => {
     askSet(ask, api, plain, 'b', () => {}, () => {});
     const out = await yes(asked[0]);
     expect(JSON.stringify(out)).not.toMatch(LEAK_FREQ);
-    expect(out).toEqual({ text: `not set: ${freqNotShown()}`, error: true });
+    expect(out).toEqual({ text: t('settings.fail.error', { refused: t('act.refused.set'), err: freqNotShown() }), error: true });
     expect(core.calls.some((x) => x.cmd === 'channels_list')).toBe(true);
+  });
+});
+
+describe('ALE follow-on replies in Settings', () => {
+  it('requests its own standing grant and revokes it independently', async () => {
+    const core = new StubCore();
+    core.standing.add('ale');
+    core.standing.add('ale_follow_on');
+    const api = makeApi(new StubTransport(core, 0));
+    const { asked, ask } = asker();
+    askAleFollowOnReplies(ask, api, false, () => undefined);
+    expect(asked[0].gate).toBe('traffic');
+    expect(asked[0].service).toMatchObject({ items: { auto: 'ale_follow_on' }, standing: 'ALE follow-on replies' });
+    expect(changes(core)).toHaveLength(0);
+    askAleFollowOnReplies(ask, api, true, () => undefined);
+    expect(await yes(asked[1])).toMatchObject({ text: 'ALE follow-on replies off' });
+    expect(core.standing.has('ale_follow_on')).toBe(false);
+    expect(core.standing.has('ale')).toBe(true);
   });
 });
 
@@ -977,12 +1036,12 @@ describe('SETTINGS a: ALE answers, the standing grant of ale (Alex, 2026-11-30)'
     askAleAnswers(ask, api, false, () => void after++);
     const spec = asked[0];
     expect(spec.gate).toBe('traffic');
-    expect(spec.service).toMatchObject({ items: { auto: 'ale' }, standing: 'ALE answers' });
-    expect(spec.question).toBe('Turn ALE answers ON?');
+    expect(spec.service).toMatchObject({ items: { auto: 'ale' }, standing: t('act.ale.on.standing') });
+    expect(spec.question).toBe(expectedSheetText('act.ale.on.ask'));
     expect(lines(spec)).toEqual(aleAnswersOnLines());
-    expect(lines(spec).join(' ')).toMatch(/Never a group, net or all-station call/);
+    expect(lines(spec).join(' ')).toContain(expectedSheetText('act.ale.on.l2'));
     const before = changes(core).length;
-    expect(await yes(spec)).toEqual({ text: 'ALE answers ON: a call to this station is answered' });
+    expect(await yes(spec)).toEqual({ text: expectedSheetText('act.ale.on.done') });
     expect(changes(core).length).toBe(before);
     expect(after).toBe(1);
   });
@@ -993,10 +1052,10 @@ describe('SETTINGS a: ALE answers, the standing grant of ale (Alex, 2026-11-30)'
     const { asked, ask } = asker();
     askAleAnswers(ask, api, true, () => undefined);
     const spec = asked[0];
-    expect(spec.question).toBe('Turn ALE answers OFF?');
+    expect(spec.question).toBe(expectedSheetText('act.ale.off.ask'));
     expect(spec.gate).toBeUndefined();
     expect(core.calls.filter((c) => c.cmd === 'standing_off')).toHaveLength(0);
-    expect(await yes(spec)).toEqual({ text: 'ALE answers OFF: an ALE call to this station is not answered' });
+    expect(await yes(spec)).toEqual({ text: expectedSheetText('act.ale.off.done') });
     expect(core.calls.filter((c) => c.cmd === 'standing_off').map((c) => c.mode)).toEqual(['ale']);
     expect(core.standing.has('ale')).toBe(false);
   });
@@ -1014,18 +1073,18 @@ describe('SETTINGS a: ALE answers, the standing grant of ale (Alex, 2026-11-30)'
       return r;
     };
     setup({ screen: 'SETTINGS' }, core);
-    await waitFor(() => expect(screen.getByTestId('settings-ale').textContent).toMatch(new RegExp(`^ALE answers: ${t('settings-ale.off')}`)));
+    await waitFor(() => expect(screen.getByTestId('settings-ale').querySelector('[data-text-id="settings-ale.off"]')).not.toBeNull());
     rowOk = true;
     key('g');
-    await waitFor(() => expect(screen.getByTestId('settings-ale').textContent).toMatch(/^ALE answers: ON/), { timeout: 8000 });
+    await waitFor(() => expect(screen.getByTestId('settings-ale').querySelector('[data-text-id="settings-ale.on"]')).not.toBeNull(), { timeout: 8000 });
   });
   it('the screen says whether ALE answers are on, and a asks; nothing is sent before the y', async () => {
     const core = new StubCore();
     core.radio.worked = new Set(['mars', 'amateur']);
     setup({ screen: 'SETTINGS' }, core);
-    await waitFor(() => expect(screen.getByTestId('settings-ale').textContent).toMatch(new RegExp(`^ALE answers: ${t('settings-ale.off')}`)));
+    await waitFor(() => expect(screen.getByTestId('settings-ale').querySelector('[data-text-id="settings-ale.off"]')).not.toBeNull());
     key('a');
-    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toMatch(/Turn ALE answers ON\?/));
+    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(expectedSheetText('act.ale.on.ask')));
     expect(core.calls.filter((c) => c.cmd === 'standing_off' || c.cmd === 'key_confirm')).toHaveLength(0);
   });
 });
@@ -1039,12 +1098,12 @@ describe('SETTINGS e: radio silence (EMCON), each way with its own y; on revokes
     let after = 0;
     askEmcon(ask, api, false, () => void after++);
     const spec = asked[0];
-    expect(spec.question).toBe('Turn radio silence (EMCON) ON?');
+    expect(spec.question).toBe(expectedSheetText('act.emcon.on.ask'));
     expect(spec.gate).toBeUndefined();
     expect(spec.notTraffic).toMatch(/keys nothing/);
     expect(lines(spec)).toEqual(emconOnLines());
     expect(core.calls.filter((c) => c.cmd === 'emcon')).toHaveLength(0);
-    expect(await yes(spec)).toEqual({ text: 'radio silence ON (EMCON): nothing is sent; every standing grant is revoked' });
+    expect(await yes(spec)).toEqual({ text: expectedSheetText('act.emcon.on.done') });
     expect(core.calls.filter((c) => c.cmd === 'emcon').map((c) => c.on)).toEqual(['Y']);
     expect(core.emcon).toBe(true);
     expect([...core.standing]).toEqual([]);
@@ -1058,9 +1117,9 @@ describe('SETTINGS e: radio silence (EMCON), each way with its own y; on revokes
     const { asked, ask } = asker();
     askEmcon(ask, api, true, () => undefined);
     const spec = asked[0];
-    expect(spec.question).toBe('Turn radio silence (EMCON) OFF?');
+    expect(spec.question).toBe(expectedSheetText('act.emcon.off.ask'));
     expect(lines(spec)).toEqual(emconOffLines());
-    expect(await yes(spec)).toEqual({ text: 'radio silence OFF (EMCON): sends go out again; standing grants stay off until each is given its y' });
+    expect(await yes(spec)).toEqual({ text: expectedSheetText('act.emcon.off.done') });
     expect(core.emcon).toBe(false);
     expect([...core.standing]).toEqual([]);
   });
@@ -1071,17 +1130,17 @@ describe('SETTINGS e: radio silence (EMCON), each way with its own y; on revokes
     const api = makeApi(new StubTransport(core, 0));
     const { asked, ask } = asker();
     askEmcon(ask, api, false, () => undefined);
-    expect(await yes(asked[0])).toEqual({ text: expect.stringMatching(/^radio silence not turned on/), error: true });
+    expect(await yes(asked[0])).toEqual({ text: t('confirm.refused', { refused: t('act.emcon.on.refused'), why: 'refused here' }), error: true });
   });
   it('the screen says radio silence off, e asks, and nothing is sent before the y; the line follows status', async () => {
     const core = new StubCore();
     setup({ screen: 'SETTINGS' }, core);
-    await waitFor(() => expect(screen.getByTestId('settings-emcon').textContent).toMatch(new RegExp(`^Radio silence \\(EMCON\\): ${t('settings-emcon.off')} \\(e turns it on`)));
+    await waitFor(() => expect(screen.getByTestId('settings-emcon').querySelector('[data-text-id="settings-emcon.off"]')).not.toBeNull());
     key('e');
-    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toMatch(/Turn radio silence \(EMCON\) ON\?/));
+    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(expectedSheetText('act.emcon.on.ask')));
     expect(core.calls.filter((c) => c.cmd === 'emcon')).toHaveLength(0);
     key('Escape');
     core.emcon = true;
-    await waitFor(() => expect(screen.getByTestId('settings-emcon').textContent).toMatch(/^Radio silence \(EMCON\): ON \(e turns it off/), { timeout: 8000 });
+    await waitFor(() => expect(screen.getByTestId('settings-emcon').querySelector('[data-text-id="settings-emcon.on"]')).not.toBeNull(), { timeout: 8000 });
   });
 });

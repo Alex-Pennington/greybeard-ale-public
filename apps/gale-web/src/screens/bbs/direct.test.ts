@@ -51,7 +51,7 @@ describe('the BBS OFF lane', () => {
     const r = rig();
     r.core.bbsSetFails = ['practice refusal'];
     await doRoutingOff(r.api, { training: r.core.training }, r.say, () => undefined);
-    expect(r.notes.at(-1)).toEqual(['not changed: practice refusal', true]);
+    expect(r.notes.at(-1)).toEqual([sheetT('bbs-direct.not-changed', { why: 'practice refusal' }), true]);
   });
 });
 
@@ -60,11 +60,11 @@ describe('the rule move and its undo', () => {
     const r = rig();
     const u = await doRouteMove(r.api, { training: r.core.training }, { id: '2', match: 'AAM5*' }, 'down', r.say, () => undefined);
     expect(r.order()).toEqual([1, 3, 2]);
-    expect(r.notes.at(-1)![0]).toBe('rule AAM5* moved down: first match wins (u moves it back)');
-    expect(u!.label).toBe('move rule AAM5* back up');
+    expect(r.notes.at(-1)![0]).toBe(sheetT('bbs-direct.moved', { match: 'AAM5*', dir: sheetT('bbs-direct.dir-down'), practice: '' }));
+    expect(u!.label).toBe(sheetT('bbs-direct.undo-label', { match: 'AAM5*', back: sheetT('bbs-direct.dir-up') }));
     await u!.run({ training: r.core.training });
     expect(r.order()).toEqual([1, 2, 3]);
-    expect(r.notes.at(-1)![0]).toBe('rule AAM5* moved back up');
+    expect(r.notes.at(-1)![0]).toBe(sheetT('bbs-direct.moved-back', { match: 'AAM5*', back: sheetT('bbs-direct.dir-up'), practice: '' }));
     expect(r.core.calls.filter((c) => c.cmd === 'route_move').map(({ cmd: _c, ...f }) => f)).toEqual([{ id: '2', dir: 'down' }, { id: '2', dir: 'up' }]);
     expect(r.sent()).toEqual([]);
   });
@@ -86,7 +86,7 @@ describe('the rule move and its undo', () => {
   it('a refused move gives no undo', async () => {
     const r = rig();
     expect(await doRouteMove(r.api, { training: r.core.training }, { id: '99', match: 'X' }, 'up', r.say, () => undefined)).toBeNull();
-    expect(r.notes.at(-1)).toEqual(['not moved: no rule 99', true]);
+    expect(r.notes.at(-1)).toEqual([sheetT('bbs-direct.not-moved', { why: 'no rule 99' }), true]);
   });
 });
 
@@ -148,7 +148,7 @@ describe('W4 re-check: every change made at once checks the store first (confirm
     const real = r.core.handle.bind(r.core);
     r.core.handle = (req) => (req.cmd === 'status' ? { ok: false, error: 'busy' } : real(req));
     await doRouteMove(r.api, { training: true }, { id: '2', match: 'AAM494' }, 'up', r.say, () => undefined);
-    expect(r.notes.at(-1)![0]).toBe("not moved: the core's status can't be read now (busy), so it is not known which store would change");
+    expect(r.notes.at(-1)![0]).toBe(sheetT('bbs-direct.not-moved', { why: sheetT('store.status-unread', { error: 'busy' }) }));
     expect(orders(r)).toEqual([['AAM493', 'AAM494'], ['AAM493', 'AAM494']]);
   });
 });

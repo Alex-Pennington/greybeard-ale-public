@@ -1,5 +1,6 @@
 // First start (SETUP) against the stub in setup mode (?fresh=1): the core's SETUP form, checked
 // as typed, set after one question. jsdom events are untrusted, so the yes is in the walk.
+import { t as expectedSheetText } from '../sheet';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
@@ -22,7 +23,7 @@ describe('the SETUP screen', () => {
     const core = fresh();
     const f = await screen.findByTestId('setup-f-call');
     expect(screen.getByTestId('screen-id').textContent).toBe('first-run');
-    expect(screen.getByRole('heading').textContent).toBe('First start: Your station (SETUP)');
+    expect(screen.getByRole('heading').textContent).toBe(t('setup-title', { title: 'Your station' }));
     await waitFor(() => expect(document.activeElement).toBe(f));
     expect(calls(core, 'form_get')).toEqual([{ cmd: 'form_get', form: 'SETUP' }]);
     fireEvent.change(f, { target: { value: 'aam497' } });
@@ -34,9 +35,9 @@ describe('the SETUP screen', () => {
     const f = await screen.findByTestId('setup-f-call');
     fireEvent.change(f, { target: { value: 'AAM49 X' } });
     fireEvent.blur(f);
-    expect((await screen.findByTestId('setup-problem-call')).textContent).toBe('Station call: a station call: 1 to 16 of A-Z, 0-9 and -');
+    expect((await screen.findByTestId('setup-problem-call')).textContent).toBe(t('setup-problem', { label: 'Station call', problem: t('rule.station').replace('address', 'call') }));
     fireEvent.keyDown(f, { key: 'Enter' });
-    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toBe(t('setup-ask.problem', { field: 'Station call', problem: 'a station call: 1 to 16 of A-Z, 0-9 and -' })));
+    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toBe(t('setup-ask.problem', { field: 'Station call', problem: t('rule.station').replace('address', 'call') })));
     expect(screen.queryByTestId('confirm')).toBeNull();
     expect(calls(core, 'form_submit')).toHaveLength(0);
   });
@@ -48,7 +49,7 @@ describe('the SETUP screen', () => {
     fireEvent.keyDown(f, { key: 'Enter' });
     const q = await screen.findByTestId('confirm');
     expect(q.textContent).toMatch(/Set this station's call: AAM497/);
-    expect(q.textContent).toMatch(/can't be changed here once it is set/);
+    expect(q.textContent).toContain(expectedSheetText('setup-ask.l2'));
     fireEvent.mouseDown(screen.getByTestId('confirm-yes'));
     fireEvent.keyDown(q, { key: 'y' });
     expect(screen.getByTestId('confirm')).toBeTruthy();
@@ -87,7 +88,7 @@ describe('the SETUP screen', () => {
     fresh(core);
     const w = await screen.findByTestId('setup-f-net_word');
     expect(w.className).toMatch(/secret/);
-    expect(w.getAttribute('placeholder')).toBe('set, not shown');
+    expect(w.getAttribute('placeholder')).toBe(t('setup-secret.placeholder'));
   });
 });
 
@@ -95,11 +96,11 @@ describe('setupNote and the guard', () => {
   it('says the call and the fingerprint to read aloud, never the card', () => {
     const r = { ok: true, form: 'SETUP', result: { ok: true, call: 'AAM497', fingerprint: 'AB12 CD34', card: 'PNA STATION CARD 1\nSIGN 00' } };
     const n = setupNote(r, 'AAM497');
-    expect(n.text).toBe('This station is AAM497. Fingerprint AB12 CD34: read it to your keymaster by voice.');
+    expect(n.text).toBe(t('setup-note.done', { call: r.result.call, fingerprint: t('setup-note.fingerprint', { fingerprint: r.result.fingerprint }) }));
     expect(n.text).not.toMatch(/CARD|SIGN/);
   });
   it('a reply lost when the core restarts is unknown, not refused', () => {
-    expect(setupNote({ ok: false, error: 'core down: connection lost', delivery: 'unknown' }, 'AAM497').text).toMatch(/^unknown: the core restarted/);
+    expect(setupNote({ ok: false, error: 'core down: connection lost', delivery: 'unknown' }, 'AAM497').text).toBe(t('setup-note.unknown', { unknown: t('confirm.unknown-send').split(':')[0] }));
     expect(setupNote({ ok: false, error: 'some fields need a look', problems: [{ field: 'call', problem: 'this is needed' }] }, '').text).toBe(t('setup-note.not-set', { why: 'this is needed' }));
   });
   it('in first start only the SETUP screen\'s keys act', () => {

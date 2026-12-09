@@ -1,5 +1,7 @@
 // MSG-PENDING and MSG-OUTBOX rendered against the stub core: keys and mouse (jsdom events are untrusted, so
 // a question opens here and its yes is proven in acts.test.ts and the Playwright walk).
+import { screenDef } from '../../screens';
+import { t as expectedSheetText } from '../../sheet';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../../App';
@@ -21,12 +23,21 @@ const calls = (core: StubCore, cmd: string) => core.calls.filter((c) => c.cmd ==
 const key = (k: string, extra: Partial<KeyboardEventInit> = {}) => fireEvent.keyDown(window, { key: k, ...extra });
 const selected = (list: string) => document.querySelector(`[data-testid^="${list}-row-"][aria-selected="true"]`)?.getAttribute('data-id') ?? undefined;
 
+const pendingCount = (n: number) => expectedSheetText('pending-counts-needs-action') + ' ' + n;
+const outboxState = (state: 'written' | 'held') => expectedSheetText('out-state', {
+  state: state.toUpperCase(), word: expectedSheetText(`out-state-${state}`),
+});
+const markAllLine = (n: number, list: 'pending' | 'errors', state: 'processed' | 'discarded') =>
+  expectedSheetText('ask-mark-all.lines', {
+    n, list: expectedSheetText(`ask-mark-all.list-${list}`), state: expectedSheetText(`ask-mark-all.state-${state}`),
+  });
+
 describe('MSG-PENDING (Station layer)', () => {
   it('is not open in Operate: p and F4 say press F8 first', async () => {
     setup();
     key('p');
     expect(screen.getByTestId('screen-id').textContent).toBe('MAIN');
-    expect(screen.getByTestId('help-line').textContent).toMatch(/under Station setup: press F8 first/);
+    expect(screen.getByTestId('help-line').textContent).toBe(expectedSheetText('note.station-only', { what: screenDef('MSG-PENDING').label }));
     key('F4');
     expect(screen.getByTestId('screen-id').textContent).toBe('MAIN');
   });
@@ -36,17 +47,19 @@ describe('MSG-PENDING (Station layer)', () => {
     key('F8');
     key('p');
     await screen.findByTestId('pending-row-0');
-    expect(screen.getByTestId('pending-counts').textContent).toMatch(/Needs action: 3.*Format errors: 1/);
+    expect(screen.getByTestId('pending-counts-needs-action').textContent).toBe(pendingCount(3));
+    expect(screen.getByTestId('pending-counts-format-errors').textContent).toBe(expectedSheetText('pending-counts-format-errors') + ' 1');
     expect(screen.getByTestId('errors-row-0').textContent).toContain('no BT line');
     expect(screen.getByTestId('action-X')).toBeTruthy();
     expect(screen.queryByTestId('action-D')).toBeNull();
     key('X');
-    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toMatch(/These 3 message\(s\) in Needs action are marked processed, and only these:AAM493-7, AAM494-2, AAM495-11/));
+    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(markAllLine(3, 'pending', 'processed') + expectedSheetText('ask-mark-all.ids', { ids: 'AAM493-7, AAM494-2, AAM495-11' })));
     fireEvent.keyDown(screen.getByTestId('confirm'), { key: 'Enter' });
     key('Tab');
     expect(screen.getByTestId('list-head-1').className).toMatch(/listHeadOn/);
     key('D');
-    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toMatch(/These 1 message\(s\) in Format errors.*Discard exactly these\?/));
+    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(markAllLine(1, 'errors', 'discarded')));
+    expect(screen.getByTestId('confirm').textContent).toContain(expectedSheetText('ask-mark-all.question-errors'));
     fireEvent.mouseDown(screen.getByTestId('confirm-yes'));
     expect(screen.getByTestId('confirm')).toBeTruthy();
     expect(calls(core, 'mark_all')).toHaveLength(0);
@@ -57,9 +70,11 @@ describe('MSG-PENDING (Station layer)', () => {
     core.handle({ cmd: 'compose_send', template: 'GENADMIN_SIMPLE', service: 'mars', routing: 'AAM492', to: 'AAM492', subj: 'S', remarks: 'T' });
     core.outbox[core.outbox.length - 1].core_state = 'written';
     setup({ screen: 'MSG-OUTBOX' }, core);
-    await waitFor(() => expect(screen.getByTestId('outbox-row-0').textContent).toMatch(/Waiting for the key \(WRITTEN\)/));
-    await waitFor(() => expect(screen.getByTestId('outbox-counts').textContent).toMatch(/^Waiting 1 \(1 waiting for the key\)\s+Held 0\s+Failed 0$/));
-    expect(screen.getByTestId('st-queued').textContent).toBe('waiting 1');
+    await waitFor(() => expect(screen.getByTestId('outbox-row-0').textContent).toContain(outboxState('written')));
+    await waitFor(() => expect(screen.getByTestId('outbox-counts').textContent).toBe(expectedSheetText('outbox-counts', {
+      waiting: 1, written: expectedSheetText('outbox-counts.written', { n: 1 }), held: 0, failed: 0, unacked: '', receipted: '',
+    })));
+    expect(screen.getByTestId('st-queued').textContent).toBe(expectedSheetText('strip.waiting', { n: 1 }));
   });
 
   it('W1 review leftover 3: a selected message that leaves either list leaves nothing selected, and stays unselected when it comes back', async () => {
@@ -73,13 +88,13 @@ describe('MSG-PENDING (Station layer)', () => {
     core.inbox[0].processed = true;
     core.inbox[0].state = 'PROC';
     key('g');
-    await waitFor(() => expect(screen.getByTestId('pending-counts').textContent).toMatch(/Needs action: 2/));
+    await waitFor(() => expect(screen.getByTestId('pending-counts').textContent).toContain(pendingCount(2)));
     expect(selected('pending')).toBeUndefined();
     // Back again (marked new elsewhere): it shows, and nothing is selected; x refuses.
     core.inbox[0].processed = false;
     core.inbox[0].state = 'NEW';
     key('g');
-    await waitFor(() => expect(screen.getByTestId('pending-counts').textContent).toMatch(/Needs action: 3/));
+    await waitFor(() => expect(screen.getByTestId('pending-counts').textContent).toContain(pendingCount(3)));
     expect(selected('pending')).toBeUndefined();
     key('x');
     expect(screen.getByTestId('help-line').textContent).toMatch(/pick a message first/);
@@ -90,10 +105,10 @@ describe('MSG-PENDING (Station layer)', () => {
     expect(selected('errors')).toBe('AAM496-3');
     core.errorRows[0].discarded = true;
     key('g');
-    await waitFor(() => expect(screen.getByTestId('pending-counts').textContent).toMatch(/Format errors: 0/));
+    await waitFor(() => expect(screen.getByTestId('pending-counts-format-errors').textContent).toBe(expectedSheetText('pending-counts-format-errors') + ' 0'));
     core.errorRows[0].discarded = false;
     key('g');
-    await waitFor(() => expect(screen.getByTestId('pending-counts').textContent).toMatch(/Format errors: 1/));
+    await waitFor(() => expect(screen.getByTestId('pending-counts-format-errors').textContent).toBe(expectedSheetText('pending-counts-format-errors') + ' 1'));
     expect(selected('errors')).toBeUndefined();
     key('d');
     expect(screen.getByTestId('help-line').textContent).toMatch(/pick a message first/);
@@ -123,16 +138,19 @@ describe('MSG-OUTBOX', () => {
     expect(screen.getByTestId('help-line').textContent).toMatch(/pick a message first/); // nothing selected yet (B1)
     key('ArrowDown');
     key('h');
-    await waitFor(() => expect(screen.getByTestId('outbox-row-0').textContent).toMatch(/Held \(HELD\)/));
+    await waitFor(() => expect(screen.getByTestId('outbox-row-0').textContent).toContain(outboxState('held')));
     expect(screen.queryByTestId('confirm')).toBeNull();
-    expect(screen.getByTestId('help-line').textContent).toBe('AAM491-17: held: l releases it (asks first)');
+    expect(screen.getByTestId('help-line').textContent).toBe(expectedSheetText('do-hold.done', { id: 'AAM491-17', state: 'held' }));
     key('x');
-    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toMatch(/Cancel AAM491-17/));
+    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(expectedSheetText('ask-cancel.title', { id: 'AAM491-17' })));
     fireEvent.keyDown(screen.getByTestId('confirm'), { key: 'n' });
     core.modem = 'STANAG 5066 node';
-    for (const k of ['l', 'R']) {
+    for (const k of ['r', 'a']) {
       key(k);
-      await waitFor(() => expect(screen.getByTestId('help-line').textContent).toMatch(/not (released|requeued): the core's route is not gale-tx/));
+      await waitFor(() => expect(screen.getByTestId('help-line').textContent).toBe(expectedSheetText('confirm.refused', {
+        refused: expectedSheetText(k === 'r' ? 'ask-release.refused' : 'ask-requeue.refused'),
+        why: expectedSheetText('gate.route-not-wav', { route: core.modem }),
+      })));
     }
     expect(calls(core, 'hold')).toHaveLength(1);
     for (const c of ['cancel', 'release', 'requeue']) expect(calls(core, c)).toHaveLength(0);
@@ -181,14 +199,14 @@ describe('MSG-OUTBOX', () => {
     setup({ screen: 'MSG-OUTBOX' }, core);
     await screen.findByTestId('outbox-row-0');
     // Nothing selected: every key is offered and says to pick one.
-    for (const k of ['h', 'l', 'x', 'R']) expect(screen.getByTestId(`action-${k}`)).toBeTruthy();
+    for (const k of ['h', 'r', 'x', 'a']) expect(screen.getByTestId(`action-${k}`)).toBeTruthy();
     key('ArrowDown');
     await waitFor(() => expect(screen.queryByTestId('action-h')).toBeNull());
-    expect(screen.queryByTestId('action-l')).toBeNull();
+    expect(screen.queryByTestId('action-r')).toBeNull();
     expect(screen.getByTestId('action-x')).toBeTruthy();
-    expect(screen.getByTestId('action-R')).toBeTruthy();
+    expect(screen.getByTestId('action-a')).toBeTruthy();
     key('h');
-    key('l');
+    key('r');
     expect(calls(core, 'hold')).toHaveLength(0);
     expect(calls(core, 'release')).toHaveLength(0);
   });
@@ -213,6 +231,6 @@ describe('MSG-OUTBOX', () => {
 
   it('nothing sent yet says so', async () => {
     setup({ screen: 'MSG-OUTBOX' });
-    expect((await screen.findByTestId('outbox-empty')).textContent).toBe('nothing sent or waiting');
+    expect((await screen.findByTestId('outbox-empty')).textContent).toBe(expectedSheetText('outbox-empty'));
   });
 });

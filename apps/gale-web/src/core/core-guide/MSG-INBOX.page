@@ -16,8 +16,10 @@ BEGIN_TEXT
 Every message that came in, newest first. Columns: number, date-time
 group, precedence, from, to, message id and state.
 
-A modem decode with no content check has not been compared with what was
-sent. Open it to see its byte count and the available reception details.
+A modem decode's id column says no content check: nothing compared it with
+what was sent. The new screens add the waveform that decoded it, the channel
+label it was heard on and its size. Open it to see the available reception
+details.
 
 States: NEW (not opened), READ, QSL (receipt sent), PROC (processed),
 DISC (discarded), DELIV (delivered on to its addressee).

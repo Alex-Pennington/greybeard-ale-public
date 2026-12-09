@@ -3,6 +3,7 @@
 """Fixed-channel 141B Appendix C RLSU link endpoint, subordinate to gale-rx."""
 
 import argparse
+import collections
 import json
 import math
 import os
@@ -16,8 +17,17 @@ import sys
 import time
 
 # MIL-STD-188-141B Notice 1 §§C.5.2.4.2.1, .3, .10 and .10.2.
+# §C.5.2.4.2.1: listen before transmit binds a scanning call or a sound, never a response. §C.5.2.4.2.3: the responder
+# listens on a traffic channel for about 800 ms "to determine occupancy" and keys its response at §C.5.2.4.2.10.2's
+# time; Table C-XXXII's AsyncTrafCheck sends the LE_Handshake on FinishedListening, with no branch that withholds it.
+# So the traffic listen is measured and reported (RLSU_CLEAR) and the reply keys in its slot whatever it reads.
 CALL_LISTEN_S = 2.0
 TRAFFIC_LISTEN_S = 0.8
+# The traffic listen's report covers the 40 ms blocks from the call's end to this after it: the listen and the reply's
+# keying, short of its audio at REPLY_S.
+LISTEN_REPORT_S = 0.9
+# Block levels kept for that report: the call's end is decoded after its last block, so a little over the report's span.
+LEVELS_KEPT_S = 3.0
 REPLY_S = 0.920
 REPLY_MIN_S = REPLY_S * 0.9
 REPLY_MAX_S = REPLY_S * 1.1
@@ -28,9 +38,9 @@ CALLER_REPLY_MAX_S = REPLY_MAX_S + 2 * PROPAGATION_MAX_S
 # The live decoder reads one 40 ms block at a time.
 BW0_READ_BLOCK_S = 0.040
 # Without --prepare-reply (a radio head), the answer is ordered no earlier than the traffic listen has run to within one
-# read block of TRAFFIC_LISTEN_S after the call's end (tick), and its audio must start by REPLY_MAX_S. The order lead
-# can be at most the difference; past it the reply can never start inside its window. With --prepare-reply (gale-key)
-# the reply is scheduled to REPLY_S by gale-key itself and the lead is not used.
+# read block of TRAFFIC_LISTEN_S after the call's end (tick), whatever it read, and its audio must start by REPLY_MAX_S.
+# The order lead can be at most the difference; past it the reply can never start inside its window. With
+# --prepare-reply (gale-key) the reply is scheduled to REPLY_S by gale-key itself and the lead is not used.
 ORDER_LISTEN_S = TRAFFIC_LISTEN_S - BW0_READ_BLOCK_S
 ORDER_LEAD_MAX_MS = round((REPLY_MAX_S - ORDER_LISTEN_S) * 1000, 3)
 # §C.5.2.4.2.3: commence traffic 4 slots after the start of LE_Call.
@@ -66,6 +76,7 @@ class Endpoint:
         self.scan = None
         self.quiet_since = None
         self.quiet_end = None
+        self.levels = collections.deque()  # (start, end, level_dbfs) of the last LEVELS_KEPT_S of 40 ms blocks
         self.feed = None
 
     def say(self, line):
@@ -174,6 +185,10 @@ class Endpoint:
     def receive(self, record):
         if "level_dbfs" in record:
             end = self.clock(record["end_sample"])
+            if end is not None:
+                self.levels.append((end - record["samples"] / self.args.rate, end, record["level_dbfs"]))
+                while self.levels and self.levels[0][1] < end - LEVELS_KEPT_S:
+                    self.levels.popleft()
             if end is not None and record["level_dbfs"] < self.args.busy_dbfs:
                 if self.quiet_since is None:
                     self.quiet_since = end - record["samples"] / self.args.rate
@@ -212,17 +227,35 @@ class Endpoint:
                 self.linked_at(peer, "caller", attempt["call_end"] - BW0_CONTINUATION_S + TRAFFIC_START_S,
                                interval * 1000)
 
+    def listen_max(self, end):
+        """The highest 40 ms block level heard from the call's end to LISTEN_REPORT_S after it, or None. Only blocks
+        that start at or after the end count: the block that holds the end holds the call's last samples."""
+        got = [level for start, _stop, level in self.levels if end <= start < end + LISTEN_REPORT_S]
+        return max(got) if got else None
+
+    def listen_line(self, end, now):
+        """The traffic listen's state for the reply to the call that ended at end: RLSU_CLEAR's fields. until is the
+        time the channel reads clear to (0 while it does not), quiet_since and quiet_end the quiet run's span ("-"
+        with none), max_dbfs the highest block from the call's end to LISTEN_REPORT_S after it, busy_dbfs the
+        threshold. The reply does not wait on it (§C.5.2.4.2.3)."""
+        clear = (self.quiet_since is not None and self.quiet_since <= end + 0.08
+                 and self.quiet_end >= max(end + TRAFFIC_LISTEN_S, now - 0.12))
+        until = min(self.quiet_end + 0.12, end + REPLY_MAX_S) if clear else 0.0
+        top = self.listen_max(end)
+
+        def stamp(t):
+            return "-" if t is None else f"{t:.6f}"
+        return (f"until={until:.6f} quiet_since={stamp(self.quiet_since)} quiet_end={stamp(self.quiet_end)} "
+                f"max_dbfs={'-' if top is None else f'{top:.1f}'} busy_dbfs={self.args.busy_dbfs:.1f}")
+
     def tick(self):
         now = time.time()
         if self.frame is not None:
             if (self.args.prepare_reply and self.frame["state"] == "responding" and self.attempt):
-                end = self.attempt["call_end"]
-                clear = (self.quiet_since is not None and self.quiet_since <= end + 0.08
-                         and self.quiet_end >= max(end + TRAFFIC_LISTEN_S, now - 0.12))
-                until = min(self.quiet_end + 0.12, end + REPLY_MAX_S) if clear else 0.0
-                if until != self.frame.get("clear_until"):
-                    self.frame["clear_until"] = until
-                    self.say(f"RLSU_CLEAR {self.frame['number']} until={until:.6f}")
+                line = self.listen_line(self.attempt["call_end"], now)
+                if line != self.frame.get("listen"):
+                    self.frame["listen"] = line
+                    self.say(f"RLSU_CLEAR {self.frame['number']} {line}")
             if time.monotonic() >= self.frame["timeout"]:
                 peer = self.frame["peer"]
                 self.frame = None
@@ -250,8 +283,9 @@ class Endpoint:
                                                  f"link_id={lid}", f"argument={self.args.channel}"])
                 elif now > end + REPLY_MAX_S - lead:
                     self.fail(peer, "RLSU reply can no longer start inside its response window")
-                elif (now >= order_at and self.quiet_since is not None and self.quiet_since <= end + 0.08
-                      and self.quiet_end >= max(end + ORDER_LISTEN_S, now - 0.12)):
+                elif now >= order_at and now >= end + ORDER_LISTEN_S:
+                    # Ordered at its time once the traffic listen has run, whatever it read: no busy check holds a
+                    # response (§§C.5.2.4.2.1, C.5.2.4.2.3).
                     lid = link_id(self.addresses[peer], self.mine)
                     self.tx(peer, "responding", ["pdu=handshake", "command=1",
                                                  f"link_id={lid}", f"argument={self.args.channel}"])

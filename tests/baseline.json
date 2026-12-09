@@ -12,6 +12,21 @@
   ],
   "note": "Only these rows were re-measured, with tests/run_all.py --only T8,appc after the App C receiver fixes (ad95468, a4a437d); every other row is as recorded at the commit above."
  },
+ "added": {
+  "date": "2026-12-07",
+  "greybeard_ale": "7434e39",
+  "rows": [
+   "T3soft.-2dB.false",
+   "T3soft.-2dB.found",
+   "T3soft.-4dB.false",
+   "T3soft.-4dB.found",
+   "T3soft.-8dB.false",
+   "T3soft.-8dB.found",
+   "harness.tests_ok",
+   "scan_retune.pass"
+  ],
+  "note": "Rows added after the recording above, each measured on its own at greybeard-ale 7434e39: the soft-decision points of #3 (tests/snr_sweep.py through ale-rx --soft --max-fec 12, as #3 measured them: 0 false words at -2 and -4 dB, 452/480 at -8 dB against 100/480 hard) and the harness tests of #4 (tests/test_run_all_harness.py). scan_retune.pass was added on 2026-12-09 (tests/scan_retune_test.py, the scanner riding through a refused retune), measured on its own on branch fix/scan-exit-on-rx-restart."
+ },
  "rows": {
   "T1.false": {
    "value": 0,
@@ -64,6 +79,30 @@
   "T3.noise30min.false": {
    "value": 0,
    "of": 0
+  },
+  "T3soft.-2dB.false": {
+   "value": 0,
+   "of": 480
+  },
+  "T3soft.-2dB.found": {
+   "value": 480,
+   "of": 480
+  },
+  "T3soft.-4dB.false": {
+   "value": 0,
+   "of": 480
+  },
+  "T3soft.-4dB.found": {
+   "value": 480,
+   "of": 480
+  },
+  "T3soft.-8dB.false": {
+   "value": 0,
+   "of": 480
+  },
+  "T3soft.-8dB.found": {
+   "value": 452,
+   "of": 480
   },
   "T3soft.noise30min.false": {
    "value": 0,
@@ -273,6 +312,10 @@
    "value": 10,
    "of": 10
   },
+  "harness.tests_ok": {
+   "value": 15,
+   "of": 15
+  },
   "ldg_tuner.tests_ok": {
    "value": 106,
    "of": 106
@@ -290,6 +333,10 @@
    "of": 8
   },
   "rsp2_stream_test.pass": {
+   "value": 1,
+   "of": 1
+  },
+  "scan_retune.pass": {
    "value": 1,
    "of": 1
   },

@@ -77,6 +77,26 @@ matching in-tree `m110_lan` build, which supports `--rx-verdict-fd`.
 gale-rx keeps no payload. Its `status.heard` holds each burst's sha256, its details and its
 times as ISO UTC (`docs/station-controller.md`, "Heard").
 
+### The content check (#15, #175)
+
+live-110a keeps the last 120 s of the audio it feeds the modem (`Ring`). After a burst's feed
+message, a thread of its own (`Checker`) checks the burst's content over that burst's own audio,
+cut from 2 s before its preamble to 1 s after NO CARRIER and brought to 8 kHz. It runs
+`tools/content_check.py`'s `content_check`, the check the recorder and the RSP2's captures use,
+at 10 lower priority, one burst at a time, so the stream and the feed never wait on it. The
+check's tools (`reencode_check.py`, `modem_tx_wav`, `m110a_rx`) are read from `--check-bin-dir`, else beside
+`m110_lan`: on Har from `build/rx-bin`, on Gangleri from gale-rx's bin-dir (`rx-sched/bin`), where each station's
+deploy map installs them. live-110a restarts when `content_check.py` changes; the tools run anew for each burst.
+Then one more message goes to gale-rx:
+
+| Field | What it is |
+|---|---|
+| `check` | The content check's record (`content_check`: `verdict`, `why`, `payload_bytes`, `verified_bytes`, ...), or `{"verdict": "not checked", "why"}` for a burst it could not check: no end of message, audio no longer kept, no mode from Carrier Detect, the tools missing, or four bursts already waiting |
+| `burst`, `sha256` | The burst it is about: live-110a's number and the full sha256 of its bytes |
+
+gale-rx writes RX event lines for a far station's burst (`docs/rx-events.md`, "What the live
+path writes"): a `decoded` line as it takes the burst, and a `checked` line from this record.
+
 ## Sample time
 
 The RTCP sender reports map each RTP timestamp to UTC, on the Pi's clock (`Stream.on_rtcp`,

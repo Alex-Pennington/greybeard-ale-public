@@ -12,6 +12,12 @@ A keymaster issues key tapes. You choose whose tapes you take: check
 their fingerprint by voice or in person, then accept them. No bundle,
 handout or message can name a keymaster for you.
 
+Which key is in use: "In use now" lists the keys the box sends with
+now. "Keys held" lists every key on the box, in use or not. A key held
+and not under "In use now" is on the box and is not the one it sends
+with. A tape loaded with L adds its keys to the keys held; a key that is
+current today shows under "In use now" at once.
+
 A key tape is sealed to your card, so only your box can open it. A long
 tape comes over the air in numbered parts; the box holds them until every
 part is here. Missing parts are asked for by number (PARTS_ASK).

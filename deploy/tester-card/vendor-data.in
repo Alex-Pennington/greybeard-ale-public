@@ -8,8 +8,9 @@
 #
 # It sets up six things and changes nothing else:
 #   - ModemManager masked (its port probe can key a radio through RTS/DTR);
-#   - a user marscom with no password, reached only by saga's ssh key, in group plugdev;
-#   - sudo for marscom with no password, by the drop-in /etc/sudoers.d/marscom, checked by visudo first;
+#   - a user marscom with no password, reached only by saga's ssh key, in groups plugdev, dialout and audio;
+#   - sudo for marscom with no password, by the drop-in /etc/sudoers.d/marscom, checked by visudo first (a failed
+#     check leaves it out, says so and goes on);
 #   - openssh-server, with marscom by key only (other accounts as they were);
 #   - wireguard-tools and the station's tunnel, /etc/wireguard/marscom.conf, up at every boot;
 #   - rtl-sdr (rtl_test, rtl_sdr, rtl_power), whose udev rules give the dongle to plugdev.

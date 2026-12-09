@@ -1,9 +1,9 @@
 # shellcheck shell=bash disable=SC2154
 # The steps the Pi card (deploy/tester-card/vendor-data.in) and the PC setup (deploy/tester-pc/marscom-setup.sh.in)
-# share: ModemManager, the marscom user, its sudo drop-in and its sshd drop-in. tools/tester_card.py puts this body in
-# place of the template's "# @@COMMON@@" line, without the lines above "# ---- common body ----", this one among them.
-# It expects R (the root prefix, empty on a station), say() and refuse() from the template, and runs under
-# set -euo pipefail.
+# share: ModemManager, the marscom user and its groups, its sudo drop-in and its sshd drop-in. tools/tester_card.py
+# puts this body in place of the template's "# @@COMMON@@" line, without the lines above "# ---- common body ----",
+# this one among them. It expects R (the root prefix, empty on a station), say() and refuse() from the template,
+# and runs under set -euo pipefail.
 # ---- common body ----
 # 0. A user marscom that is there already must be ours, or nothing is changed. Ours carries the GECOS mark below. One
 #    the earlier card made has an empty GECOS, is in plugdev, and holds this key in its authorized_keys: it is ours
@@ -33,15 +33,18 @@ systemctl mask ModemManager.service
 systemctl stop ModemManager.service 2>/dev/null || true
 say "ModemManager masked"
 
-# 2. The marscom user: no password (locked), saga's key and no other; in plugdev for the SDR; marked as ours.
+# 2. The marscom user: no password (locked), saga's key and no other; in plugdev for the SDR, dialout for the radio's
+#    serial port and audio for its sound card, each made as a system group when it is missing; marked as ours.
 if [ -z "$MARSCOM_PW" ]; then
     useradd --create-home --shell /bin/bash --user-group --comment "$MARSCOM_GECOS" marscom
 fi
 usermod --lock --comment "$MARSCOM_GECOS" marscom
-if ! getent group plugdev >/dev/null; then
-    groupadd --system plugdev
-fi
-usermod --append --groups plugdev marscom
+for MARSCOM_GROUP in plugdev dialout audio; do
+    if ! getent group "$MARSCOM_GROUP" >/dev/null; then
+        groupadd --system "$MARSCOM_GROUP"
+    fi
+done
+usermod --append --groups plugdev,dialout,audio marscom
 install -d -m 0700 "$R/home/marscom/.ssh"
 printf '%s\n' "$MARSCOM_KEY" >"$R/home/marscom/.ssh/authorized_keys"
 chmod 0600 "$R/home/marscom/.ssh/authorized_keys"
@@ -49,7 +52,8 @@ chown -R marscom:marscom "$R/home/marscom/.ssh"
 say "user marscom set up, key only"
 
 # 2b. sudo for marscom, with no password: the tester's grant lets us operate the station. A drop-in, written beside
-#     its place under a name sudo skips (it holds a dot), checked by visudo, and moved in only when it passes.
+#     its place under a name sudo skips (it holds a dot), checked by visudo, and moved in only when it passes. When
+#     the check fails, the checked copy is removed, so a broken drop-in never lands, and setup says so and goes on.
 if [ ! -d "$R/etc/sudoers.d" ]; then
     install -d -m 0755 "$R/etc/sudoers.d"
 fi

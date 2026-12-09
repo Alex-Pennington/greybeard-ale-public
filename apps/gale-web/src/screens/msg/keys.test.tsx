@@ -1,6 +1,7 @@
 // The round-trip screens draw their keys from keys.ts (T0): every key the action bar shows on
 // MSG-INBOX, MSG-VIEW, MSG-OUTBOX and MSG-COMPOSE is in that screen's table, with the table's
 // label, so a test or the harness that lists a screen's keys from SCREEN_KEYS lists the app's own.
+import { t as expectedSheetText } from '../../sheet';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../../App';
@@ -32,8 +33,8 @@ function expectFromTable(id: keyof typeof SCREEN_KEYS) {
   const table = Object.values(SCREEN_KEYS[id]) as KeyDef[];
   const got = drawn();
   // Movement keys (arrows, PgUp, Home, More) come from moveActions, and u (Undo) from undoAction:
-  // both shared by every list (common.ts), not one screen's.
-  const own = [...got].filter(([k]) => !/^(Arrow|Page|Home|End|m$|u$)/.test(k));
+  // both shared by every list (common.ts), not one screen's; q (Start) is the frame's, at the end of every bar off MAIN (frame/bar-end.ts).
+  const own = [...got].filter(([k]) => !/^(Arrow|Page|Home|End|m$|u$|q$)/.test(k));
   expect(own.length).toBeGreaterThan(2);
   for (const [k, label] of own) {
     expect(table.some((d) => d.key === k && (label === d.label || label.startsWith(`${d.label} (`))), `${id}: ${k} ${label}`).toBe(true);
@@ -86,10 +87,10 @@ describe('the round-trip screens draw their keys from keys.ts', () => {
   });
 
   it("the questions' words", () => {
-    expect(sendQuestion()).toBe('Send it?');
-    expect(receiptQuestion()).toBe('Send the receipt?');
-    expect(sendTitle('NET CHECK', 'AAM492')).toBe('send "NET CHECK" to AAM492');
-    expect(sendTitle('RE: X', 'AAM492', 'AAM492-3')).toBe('Reply to AAM492-3: send "RE: X" to AAM492');
-    expect(qslTitle('AAM493-7')).toBe('Got it, and send the receipt: AAM493-7 (QSL)');
+    expect(sendQuestion()).toBe(expectedSheetText('send-question'));
+    expect(receiptQuestion()).toBe(expectedSheetText('receipt-question'));
+    expect(sendTitle('NET CHECK', 'AAM492')).toBe(expectedSheetText('send-title', { subject: 'NET CHECK', to: 'AAM492' }));
+    expect(sendTitle('RE: X', 'AAM492', 'AAM492-3')).toBe(expectedSheetText('send-title.reply', { replyTo: 'AAM492-3', subject: 'RE: X', to: 'AAM492' }));
+    expect(qslTitle('AAM493-7')).toBe(expectedSheetText('qsl-title', { id: 'AAM493-7' }));
   });
 });

@@ -39,6 +39,9 @@ let wrong bytes pass, and the existing output lines keep their form.
   sixa     1200S, 38 B, eom=1 (a stand-in for the keyed 6a dummy-load message the review read NOT REAL) at 4
            and 6 dB, read at 8 kHz and after 8 -> 48 -> 8 kHz: the sent bytes never NOT REAL on either copy,
            one flipped bit never real.
+  passband 600S 26 B and 1200S 27 B, eom=1, through an SSB receiver's 500-2500 Hz passband at 14 dB: the sent bytes
+           real in every block (unequalized, the check read them NOT VERIFIABLE, as the park radios' decodes read on
+           air), one flipped bit NOT REAL in its block.
   sweep    (not in the default; --cases sweep) random-length eom=1 messages in the ten probe modes at
            each --sweep-snr: the receiver's bytes, the sent bytes and one flipped bit, counted as real /
            NOT VERIFIABLE / NOT REAL. Passes when no exact block is NOT REAL, no wrong block is real,
@@ -58,7 +61,7 @@ import sys
 
 import numpy as np
 from scipy.io import wavfile
-from scipy.signal import hilbert, resample_poly
+from scipy.signal import butter, hilbert, resample_poly, sosfilt
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -99,7 +102,7 @@ def payload():
     return (head + bytes(r.randrange(256) for _ in range(NBYTES)))[:NBYTES]
 
 
-def audio(a, data, snr, fade, seed, tag, mode=MODE, foff=0.0):
+def audio(a, data, snr, fade, seed, tag, mode=MODE, foff=0.0, band=None):
     b, w = (os.path.join(a.work, tag + e) for e in ('.bin', '.tx.wav'))
     with open(b, 'wb') as f:
         f.write(data)
@@ -116,6 +119,8 @@ def audio(a, data, snr, fade, seed, tag, mode=MODE, foff=0.0):
         x[int(f0 * SR):int((f0 + dur) * SR)] *= 10 ** (db / 20)
     y = np.concatenate([np.zeros(3 * SR), x, np.zeros(4 * SR)])
     y = y + np.random.default_rng(seed).normal(0, np.sqrt(ps / 10 ** (snr / 10) * (SR / 2) / 3000.0), len(y))
+    if band:  # an SSB receiver's IF filter (8th-order Butterworth bandpass), over the signal and the noise alike
+        y = sosfilt(butter(8, band, btype='band', fs=SR, output='sos'), y)
     y8 = resample_poly(np.clip(np.round(y), -32768, 32767), 1, 6)
     out = os.path.join(a.work, tag + '.wav')
     wavfile.write(out, 8000, np.clip(np.round(y8), -32768, 32767).astype(np.int16))
@@ -397,7 +402,10 @@ def net_recording(a, preset, snr, seed):
 def case_net(a):
     """Watterson poor, the two recordings where right bytes read NOT REAL (data below the probes; the probes
     were phased from their own frame, and under multipath that decides them better than the data). The
-    sent bytes are never NOT REAL; one flipped bit in a block is never real there."""
+    sent bytes are never NOT REAL; one flipped bit in a block is never real there. N22 (150S, 18 dB) stays
+    real in every block, its flipped bit NOT REAL: one set of equalizer taps for the whole message added
+    error under this fading and read it NOT VERIFIABLE throughout, until the probes chose per block between
+    the equalized symbols and the symbols as they are (reencode_check.equalize)."""
     if not a.chan:
         print('net: no --chan (hfchansim) -> FAIL', flush=True)
         return False
@@ -417,6 +425,8 @@ def case_net(a):
         blk = (8 * at + 2) // block_bits(mode) + 1
         v2 = verdicts(run_check(a, wav, bytes(bad)))
         good &= v2.get(blk) not in (None, 'real')
+        if tag == 'N22':
+            good &= set(v.values()) == {'real'} and v2.get(blk) == 'NOT REAL'
         ok &= good
         print(f'net {tag} {mode} {preset} {snr} dB seed {seed}: sent bytes {v}; one flipped bit in block {blk}: '
               f'{v2.get(blk)} -> {"PASS" if good else "FAIL"}', flush=True)
@@ -508,6 +518,39 @@ def case_preamble(a, data):
           f'{m3.group(1) if m3 else None} s -> {"PASS" if good else "FAIL"}', flush=True)
     os.remove(cut)
     return ok and good
+
+
+PASSBAND = (500.0, 2500.0)  # Hz: an SSB receiver's IF filter, 2 kHz wide
+
+
+def case_passband(a):
+    """Short eom=1 messages through an SSB receiver's passband (PASSBAND, 8th-order Butterworth, signal and noise
+    alike) at 14 dB, as a radio's audio reaches the check: 600S 26 B and 1200S 27 B, under one block, so the tail
+    check alone judges them. The passband cuts 110A's band edges and its group delay spreads each symbol into
+    its neighbours; unequalized, the check read that inter-symbol interference as noise and called the sent bytes
+    NOT VERIFIABLE in every block (one-byte power 0.88 and 0.95 at 600S, 0.05 at 1200S), the way the park radios'
+    decodes read on air (600S 0.50 and 0.59, 1200S 0.01). The
+    sent bytes are real in every block; one flipped bit is NOT REAL in its block."""
+    ok = True
+    for mode, n, seed in (('600S', 26, 1), ('1200S', 27, 2)):
+        data = (b'DE AAM402 band ' + random.Random(f'reencode_window/passband {mode}').randbytes(n))[:n]
+        wav = audio(a, data, 14.0, None, seed, f'passband_{mode}', mode=mode, band=PASSBAND)
+        out = run_check(a, wav, data)
+        v = verdicts(out)
+        bits = block_bits(mode)
+        total = -(-(8 * n + rc.EOM_BITS) // bits)
+        at, bit = 20, 3
+        bad = bytearray(data)
+        bad[at] ^= 1 << bit
+        blk = (8 * at + bit) // bits + 1
+        v2 = verdicts(run_check(a, wav, bytes(bad)))
+        good = (form_ok(out, f'passband {mode} {n} B') and sorted(v) == list(range(1, total + 1))
+                and set(v.values()) == {'real'} and v2.get(blk) == 'NOT REAL')
+        ok &= good
+        print(f'passband {mode} {n} B, {PASSBAND[0]:g}-{PASSBAND[1]:g} Hz, 14 dB: sent bytes {v}; one wrong bit in '
+              f'block {blk}: {v2} -> {"PASS" if good else "FAIL"}', flush=True)
+        os.remove(wav)
+    return ok
 
 
 SWEEP_MODES = ('150S', '150L', '300S', '300L', '600S', '600L', '1200S', '1200L', '2400S', '2400L')
@@ -609,8 +652,8 @@ def main():
     ap.add_argument('--chan', default=None, help='hfchansim, for the net case')
     ap.add_argument('--fade-snr', type=float, default=10.0)
     ap.add_argument('--fade-seeds', default='4,6', help=f'noise seeds of the fade case, of {sorted(BAD)}')
-    ap.add_argument('--cases', default='counts,clean,short,tails,whole2400,fade,net,sixa,offset,preamble',
-                    help='of counts,clean,short,tails,whole2400,fade,net,sixa,offset,preamble,sweep (sweep is long and not in the '
+    ap.add_argument('--cases', default='counts,clean,short,tails,whole2400,fade,net,sixa,offset,preamble,passband',
+                    help='of counts,clean,short,tails,whole2400,fade,net,sixa,offset,preamble,passband,sweep (sweep is long and not in the '
                          'default; net needs --chan)')
     ap.add_argument('--sweep-snr', default='8,20')
     ap.add_argument('--sweep-n', type=int, default=4, help='messages per mode and SNR')
@@ -626,7 +669,7 @@ def main():
                'short': lambda: case_short(a), 'tails': lambda: case_tails(a), 'whole2400': lambda: case_whole2400(a),
                'fade': lambda: all([case_fade(a, data, int(sd)) for sd in a.fade_seeds.split(',')]),
                'net': lambda: case_net(a), 'sixa': lambda: case_sixa(a), 'offset': lambda: case_offset(a, data),
-               'preamble': lambda: case_preamble(a, data),
+               'preamble': lambda: case_preamble(a, data), 'passband': lambda: case_passband(a),
                'sweep': lambda: case_sweep(a)}[c]()
     print('reencode_window: all cases pass' if ok else 'reencode_window: FAILED')
     return 0 if ok else 1

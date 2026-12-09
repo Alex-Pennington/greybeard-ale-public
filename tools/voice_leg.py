@@ -34,11 +34,17 @@ In order:
      payload mode. At the far kiosk: MSG-INBOX, the newly decoded clip, Enter (MSG-VIEW), then Play speech. Every
      act is a key through the relay, but the clip: the kiosk has no file chooser a walk can work, so the clip is put
      in COMPOSE's clip field from the page, as a chooser would. Screens are read as text, never as pictures.
-  5. The pass, per direction and profile: the far core's speech for the decoded clip (voice_audio, read whole) is the
-     sample-for-sample direct decode of the clip sent (the trimmed copy, as sent), and its reception names the profile's burst (codec2-700c on
-     1200S; melpe-600, melpe-1200 and melpe-2400 on 600S, 1200S and 2400S, the rate and interleave Appendix A
-     reports for 600V, 1200V and 2400V). A MEASURED line gives the time from y on the send question to the far
-     core's playback-ready; it never gates.
+  5. The pass, per direction and profile (#164: on the air one bit error must not fail a clip that arrived and plays).
+     The far clip is found by the send it belongs to, not by its bytes: the far core records no sender and no serial
+     for a voice clip, so it is the one in-box DEC- row new since the send whose reception is the controller's, in the
+     run's service, naming the profile (voice.ts RECEIVED_MATCH); none, or more than one, fails and says which. It
+     passes when it arrived, its reception names the profile's burst (codec2-700c on 1200S; melpe-600, melpe-1200 and
+     melpe-2400 on 600S, 1200S and 2400S, the rate and interleave Appendix A reports for 600V, 1200V and 2400V), the
+     far core decodes its speech (voice_audio, read whole) and the far kiosk plays it. Its bytes are compared with the
+     clip sent: each differing byte is reported (offset and both values), never gating. When the bytes are the same,
+     the far speech must also be the sample-for-sample direct decode of the clip sent (the trimmed copy, as sent), as
+     T1 checks it. A MEASURED line gives the time from y on the send question to the far core's playback-ready; it
+     never gates.
   6. Both kiosks home (MAIN), as T3's RESTORE leaves them, once the walk ran, whatever happened.
 
 Exit 0 pass, 1 fail (any check), 2 refused before anything went on the air, 3 driver error (a tunnel, the coders, the
@@ -306,6 +312,69 @@ def verdict(profile, reception, far, expected):
     return not bad, bad
 
 
+def undecode_text(text):
+    """The bytes of a modem decode from its in-box body (core.cpp decode_text: printable ASCII as is, backslash as
+    \\\\, tab and CR as \\t and \\r, newline as is, every other byte as \\xHH)."""
+    out, i = bytearray(), 0
+    while i < len(text):
+        ch = text[i]
+        if ch == "\\" and i + 1 < len(text):
+            nxt = text[i + 1]
+            if nxt == "\\":
+                out.append(0x5C)
+                i += 2
+                continue
+            if nxt in "tr":
+                out.append(9 if nxt == "t" else 13)
+                i += 2
+                continue
+            if nxt == "x" and i + 3 < len(text):
+                out.append(int(text[i + 2:i + 4], 16))
+                i += 4
+                continue
+        out.append(ord(ch))
+        i += 1
+    return bytes(out)
+
+
+BYTE_DIFFS_SHOWN = 16     # the first differences a report lists; the count is always whole
+
+
+def byte_diffs(sent, got):
+    """[(offset, sent byte, got byte)] where the two differ, over their common length."""
+    return [(i, a, b) for i, (a, b) in enumerate(zip(sent, got)) if a != b]
+
+
+def diff_words(sent, got):
+    """The byte differences of the far clip against the clip sent, in words (no content, only offsets and values)."""
+    d = byte_diffs(sent, got)
+    if not d and len(sent) == len(got):
+        return "the far clip is the clip sent, byte for byte"
+    shown = ", ".join(f"offset {i}: sent 0x{a:02X}, got 0x{b:02X}" for i, a, b in d[:BYTE_DIFFS_SHOWN])
+    more = f" (and {len(d) - BYTE_DIFFS_SHOWN} more)" if len(d) > BYTE_DIFFS_SHOWN else ""
+    size = "" if len(sent) == len(got) else f"; {len(got)} bytes against {len(sent)} sent"
+    return f"the far clip differs from the clip sent in {len(d)} byte{'s' if len(d) != 1 else ''}" + \
+        (f": {shown}{more}" if d else "") + size
+
+
+def air_verdict(profile, reception, far, expected, sent, got):
+    """The on-air pass (#164): (ok, reasons, notes). The far clip arrived (got is its bytes, None when they could not
+    be read), its reception names the profile's burst, and the far core decoded its speech. notes: its byte
+    differences against the clip sent. With the same bytes the far speech must be the direct decode, sample for
+    sample (pcm_problems); with other bytes the air changed them and only the decode is judged."""
+    bad = label_problems(profile, reception)
+    notes = []
+    if not far:
+        bad.append("the far core decoded no speech from the clip it got")
+    if got is None:
+        notes.append("the far clip's bytes could not be read to compare")
+    else:
+        notes.append(diff_words(sent, got))
+        if got == sent and far:
+            bad += pcm_problems(far, expected)
+    return not bad, bad, notes
+
+
 def far_speech(ask, clip_id, busy_tries=10, sleep=time.sleep):
     """The far core's whole speech for clip_id (voice_audio, chunk by chunk), or None when it gives none. ask: a
     line API call. A decoder the far controller says is busy (the kiosk playing it) is asked again."""
@@ -330,6 +399,19 @@ def far_speech(ask, clip_id, busy_tries=10, sleep=time.sleep):
         if not chunk:
             return None
         start = r["next_sample"]
+
+
+def judge_far(ask, case, sent, expected):
+    """The on-air verdict (air_verdict) of a case's far clip: case["received"], the id the walk found it under (its
+    clip of the send, #164), read from the far core by ask (a line API call). sent: the clip's bytes; expected: their
+    direct decode."""
+    clip_id = case.get("received") or decoded_id(sent)
+    got = ask({"cmd": "get", "id": clip_id})
+    rows = got.get("messages") if got.get("ok") else None
+    body = rows[0].get("body") if isinstance(rows, list) and rows and isinstance(rows[0], dict) else None
+    clip = undecode_text(body) if isinstance(body, str) else None
+    far = far_speech(ask, clip_id)
+    return air_verdict(case["profile"], got.get("reception") if got.get("ok") else None, far, expected, sent, clip)
 
 
 def profiles_of(services_reply, service):
@@ -421,7 +503,8 @@ def run_spec(env, web, rundir, timeout_s=PW_TIMEOUT_S):
 
 def report(cases, result, check, out):
     """Each case's walk steps (the spec's result) and its pass, as PASS, FAIL and MEASURED lines. check(case): the
-    verdict's (ok, reasons) for a case whose clip reached the far core. 0 when every case passed, else 1."""
+    verdict's (ok, reasons) or (ok, reasons, notes) for a case whose clip reached the far core; the case carries the
+    walk's `received`, the far core's id for the clip it got. 0 when every case passed, else 1."""
     rc = 0
     by_key = {(r.get("direction"), r.get("profile")): r for r in (result or {}).get("cases") or [] if isinstance(r, dict)}
     for c in cases:
@@ -438,11 +521,17 @@ def report(cases, result, check, out):
             rc = 1
         if r.get("ready_ms") is not None:
             out(f"MEASURED {way}: {name}: y on the send question to the far core's playback-ready: {r['ready_ms']} ms")
-            ok, bad = check(c)
+            got = check(dict(c, received=r.get("received")))
+            ok, bad, notes = got if len(got) == 3 else (*got, [])
+            for n in notes:
+                out(f"MEASURED {way}: {name}: {n}")
             for b in bad:
                 out(f"FAIL {way}: {name}: {b}")
-            if ok:
+            if ok and not notes:
                 out(f"PASS {way}: {name}: the far speech is the direct decode of the clip sent, sample for sample, "
+                    f"heard as {PROFILES[c['profile']]['heard']} ({c['profile']})")
+            elif ok:
+                out(f"PASS {way}: {name}: the clip arrived as {r.get('received')}, its speech decoded and played, "
                     f"heard as {PROFILES[c['profile']]['heard']} ({c['profile']})")
             else:
                 rc = 1
@@ -506,8 +595,9 @@ def walk(clips, ios, addrs, service, scratch, out=print, web=None, rundir=None, 
                                                                     f"both stations" if pad else ""))
             for c in cases:
                 if c["profile"] == p:
+                    # on the air the far clip is found by its send (#164), not by decoded alone
                     plan.append(dict(c, name=PROFILES[p]["name"], mode=PROFILES[p]["send"], clip=path,
-                                     decoded=decoded_id(data)))
+                                     decoded=decoded_id(data), match="message", service=service))
         plan.sort(key=lambda c: (c["direction"], ORDER.index(c["profile"])))
         run = os.path.join(rundir or scratch, f"walk-{n}")
         os.makedirs(run, exist_ok=True)
@@ -535,9 +625,7 @@ def walk(clips, ios, addrs, service, scratch, out=print, web=None, rundir=None, 
             result = None
 
         def check(c):
-            far = far_speech(ios[c["to"]].api, decoded_id(expected[c["profile"]][0]))
-            got = ios[c["to"]].api({"cmd": "get", "id": decoded_id(expected[c["profile"]][0])})
-            return verdict(c["profile"], got.get("reception") if got.get("ok") else None, far, expected[c["profile"]][1])
+            return judge_far(ios[c["to"]].api, c, *expected[c["profile"]])
         one = report(cases, result, check, out)
         if result is None or code != 0:
             out(f"FAIL the walk: {'it did not end in time' if code is None else f'exit {code}'} (log: {log})")

@@ -2,7 +2,10 @@ PAGE CAPTURES
 TITLE Recordings
 KIND screen
 SCREENS CAPTURES
-HELP ? guide
+HELP A play  S stop  g read again  ? guide
+KEY A Plays the selected closed recording when its audio is available.
+KEY S Stops playback.
+KEY g Reads the recordings list again.
 SEE RADIO CALLS
 BEGIN_TEXT
 The recordings the radio has made, newest first: when, how long, why it
@@ -13,6 +16,6 @@ A recording still being written shows as open. Decoded messages from
 these recordings go to the In Box, marked UNVERIFIED: the modem's quality
 check passed, but nothing has compared them with what was sent.
 
-Recordings are kept on the box's data store. Playing them back is not on
-this screen yet.
+Recordings are kept on the box's data store. Select a recording and
+press A to play it through the kiosk's audio output.
 END

@@ -25,7 +25,9 @@ const runId = (ms: number) => new Date(ms).toISOString().replace(/[-:]/g, '').re
 export class StubRoundtrip {
   preflight: Summary | null = null;
   last: Summary | null = null;
-  unit: 'inactive' | 'activating' | 'failed' = 'inactive';
+  /** systemd's ActiveState for gale-roundtrip.service: activating while a Type=oneshot run goes, active as
+   *  a unit of another type reports it; the core treats both as running (#40). Tests set active. */
+  unit: 'inactive' | 'activating' | 'active' | 'failed' = 'inactive';
   /** The unit is installed here (Gangleri); false on Har (headProfile). */
   hasUnit = true;
   /** How long a run takes on the stub, in ms; tests set it. */
@@ -46,7 +48,7 @@ export class StubRoundtrip {
     if (this.h.training()) return { ok: false, error: 'training: the round-trip test keys the real radios and is not run in practice' };
     if (this.h.emcon()) return { ok: false, error: 'EMCON is on: nothing keys' };
     if (!this.h.dummyOk()) return { ok: false, error: RT_NOT_CONFIRMED };
-    if (this.unit === 'activating') return { ok: false, error: 'a round-trip test is already running' };
+    if (this.unit === 'activating' || this.unit === 'active') return { ok: false, error: 'a round-trip test is already running' };
     this.unit = 'activating';
     const started = this.h.now();
     setTimeout(() => this.finish(started), this.runMs);

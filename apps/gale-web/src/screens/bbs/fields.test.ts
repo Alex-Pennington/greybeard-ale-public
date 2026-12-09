@@ -1,5 +1,6 @@
 // W3 review N6: BBS-SETUP's number ranges are the core's own (bbs.cpp:342-370 at 76390b1; see
 // fields.ts), and the stub refuses exactly what the core refuses.
+import { t } from '../../sheet';
 import { describe, expect, it } from 'vitest';
 import { StubCore } from '../../core/stub';
 import { BBS_FIELDS, parseField } from './fields';
@@ -34,7 +35,7 @@ describe('W3 N6: BBS-SETUP takes exactly the core\'s ranges', () => {
     });
   }
   it('zee_max_bytes names 0 in its refusal', () => {
-    expect(parseField(field('zee_max_bytes'), '100')).toEqual({ ok: false, why: 'ZEE: max size, bytes (0: worked out): 0, or 256 to 8192' });
-    expect(parseField(field('max_errors'), '101')).toEqual({ ok: false, why: 'Ignore a message with more errors than: 0 to 100' });
+    expect(parseField(field('zee_max_bytes'), '100')).toEqual({ ok: false, why: t('bbs-parse.range-or-zero', { label: t('bbs-field.zee_max_bytes'), min: 256, max: 8192 }) });
+    expect(parseField(field('max_errors'), '101')).toEqual({ ok: false, why: t('bbs-parse.range', { label: t('bbs-field.max_errors'), min: 0, max: 100 }) });
   });
 });

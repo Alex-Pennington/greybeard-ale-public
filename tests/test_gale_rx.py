@@ -6759,6 +6759,16 @@ class Controller(Base):
         self.assertEqual(client.read(timeout=5)["updu"], codec2)
         self.assertIsNone(self.status()["heard"][0].get("voice"))
 
+    def test_start_names_a_missing_codec2_decoder_for_an_enabled_profile(self):
+        # issue #118: gale-rx says at start which enabled voice profile it cannot decode
+        table = service_table(SVC_A, **SERVICES[SVC_A])
+        table["radio"]["voice_modes"] = ["codec2-700c"]
+        write(os.path.join(self.services, SVC_A + ".json"), json.dumps(table), 0o644)
+        self.env["GALE_C2DEC"] = os.path.join(self.d, "missing-c2dec")
+        self.start(until=lambda: self.radio.freq == NET_HZ)
+        events = [e for e in self.log_events() if e["event"] == "VOICE-DECODER-MISSING"]
+        self.assertEqual([e["error"] for e in events], ["codec2-700c: c2dec not found"])
+
     def test_status_names_a_missing_codec2_decoder_for_an_enabled_profile(self):
         table = service_table(SVC_A, **SERVICES[SVC_A])
         table["radio"]["voice_modes"] = ["codec2-700c"]
@@ -7400,7 +7410,8 @@ class StepsOnARadioHead(unittest.TestCase):
         r.at = {"service": SVC_A}
         r.tables = {SVC_A: {"keying": {"keys_per_hour": 2}}}
         now = time.time()
-        r.unit_keys = [now - 11, now - 50, now - 30, now - 3800]
+        r.unit_keys = [(now - 11, SVC_A), (now - 50, SVC_A), (now - 30, SVC_A), (now - 3800, SVC_A),
+                       (now - 5, "other"), (now - 6, None)]
         self.assertEqual(r.unit_key_room(),
                          {"per_hour": 2, "used": 3, "resets_at": now - 30 + 3600})
         r.at = None
@@ -7472,8 +7483,8 @@ class UnitKeysFile(unittest.TestCase):
         gale_rx.Runner.unit_key_note(r, "svc-a")
         gale_rx.Runner.unit_key_note(r, "svc-b")
         rows = self.lines()
-        self.assertEqual([sorted(x) for x in rows], [["t", "utc"], ["service", "t", "utc"]])
-        self.assertEqual(rows[1]["service"], "svc-b")
+        self.assertEqual([sorted(x) for x in rows], [["service", "t", "utc"], ["service", "t", "utc"]])
+        self.assertEqual([x["service"] for x in rows], ["svc-a", "svc-b"])
         self.assertRegex(rows[0]["utc"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$")
         self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
         self.assertFalse(os.path.exists(self.path + ".tmp"))
@@ -7492,9 +7503,20 @@ class UnitKeysFile(unittest.TestCase):
 
     def test_the_shared_writer_is_counted_by_gale_rx(self):
         now = time.time()
-        self.assertTrue(gale_rx.write_unit_keys(self.path, [now - 5, now], now, "svc-a"))
-        self.assertEqual(gale_rx.read_unit_keys(self.path), [round(now - 5, 3), round(now, 3)])
+        self.assertTrue(gale_rx.write_unit_keys(self.path, [(now - 5, "svc-b"), (now, "svc-a")]))
+        self.assertEqual(gale_rx.read_unit_keys(self.path), [(round(now - 5, 3), "svc-b"), (round(now, 3), "svc-a")])
         self.assertEqual(len(gale_rx.Runner.unit_key_times(self.runner())), 2)
+
+    def test_a_rewrite_keeps_every_earlier_key_s_service_and_an_old_line_counts_for_none(self):
+        now = time.time()
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"t": now - 20}) + "\n")  # a line from before services were named
+        r = self.runner()
+        gale_rx.Runner.unit_key_note(r, "svc-a")
+        gale_rx.Runner.unit_key_note(r, "svc-b")
+        self.assertEqual([x.get("service") for x in self.lines()], [None, "svc-a", "svc-b"])
+        keys = gale_rx.Runner.unit_key_times(self.runner())
+        self.assertEqual([gale_rx.unit_keys_used(keys, s) for s in ("svc-a", "svc-b", "svc-c")], [1, 1, 0])
 
     def test_an_unreadable_or_unwritable_file_is_logged_not_raised(self):
         os.mkdir(self.path)  # a directory at the name: reading and the rename both fail
@@ -7502,7 +7524,7 @@ class UnitKeysFile(unittest.TestCase):
         self.assertEqual(gale_rx.Runner.unit_key_times(r), [])
         gale_rx.Runner.unit_key_note(r, "svc-a")
         self.assertEqual([e for e, _ in self.events], ["unit-keys-unreadable", "unit-keys-unwritten"])
-        self.assertFalse(gale_rx.write_unit_keys(self.path, [time.time()], time.time(), "svc-a"))
+        self.assertFalse(gale_rx.write_unit_keys(self.path, [(time.time(), "svc-a")]))
         self.assertEqual(gale_rx.read_unit_keys(os.path.join(self.d, "none.jsonl")), [])
 
 
@@ -7570,9 +7592,11 @@ class UnitAleGrant(unittest.TestCase):
         self.assertIn("allows no ale sends", self.call("unit_ale_gate", SVC_A))
         t["messages"]["automatic_modes"] = ["ale"]
         self.assertIn("over the svc-a table's max_key_s", self.call("unit_ale_gate", SVC_A, 11.0))
-        self.r.unit_keys = [time.time()] * 3
+        self.r.unit_keys = [(time.time(), SVC_A)] * 3
         self.assertIn("keys_per_hour (3) is used up", self.call("unit_ale_gate", SVC_A))
         self.assertIn("keys_per_hour (3) is used up", self.call("unit_ale_gate", SVC_A, 1.0))
+        self.r.unit_keys = [(time.time(), SVC_B)] * 3 + [(time.time(), None)] * 3  # not SVC_A's
+        self.assertNotIn("used up", self.call("unit_ale_gate", SVC_A) or "")
         self.r.unit_keys = []
         self.r.unit_halt = "the burst may have gone out"
         self.assertIn("until gale-rx is restarted", self.call("unit_ale_gate", SVC_A))
@@ -7783,7 +7807,7 @@ class UnitAleGrant(unittest.TestCase):
         o["wav_sha256"] = "0" * 64
         self.assertIn("not the one built", self.refused(o))
         self.assertIn("driver is not open", self.refused(self.order(f)))
-        self.r.unit_keys = [time.time()] * 3
+        self.r.unit_keys = [(time.time(), SVC_A)] * 3
         self.assertIn("keys_per_hour (3) is used up", self.refused(self.order(f)))
         self.r.unit_keys = []
         self.r.unit_halt = "the burst may have gone out"
@@ -7877,9 +7901,10 @@ class UnitAleGrant(unittest.TestCase):
         self.assertEqual(self.r.unit_halt, "may have gone out", "a may-have-gone-out stops every later send")
 
     # ---- a prepared RLSU reply: draws-send holds draws-txwav's go? until the listen clears (2026-12-04) ----
-    def prepared(self, ready):
+    def prepared(self, ready, listen=None):
         """The answer ordered with an RLSU schedule (target 300 ms out, latest 392 ms), ale_ctl's rlsu_ready answered
-        by ready(); a draws-send that reads the go file until it no longer says wait. (said, when, kwargs, sched)."""
+        by ready() and its rlsu_listen by listen; a draws-send that reads the go file until it no longer says wait.
+        (said, when, kwargs, sched)."""
         self.grant()
         f = self.frame()
         seen = {}
@@ -7909,6 +7934,7 @@ class UnitAleGrant(unittest.TestCase):
         self.r.cat = Drv()
         self.r.unit_key_note = lambda svc: None
         self.r.ale.rlsu_ready = lambda frame, claim: ready(frame, claim)
+        self.r.ale.rlsu_listen = lambda frame: listen
         now = time.time()
         sched = {"frame": "7", "target": now + 0.300, "latest": now + 0.392}
         order = dict(self.order(f), rlsu_reply=sched)
@@ -7941,6 +7967,31 @@ class UnitAleGrant(unittest.TestCase):
         n, out = self.r.done[0][1], self.r.done[0][3]
         self.call("unit_ale_done", n, out)
         self.assertEqual(self.done_calls[0][1]["keyed"], False)
+
+    def test_a_stopped_reply_s_log_carries_what_the_listen_read(self):
+        listen = {"clear": False, "until_ms": None, "quiet_since_ms": 440.0, "quiet_end_ms": 880.0,
+                  "max_dbfs": -45.5, "busy_dbfs": -46.0}
+        said, _at, _kw, _sched = self.prepared(lambda frame, claim: False, listen=listen)
+        self.assertEqual(said, "stop")
+        go = [kw for e, kw in self.events if e == "ale-rlsu-go"]
+        self.assertEqual(go[0]["listen"], listen)
+
+    def test_a_go_s_log_carries_no_listen(self):
+        said, _at, _kw, _sched = self.prepared(lambda frame, claim: True, listen={"rlsu_clear": "absent"})
+        self.assertEqual(said, "go")
+        go = [kw for e, kw in self.events if e == "ale-rlsu-go"]
+        self.assertNotIn("listen", go[0], "ale_ctl logs the go's listen itself (ale-rlsu-ready)")
+
+    def test_the_radio_request_for_a_prepared_reply_carries_the_listen(self):
+        listen = {"rlsu_clear": "absent"}
+        self.r.ale.rlsu_ready = lambda frame, claim: True
+        self.r.ale.rlsu_listen = lambda frame: listen
+        self.assertEqual(self.call("req_radio", {"cmd": "radio", "rlsu_reply": "7", "claim": "C-1"}),
+                         {"ok": True, "ready": True, "listen": listen})
+        self.r.ale.rlsu_ready = lambda frame, claim: None
+        self.r.ale.rlsu_listen = lambda frame: None
+        self.assertEqual(self.call("req_radio", {"cmd": "radio", "rlsu_reply": "7", "claim": "C-1"}),
+                         {"ok": False, "ready": None, "listen": None})
 
     def test_a_prepared_reply_cancelled_before_its_go_is_stopped_at_once(self):
         said, at, _kw, sched = self.prepared(lambda frame, claim: None)
@@ -8002,6 +8053,73 @@ class UnitAleGrant(unittest.TestCase):
         self.assertEqual(self.done_calls[0][1]["keyed"], False)
         return self.done_calls[0][1]["reason"]
 
+    # ---- the follow-on channel on a radio head (#154): the caller's offer and the called station's reply ----
+    FOLLOW = gale_rx.services.ALE_FOLLOW_ON_MODE
+
+    def follow_on_table(self):
+        self.r.tables[SVC_A]["messages"]["automatic_modes"] += [self.FOLLOW]
+
+    def follow_on_grant(self):
+        prepared = self.call("unit_keyer", {"cmd": "prepare", "kind": "standing:" + self.FOLLOW, "service": SVC_A})
+        token = prepared["token"]
+        self.r.unit_tokens[token] = (time.monotonic() - 1,) + self.r.unit_tokens[token][1:]
+        return self.call("unit_keyer", {"cmd": "grant", "mode": self.FOLLOW, "service": SVC_A, "token": token})
+
+    def reply_order(self, path, to="TOWN1", peer="TPEER1"):
+        return {"wav": path, "wav_sha256": gale_rx.sha256_file(path)[0], "standing": self.FOLLOW,
+                "control": "automatic", "ale_follow_on": {"to": to, "peer": peer}}
+
+    def test_a_radio_head_holds_the_follow_on_reply_grant_by_its_own_y_alone(self):
+        with self.assertRaises(gale_rx.Refused):  # the table must list it
+            self.call("unit_keyer", {"cmd": "prepare", "kind": "standing:" + self.FOLLOW, "service": SVC_A})
+        self.follow_on_table()
+        self.grant()
+        self.assertEqual(self.r.grants, {SVC_A: {"ale"}}, "ALE ANSWER grants ale alone, never the follow-on reply")
+        with self.assertRaises(gale_rx.Refused):  # no operator's y, no grant
+            self.call("unit_keyer", {"cmd": "grant", "mode": self.FOLLOW, "service": SVC_A})
+        self.assertEqual(self.follow_on_grant(), {"ok": True, "exit": 0, "mode": self.FOLLOW, "service": SVC_A})
+        self.assertEqual(self.r.grants, {SVC_A: {"ale", self.FOLLOW}})
+        self.call("unit_keyer", {"cmd": "revoke", "mode": self.FOLLOW})
+        self.assertEqual(self.r.grants, {SVC_A: {"ale"}})
+
+    def test_the_called_radio_heads_follow_on_reply_keys_under_its_grant_alone(self):
+        self.follow_on_table()
+        self.r.ale.proc.address = "TOWN1"
+        f = self.frame()
+        claim = dict(self.claim(), owner="ale")
+
+        def reason(order, state="channel-reply"):
+            self.done_calls.clear()
+            self.r.ale.frames = {7: {"state": state}}
+            self.call("unit_ale_order", 7, claim, order)
+            self.assertEqual(len(self.done_calls), 1)
+            self.assertFalse(self.done_calls[0][1]["keyed"])
+            return self.done_calls[0][1]["reason"]
+        self.grant()
+        self.assertIn(f"no standing grant for {self.FOLLOW}", reason(self.reply_order(f)), "ale is not the reply's grant")
+        self.follow_on_grant()
+        self.assertIn("driver is not open", reason(self.reply_order(f)), "every gate passed, to draws-send")
+        self.assertIn(self.FOLLOW, reason(self.reply_order(f), state="responding"), "the reply's grant keys the reply alone")
+        self.assertIn(self.FOLLOW, reason(self.reply_order(f, to="TOTHER")), "a link to this station's own address")
+        self.assertIn(self.FOLLOW, reason(self.reply_order(f, peer="TOWN1")))
+        self.assertIn(self.FOLLOW, reason(self.reply_order(f, peer="@?@")))
+        self.assertIn(self.FOLLOW, reason(dict(self.reply_order(f), ale_follow_on=None)))
+        self.attest = "no tx-enabled file on the 857Draws unit"   # the answer's path: no read-back
+        self.assertIn("driver is not open", reason(self.reply_order(f)))
+        self.attest, self.emcon = None, "EMCON is on: nothing is sent"
+        self.assertEqual(reason(self.reply_order(f)), "EMCON is on: nothing is sent")
+
+    def test_the_calling_radio_heads_follow_on_offer_keys_as_its_call(self):
+        f = self.frame()
+        self.assertIn("keys only the answer", self.call_refused(self.call_claim(), self.call_order(f), state="channel-offer"),
+                      "an offer belongs to a call that asked for the follow-on channel")
+        claim = dict(self.call_claim(), follow_on_role="data")
+        self.assertIn("driver is not open", self.call_refused(claim, self.call_order(f), state="channel-offer"),
+                      "no grant asked: the operator's call, past every gate, to draws-send")
+        self.assertEqual(self.r.grants, {})
+        self.assertIn("keys only the answer", self.call_refused(dict(claim, kind="automatic"), self.call_order(f),
+                                                                state="channel-offer"))
+
     def test_an_operators_call_needs_no_grant_and_keeps_every_other_gate(self):
         f = self.frame()
         self.attest = "no tx-enabled file on the 857Draws unit"  # not on the call's path (Alex: "a dev only hook")
@@ -8011,7 +8129,7 @@ class UnitAleGrant(unittest.TestCase):
         self.r.tables[SVC_A]["keying"]["max_key_s"] = 0.5
         self.assertIn("max_key_s", self.call_refused(self.call_claim(), self.call_order(f)))
         self.r.tables[SVC_A]["keying"]["max_key_s"] = 10
-        self.r.unit_keys = [time.time()] * 3
+        self.r.unit_keys = [(time.time(), SVC_A)] * 3
         self.assertIn("keys_per_hour (3) is used up", self.call_refused(self.call_claim(), self.call_order(f)))
         self.r.unit_keys = []
         self.r.unit_halt = "the burst may have gone out"
@@ -8935,6 +9053,122 @@ class ArqRadio(unittest.TestCase):
         self.assertIn("5066 sync", kw.get("why") or "")
 
 
+class LiveRxLog(unittest.TestCase):
+    """#175: a far station's burst, decoded live, gets RX event lines from the live path: a "decoded" line as
+    gale-rx takes it (mode, quality, byte count, sha256), then a "checked" line with the content check's verdict
+    when the live decoder's check of the burst's own audio comes in (#15). One verdict path: the record is the
+    one tools/content_check.py makes, put in words by burst_result, as for the recorder. Nothing is real that the
+    check did not verify byte for byte."""
+
+    MSG = {"radio": "r1", "burst": 7, "waveform": "110A", "rate": 600, "bf": 360, "complete": True,
+           "quality_db": 13.9, "carrier_sample_utc": 1795993000.0, "last_data_sample_utc": 1795993001.25,
+           "no_carrier_sample_utc": 1795993001.9}
+    DATA = b"ZCZC 1\r\nfar station\r\nNNNN\r\n"
+
+    def runner(self):
+        return self.bare(lambda r, svc, sap, data: 1)
+
+    def bare(self, indicate):
+        r = Heard.runner(Heard(), indicate)
+        r.recorded_evidence = gale_rx.deque(maxlen=gale_rx.HEARD_MAX)
+        r.recent_payload_copies, r.sends = [], {}
+        return r
+
+    def lines(self, r):
+        for ev in r.recorded_evidence:
+            rx_events.validate(dict(ev, t="2026-11-29T22:56:40.000Z"))
+        return list(r.recorded_evidence)
+
+    def burst(self, r, data=DATA, **over):
+        return r.live_burst(dict(self.MSG, data_b64=base64.b64encode(data).decode(), **over))
+
+    def record(self, n, verdict="content ok", **kw):
+        return dict({"verdict": verdict, "payload_bytes": n, "checked_bytes": n,
+                     "verified_bytes": n if verdict == "content ok" else 0}, **kw)
+
+    def test_far_burst_gets_a_decoded_line_at_decode_time(self):
+        r = self.runner()
+        self.assertEqual(self.burst(r), (True, None))
+        digest = hashlib.sha256(self.DATA).hexdigest()
+        [ev] = self.lines(r)
+        self.assertEqual({k: ev.get(k) for k in ("src", "event", "stream", "waveform", "mode", "quality_db", "eom",
+                                                  "bytes", "sha256", "result")},
+                         {"src": "live", "event": "decoded", "stream": "r1:live", "waveform": "110A", "mode": "600S",
+                          "quality_db": 13.9, "eom": True, "bytes": len(self.DATA), "sha256": digest[:16],
+                          "result": "UNVERIFIED"})
+        self.assertEqual((ev["payload_sha256"], ev["sample_utc"]), (digest, "2026-11-29T22:56:40.000Z"))
+        self.assertIn("content check follows", ev["why"])
+
+    def test_the_line_is_written_whether_or_not_the_core_takes_the_burst(self):
+        r = self.bare(lambda r, svc, sap, data: 0)  # the core is not bound
+        self.assertEqual(self.burst(r), (False, "the core is not bound on its SAP"))
+        self.assertEqual([e["event"] for e in self.lines(r)], ["decoded"])
+
+    def test_a_burst_without_its_end_is_a_prefix_and_says_so(self):
+        r = self.runner()
+        self.burst(r, complete=False)
+        [ev] = self.lines(r)
+        self.assertEqual((ev["eom"], ev["result"]), (False, "UNVERIFIED"))
+        self.assertNotIn("payload_sha256", ev)
+        self.assertIn("prefix", ev["why"])
+
+    def test_own_transmission_gets_no_far_line(self):
+        r = self.runner()
+        r.claims = {"r1": {"radio": "r1", "keyed": True}}
+        ok, why = self.burst(r)
+        self.assertIn("our own transmission", why)
+        self.assertEqual(self.lines(r), [])
+        self.assertEqual(r.live_check({"radio": "r1", "burst": 7, "sha256": hashlib.sha256(self.DATA).hexdigest(),
+                                       "check": self.record(len(self.DATA))})[0], False)
+        self.assertEqual(self.lines(r), [])
+
+    def check(self, r, record, data=DATA, burst=7):
+        return r.live_check({"radio": "r1", "burst": burst, "sha256": hashlib.sha256(data).hexdigest(),
+                             "check": record})
+
+    def test_a_verified_check_is_real_in_the_recorder_s_words(self):
+        r = self.runner()
+        self.burst(r)
+        rec = self.record(len(self.DATA))
+        self.assertEqual(self.check(r, rec), (True, None))
+        dec, chk = self.lines(r)
+        self.assertEqual((chk["src"], chk["event"], chk["result"]), ("live", "checked", "real"))
+        self.assertEqual((chk["result"], chk["why"]), gale_rx._cc.burst_result(1, rec))
+        for k in ("stream", "waveform", "mode", "quality_db", "eom", "bytes", "sha256"):
+            self.assertEqual(chk[k], dec[k], k)
+        self.assertEqual(self.check(r, rec), (False, "no far station's burst with these bytes to check"),
+                         "one checked line per burst")
+
+    def test_not_verifiable_is_unverified_with_its_reason(self):
+        r = self.runner()
+        self.burst(r)
+        why = "window check NOT VERIFIABLE in block 1"
+        self.check(r, self.record(len(self.DATA), gale_rx.CONTENT_UNVERIFIABLE, why=why))
+        chk = self.lines(r)[-1]
+        self.assertEqual(chk["result"], "UNVERIFIED")
+        self.assertEqual(chk["why"], f"content check: {gale_rx.CONTENT_UNVERIFIABLE} ({why})")
+
+    def test_wrong_content_and_no_check_are_never_real(self):
+        for rec, want in ((self.record(len(self.DATA), "content wrong", why="window check NOT REAL in block 1"),
+                           "content wrong"),
+                          ({"verdict": "not checked", "why": "re-encode check not installed"}, "UNVERIFIED"),
+                          (None, "UNVERIFIED"),
+                          (self.record(len(self.DATA) + 1), "UNVERIFIED"),  # a record for other bytes
+                          (dict(self.record(len(self.DATA)), verified_bytes=3), "UNVERIFIED")):
+            with self.subTest(rec=rec):
+                r = self.runner()
+                self.burst(r)
+                self.check(r, rec)
+                self.assertEqual(self.lines(r)[-1]["result"], want)
+
+    def test_a_check_for_other_bytes_or_an_unknown_burst_writes_nothing(self):
+        r = self.runner()
+        self.burst(r)
+        self.assertFalse(self.check(r, self.record(len(self.DATA)), data=b"other bytes")[0])
+        self.assertFalse(self.check(r, self.record(len(self.DATA)), burst=8)[0])
+        self.assertEqual([e["event"] for e in self.lines(r)], ["decoded"])
+
+
 class Heard(unittest.TestCase):
     """status.heard (docs/station-controller.md, "Heard"): the entry, its order around the
     indication, the cap of 20, and the boot and seq rules."""
@@ -9268,14 +9502,24 @@ class FakeScanner:
         self.refuse_plan = False  # True: a plan order is refused, as ale-scan refuses a bad plan
         self.cues = []      # the cues it holds, in order (src/scan_cue.h): their seq is their place, from 1
         self.cycle_s = None  # status's cycle_s, when set
+        # launch: the services it was started with (ale-scan --services); None takes any. A plan naming another is
+        # refused in ale-scan's words (src/ale_scan.cpp load_plan). restart_flag: a file the fake systemctl makes on
+        # "--user restart ale-scan.service"; at its next request the scanner starts again, with restart_launch, on the
+        # plan its launcher builds from the list (the built plan in plan_dir for the list in services-on).
+        self.launch, self.restart_flag, self.restart_launch, self.restarts = None, None, None, 0
         outer = self
 
         class H(socketserver.StreamRequestHandler):
             def handle(self):
                 line = self.rfile.readline().decode().strip()
                 outer.lines.append(line)
+                outer.maybe_restart()
                 t = line.split()
-                if t[0] == "status":
+                lacks = outer.lacks(t[1]) if t[0] == "plan" and len(t) > 1 else None
+                if lacks:
+                    r = {"ok": False, "error": f"plan: service {lacks} is not one this scanner was started with "
+                                              "(--services)"}
+                elif t[0] == "status":
                     r = {"ok": True, "state": "scan", "plan": outer.plan, "services": outer.services(),
                          "channels_khz": [12345.0], "window": 1, "channel_labels": ["X"], "links": [],
                          "plan_pending": outer.pending is not None}
@@ -9304,6 +9548,35 @@ class FakeScanner:
 
         self.server = S(path, H)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def plan_services(self, name):
+        try:
+            with open(os.path.join(self.plan_dir, name)) as f:
+                return next((ln.split()[1:] for ln in f if ln.startswith("services ")), [])
+        except OSError:
+            return []
+
+    def lacks(self, name):
+        """The first service of plan name this scanner was not started with, or None."""
+        if self.launch is None:
+            return None
+        return next((s for s in self.plan_services(name) if s not in self.launch), None)
+
+    def maybe_restart(self):
+        if not self.restart_flag or not os.path.exists(self.restart_flag):
+            return
+        os.unlink(self.restart_flag)
+        self.restarts += 1
+        self.launch = set(self.restart_launch) if self.restart_launch is not None else None
+        try:
+            with open(os.path.join(self.plan_dir, "services-on")) as f:
+                on = sorted(x.strip() for x in f if x.strip())
+        except OSError:
+            return
+        built = sorted((p for p in os.listdir(self.plan_dir) if p.startswith("scan-") and p.endswith(".plan")),
+                       key=lambda p: os.path.getmtime(os.path.join(self.plan_dir, p)), reverse=True)
+        self.plan = next((p for p in built if sorted(self.plan_services(p)) == on), self.plan)
+        self.pending = None
 
     def swap(self):
         """The visit ends: the pending plan is the one run."""
@@ -9430,6 +9703,59 @@ class ScannerUnder(Controller):
         self.assertEqual(pathlib.Path(on_file).read_text(), before)
         self.assertTrue(self.ask({"cmd": "scan_status"})["services"][SVC_A]["on"])
         self.stop()
+
+    def test_a_service_the_scanner_was_not_started_with_is_scanned_after_its_restart(self):
+        """ale-scan scans only the services it was started with (--services), and refuses a plan naming another. A
+        services_on with a service whose table came after the scanner started (choice 6, 2026-12-07T21:27Z: the
+        scanner never named the service turned on at the kiosk, and nothing said why) logs the refusal with the
+        scanner's reason, keeps the list, and restarts the scanner, which then scans it."""
+        unit, words = "ale-scan.service", "is not one this scanner was started with"
+        calls, flag = os.path.join(self.d, "systemctl-calls"), os.path.join(self.d, "scanner-restarted")
+        ctl = os.path.join(self.d, "bin", "systemctl")
+        write(ctl, f"#!/bin/sh\necho \"$*\" >> {calls}\n"
+                   f"[ \"$*\" = \"--user restart {unit}\" ] && touch {flag}\nexit 0\n", 0o755)
+        self.env["GALE_RX_SYSTEMCTL"] = ctl
+        self.scanner.launch, self.scanner.restart_flag = {SVC_A}, flag
+        self.scanner.restart_launch = {SVC_A, SVC_B}   # its launcher starts it with every worked table
+        self.go()
+        self.turn(SVC_A)
+        self.assertEqual(self.scanner.services(), [SVC_A])
+        r = self.turn(SVC_A, SVC_B)
+        self.assertEqual(r["scanned"], [SVC_A, SVC_B], r)
+        self.assertIn("restarted", r["why"])
+        self.wait(lambda: sorted(self.scanner.services()) == [SVC_A, SVC_B], "the restarted scanner scans svc-b")
+        self.assertEqual(self.scanner.restarts, 1)
+        self.wait(lambda: sorted(self.ask({"cmd": "scan_status"})["receivers"][0]["scanner"].get("services") or [])
+                  == [SVC_A, SVC_B], "scan_status names svc-b")
+        self.assertEqual(pathlib.Path(self.scan_dir, "services-on").read_text(), f"{SVC_A}\n{SVC_B}\n",
+                         "the list is kept, not put back")
+        ev = self.log_events()
+        refused = [e for e in ev if e["event"] == "scan-plan-refused"]
+        self.assertEqual(len(refused), 1, refused)
+        self.assertIn(words, refused[0]["error"])
+        self.assertEqual([e["ok"] for e in ev if e["event"] == "scanner-restart"], [True])
+        with open(calls) as f:
+            self.assertIn(f"--user restart {unit}", f.read())
+        out, err = self.stop()
+        self.assertIn("scan-plan-refused error=plan: service svc-b is not one this scanner was started with", err)
+
+    def test_a_refusal_that_a_restart_cannot_mend_is_logged_and_not_restarted(self):
+        import scan_driver
+        self.go()
+        self.scanner.refuse_plan = True
+        r = self.ask({"cmd": "services_on", "on": [SVC_B]})
+        self.assertEqual((r["ok"], r["reason"]), (False, "a made-up refusal"))
+        ev = self.log_events()
+        self.assertEqual([e["error"] for e in ev if e["event"] == "scan-plan-refused"], ["a made-up refusal"])
+        self.assertEqual([e for e in ev if e["event"] == "scanner-restart"], [])
+        self.assertFalse(scan_driver.restarts_for("a made-up refusal"))
+        self.stop()
+
+    def test_the_scanner_s_refusal_words_are_ale_scan_s(self):
+        """scan_driver.NOT_STARTED_WITH is matched against ale-scan's refusal: it must stay in its source."""
+        import scan_driver
+        with open(os.path.join(REPO, "src", "ale_scan.cpp")) as f:
+            self.assertIn(scan_driver.NOT_STARTED_WITH + " (--services)", f.read())
 
     def test_services_on_refusals(self):
         self.go()
@@ -9727,6 +10053,18 @@ class ChannelsReload(Controller):
         self.assertIn("CHANNEL-TABLE-RELOAD-REFUSED", log)
         self.assertNotIn(str(NEW_HZ), log)
         self.assert_no_frequency([("log", log)])
+
+    def test_reload_reports_follow_on_metadata_changes_without_a_dial(self):
+        self.rows(self.base())
+        self.start_record()
+        rows = self.base()
+        rows[0].update(ale_net="bench", ale_role="calling")
+        self.rows(rows)
+        result = self.ask({"cmd": "channels_reload"})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["changed"]["changed"], [{"label": rows[0]["label"], "service": SVC_A}])
+        self.assert_no_dial(result)
+        self.stop()
 
     def test_a_refused_file_refuses_the_reload_whole(self):
         self.rows(self.base())
@@ -10244,6 +10582,12 @@ class AleOutcomes(unittest.TestCase):
     call this station placed carries where the response started (docs/ale-link.md, "The reply's start") on its
     linked outcome and every later one; a radio head's answer carries its frame's phase times (T3's order to air)."""
 
+    @staticmethod
+    def aqc_on(r):
+        """AQC on for SVC_A as a station turns it on: its table lists aqc-ale beside ale among its waveforms."""
+        r.tables = getattr(r, "tables", None) or {}
+        r.tables.setdefault(SVC_A, {"service": SVC_A, "radio": {}})["radio"]["waveforms"] = ["ale", "aqc-ale"]
+
     def manager(self):
         import ale_ctl
         claims = {}
@@ -10255,6 +10599,262 @@ class AleOutcomes(unittest.TestCase):
         m.proc.send = m.proc.sent.append
         m.radio = lambda: ("ft897d", None)
         return m, r, claims
+
+    def test_outgoing_follow_on_holds_link_until_channel_exchange(self):
+        m, r, claims = self.manager()
+        dial = NET_HZ + (100 - NET_HZ % 100) + 100
+        r.tables = {SVC_A: {"service": SVC_A, "transmit": True, "radio": {
+            "default_mode": "USB", "passband_hz": 500, "bands_hz": [[NET_HZ - 1000, dial + 2000]],
+            "data_segments_hz": [[NET_HZ - 1000, dial + 2000]], "auto_segments_hz": [],
+        }}}
+        r.channel_tables = {SVC_A: [
+            {"service": SVC_A, "label": "origin", "mode": "USB", "dial_hz": NET_HZ,
+             "ale_role": "calling", "ale_net": "bench"},
+            {"service": SVC_A, "label": "traffic", "mode": "USB", "dial_hz": dial,
+             "ale_role": "data", "ale_net": "bench"},
+        ]}
+        c = {"claim": "C-7", "to": "BENCH2", "service": SVC_A, "kind": "operator",
+             "owner": "core", "ale": "linking", "ale_channel": "origin", "follow_on_role": "data"}
+        r.claims["ft897d"] = claims["C-7"] = c
+
+        self.assertEqual(m.view()["follow_on"], [])
+        self.aqc_on(r)
+        self.assertEqual(m.view()["follow_on"], [{"service": SVC_A, "channel": "origin", "role": "data"}])
+        m.on_line("LINKED BENCH2 caller rx=31/31 tx=31/31 aqc_resource=15")
+        self.assertEqual(c["ale"], "moving")
+        self.assertIsNone(m.ride(SVC_A, "ft897d", "origin"))
+        self.assertEqual(m.claim_linked(c), [])
+        self.assertEqual(m.proc.sent, [f"CHANNEL BENCH2 {dial // 100} {dial // 100} USB USB"])
+        m.on_line("CHANNEL_RESULT BENCH2 rejected")
+        self.assertEqual(c["ale"], "releasing")
+        self.assertEqual(m.proc.sent[-1], "RELEASE BENCH2")
+
+    def test_outgoing_follow_on_requires_readback_and_traffic_channel_confirmation(self):
+        m, r, claims = self.manager()
+        dial = NET_HZ + (100 - NET_HZ % 100) + 100
+        r.tables = {SVC_A: {"service": SVC_A, "transmit": True, "radio": {
+            "default_mode": "USB", "passband_hz": 500, "bands_hz": [[NET_HZ - 1000, dial + 2000]],
+            "data_segments_hz": [[NET_HZ - 1000, dial + 2000]], "auto_segments_hz": [],
+        }}}
+        r.channel_tables = {SVC_A: [
+            {"service": SVC_A, "label": "origin", "mode": "USB", "dial_hz": NET_HZ,
+             "ale_role": "calling", "ale_net": "bench"},
+            {"service": SVC_A, "label": "traffic", "mode": "USB", "dial_hz": dial,
+             "ale_role": "data", "ale_net": "bench"},
+        ]}
+        r.channel_of = lambda svc, label: (r.channel_tables[svc][1], None)
+        r.at = {"channel": "origin", "service": SVC_A}
+        tuned = []
+        def tune(claim, row):
+            tuned.append(row["label"])
+            r.at["channel"] = row["label"]
+        r.claim_tune = tune
+        r.tuner_busy = lambda: False
+        c = {"claim": "C-7", "to": "BENCH2", "service": SVC_A, "kind": "operator",
+             "owner": "core", "ale": "linking", "ale_channel": "origin", "follow_on_role": "data"}
+        r.claims["ft897d"] = claims["C-7"] = c
+
+        m.on_line("LINKED BENCH2 caller rx=31/31 tx=31/31 aqc_resource=15")
+        self.assertEqual(c["ale"], "moving")
+        self.assertIsNone(m.ride(SVC_A, "ft897d", "origin"))
+        self.assertEqual(m.claim_linked(c), [])
+        self.assertEqual(m.proc.sent, [f"CHANNEL BENCH2 {dial // 100} {dial // 100} USB USB"])
+        c["follow_on"].pop("frame")
+        m.on_line("CHANNEL_RESULT BENCH2 accepted")
+        self.assertEqual(tuned, ["traffic"])
+        self.assertEqual(c["ale_channel"], "traffic")
+        self.assertIsNone(m.ride(SVC_A, "ft897d", "traffic"))
+        m.poll_follow_on(c, m.clock())
+        self.assertEqual(m.proc.sent[-1], f"CHANNEL BENCH2 {dial // 100} {dial // 100} USB USB")
+        c["follow_on"].pop("frame")
+        m.on_line("CHANNEL_RESULT BENCH2 accepted")
+        self.assertIs(m.ride(SVC_A, "ft897d", "traffic"), c)
+        self.assertIsNone(m.ride(SVC_A, "ft897d", "origin"))
+
+    def test_incoming_follow_on_needs_its_grant_and_a_unique_local_channel(self):
+        m, r, claims = self.manager()
+        r.unit = lambda: False
+        r.tuner_busy = lambda: False
+        r.grants = {SVC_A: {"ale"}}
+        dial = NET_HZ + (100 - NET_HZ % 100) + 100
+        r.tables = {SVC_A: {"service": SVC_A, "transmit": True, "radio": {
+            "default_mode": "USB", "passband_hz": 500, "bands_hz": [[NET_HZ - 1000, dial + 2000]],
+            "data_segments_hz": [[NET_HZ - 1000, dial + 2000]],
+            "auto_segments_hz": [[NET_HZ - 1000, dial + 2000]],
+        }}}
+        self.aqc_on(r)
+        r.channel_tables = {SVC_A: [
+            {"service": SVC_A, "label": "origin", "mode": "USB", "dial_hz": NET_HZ,
+             "ale_role": "calling", "ale_net": "bench"},
+            {"service": SVC_A, "label": "traffic", "mode": "USB", "dial_hz": dial,
+             "ale_role": "data", "ale_net": "bench"},
+        ]}
+        c = {"claim": "C-8", "to": "BENCH2", "service": SVC_A, "kind": "automatic",
+             "owner": "ale", "ale": "answering", "ale_channel": "origin"}
+        r.claims["ft897d"] = claims["C-8"] = c
+        units = dial // 100
+        offer = f"CHANNEL_OFFER BENCH2 {units} {units} USB USB"
+        m.on_line("LINKED BENCH2 called rx=31/31 tx=31/31 aqc_resource=15")
+        m.on_line(offer)
+        self.assertEqual(m.proc.sent, [])
+        r.grants[SVC_A].add("ale_follow_on")
+        self.assertIsNone(m.link_mode(SVC_A))
+        for invalid in ("invalid-command", f"{units} {units + 1} USB USB"):
+            m.on_line(f"CHANNEL_OFFER BENCH2 {invalid}")
+            self.assertEqual(m.proc.sent[-1], "CHANNEL-REPLY BENCH2 NAK")
+            self.assertIsNone(c["follow_on"]["channel"])
+            c["ale"] = "linked"
+            c.pop("follow_on")
+        m.on_line(offer)
+        self.assertEqual(m.proc.sent[-1], "CHANNEL-REPLY BENCH2 ACK")
+        self.assertEqual(c["follow_on"]["channel"], "traffic")
+        self.assertEqual(m.control(c, state="channel-reply"),
+                         {"control": "automatic", "standing": "ale_follow_on"})
+        r.channel_of = lambda svc, label: (r.channel_tables[svc][1], None)
+        def tune(claim, row):
+            r.at = {"channel": row["label"], "service": claim["service"]}
+        r.claim_tune = tune
+        c["follow_on"].pop("frame")
+        m.on_line("CHANNEL_RESULT BENCH2 reply sent")
+        self.assertEqual(c["ale_channel"], "traffic")
+        self.assertIsNone(m.ride(SVC_A, "ft897d", "traffic"))
+        m.on_line(f"CHANNEL_OFFER BENCH2 {units} {units + 1} USB USB")
+        self.assertNotIn("frame", c["follow_on"])
+        m.on_line(offer)
+        self.assertEqual(c["follow_on"]["frame"], "channel-reply")
+        c["follow_on"].pop("frame")
+        m.on_line("CHANNEL_RESULT BENCH2 reply sent")
+        self.assertIs(m.ride(SVC_A, "ft897d", "traffic"), c)
+
+    def test_every_frame_state_ale_link_reports_reaches_the_frame_path(self):
+        """ale-link's TX line for each frame it keys, the follow-on channel's offer and reply among them (#154): an
+        unparsed line is a frame no one answers, and ale-link gives it up as not keyed."""
+        m, _r, _claims = self.manager()
+        seen = []
+        m.on_tx = lambda n, state, peer, path, ms=0, at=None: seen.append((n, state, peer, path, ms))
+        states = ("calling", "acknowledging", "responding", "terminating", "channel-offer", "channel-reply")
+        for i, state in enumerate(states, 1):
+            m.on_line(f"TX {i} {state} BENCH2 /spool/ale-{i}.wav 3136")
+        self.assertEqual([x[1] for x in seen], list(states))
+        self.assertEqual(seen[4], (str(5), "channel-offer", "BENCH2", "/spool/ale-5.wav", 3136))
+
+    def test_a_called_radio_head_takes_the_offer_and_tunes_through_its_claim(self):
+        m, r, claims = self.manager()
+        r.unit = lambda: True          # a radio head: the reply keys through draws-send, the move tunes as a call does
+        r.tuner_busy = lambda: False
+        r.grants = {SVC_A: {"ale", "ale_follow_on"}}
+        dial = NET_HZ + (100 - NET_HZ % 100) + 100
+        r.tables = {SVC_A: {"service": SVC_A, "transmit": True, "radio": {
+            "default_mode": "DIG", "passband_hz": 500, "bands_hz": [[NET_HZ - 1000, dial + 2000]],
+            "data_segments_hz": [[NET_HZ - 1000, dial + 2000]],
+            "auto_segments_hz": [[NET_HZ - 1000, dial + 2000]],
+        }}}
+        self.aqc_on(r)
+        r.channel_tables = {SVC_A: [
+            {"service": SVC_A, "label": "origin", "mode": "USB", "dial_hz": NET_HZ,
+             "ale_role": "calling", "ale_net": "bench"},
+            {"service": SVC_A, "label": "traffic", "mode": "USB", "dial_hz": dial,
+             "ale_role": "data", "ale_net": "bench"},
+        ]}
+        c = {"claim": "C-8", "to": "BENCH2", "service": SVC_A, "kind": "automatic",
+             "owner": "ale", "ale": "answering", "ale_channel": "origin"}
+        r.claims["ft897d"] = claims["C-8"] = c
+        units = dial // 100
+        m.on_line("LINKED BENCH2 called rx=31/31 tx=31/31 aqc_resource=15")
+        m.on_line(f"CHANNEL_OFFER BENCH2 {units} {units} USB USB")
+        self.assertEqual(m.proc.sent[-1], "CHANNEL-REPLY BENCH2 ACK")
+        self.assertEqual(c["follow_on"]["channel"], "traffic")
+        tuned = []
+        r.channel_of = lambda svc, label: (r.channel_tables[svc][1], None)
+
+        def tune(claim, row):
+            tuned.append(row["label"])
+            r.at = {"channel": row["label"], "service": SVC_A}
+        r.claim_tune = tune
+        c["follow_on"].pop("frame")
+        m.on_line("CHANNEL_RESULT BENCH2 reply sent")
+        self.assertEqual((tuned, c["ale_channel"]), (["traffic"], "traffic"))
+
+    def test_failed_follow_on_readback_releases_without_admitting_traffic(self):
+        m, r, claims = self.manager()
+        r.channel_of = lambda svc, label: ({"label": label, "mode": "DIG"}, None)
+        r.claim_tune = lambda claim, row: "dial readback differs"
+        c = {"claim": "C-9", "to": "BENCH2", "service": SVC_A, "kind": "operator",
+             "owner": "core", "ale": "moving", "ale_channel": "origin",
+             "follow_on": {"phase": "offer", "channel": "traffic"}}
+        r.claims["ft897d"] = claims["C-9"] = c
+        m.on_line("CHANNEL_RESULT BENCH2 accepted")
+        self.assertEqual(m.proc.sent, ["RELEASE BENCH2"])
+        self.assertEqual(c["ale_channel"], "origin")
+        self.assertIsNone(m.ride(SVC_A, "ft897d", "traffic"))
+        self.assertEqual(m.view()["last"][0]["why"], "dial readback differs")
+
+
+    def test_follow_on_frames_need_matching_claim_authorization(self):
+        m, r, _ = self.manager()
+        c = {"claim": "C-6", "to": "BENCH2", "service": SVC_A, "kind": "operator",
+             "owner": "core", "ale": "linked", "ale_channel": "bench"}
+        r.claims["ft897d"] = c
+        frames = []
+        m.order_frame = lambda n, c, state, *args: frames.append(state)
+        m.frame_refusal = lambda *args, **kwargs: None
+
+        m.on_tx("1", "channel-offer", "BENCH2", "/tmp/fixture.wav")
+        self.assertEqual(frames, [])
+        self.assertIn("no authorized follow-on", m.proc.sent[-1])
+        c["follow_on"] = {"channel": "traffic", "frame": "channel-offer"}
+        m.on_tx("2", "channel-offer", "BENCH2", "/tmp/fixture.wav")
+        self.assertEqual(frames, [])
+        c["ale"] = "moving"
+        m.on_tx("3", "channel-reply", "BENCH2", "/tmp/fixture.wav")
+        self.assertEqual(frames, [])
+        m.on_tx("4", "channel-offer", "BENCH2", "/tmp/fixture.wav")
+        self.assertEqual(frames, ["channel-offer"])
+        m.on_tx("5", "channel-offer", "BENCH2", "/tmp/fixture.wav")
+        self.assertEqual(frames, ["channel-offer"])
+
+    def test_aqc_calls_are_explicitly_enabled_per_service(self):
+        m, r, _ = self.manager()
+        m.scan_call_ms = lambda svc: 784
+        claim = {"kind": "operator", "to": "BENCH2", "caller": True, "ale": "start",
+                 "service": SVC_A, "ale_channel": "bench"}
+        r.claims["ft897d"] = claim
+
+        m.claims(0)
+        self.assertEqual(m.proc.sent, ["LINK BENCH2 SCAN 784"])
+        self.aqc_on(r)
+        claim["ale"] = "start"
+        m.claims(0)
+        self.assertEqual(m.proc.sent[-1], "LINK BENCH2 SCAN 784 AQC 15")
+
+        r.conf["ale-rlsu-addresses"] = "bench"
+        claim["ale"] = "start"
+        m.claims(0)
+        self.assertEqual(m.proc.sent[-1], "LINK BENCH2 SCAN 784")
+
+    def test_aqc_is_the_service_tables_option_beside_basic_ale(self):
+        # MIL-STD-188-141B Appendix A, A.4.5.1: AQC-ALE is added to basic 2G ALE, never in place of it.
+        m, r, _ = self.manager()
+        r.tables = {SVC_A: {"service": SVC_A, "radio": {"waveforms": ["110a", "aqc-ale"]}},
+                    SVC_B: {"service": SVC_B, "radio": {"waveforms": ["110a", "ale"]}}}
+        self.assertFalse(m.aqc_enabled(SVC_A))
+        self.assertFalse(m.aqc_enabled(SVC_B))
+        self.assertFalse(m.aqc_enabled("unknown"))
+        r.tables[SVC_A]["radio"]["waveforms"].append("ale")
+        self.assertTrue(m.aqc_enabled(SVC_A))
+        self.assertFalse(m.aqc_enabled(SVC_B))
+        r.conf["ale-aqc-services"] = SVC_B   # the old station setting no longer turns AQC on
+        self.assertFalse(m.aqc_enabled(SVC_B))
+
+    def test_negotiated_aqc_resource_is_visible_in_controller_status(self):
+        m, r, claims = self.manager()
+        claim = {"claim": "C-5", "to": "BENCH2", "service": SVC_A, "ale_channel": "bench",
+                 "kind": "operator", "owner": "core", "ale": "linking"}
+        r.claims["ft897d"] = claims["C-5"] = claim
+
+        m.on_line("LINKED BENCH2 caller rx=31/31 tx=31/31 aqc_resource=15")
+        self.assertEqual(m.linked_view()[0]["aqc_resource"], 15)
+        self.assertEqual(m.view()["last"][0]["aqc_resource"], 15)
 
     def test_radio_head_key_orders_mark_the_2g_level_detector_until_completion(self):
         m, r, _ = self.manager()

@@ -27,15 +27,16 @@ the standing grants off on both stations (Alex, 2026-11-30: "The station is neve
 step and its exit, or `not run`. The stations are updated from saga's main before the round trip. It asks nothing
 (ROADMAP 4.1 rule 13, "No user gates"): a precondition that is not met is a non-zero exit with the reason.
 
-Before `--fresh`, choice 6's first step is the key room (`tools/key_room.py`). It reads the hourly key count of each
-station's own controller, read only: gale-key's `status` where gale-key is fitted, and on a radio head the station
-controller's record of its orders to draws-send. It waits, with a log line at each change, until both have room for the
-keys the run needs (`RUN_KEYS`, budgeted from the counts per run). It exits 2, naming the station, when the run needs
-more than the station's controller allows in an hour, when the room would come back after 70 min, or when it has not
-come back by then. The cap itself is unchanged. The kiosk's "room N of 120" is the core's count over its automatic
-sources, not the controller's. Choice 6 on 2026-12-04 started 33 min after the run before it. Gangleri's gale-key
-reached 120 keys in the hour on its 5066 link-made reply in stage 6, revoked its standing ALE grant, and refused each
-ARQ reply after it.
+Choice 6 does not wait for key room. Alex, 2026-12-07: *"during dev there is no key limit on dummy loads"*. The dev
+stations keep no hourly key cap: Gangleri's `gale-key.conf` sets `key-per-hour = off`, which turns off gale-key's own
+cap and the service tables' `keys_per_hour` there, and Har's `gale-rx.conf` sets `key-per-hour = off`, which turns off
+the station controller's count of its orders to draws-send against the table's `keys_per_hour`. The maximum key time
+(`max_key_s`, gale-key's `max-key-s`) is unchanged. The steps list keeps the key room line, as `not waited for`.
+
+`tools/key_room.py` stays for the engineering kiosk's e12 and `tools/step0_keyed.py`. It reads the hourly key count of
+each station's own controller, read only, and passes at once where the cap is off. Where a cap is on, it waits, with a
+log line at each change, until the station has room, and exits 2, naming the station, when it cannot. The kiosk's "room
+N of 120" is the core's count over its automatic sources, not the controller's.
 
 Choice 9 is the ALE leg alone, then EMCON, ALE answers and the standing grants off on both stations.
 
@@ -69,7 +70,7 @@ scripts/deploy_station.sh --fresh --host har
 | Exit | Meaning |
 |---|---|
 | 0 | Set up, records held, T2 passed on this station |
-| 1 | A step failed after a change, or T2 failed. Read the log |
+| 1 | A step failed after a change, the station records were breached (`RECORDS BREACH`), or T2 failed. Read the log |
 | 2 | Refused: nothing was changed. The log's REFUSED line says why |
 | 3 | T2 could not drive a station (a driver error) |
 
@@ -465,6 +466,8 @@ Choice 6 of 2026-12-02 accounted for all 15378 ms:
 There was no retry, no extra exchange and no core hold. Cross-station terms carry the two clocks' offset (about
 20 ms).
 
+Two T1 runs on one host take turns: `agent_walk.py t1` holds an exclusive flock on `~/.local/state/greybeard-ale/t1-ports.lock` from stand-up to teardown (not the build) and says when it waits.
+
 **T1's ALE case and the link past the old bound.** The stand's controllers run with `claim-max-s` 30
 (`tests/rt_stand.py` `CLAIM_MAX_S`), so the message on the stand's link keeps it up past its claims' `hold_s`
 within the case's own time. T1 checks that the link was up longer than that at B's `r`, and that neither controller
@@ -518,7 +521,7 @@ a scan. The real ale-scan on the stand, fed live IQ from the stand's air, is its
 | `--fresh` 2, "the peer's deploy did not bring its record up" | Run `--fresh` on that other station first |
 | `--fresh` 2, a station refusal (sudo, store not mounted, core processes, launcher) | Fix the named cause on the station, then run again |
 | `--fresh` 1, `FAILED step` | The line names the step and the backup. Nothing was undone or deleted. Fix the cause, then run `--fresh` again; it starts a new backup |
-| `RECORDS BREACH <path>` in the `--fresh` log | Something else changed that file during the run (a test that was running?). Nothing is deleted. The line is logged only: it does not set the exit, T2 does. Read the path |
+| `--fresh` 1, `RECORDS BREACH <path>` and `FAILED records` in the log | Something else changed that file during the run (a test that was running?). Nothing is deleted or undone. The station records are the one protected thing, so a breach fails the run and T2 is not run. Read the path, then run `--fresh` again |
 | `--fresh` 2, a phoenix_nest_mars checkout "not behind saga's feat/appliance-core" | That station's core checkout holds a commit the branch does not. Move it by hand, then run again |
 | Menu 2, `refused:` before any choice | The line names it: a changed tracked file, a local commit, another branch, or no fetch. Fix that in `SAGA-CHECKOUT` and run the menu again |
 | T2 `manifest` | Run `--fresh` on that station (it deploys) |
@@ -628,3 +631,185 @@ T1 proves the step first: `python3 tools/agent_walk.py t1 --emcon` runs
 `station_check` on the controller stand's two pages (the real core,
 gale-rx and gale-key; B a radio head on a fake Pi). The reply-windows
 stand runs it after its stage 5 step.
+
+## Choice 6: services leave and rejoin the scan
+
+Choice 6 runs `tools/scan_services_leg.py` after the voice step. It asks nothing, and nothing keys. T3's SETUP turns
+services off and never back on, and it checks the park, not the scan. On each station in turn:
+
+1. The station controller's `scan_status`, read only. A station with no scanner is not run, and the step says so.
+   The scanner must read state `scan` within 60 s. The step keeps the plan it runs, the services it scans and each
+   one's channel count (`service_channels`).
+2. The service to move is a scanned service other than the run's, where there is one. With two or more services
+   worked, it goes off and then on again. With only one worked, another that its table allows goes on and then off.
+   With only one worked and no other table, the step brings in a test service (below), and that service goes on and
+   then off.
+3. Off, from the kiosk, as T3's SETUP turns a service off (SETTINGS, `s`, its row, Ctrl+Enter, y). Within 60 s the
+   scanner must no longer name the service or count its channels, and every other service it scanned must still be
+   scanned.
+4. On again, the same way. The scanner must name the service with as many channels as before, on the plan it ran
+   before the off. Each change has a MEASURED line.
+5. Whatever happened, the services worked go back to what step 1 read, and the scanner must run the plan it ran in
+   step 1. Anything not back fails the step.
+
+No station checked fails the step. Exit 0 pass, 1 fail, 3 driver error.
+
+### The test service
+
+Alex, 2026-12-07: "All services are templates with different values; tests needing several services use AMARS,
+AFMARS, ARS". A station that works one service, with no other table, gets one of these for the check, and loses it
+again before the next station is run.
+
+- **Which one.** The first of the template's fixtures (`tests/fixtures/test-services`, written by
+  `tests/make_test_services.py`) that the station has no table of. Its plan takes the receiver lines (rate,
+  bandwidth, dwell, scan rate) of the plan the station scans, and it must merge with that plan before anything is
+  installed.
+- **Receive and scan only.** The table is changed before it is sent: `transmit` false, no automatic mode, not a
+  Step 0 service, no identity file, and no park channel, so the transceiver is never moved for it. Its scan plan and
+  data folders are under `local/scan-services-test` in the station's checkout, never in the store. The step checks on
+  saga, and again on the station with the station's own loader, that the table refuses a key on every one of its
+  channels as receive only. gale-key is not restarted, so it has no table for the service either.
+- **The snapshot.** Before anything changes, the station records the sha256 of every file in its service table
+  directory, its channel table directory and `local/scan`, and copies its built scan plans. They go in
+  `local/scan-services-test`, and that folder is the marker a later run finds.
+- **The install.** The deploy's way: the table and its channel table go into `/etc/greybeard-ale/services` and
+  `/etc/greybeard-ale/channels` by `sudo -n install`, root:root 0644. The station's loader must load it with nothing
+  newly refused, and the running core's own `--check-services` must pass. If either check fails, the files come
+  out and nothing is restarted. Then gale-rx and the core are restarted, and the step waits for both, for the kiosk,
+  and for the scanner to read state `scan`. The step does not restart the scanner. The scanner was started without
+  the new service, and the product must bring it in when the service is turned on. The controller restarts the
+  scanner when it refuses a plan for that reason (`docs/station-controller.md`, "Services on and off"). So the check
+  also tests that path.
+- **The removal and restore**, whatever happened in the check. The service is turned off on the kiosk if it is on,
+  while the core still lists it. Each file the install put in place comes out, but only while it is byte for byte
+  what was installed. gale-rx, the core and the scanner (`ale-scan.service`, the station user's own unit) are
+  restarted, so that the scanner runs with the station's own services again. The scanner must be back on the plan and
+  services it ran before the install, and the services worked as they were. Built plans the test added are taken away, and any it
+  pruned are put back from their copies. Then every file is compared with the snapshot. Only when all of them match
+  is `local/scan-services-test` removed. Anything that differs fails the step and is named, and the folder stays.
+- **A killed run.** TERM, HUP and INT end the step through the removal. A run killed outright leaves the marker
+  folder, so choice 6's first step, before the deploys, is `tools/scan_services_leg.py --cleanup`. It takes out a
+  test service it finds there, with the same removal and read-back. With nothing left, it only reads. A failure
+  stops the run there. The scan step also runs this cleanup itself before it checks any station.
+
+## Choice 6: LQA by service
+
+Choice 6 runs `tools/lqa_service_leg.py` last, after the bench key and first on-air step, so the other steps run
+whatever it does (Tyr, 2026-12-08). It first takes out a test service an earlier run left on a station. Then, on each
+station whose core reads an LQA database of two or more services:
+
+1. Each service's `heard_stations` must say that service, and every station in it must be scored in that service.
+2. Every row of the read with no service must be in its own service's read, heard at the same time. A row scored in a
+   service with no table now, last heard over 3 h ago, is history and is counted; one heard within 3 h fails.
+3. No station may be heard at the same moment in two services: that would be one transmission scored twice.
+4. The far station, by its address in the run's service, must be heard in the run's service, and in no other
+   service, within 3 h (or since the step's own call, below).
+
+A station whose core lists one service has nothing to keep apart. On the run's scanning station (Gangleri, which the
+ALE leg's scanning call reaches), the step makes the second service itself (Alex, 2026-12-07: "tests needing several
+services use AMARS, AFMARS, ARS"; the setup can grow with the test):
+
+1. Read only: the scanner scanning, the services worked, and the channel Har calls on, as the ALE leg picks it.
+2. A test service (`tools/test_service.py`, the scan step's machinery: the first template fixture whose name sorts
+   before the run's service, receive and scan only) is installed through the station's table path. It holds two
+   channels of the run's service's own channel table on the station, taken at run time, never the call's channel or
+   the park. The merged plan gives a shared dial to the first service by name, so the test service holds those two
+   while it is on. The station snapshots its tables, channel tables and scan folder (sha256) first. gale-rx, the core
+   and the LQA writer (`ale-lqa`) restart.
+3. The test service is turned on from the kiosk where the core did not turn it on. The scanner must name it with its
+   two channels, and the call's channel must still be the run's service's.
+4. Gangleri's ALE ANSWER is granted from its kiosk as the ALE step grants it (SETTINGS, then STEPS where it reads
+   off). With answers off, the controller refuses the scanner's cue and the call goes unanswered. Har then keys one ALE
+   call to Gangleri in the run's service, into the dummy loads, and ends it the moment BOOK shows it linked (the ALE
+   leg's own walk). After the reads, ALE answers go back off through the core and are read back, when they were off
+   before. The test service keys nothing.
+5. Once Gangleri's core reads Har in the run's service since the call (up to 180 s), checks 1 to 4 run on the two
+   services.
+6. Whatever happened: the services worked are set back from the kiosk, the test service is taken out, the readers,
+   the scanner and the LQA writer restart, and the tables, channel tables and scan folder must match the snapshot file
+   by file. The lent channels go back to the run's service with them.
+
+Har, working one service as well, is not run and says so. No address is printed, only counts, services and channel
+labels. No station checked fails the step. Exit 0 pass, 1 fail, 2 refused, 3 driver error.
+
+## Choice 6: word rows carry the channel label
+
+Choice 6 runs `tools/word_label_leg.py` after the scan step. On each station, from its own checkout and read only, it
+reads every ALE word row in each service's word log received in the last 3 h and since the scanner first ran the
+build it runs now (its unit's first start at or after its `build/ale-scan` was written): rows an earlier build wrote
+before this run's deploy are not this run's. Each row must carry `label`, and the label must be one of its service's
+channel table labels; ale-scan puts its chan line's label on every word it prints. A station with no row in that time
+is not run. The report
+gives counts, services, engines and labels, and never a dial. No station checked fails the step. Exit 0 pass, 1 fail,
+3 driver error.
+
+## Choice 6: payload modes on the air
+
+Choice 6 runs `tools/payload_modes_leg.py` after the word label step. T1 keys the payload modes on its self-receive
+stand only. This step keys them between the two stations, in the service the tables opt in for Step 0, each into
+the dummy load:
+
+1. Each station's own checkout reads the service its tables opt in for Step 0 (`keying.step0_bench`, through
+   `tools/services.py` `step0_service`). The step names no service. It is refused, exit 2, and nothing keys, when a
+   station opts in no service or more than one, the two stations opt in different services, or a table or core lists
+   no payload mode for it. The shipped tables opt in one service only.
+2. Both stations must be idle.
+3. `e2e-roundtrip/payload-air.spec.ts`'s T3 test, through both kiosks' relays, Gangleri to Har and then Har to
+   Gangleri. For each mode in the table's order, the sender's COMPOSE takes the PLAIN template, the far address, a
+   short body carrying the run's tag, and the mode, each by keys. The y question must name the mode, or no y is
+   given. The far core must not hold the body's decode before the send. Within 180 s it must hold `DEC-` and the
+   sha256 of the body's bytes, with its decode line giving that full sha256 and byte count, and its reception 110A in
+   that mode. The reception is judged once it holds a report. A live decode's row reads `report: none`, waveform
+   `110A (assumed)`, until the core has read the controller's status, so the step waits through that state. That is the content check: every byte against the bytes sent. The receive path decodes live (ROADMAP
+   §3). It writes `rx_log` lines for a far station's burst, a `decoded` line and then the re-encode check's verdict
+   (`docs/rx-events.md`, "What the live path writes"), but those are not this step's check. Neither they, the modem's
+   quality nor a recording decoded minutes later stands in for the check. A failure stops that direction.
+4. Whatever happened, both kiosks go home. Any of the walk's own messages still waiting to go on the sender are
+   cancelled through its kiosk.
+
+There is no key-room wait (Alex, 2026-12-07: *"during dev there is no key limit on dummy loads"*). Exit 0 pass,
+1 fail, 2 refused before anything keyed, 3 driver error.
+
+## Choice 6: gale-key takes orders from the controller only
+
+Choice 6 runs `tools/key_order_leg.py` after the payload mode step. It asks nothing, and nothing keys. ROADMAP stage 2
+lists "gale-key refusing an order that did not come from the controller" among its tests. gale-key takes a
+prepare, key, grant or step only from a peer in the station controller's systemd unit (`tools/gale_key.py`,
+`Service.handle`). On each station, over ssh, from the ssh session's own process, which is a user session and
+never the controller's unit:
+
+1. gale-key's status, read only. A station with no gale-key socket is not run, and the step says so: a radio
+   head keys itself through its station controller. gale-key must read ok and not keyed, with its PTT lines low.
+   The controller's control group must be resolved: with none, gale-key refuses every order whoever sends it, so
+   a refusal would prove nothing. Its `key_room` count of keys this hour is read.
+2. A key order and a prepare, each sent once. Neither names a WAV, a channel or a token, so no gate behind the
+   controller check could key either, even with that check gone. Each must be refused, keyed false, with
+   gale-key's own reason for an order that is not the controller's, not a later gate's.
+3. gale-key's status again: not keyed, the PTT lines low, and the count of keys this hour unchanged.
+
+No station with gale-key fails the step. Exit 0 pass, 1 fail, 3 a station that cannot be read.
+
+## Choice 6: the bench key and the first on-air step
+
+Choice 6 runs `tools/air_steps_leg.py` after the controller-only step. The ROADMAP entry of 2026-11-29 walked the
+bench key and the PTT line once, and never the first on-air step. On each station, from its own checkout, through
+the core's `step_prepare` and `step_confirm`, the station controller and gale-key:
+
+1. The core's steps, read only. On a radio head the bench row does not apply, and the step is not run there,
+   with the row's why. The service is the station's opted-in Step 0 service: the one service table with
+   `keying.step0_bench`. With none opted in, or two, the step refuses before anything keys.
+2. The bench key, then the PTT line, as e12 makes them (`tools/bench_steps.py both`). DUMMY LOAD must be
+   confirmed, and gale-key idle with its dummy-load interlock holding. The bench key is the 1000 Hz tone for 5 s,
+   ended with PTT off sent, and its row must read done. The PTT line step is answered on that key, typed
+   IT KEYED, and its row must read done on the line in use.
+3. The first on-air step. It is made once on a station: once gale-key's `ON_AIR_ENABLED` marker is written,
+   gale-key refuses it again, and a station that keys on air holds that marker.
+   - Recorded: its prepare must be refused as recorded already, in gale-key's own words. Nothing may key:
+     gale-key not keyed, its lines low, and its keys this hour as before. The row must still read done. The
+     marker is never cleared.
+   - Not recorded: the step is walked. The preconditions are checked again, then its prepare in the service, with
+     the typed answer ON AIR, then the answer. The key must end with PTT off sent, and the row must read done.
+
+Each key goes into the dummy load the station's own DUMMY LOAD step confirmed, and lasts 5 s. There is no key-room
+wait: the preconditions read the room once, as e12 does. No station where the steps apply fails the step. Exit 0
+pass, 1 fail, 2 refused before anything keyed, 3 driver error.

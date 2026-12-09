@@ -105,8 +105,8 @@ BASIS_NOTE = (
     "the Army MARS AM 6 set (Net Plan SEP 2019 and the 4 Jan 2021 final; Annexes A, B Joint MARS Enterprise, B Sup 3, C, E, G, "
     "I Message Forms, I Text Message Formats and Reports, J Message Procedures; the TTP 60 m operations; the Region 4 appendix), for: function "
     "key, keystroke, hotkey, key binding, soft key, keyboard shortcut, mnemonic, keyboard, user interface. "
-    "AM 6 Annexes I and J say members enter data into the supplied software and name no key or screen "
-    "(Annex J, PDF p.1-3 of the FOUO Annex J; Annex I Text Message Formats, introduction). "
+    "AM 6 Annex I Text Message Formats and Reports says members enter data into the supplied software and names no key or screen "
+    "(introduction). AM 6 Annex J Message Procedures (FOUO, PDF p.1-3) was read for the same terms. "
     "Hits: MIL-STD-188-141B PDF p.246 and p.510 (operator interface for entering time of day and for a traffic "
     "request: no keys named); Appendix D Figure D-19 (a conceptual pop-up menu user interface for remote control, "
     "mouse-oriented: no keys); ACP 167 'Function Key' (teletypewriter CR, LF, FIGS: not a screen key); NISP: no "
@@ -117,7 +117,7 @@ QSL = ("ACP 131(F), signal QSL 'Can you acknowledge receipt? / I am acknowledgin
        "page 2-25): the term 'QSL', not the key k")
 CANCEL = ("ACP 127(G) para 424 'Method of cancelling transmissions' (PDF p.74): the term 'cancel', not the key x")
 AKNLDG = ("AM 6 Net Plan Annex I, Message Forms (FOUO), the ACKNOWLEDGE MESSAGE (AKNLDG) form, PDF p.5-6, and the text "
-          "message formats edition of Annex I, PDF p.5-6: a message form that acknowledges receipt; the term, not the key")
+          "message formats edition of Annex I, PDF p.5-6: the term, not the key")
 TERM_BASIS = [(re.compile(r"\bQSL\b"), "ACP 131(F) QSL, PDF p.35 (term only)"), (re.compile(r"receipt", re.I), "AM 6 Annex I AKNLDG, PDF p.5-6 (term only)"),
               (re.compile(r"\bcancel", re.I), "ACP 127(G) para 424, PDF p.74 (term only)")]
 MANUAL_NOTE = (
@@ -423,6 +423,11 @@ def parse_index(files):
     return screen_file
 
 
+# Key table entries the new profile's sheet holds and classic's does not (src/sheet.test.ts NEW_ONLY): a screen reads
+# one only where its layout names the part that uses it, so a profile without the entry never spreads it.
+NEW_ONLY_KEYS = {("COMPOSE_KEYS", "more")}
+
+
 def parse_key_tables(files):
     """NAME_KEYS tables: {table: {entry: def}} from every file under screens/ that exports one (the sheet's
     key words, as sheet.py puts them back), and SCREEN_KEYS {screen: table} from screens/msg/keys.ts."""
@@ -593,6 +598,8 @@ def scan_actions(files, screen_file, tables, screen_table, warn, sheet=None):
                 if not m or m.group(1) not in tables:
                     continue
                 d = tables[m.group(1)].get(m.group(2))
+                if d is None and (m.group(1), m.group(2)) in NEW_ONLY_KEYS:
+                    continue   # the new profile's sheet only (a screen built in a chosen alternative); this profile's sheet has none
                 if d is None:
                     warn.append("%s spreads %s.%s: not in the table" % (s.loc(off), m.group(1), m.group(2)))
                     continue
@@ -1252,6 +1259,11 @@ def to_md(r):
     return "\n".join(L)
 
 
+# The per-binding detail: keymap.json keeps the findings and the counts; every screen's bindings and the rail's dead
+# keys go to local/ui-audit/keymap.full.json.
+DETAIL = {"screens": lambda s: {"count": len(s), "bindings": sum(len(b) for b in s.values())}, "dead_rail_keys": None}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--src", default=DEFAULT_SRC)
@@ -1259,6 +1271,7 @@ def main(argv=None):
     ap.add_argument("--core-repo", default=coreref.DEFAULT_REPO, help="the phoenix_nest_mars repository (read only)")
     ap.add_argument("--core-ref", default=None, help="the commit to read the core spec at (default: the one the committed output records)")
     ap.add_argument("--no-core", action="store_true", help="read no core spec")
+    ap.add_argument("--full-out", default=None, help="where keymap.full.json (every binding, untracked) goes")
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)
     ref = a.core_ref or coreref.default_ref(os.path.join(a.out, "keymap.json"), os.path.join(DEFAULT_OUT, "keymap.json"))
@@ -1269,7 +1282,8 @@ def main(argv=None):
         r = build(a.src, core, p)
         results[p] = (to_md(r), json.loads(to_json(r)))
     md, data = sheetmod.combine(names, results, insert_after=3)
-    js = json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+    tracked, full = sheetmod.split_full(data, DETAIL)
+    js = json.dumps(tracked, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
 
     paths = {os.path.join(a.out, "keymap.md"): md, os.path.join(a.out, "keymap.json"): js}
     if a.check:
@@ -1282,6 +1296,7 @@ def main(argv=None):
         with open(p, "w", encoding="utf-8", newline="\n") as f:
             f.write(t)
         print("wrote %s" % os.path.relpath(p, REPO))
+    print("wrote %s" % sheetmod.write_full(sheetmod.full_dir(a.full_out, a.out, DEFAULT_OUT), "keymap", full, indent=1, sort_keys=True))
     for wmsg in r["warnings"]:
         print("warning: %s" % wmsg, file=sys.stderr)
     return 0

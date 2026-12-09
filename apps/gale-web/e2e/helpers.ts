@@ -1,4 +1,5 @@
 import { expect, type Page } from '@playwright/test';
+import { layoutOf } from '../src/sheet';
 import { pinnedQuery, words } from './sheet';
 
 /** Open gale-web on the stub core (dev server, ?stub=1). */
@@ -6,6 +7,18 @@ export async function openStub(page: Page, extra = ''): Promise<void> {
   await page.goto(`/?stub=1${extra}${extra.includes('profile=') ? '' : pinnedQuery()}`);
   await expect(page.getByTestId('frame')).toBeVisible();
   await expect(page.getByTestId('station')).toHaveText('AAM491');
+}
+
+/**
+ * Open a screen by its rail entry. The new profile draws the rail on MAIN only (PLAN.md, Phase 7, Frame A), so from
+ * another screen go to MAIN first (F10); classic draws the rail on every screen and is clicked where it stands.
+ */
+export async function openByRail(page: Page, id: string): Promise<void> {
+  if ((await page.getByTestId('rail').count()) === 0) {
+    await page.keyboard.press('F10');
+    await expect(page.getByTestId('rail')).toBeVisible();
+  }
+  await page.getByTestId(`rail-${id}`).click();
 }
 
 /** Calls the stub core answered, by name. */
@@ -19,7 +32,13 @@ export async function stubCalls(page: Page, cmd: string): Promise<number> {
 export const BANDS = ['title-bar', 'rail', 'status-strip', 'fkey-bar'] as const;
 
 export async function expectFrame(page: Page): Promise<void> {
-  for (const b of BANDS) await expect(page.getByTestId(b)).toBeVisible();
+  // The rail is on the screens the sheet's rail-screens names (MAIN only in the new profile; "*" is every screen).
+  const rails = layoutOf('rail-screens');
+  const screenName = (await page.getByTestId('screen-id').textContent()) ?? '';
+  for (const b of BANDS) {
+    if (b === 'rail' && !rails.includes('*') && !rails.includes(screenName)) await expect(page.getByTestId(b)).toHaveCount(0);
+    else await expect(page.getByTestId(b)).toBeVisible();
+  }
   // The action bar and help line, or the confirm panel in their place.
   const confirm = await page.getByTestId('confirm').count();
   if (!confirm) {

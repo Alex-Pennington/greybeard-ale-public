@@ -165,7 +165,7 @@ export function itemService(v: unknown): string {
 }
 
 /** The core's automatic modes, by their keys (the table's `automatic_modes`). */
-export type AutoMode = 'routing' | 'machine' | 'auto_qsl' | 'ale';
+export type AutoMode = 'routing' | 'machine' | 'auto_qsl' | 'ale' | 'ale_follow_on';
 
 /** What a send says about the service of what it sends (ConfirmSpec.service). */
 export interface ServiceSpec {
@@ -188,7 +188,7 @@ export interface ServiceSpec {
 }
 
 /** The automatic modes the core names, and the sheet's tag for each one's words. */
-const MODE_TAGS: Record<string, string> = { machine: 'mode.machine', routing: 'mode.routing', auto_qsl: 'mode.auto_qsl', ale: 'mode.ale' };
+const MODE_TAGS: Record<string, string> = { machine: 'mode.machine', routing: 'mode.routing', auto_qsl: 'mode.auto_qsl', ale: 'mode.ale', ale_follow_on: 'mode.ale_follow_on' };
 
 /** An automatic mode in words. */
 export function modeWords(m: string): string {

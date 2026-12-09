@@ -249,13 +249,27 @@ public:
      * @param message_end  append EOM and flush
      * @return data and probe symbols, from the first data symbol after the preamble
      */
+    struct SerialTxState {
+        int fec_register = 0;
+        DataScramblerFixed scrambler;
+        size_t frame = 0;
+    };
+
     std::vector<complex_t> encode_bits_with_probes(std::vector<int> bits, bool message_end) {
+        SerialTxState state;
+        return encode_serial_chunk(std::move(bits), state, true, message_end);
+    }
+
+    // Nonfinal chunks must contain a whole number of interleaver blocks in
+    // coded bits. A final chunk adds the message end and pads the last block.
+    std::vector<complex_t> encode_serial_chunk(std::vector<int> bits, SerialTxState& state,
+                                               bool final, bool message_end) {
         int unknown_len = config_.unknown_data_len;
         int known_len = config_.known_data_len;
         if (unknown_len == 0 || known_len == 0) return {};
 
         // Step 1: EOM and flush (§5.3.2.3.1, §5.3.2.3.2)
-        if (message_end) {
+        if (final && message_end) {
             static const uint32_t EOM = 0x4B65A5B2u;
             for (int i = 31; i >= 0; i--) bits.push_back((EOM >> i) & 1);
             bits.insert(bits.end(), 144, 0);
@@ -266,8 +280,9 @@ public:
         if (config_.bps == 4800) {
             coded = bits;
         } else {
-            coded = fec_encode(bits);
-            if (message_end) coded.resize(bits.size() * 2);  // the 144 zeros are the flush
+            if (final && !message_end) bits.insert(bits.end(), 6, 0);
+            coded.reserve(bits.size() * 2);
+            for (int bit : bits) append_fec_bit(bit, state.fec_register, coded);
         }
         
         // Step 3: Apply bit repetition for low-rate modes
@@ -295,7 +310,7 @@ public:
         // Step 4: Pad to interleaver block size. With the interleaver bypassed (4800
         // bps), a message end stops after the coder flush (§5.3.2.3.2): pad only to the
         // end of the frame's data segment.
-        const bool bypass_end = message_end && interleaver_.is_passthrough();
+        const bool bypass_end = final && message_end && interleaver_.is_passthrough();
         const size_t pad_unit = bypass_end
             ? static_cast<size_t>(config_.bits_per_symbol * unknown_len)
             : static_cast<size_t>(block_size);
@@ -332,7 +347,6 @@ public:
         // Step 7: Create output with interleaved data/probe structure
         // Apply ONE continuous scrambler to everything
         std::vector<complex_t> output;
-        DataScramblerFixed scrambler;
 
         // §5.3.2.3.7.1.2: the two known segments before each new interleaver block
         // (the last two frames of every 1440 / 11520-symbol block; 4800 bps takes the
@@ -347,7 +361,7 @@ public:
         const int d1 = config_.d1_sequence & 7, d2 = config_.d2_sequence & 7;
 
         size_t tribit_idx = 0;
-        for (int frame = 0; tribit_idx < tribits.size(); frame++) {
+        for (; tribit_idx < tribits.size(); ++state.frame) {
             // Data symbols
             for (int i = 0; i < unknown_len && tribit_idx < tribits.size(); i++) {
                 int tribit = tribits[tribit_idx++];
@@ -367,17 +381,17 @@ public:
                         break;
                 }
                 
-                int scr = scrambler.next();
+                int scr = state.scrambler.next();
                 int sym_idx = (gray + scr) & 7;
                 output.push_back(PSK8_POINTS[sym_idx]);
             }
             
             // Probe symbols: scrambler only (data 0), or D1 / D2 before a new block
-            const int fb = frames_per_block > 2 ? frame % frames_per_block : -1;
+            const int fb = frames_per_block > 2 ? int(state.frame % frames_per_block) : -1;
             const int d = fb < 0 ? -1 : fb == frames_per_block - 2 ? d1 : fb == frames_per_block - 1 ? d2 : -1;
             for (int i = 0; i < known_len; i++) {
                 int pat = (d >= 0 && i < 16) ? WALSH[d][i % 8] : 0;
-                int sym_idx = (pat + scrambler.next()) & 7;
+                int sym_idx = (pat + state.scrambler.next()) & 7;
                 output.push_back(PSK8_POINTS[sym_idx]);
             }
         }
@@ -1035,31 +1049,22 @@ private:
     /**
      * Convolutional encode (K=7, rate 1/2, G1=0x5B, G2=0x79)
      */
+    static void append_fec_bit(int bit, int& state, std::vector<int>& coded) {
+        state >>= 1;
+        if (bit) state |= 0x40;
+        coded.push_back(__builtin_popcount(state & 0x5B) & 1);
+        coded.push_back(__builtin_popcount(state & 0x79) & 1);
+    }
+
     std::vector<int> fec_encode(const std::vector<int>& bits) {
         std::vector<int> coded;
-        coded.reserve(bits.size() * 2 + 12);  // +12 for tail bits
-        
+        coded.reserve(bits.size() * 2 + 12);
         int state = 0;
-        
-        // Encode data bits
-        for (int bit : bits) {
-            state = state >> 1;
-            if (bit) state |= 0x40;
-            
-            coded.push_back(__builtin_popcount(state & 0x5B) & 1);  // G1
-            coded.push_back(__builtin_popcount(state & 0x79) & 1);  // G2
-        }
-        
-        // Flush with 6 zero bits
-        for (int i = 0; i < 6; i++) {
-            state = state >> 1;
-            coded.push_back(__builtin_popcount(state & 0x5B) & 1);
-            coded.push_back(__builtin_popcount(state & 0x79) & 1);
-        }
-        
+        for (int bit : bits) append_fec_bit(bit, state, coded);
+        for (int i = 0; i < 6; ++i) append_fec_bit(0, state, coded);
         return coded;
     }
-    
+
     // ========================================================================
     // Modulation-Specific Encoding
     // ========================================================================

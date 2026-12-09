@@ -50,7 +50,7 @@ describe('a send on the controller route: written, prepared, then the y', () => 
     const out = q.written[0];
     expect(r.core.outbox.find((m) => m.id === out)!.core_state).toBe('written');
     expect(r.ops()).toEqual(['key_prepare']);
-    expect(q.lines.join('\n')).toMatch(/\(the station controller's choice\)/);
+    expect(q.lines).toContain(t('confirm.keys-line', { msg: out, service: IN.service.toUpperCase(), channel: r.core.sendChannel[IN.service] }));
     await r.c.yes(q);
     expect(r.ops()).toEqual(['key_prepare', 'key_confirm']);
     expect(r.notes.at(-1)).toContain(t('confirm.handed-to-controller', { what: out, note: '\u0000' }).split('\u0000')[0]);
@@ -61,7 +61,9 @@ describe('a send on the controller route: written, prepared, then the y', () => 
     await r.asked();
     const out = r.c.open!.written[0];
     r.c.no();
-    await waitFor(() => expect(r.notes.at(-1)).toBe(`No: not keyed; ${out}: the receipt is cancelled and never goes, and the QSL mark K set is cleared`));
+    await waitFor(() => expect(r.notes.at(-1)).toBe(
+      [t('confirm.no-not-keyed'), t('confirm.undone-receipt', { id: out })].join('; '),
+    ));
     expect(r.ops()).toEqual(['key_prepare', 'key_cancel']);
     expect(r.core.keyAsked).toEqual([]);
     expect(r.core.outbox.find((m) => m.id === out)!.core_state).toBe('cancelled');
@@ -74,7 +76,9 @@ describe('a send on the controller route: written, prepared, then the y', () => 
     await r.c.yes(r.c.open!);
     await flush();
     expect(r.ops()).toEqual(['key_prepare', 'key_cancel']);
-    expect(r.notes.at(-1)).toMatch(/^not sent: the core's route is not gale-tx WAV files/);
+    expect(r.notes.at(-1)).toContain(t('confirm.refused', {
+      refused: t('ask.refused-not-sent'), why: t('gate.route-not-wav', { route: r.core.modem }),
+    }));
   });
   it('a near-miss route is refused before the question, and nothing is written', async () => {
     const r = rig('greybeard-ale station controller over STANAG 5066 SIS');
@@ -82,7 +86,9 @@ describe('a send on the controller route: written, prepared, then the y', () => 
     await r.asked();
     expect(r.c.open).toBeNull();
     expect(r.calls('qsl')).toHaveLength(0);
-    expect(r.notes.at(-1)).toMatch(/^not sent: the core's route is not gale-tx WAV files/);
+    expect(r.notes.at(-1)).toBe(t('confirm.refused', {
+      refused: t('ask.refused-not-sent'), why: t('gate.route-not-wav', { route: r.core.modem }),
+    }));
   });
   it('OUTBOX: hold and release both work on it (a hold is never a trap)', async () => {
     const r = rig();
@@ -113,7 +119,7 @@ describe('every other traffic act stays refused on the controller route', () => 
     await r.asked();
     expect(r.c.open).toBeNull();
     expect(ran).toBe(false);
-    expect(r.notes.at(-1)).toBe(`tune refused: ${controllerSendsOnly()}`);
+    expect(r.notes.at(-1)).toBe(t('confirm.refused', { refused: 'tune refused', why: controllerSendsOnly() }));
   });
 });
 

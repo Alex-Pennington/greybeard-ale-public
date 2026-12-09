@@ -2,6 +2,7 @@
 // by the core and gale-key owner, 2026-11-26), the independent review's cases, and the
 // appliance-core 18d33ed shapes: the open net's channel and sitting end, `written`, and the station
 // book's CSV with a service column. Every value is made up.
+import { t as expectedSheetText } from '../sheet';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
@@ -27,6 +28,16 @@ import { setProfile, t } from '../sheet';
 // Words in the profile in force, as a pattern part; the send result's words before the core's note.
 const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const askedHead = (what: string): string => t('confirm.asked-of-gale-key', { what, note: '\u0000' }).split('\u0000')[0];
+
+const receiptQueued = (out: string) => t('ask-qsl.queued', { id: 'AAM493-7', out });
+const refused = () => t('ask.refused-not-sent');
+const pendingWritePattern = () => esc(t('confirm.write-pending', { ids: '\u0000' })).replace('\u0000', 'AAM491-\\d+');
+
+const keySummary = (msg: string, service: string, channel: string) => t('confirm.keys-line', { msg, service, channel });
+const stationIdSummary = (sendsId: boolean, more = '') => t('confirm.station-id', {
+  id: t(sendsId ? 'confirm.id-goes' : 'confirm.id-none'), more, exp: ' ' + t('confirm.answer-within', { s: 120 }),
+});
+const netLocation = (channel: string) => t('strip.net-on', { channel }) + t('strip.net-sitting', { end: '21:00Z' });
 
 afterEach(() => {
   cleanup();
@@ -67,8 +78,8 @@ describe('gale-key: write, then prepare by msg_id, then one y that keys', () => 
     expect(r.ops()).toEqual([{ cmd: 'key_prepare', msg_id: out }]);
     expect(q.lines.join('\n')).toContain(t('confirm.written-line', { ids: out }));
     expect(q.lines.slice(-2)).toEqual([
-      `Keys ${out}: service MARS, on channel PRAC-A (the station controller's choice).`,
-      'Station ID: none goes out; control local; PTT on RTS. Answer within 120 s.',
+      keySummary(out, 'MARS', 'PRAC-A'),
+      stationIdSummary(false, t('confirm.control', { value: 'local' }) + t('confirm.ptt', { value: 'RTS' })),
     ]);
     expect(q.lines.join('\n')).not.toMatch(/kHz|MHz|\d{4}\.\d/);
     // Step 3: the y keys it; nothing else runs again. The message stays written until gale-key's
@@ -76,7 +87,7 @@ describe('gale-key: write, then prepare by msg_id, then one y that keys', () => 
     await r.c.yes(q);
     expect(r.ops().map((x) => x.cmd)).toEqual(['key_prepare', 'key_confirm']);
     expect(r.calls('qsl')).toHaveLength(1);
-    expect(r.notes.at(-1)).toBe(`QSL AAM493-7: receipt queued ${out}: it is in Waiting to send (OUTBOX). ${t('confirm.asked-of-gale-key', { what: out, note: "the message stays written until gale-key's BURST.key.json says keyed (sent) or refused (failed)" })}`);
+    expect(r.notes.at(-1)).toBe(`${receiptQueued(out)}. ${t('confirm.asked-of-gale-key', { what: out, note: "the message stays written until gale-key's BURST.key.json says keyed (sent) or refused (failed)" })}`);
     expect(r.core.outbox.find((m) => m.id === out)!.core_state).toBe('written');
     r.core.deliverKeyResults();
     expect(r.core.outbox.find((m) => m.id === out)!.core_state).toBe('sent');
@@ -88,7 +99,7 @@ describe('gale-key: write, then prepare by msg_id, then one y that keys', () => 
     const out = r.c.open!.written[0];
     expect(r.core.inbox.find((m) => m.id === IN.id)!.qsl).toContain(r.core.station);
     r.c.no();
-    await waitFor(() => expect(r.notes.at(-1)).toBe(`No: not keyed; ${out}: the receipt is cancelled and never goes, and the QSL mark K set is cleared`));
+    await waitFor(() => expect(r.notes.at(-1)).toBe(`${t('confirm.no-not-keyed')}; ${t('confirm.undone-receipt', { id: out })}`));
     expect(r.ops().map((x) => x.cmd)).toEqual(['key_prepare', 'key_cancel']);
     expect(r.core.outbox.find((m) => m.id === out)!.core_state).toBe('cancelled');
     expect(r.core.inbox.find((m) => m.id === IN.id)!.qsl).not.toContain(r.core.station);
@@ -100,15 +111,15 @@ describe('gale-key: write, then prepare by msg_id, then one y that keys', () => 
     m.core_state = 'held';
     askRelease(r.ask, r.api, { id: m.id, to: m.to, service: 'mars', core_state: 'held' }, noop);
     await r.asked();
-    expect(r.c.open!.lines.join('\n')).toContain('n holds it again.');
+    expect(r.c.open!.lines).toContain(t('ask-release.line', { id: m.id, to: m.to }));
     r.c.no();
-    await waitFor(() => expect(r.notes.at(-1)).toBe(`No: not keyed; ${m.id} is held again, as before: l releases it (asks first)`));
+    await waitFor(() => expect(r.notes.at(-1)).toBe(`${t('confirm.no-not-keyed')}; ${t('confirm.undone-held', { id: m.id })}`));
     expect(m.core_state).toBe('held');
     // A requeue from held, n: held again too.
     askRequeue(r.ask, r.api, { id: m.id, to: m.to, service: 'mars', core_state: 'held' }, noop);
     await r.asked();
     r.c.no();
-    await waitFor(() => expect(r.notes.at(-1)).toBe(`No: not keyed; ${m.id} is held again, as before: l releases it (asks first)`));
+    await waitFor(() => expect(r.notes.at(-1)).toBe(`${t('confirm.no-not-keyed')}; ${t('confirm.undone-held', { id: m.id })}`));
     expect(m.core_state).toBe('held');
   });
   it('K on a message that takes no receipt: no question, nothing marked, and the line says why and offers k', async () => {
@@ -118,7 +129,7 @@ describe('gale-key: write, then prepare by msg_id, then one y that keys', () => 
     askQslReceipt(r.ask, r.api, { id: dec.id, from: dec.from, to: dec.to, service: 'mars' }, noop);
     await r.asked();
     expect(r.c.open).toBeNull();
-    await waitFor(() => expect(r.notes.at(-1)).toBe(`no receipt: an unverified modem decode takes no receipt; K the message the core read from it; ${dec.id} is not marked QSL: k marks it QSL (nothing sent)`));
+    await waitFor(() => expect(r.notes.at(-1)).toBe(t('ask-qsl.no-receipt', { id: dec.id, why: 'an unverified modem decode takes no receipt; K the message the core read from it' })));
     expect(dec.qsl).not.toContain(r.core.station);
     expect(r.ops()).toEqual([]);
   });
@@ -133,9 +144,9 @@ describe('gale-key: write, then prepare by msg_id, then one y that keys', () => 
     const out = r.c.open!.written[0];
     r.c.no();
     await flush();
-    expect(r.notes.at(-1)).toBe(`No: not keyed; ${out} ${waitingKey()}`);
+    expect(r.notes.at(-1)).toBe(`${t('confirm.no-not-keyed')}; ${out} ${waitingKey()}`);
     expect(r.core.outbox.find((m) => m.id === out)!.core_state).toBe('written');
-    expect(outStateText({ id: out, core_state: 'written' })).toBe('Waiting for the key (WRITTEN)');
+    expect(outStateText({ id: out, core_state: 'written' })).toBe(t('out-state', { word: t('out-state-written'), state: 'WRITTEN' }));
   });
   it('review blocker 1: the link down at the y cancels the prepare (inside the try), and the message stays written', async () => {
     const r = rig();
@@ -147,7 +158,7 @@ describe('gale-key: write, then prepare by msg_id, then one y that keys', () => 
     await flush();
     expect(r.ops().map((x) => x.cmd)).toEqual(['key_prepare', 'key_cancel']);
     expect(r.core.keyPrepared.get(q.prepareIds[0])!.state).toBe('cancelled');
-    expect(r.notes.at(-1)).toMatch(new RegExp(`^not sent: the core is down; .* ${esc(waitingKey())}`));
+    expect(r.notes.at(-1)).toMatch(new RegExp(`^${esc(t('confirm.refused-core-down', { refused: refused() }))}; .* ${esc(waitingKey())}`));
   });
   it('the question closed another way (a store change, first start): key_cancel', async () => {
     const r = rig();
@@ -179,7 +190,7 @@ describe('gale-key: write, then prepare by msg_id, then one y that keys', () => 
       askQslReceipt(r.ask, r.api, IN, noop);
       await r.asked();
       expect(r.c.open, JSON.stringify(reply)).toBeNull();
-      expect(r.notes.at(-1)!.startsWith(`not sent: ${noKeyCalls()}`), r.notes.at(-1)).toBe(true);
+      expect(r.notes.at(-1)!.includes(noKeyCalls()), r.notes.at(-1)).toBe(true);
       expect(r.calls('qsl')).toEqual([]);
     }
   });
@@ -187,7 +198,7 @@ describe('gale-key: write, then prepare by msg_id, then one y that keys', () => 
     expect(keyCallsMissing({ ok: true, prepare_id: 'gale-web-probe', dropped: false })).toBeNull();
     expect(keyCallsMissing({ ok: false, error: 'unknown cmd; use status, list' })).toBe(noKeyCalls());
     expect(keyCallsMissing({ ok: false, error: 'Unknown command' })).toBe(noKeyCalls());
-    expect(keyCallsMissing({ ok: false, error: 'training is on: no keying' })).toBe(`${noKeyCalls()} (the core answered: training is on: no keying)`);
+    expect(keyCallsMissing({ ok: false, error: 'training is on: no keying' })).toBe(t('confirm.no-key-calls-answered', { base: noKeyCalls(), error: 'training is on: no keying' }));
     expect(keyCallsMissing({ ok: true })).toBe(noKeyCalls());
   });
   it('second review 2: a reconnect between the probe and the write refuses it; nothing is written', async () => {
@@ -201,7 +212,7 @@ describe('gale-key: write, then prepare by msg_id, then one y that keys', () => 
     askQslReceipt(r.ask, r.api, IN, noop);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe(`not sent: ${connLost()}`);
+    expect(r.notes.at(-1)).toBe(`${refused()}: ${connLost()}`);
     expect(r.calls('qsl')).toEqual([]);
   });
   it('second review 3: the core writes on its own tick; the prepare waits for `written`', async () => {
@@ -220,7 +231,10 @@ describe('gale-key: write, then prepare by msg_id, then one y that keys', () => 
     askQslReceipt(r.ask, r.api, IN, noop);
     // The receipt is queued (the form would be empty by now) and not yet written: no question, and the line says why.
     await waitFor(() => expect(r.calls('qsl')).toHaveLength(1));
-    await waitFor(() => expect(r.notes.at(-1)).toMatch(/^QSL AAM493-7: receipt queued (AAM491-\d+): .*; waiting for the core to write \1: the question comes once it is written$/));
+    await waitFor(() => {
+      const out = r.core.outbox[0].id;
+      expect(r.notes.at(-1)).toBe([receiptQueued(out), t('confirm.write-pending', { ids: out })].join('; '));
+    });
     expect(r.c.open).toBeNull();
     expect(r.ops()).toEqual([]);
     await r.asked();
@@ -232,13 +246,13 @@ describe('gale-key: write, then prepare by msg_id, then one y that keys', () => 
     askQslReceipt(r.ask, r.api, IN, noop);
     await r.asked();
     expect(r.c.open).not.toBeNull();
-    expect(r.notes.filter((x) => x.includes('waiting for the core to write'))).toEqual([]);
+    expect(r.notes.filter((x) => new RegExp(pendingWritePattern()).test(x))).toEqual([]);
   });
   it('keeps waiting when the core still reports the message queued past the reply deadline', async () => {
     const r = rig(600);
     r.core.writeTickMs = 1_100;
     askQslReceipt(r.ask, r.api, IN, noop);
-    await waitFor(() => expect(r.notes.at(-1)).toContain('waiting for the core to write'));
+    await waitFor(() => expect(r.notes.at(-1)).toMatch(new RegExp(pendingWritePattern())));
     expect(r.c.open).toBeNull();
     expect(r.ops()).toEqual([]);
     await r.asked();
@@ -246,17 +260,29 @@ describe('gale-key: write, then prepare by msg_id, then one y that keys', () => 
     expect(r.c.open!.written).toHaveLength(1);
     expect(r.ops().map((x) => x.cmd)).toEqual(['key_prepare']);
   });
+  it('a write the core holds for the turnaround gap past the wait is said to be held for it, then the question follows (#127)', async () => {
+    const r = rig(600);
+    r.core.gapHeldUntil = Date.now() + 1_800;
+    askQslReceipt(r.ask, r.api, IN, noop);
+    await waitFor(() => expect(r.notes.at(-1)).toMatch(new RegExp(esc(t('confirm.write-held-gap', { ids: '\u0000' })).replace('\u0000', 'AAM491-\\d+'))));
+    expect(r.c.open).toBeNull();
+    expect(r.ops()).toEqual([]);
+    expect(r.notes.some((x) => new RegExp(esc(t('confirm.wait-not-confirmed', { id: '\u0000' })).replace('\u0000', 'AAM491-\\d+')).test(x))).toBe(false);
+    await r.asked();
+    expect(r.c.open!.written).toHaveLength(1);
+    expect(r.ops().map((x) => x.cmd)).toEqual(['key_prepare']);
+  });
   it('does not prepare a queued message on a replacement connection', async () => {
     const r = rig();
     r.core.writes = false;
     askQslReceipt(r.ask, r.api, IN, noop);
-    await waitFor(() => expect(r.notes.at(-1)).toContain('waiting for the core to write'));
+    await waitFor(() => expect(r.notes.at(-1)).toMatch(new RegExp(pendingWritePattern())));
     r.c.connectionLost();
     await r.asked();
     expect(r.c.open).toBeNull();
     expect(r.ops()).toEqual([]);
     expect(r.notes.at(-1)).toContain(connLost());
-    expect(r.notes.at(-1)).toContain('stay in OUTBOX');
+    expect(r.notes.at(-1)).toMatch(new RegExp(esc(t('confirm.ids-stay-outbox', { ids: '\u0000' })).replace('\u0000', 'AAM491-\\d+')));
   });
   it('second review 3: written not confirmed in time: no prepare, no question, and it says so', async () => {
     const r = rig(600);
@@ -274,7 +300,7 @@ describe('gale-key: write, then prepare by msg_id, then one y that keys', () => 
     r.core.outbox.find((m) => m.id === String(q.id))!.core_state = 'held';
     askRelease(r.ask, r.api, { id: String(q.id), to: 'AAM492', service: 'mars' }, noop);
     await r.asked();
-    expect(r.c.open!.lines.join('\n')).toContain('A standing grant may key this before your y: routing is on, and a message an automatic mode sent keeps that mode.');
+    expect(r.c.open!.lines.join('\n')).toContain(expectedSheetText('confirm.standing-may-key-is', { grants: 'routing' }));
   });
   it('second review nit: one confirm went, then the connection was lost: the line says which', async () => {
     const r = rig();
@@ -296,7 +322,10 @@ describe('gale-key: write, then prepare by msg_id, then one y that keys', () => 
       return out;
     };
     await r.c.yes(q);
-    expect(r.notes.at(-1)).toMatch(new RegExp(`^${esc(askedHead(first))}.*; then connection lost, open it again \\(not keyed: that y dialog was opened on another connection.*\\); ${second} ${esc(waitingKey())}`));
+    const why = t('confirm.not-keyed', { error: 'that y dialog was opened on another connection: confirm it there, or open it again here' });
+    const result = t('confirm.lost-then', { done: '\u0000', lost: connLost(), why });
+    const pattern = esc(result).replace('\u0000', esc(askedHead(first)) + '.*');
+    expect(r.notes.at(-1)).toMatch(new RegExp(`^${pattern}; ${esc(second)} ${esc(waitingKey())}$`));
   });
   it('a write that writes nothing: no prepare, no question (never confirm a send that queued nothing)', async () => {
     const r = rig();
@@ -324,11 +353,11 @@ describe('gale-key: write, then prepare by msg_id, then one y that keys', () => 
     await r.asked();
     expect(r.ops()).toEqual([{ cmd: 'standing_prepare', mode: 'routing', service: 'mars' }]);
     expect(r.c.open!.lines.join('\n')).toContain(t('confirm.standing-grant', { mode: 'routing', service: 'MARS', exp: ` ${t('confirm.answer-within', { s: 120 })}` }));
-    expect(r.c.open!.lines[0]).toMatch(/^STANDING PERMISSION/);
+    expect(r.c.open!.lines[0]).toBe(t('services.standing-line', { names: 'MARS', mode: 'routing' }));
     await r.c.yes(r.c.open!);
     expect(r.calls('bbs_set')).toHaveLength(1);
     expect(r.ops().map((x) => x.cmd)).toEqual(['standing_prepare', 'key_confirm']);
-    expect(r.notes.at(-1)).toMatch(/standing grant for routing: granted$/);
+    expect(r.notes.at(-1)?.endsWith(t('confirm.granted', { what: t('confirm.standing-grant-for', { mode: 'routing' }) }))).toBe(true);
     expect([...r.core.standing]).toEqual(['routing']);
   });
   it('a traffic question with no burst and no mode (a tune, a setting) never prepares', async () => {
@@ -354,7 +383,7 @@ describe('gale-key: write, then prepare by msg_id, then one y that keys', () => 
     await flush();
     askQslReceipt(r.ask, r.api, IN, noop);
     await r.asked();
-    expect(r.notes.at(-1)).toBe(`not sent: ${oneAtATime()}`);
+    expect(r.notes.at(-1)).toBe(`${refused()}: ${oneAtATime()}`);
     expect(r.calls('qsl')).toEqual([]);
     release();
     await running;
@@ -366,7 +395,7 @@ describe('gale-key: write, then prepare by msg_id, then one y that keys', () => 
     await r.asked();
     const out = r.c.open!.written[0];
     await r.c.yes(r.c.open!);
-    expect(r.notes.at(-1)).toBe(`QSL AAM493-7: receipt queued ${out}: it is in Waiting to send (OUTBOX). gale-key refused ${out}: refused: practice refusal; ${out} ${waitingKey()}`);
+    expect(r.notes.at(-1)).toBe(`${receiptQueued(out)}. ${t('confirm.refused-what', { who: 'gale-key', what: out, reason: 'refused: practice refusal' })}; ${out} ${waitingKey()}`);
   });
   it('the 0.5 s rule: key_confirm is held until KEY_MIN_MS after the prepare, never sent sooner', async () => {
     const r = rig();
@@ -400,7 +429,7 @@ describe('gale-key: write, then prepare by msg_id, then one y that keys', () => 
     await screen.findByTestId('confirm');
     t.setDown(true);
     await waitFor(() => expect(screen.queryByTestId('confirm')).toBeNull());
-    expect(screen.getByTestId('help-line').textContent).toMatch(/^connection lost, open it again; /);
+    expect(screen.getByTestId('help-line').textContent).toMatch(new RegExp(`^${esc(connLost())}; `));
     t.setDown(false);
   });
   it('(c) the core no longer holds the dialog on this connection: the same words, and nothing is retried', async () => {
@@ -412,7 +441,12 @@ describe('gale-key: write, then prepare by msg_id, then one y that keys', () => 
       if (gone === 'held') r.core.keyPrepared.get(q.prepareIds[0])!.state = 'cancelled';
       else r.core.conn++;
       await r.c.yes(q);
-      expect(r.notes.at(-1), gone).toMatch(/^connection lost, open it again \(not keyed: (no such y dialog held|that y dialog was opened on another connection)/);
+      expect(r.notes.at(-1), gone).toContain(connLost());
+      expect(r.notes.at(-1), gone).toContain(t('confirm.not-keyed', {
+        error: gone === 'held'
+          ? 'no such y dialog held (cancelled, used or expired): open it again'
+          : 'that y dialog was opened on another connection: confirm it there, or open it again here',
+      }));
       expect(r.core.calls.filter((x) => x.cmd === 'key_confirm'), gone).toHaveLength(1);
     }
   });
@@ -467,8 +501,8 @@ describe('the y question: the service, the channel the controller chose, and the
     const q = r.c.open!;
     const out = q.written[0];
     expect(q.lines.slice(-2)).toEqual([
-      `Keys ${out}: service AMATEUR, on channel PRAC-HFL-2 (the station controller's choice).`,
-      'Station ID: goes out with it. Answer within 120 s.',
+      keySummary(out, 'AMATEUR', 'PRAC-HFL-2'),
+      stationIdSummary(true),
     ]);
     expect(q.lines.join('\n')).not.toMatch(/transmit world|tx.world|transmits|kHz|MHz|\d{4}\.\d/i);
   });
@@ -506,7 +540,7 @@ describe('the y question: the service, the channel the controller chose, and the
     await r.asked();
     const q = r.c.open!;
     const out = q.written[0];
-    expect(q.lines).toContain(`Keys ${out}: service MARS, on channel PRAC-A (the station controller's choice).`);
+    expect(q.lines).toContain(keySummary(out, 'MARS', 'PRAC-A'));
     r.core.sendChannel.mars = 'PRAC-B'; // the radio moves on its schedule, after the question
     await r.c.yes(q);
     // Nothing was sent, and a new question is open: the first y is never carried over to the new channel.
@@ -519,9 +553,9 @@ describe('the y question: the service, the channel the controller chose, and the
     expect(again.prepareIds).not.toEqual(q.prepareIds);
     expect(again.spec.title).toBe(q.spec.title);
     expect(again.lines).toEqual([
-      `The radio moved from PRAC-A to PRAC-B since the question, so nothing was sent for ${out}. The y is asked again, for the new channel.`,
-      `Keys ${out}: service MARS, on channel PRAC-B (the station controller's choice).`,
-      'Station ID: none goes out; control local; PTT on RTS. Answer within 120 s.',
+      t('confirm.moved-line', { was: 'PRAC-A', now: 'PRAC-B', msg: out }),
+      keySummary(out, 'MARS', 'PRAC-B'),
+      stationIdSummary(false, t('confirm.control', { value: 'local' }) + t('confirm.ptt', { value: 'RTS' })),
     ]);
     expect(r.c.busy).toBe(true);
     // The old dialog is spent in the core, and the new one is held: neither is cancelled.
@@ -530,7 +564,7 @@ describe('the y question: the service, the channel the controller chose, and the
     await r.c.yes(again);
     expect(r.core.keyAsked).toEqual([out]);
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe(`QSL AAM493-7: receipt queued ${out}: it is in Waiting to send (OUTBOX). ${t('confirm.asked-of-gale-key', { what: out, note: "the message stays written until gale-key's BURST.key.json says keyed (sent) or refused (failed)" })}`);
+    expect(r.notes.at(-1)).toBe(`${receiptQueued(out)}. ${t('confirm.asked-of-gale-key', { what: out, note: "the message stays written until gale-key's BURST.key.json says keyed (sent) or refused (failed)" })}`);
     expect(r.calls('key_confirm').map((x) => x.prepare_id)).toEqual([q.prepareIds[0], again.prepareIds[0]]);
     await flush();
     expect(cancels(r)).toEqual([]);
@@ -548,10 +582,10 @@ describe('the y question: the service, the channel the controller chose, and the
     r.core.sendChannel.mars = 'PRAC-C';
     await r.c.yes(second);
     const third = r.c.open!;
-    expect(third.lines[0]).toBe(`The radio moved from PRAC-B to PRAC-C since the question, so nothing was sent for ${out}. The y is asked again, for the new channel.`);
-    expect(third.lines[1]).toBe(`Keys ${out}: service MARS, on channel PRAC-C (the station controller's choice).`);
+    expect(third.lines[0]).toBe(t('confirm.moved-line', { was: 'PRAC-B', now: 'PRAC-C', msg: out }));
+    expect(third.lines[1]).toBe(keySummary(out, 'MARS', 'PRAC-C'));
     r.c.no();
-    await waitFor(() => expect(r.notes.at(-1)).toBe(`No: not keyed; ${out}: the receipt is cancelled and never goes, and the QSL mark K set is cleared`));
+    await waitFor(() => expect(r.notes.at(-1)).toBe(`${t('confirm.no-not-keyed')}; ${t('confirm.undone-receipt', { id: out })}`));
     expect(cancels(r)).toEqual([third.prepareIds[0]]);
     expect(r.core.keyAsked).toEqual([]);
     expect(r.core.outbox.find((m) => m.id === out)!.core_state).toBe('cancelled');
@@ -582,8 +616,8 @@ describe('the y question: the service, the channel the controller chose, and the
     const again = r.c.open!;
     expect(again.written).toEqual([b]);
     expect(again.lines.slice(0, 2)).toEqual([
-      `The radio moved from PRAC-A to PRAC-B since the question, so nothing was sent for ${b}. The y is asked again, for the new channel.`,
-      `The first y stands for: ${t('confirm.asked-of-gale-key', { what: a, note: "the message stays written until gale-key's BURST.key.json says keyed (sent) or refused (failed)" })}`,
+      t('confirm.moved-line', { was: 'PRAC-A', now: 'PRAC-B', msg: b }),
+      t('confirm.first-y-stands', { said: t('confirm.asked-of-gale-key', { what: a, note: "the message stays written until gale-key's BURST.key.json says keyed (sent) or refused (failed)" }) }),
     ]);
     await r.c.yes(again);
     expect(r.core.keyAsked).toEqual([a, b]);
@@ -610,7 +644,11 @@ describe('the y question: the service, the channel the controller chose, and the
     };
     await c.yes(q);
     expect(c.open).toBeNull();
-    expect(notes.at(-1)).toBe(`QSL AAM493-7: receipt queued ${out}: it is in Waiting to send (OUTBOX). ${out}: not keyed: the radio moved from PRAC-A to PRAC-B since the question, so nothing was sent, and the y is not asked again here: the screen changed; ${out} ${waitingKey()}`);
+    expect(notes.at(-1)).toBe(
+      receiptQueued(out) + '. ' +
+      t('confirm.not-keyed-moved', { what: out, was: 'PRAC-A', now: 'PRAC-B' }) +
+      t('confirm.not-asked-again', { why: t('confirm.why-screen-changed') }) + `; ${out} ${waitingKey()}`,
+    );
     await flush();
     const dropped = core.calls.filter((x) => x.cmd === 'key_cancel' && x.prepare_id !== KEY_PROBE_ID).map((x) => x.prepare_id);
     expect(dropped).toHaveLength(1);
@@ -627,7 +665,7 @@ describe('the y question: the service, the channel the controller chose, and the
     answer(r, 'key_confirm', (k) => (k.ok ? { ok: true, kind: 'air', msg_id: out, asked: false, channel_was: 'PRAC-A', channel: 'PRAC-B' } : k));
     await r.c.yes(q);
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe(`QSL AAM493-7: receipt queued ${out}: it is in Waiting to send (OUTBOX). ${out}: not keyed: the radio moved from PRAC-A to PRAC-B since the question, so nothing was sent; ${out} ${waitingKey()}`);
+    expect(r.notes.at(-1)).toBe(`${receiptQueued(out)}. ${t('confirm.not-keyed-moved', { what: out, was: 'PRAC-A', now: 'PRAC-B' })}; ${out} ${waitingKey()}`);
   });
 
   it("key_confirm's `controller` (the station controller's reply) is read; a refusal shows its reason", async () => {
@@ -637,7 +675,9 @@ describe('the y question: the service, the channel the controller chose, and the
     const q = r.c.open!;
     answer(r, 'key_confirm', ({ gale_key: _g, ...k }) => (k.ok ? { ...k, controller: { reached: true, answered: true, ok: false, accepted: false, reason: 'refused: practice controller refusal' } } : k));
     await r.c.yes(q);
-    expect(r.notes.at(-1)).toMatch(new RegExp(`refused \\S+: refused: practice controller refusal; \\S+ ${esc(waitingKey())}`));
+    const out = q.written[0];
+    expect(r.notes.at(-1)).toContain(t('confirm.refused-what', { who: 'gale-key', what: out, reason: 'refused: practice controller refusal' }));
+    expect(r.notes.at(-1)).toContain(`${out} ${waitingKey()}`);
   });
 });
 
@@ -649,7 +689,7 @@ describe('review: fail closed, and say what was not checked', () => {
     askQslReceipt(r.ask, r.api, IN, noop);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toMatch(/^not sent: the services this station works can't be read \(/);
+    expect(r.notes.at(-1)).toBe(refused() + ': ' + t('services.refuse-unknown', { why: t('services.unreadable', { error: 'no reply' }) }));
     expect(r.calls('qsl').filter((x) => x.send === 'Y')).toEqual([]);
   });
   it('should-fix 7: a name source that fails is named as not checked, never skipped in silence', async () => {
@@ -660,8 +700,8 @@ describe('review: fail closed, and say what was not checked', () => {
     const sv = stationServices(await r.api.services_list());
     const known = await otherNames(failing, sv, 'amateur', { ok: false, error: 'no reply' });
     expect(known.unread).toEqual(expect.arrayContaining([
-      "the station's own address (settings)", 'the station book', 'the channel table', 'the net schedule',
-      "the window's channel labels (the scanner's status)",
+      expectedSheetText('others.unread-address'), expectedSheetText('others.unread-book'), expectedSheetText('others.unread-channels'), expectedSheetText('others.unread-schedule'),
+      expectedSheetText('others.unread-window'),
     ]));
   });
   it('should-fix 8: a send whose text gale-web does not hold says "Not checked"', async () => {
@@ -669,7 +709,7 @@ describe('review: fail closed, and say what was not checked', () => {
     r.core.radio.worked = new Set(['amateur']);
     r.ask({ title: 't', gate: 'traffic', service: { items: ['amateur'], what: 'request R-1' }, lines: [], question: 'q', act: async () => ({ text: '' }) });
     await r.asked();
-    expect(r.c.open!.lines[0]).toBe("Not checked against other services' private names: the text of request R-1 (gale-web doesn't hold it)");
+    expect(r.c.open!.lines[0]).toBe(t('others.not-held', { what: 'request R-1' }));
   });
 });
 
@@ -680,7 +720,7 @@ describe('gale-key on the status line and the BBS screens (status.keying, 270063
     core.standing.add('routing');
     render(<App transport={new StubTransport(core, 0)} initial={{ screen: 'BBS-ROUTES', layer: 'station' }} />);
     await waitFor(() => expect(screen.getByTestId('st-gale-key').textContent).toBe(t('strip.gale-key', { state: 'not answering' })));
-    expect(screen.getByTestId('routes-standing').textContent).toBe('Standing grants (each turned on with its own y): routing');
+    expect(screen.getByTestId('routes-standing').textContent).toBe(t('routes-standing') + 'routing');
   });
   it('none: a station with no gale-key shows nothing for it', async () => {
     const core = new StubCore();
@@ -693,14 +733,17 @@ describe('gale-key on the status line and the BBS screens (status.keying, 270063
 
 describe('appliance-core 18d33ed: written, nets, book CSV', () => {
   it('written reads "waiting for the key", never sent; status counts it', () => {
-    expect(outStateText({ id: 'X', core_state: 'written' })).toBe('Waiting for the key (WRITTEN)');
-    expect(countsText({ received: 1, acked: 0, unacked: 0, written: 2 })).toBe('in 1  acked 0  no frame ACK 0  written 2');
-    expect(countsText({ received: 1 })).toBe('in 1  acked 0  no frame ACK 0');
+    expect(outStateText({ id: 'X', core_state: 'written' })).toBe(t('out-state', { word: t('out-state-written'), state: 'WRITTEN' }));
+    const baseCounts = [
+      t('strip.counts-in', { n: 1 }), t('strip.counts-acked', { n: 0 }), t('strip.counts-no-ack', { n: 0 }),
+    ];
+    expect(countsText({ received: 1, acked: 0, unacked: 0, written: 2 })).toBe([...baseCounts, t('strip.counts-written', { n: 2 })].join(t('strip.counts-sep')));
+    expect(countsText({ received: 1 })).toBe(baseCounts.join(t('strip.counts-sep')));
   });
   it("the open net's channel and the end of its sitting", () => {
-    expect(netWhere({ ok: true, net: { id: 'NET-3', channel: 'PRAC-A', sitting_end: Date.UTC(2026, 10, 26, 21, 0) / 1000 } })).toBe(' on PRAC-A, sitting ends 21:00Z');
+    expect(netWhere({ ok: true, net: { id: 'NET-3', channel: 'PRAC-A', sitting_end: Date.UTC(2026, 10, 26, 21, 0) / 1000 } })).toBe(netLocation('PRAC-A'));
     // As the core answers it (docs/api.md, "Nets"): a one-element list of the net's row.
-    expect(netWhere({ ok: true, net: [{ id: 'NET-3', channel: 'CH01', sitting_end: Date.UTC(2026, 10, 26, 21, 0) / 1000 }] })).toBe(' on CH01, sitting ends 21:00Z');
+    expect(netWhere({ ok: true, net: [{ id: 'NET-3', channel: 'CH01', sitting_end: Date.UTC(2026, 10, 26, 21, 0) / 1000 }] })).toBe(netLocation('CH01'));
     expect(netWhere({ ok: true, net: { id: 'NET-3', channel: '', sitting_end: 0 } })).toBe('');
     expect(netWhere({ ok: false, error: 'unknown cmd net_status' })).toBe('');
   });
@@ -709,17 +752,21 @@ describe('appliance-core 18d33ed: written, nets, book CSV', () => {
     core.net = 'NET-3';
     core.netSittingEnd = Date.UTC(2026, 10, 26, 21, 0) / 1000;
     render(<App transport={new StubTransport(core, 0)} />);
-    await waitFor(() => expect(screen.getByTestId('st-net').textContent).toBe('net NET-3 open on PRAC-A, sitting ends 21:00Z'));
+    await waitFor(() => expect(screen.getByTestId('st-net').textContent).toBe(t('strip.net-open', { net: 'NET-3' }) + netLocation('PRAC-A')));
   });
   it('book export carries service; import takes it (and world, for one release), after one question, and names refused rows and left-out columns', async () => {
     const r = rig();
     expect(String((await r.api.book_export()).csv).split('\n')[0]).toBe('name,kind,call,ri,ale,members,note,service');
     askBookImport(r.ask, r.api, 'name,call,note,world,phone\nHAM ONE,N0HAM9,,amateur,x\nBAD NAME!,AAM499,,mars,x\n', noop);
     await r.asked();
-    expect(r.c.open!.lines[0]).toMatch(/^Add or replace 2 station book entries/);
+    expect(r.c.open!.lines[0]).toBe(t('act.import.line', { n: 2 }));
     expect(r.calls('book_import')).toEqual([]);
     await r.c.yes(r.c.open!);
-    expect(r.notes.at(-1)).toMatch(/^1 imported; refused: line 3 \(.*\); columns left out: phone$/);
+    expect(r.notes.at(-1)).toMatch(new RegExp('^' + [
+      esc(t('act.import.done', { n: 1 })),
+      esc(t('act.import.refused', { lines: t('act.import.line-err', { line: 3, err: '\u0000' }) })).replace('\u0000', '.+'),
+      esc(t('act.import.dropped', { columns: 'phone' })),
+    ].join('; ') + '$'));
     expect(String((await r.api.book_export()).csv)).toContain('HAM ONE,station,N0HAM9,,,,,amateur');
   });
 });

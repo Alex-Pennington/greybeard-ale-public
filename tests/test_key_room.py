@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
@@ -67,8 +68,16 @@ class Main(unittest.TestCase):
             rep = answers[station](clock.t)
             return rep if isinstance(rep, subprocess.CompletedProcess) else ok_proc(rep)
 
-        rc = key_room.main(list(args), run=run, clock=clock, sleep=clock.sleep, out=lines.append)
+        with patch.object(key_room, "configured_service", return_value="svc-test") as configured:
+            rc = key_room.main(list(args), run=run, clock=clock, sleep=clock.sleep, out=lines.append)
+        self.assertEqual(configured.call_count, 0 if "--service" in args else 1)
         return rc, lines, clock, calls
+
+    def test_invalid_service_is_refused_before_reading_a_station(self):
+        rc, lines, _, calls = self.run_main({}, "--service", "../outside")
+        self.assertEqual(rc, 2)
+        self.assertEqual(calls, [])
+        self.assertIn("invalid service", lines[0])
 
     def test_room_at_both_passes_at_once(self):
         rc, lines, clock, calls = self.run_main({"gangleri": lambda t: gale_key(10), "har": lambda t: unit([T0 - 60] * 12)})
@@ -154,6 +163,27 @@ class Main(unittest.TestCase):
         st = key_room.judge("har", rep, 100)
         self.assertEqual((st["room"], st["name"], st["ready_in"]), (90, "station controller", 3590))
 
+    def test_every_cap_off_passes_at_once_whatever_the_count(self):
+        """Alex, 2026-12-07: "during dev there is no key limit on dummy loads". key-per-hour = off on gale-key and in
+        gale-rx.conf: per_hour null, room for any run, no wait."""
+        rc, lines, clock, _ = self.run_main({"gangleri": lambda t: gale_key(500, per=None),
+                                            "har": lambda t: unit([T0 - 60] * 300, per=None)})
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual(clock.slept, 0)
+        self.assertIn("gangleri no hourly key cap (gale-key); har no hourly key cap (station controller)", lines[0])
+        self.assertEqual(lines[-1], "key room: every station has room for the run's 100 keys")
+
+    def test_a_controller_with_its_cap_off_leaves_the_other_s_cap_to_count(self):
+        rep = {"ok": True, "now": T0, "controllers": [
+            {"name": "gale-key", "per_hour": None, "used": 500, "times": None},
+            {"name": "station controller", "per_hour": 120, "used": 30, "times": [T0 - 10] * 30}]}
+        st = key_room.judge("har", rep, 100)
+        self.assertEqual((st["room"], st["name"], st["ready_in"]), (90, "station controller", 3590))
+        self.assertFalse(key_room.has_room(st, 100))
+        off = key_room.judge("har", {"ok": True, "now": T0, "controllers": rep["controllers"][:1]}, 100)
+        self.assertEqual((off["per_hour"], off["room"], off["never"]), (None, None, None))
+        self.assertTrue(key_room.has_room(off, 10 ** 6))
+
 
 class StationScript(unittest.TestCase):
     """READ_PY, run here as ssh would run it there."""
@@ -195,7 +225,8 @@ class StationScript(unittest.TestCase):
 
     def read(self):
         script = key_room.read_script("amateur", {"key_sock": self.sock, "unit_keys": self.keys,
-                                                  "services_dir": self.services})
+                                                  "services_dir": self.services,
+                                                  "rx_conf": os.path.join(self.tmp, "gale-rx.conf")})
         p = subprocess.run([sys.executable, "-I", "-"], input=script, capture_output=True, text=True, timeout=30)
         return json.loads(p.stdout.strip().splitlines()[-1])
 
@@ -216,13 +247,30 @@ class StationScript(unittest.TestCase):
         now = time.time()
         with open(self.keys, "w") as f:
             for t in (now - 4000, now - 3000, now - 10):
-                f.write(json.dumps({"t": t, "utc": "x"}) + "\n")
+                f.write(json.dumps({"t": t, "utc": "x", "service": "amateur"}) + "\n")
+            f.write(json.dumps({"t": now - 5, "utc": "x", "service": "other"}) + "\n")  # another service's key
+            f.write(json.dumps({"t": now - 6, "utc": "x"}) + "\n")  # an old line, no service: counts for none
             f.write("not json\n")
         rep = self.read()
         self.assertTrue(rep["ok"], rep)
         (c,) = rep["controllers"]
         self.assertEqual((c["name"], c["per_hour"], c["used"]), ("station controller", 120, 2))
         self.assertEqual(len(c["times"]), 2)
+
+    def test_gale_key_with_its_cap_off_is_read_as_no_cap(self):
+        self.gale_key({"ok": True, "cap": {"per_hour": None, "used": 300, "resets_at": 0}})
+        rep = self.read()
+        self.assertTrue(rep["ok"], rep)
+        self.assertEqual(rep["controllers"], [{"name": "gale-key", "per_hour": None, "used": 300, "times": None}])
+
+    def test_gale_rx_conf_s_key_per_hour_off_is_read_as_no_cap(self):
+        import time
+        with open(self.keys, "w") as f:
+            f.write(json.dumps({"t": time.time() - 10, "utc": "x", "service": "amateur"}) + "\n")
+        with open(os.path.join(self.tmp, "gale-rx.conf"), "w") as f:
+            f.write("draws-ssh-hold = yes\nkey-per-hour = off  # dev\n")
+        (c,) = self.read()["controllers"]
+        self.assertEqual((c["name"], c["per_hour"], c["used"]), ("station controller", None, 1))
 
     def test_gale_key_without_a_count_is_not_read_as_room(self):
         self.gale_key({"ok": True})

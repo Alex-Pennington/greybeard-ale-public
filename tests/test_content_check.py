@@ -13,6 +13,7 @@ verdict in the same words. Fixtures live under a fresh directory in $TMPDIR. The
 dial tag is "0.0kHz", a placeholder that is no channel.
 """
 import ast
+import hashlib
 import json
 import os
 import pathlib
@@ -196,6 +197,55 @@ class Copy(unittest.TestCase):
             self.assertTrue(a0 <= s < end, s)
             if a0 > 0:  # no earlier piece holds it
                 self.assertGreaterEqual(s, (a0 - 280) + 300, "the piece before ends before s")
+
+
+class LiveCopy(unittest.TestCase):
+    """The live decoder's copy (tools/live_110a.py Checker): no start of the check's decoder to give
+    (start_s None), so the check's message is the one whose bytes are the burst's, in its mode; the
+    same verdicts follow, from the same function."""
+
+    DATA = b"DE AAM402 live copy " + bytes(range(20))
+
+    def msg(self, data, start, mode="600S", window=None, tail=True):
+        bb = content_check.block_bytes(mode)
+        whole = len(data) // bb
+        return {"start_s": start, "mode": mode, "bytes": len(data),
+                "sha": hashlib.sha256(data).hexdigest()[:12], "skipped": False,
+                "blocks": [(0.99, 0.99)] * whole, "garbled": False,
+                "window": window or {1: "real", 2: "real"},
+                "tail_blocks": [(whole + 1, 0.99, 0.99), (whole + 2, 0.99, 0.99)] if tail else [],
+                "tail": "checked" if tail else None}
+
+    def check(self, msgs, data=DATA, mode="600S"):
+        with mock.patch.object(content_check, "run_content_check", return_value=(0, None, msgs)):
+            return content_check.content_check({"bin-dir": "unused"}, None, {"start_s": None, "mode": mode},
+                                               data, 0.0, 9.0)
+
+    def test_the_message_with_the_burst_s_bytes_is_checked(self):
+        other = self.msg(b"another message, decoded first in the cut", 0.4)
+        c = self.check([other, self.msg(self.DATA, 3.1)])
+        self.assertEqual(c["verdict"], "content ok")
+        self.assertTrue(content_check.is_real(c))
+
+    def test_not_verifiable_stays_so(self):
+        c = self.check([self.msg(self.DATA, 3.1, window={1: "NOT VERIFIABLE: x", 2: "real"})])
+        self.assertEqual(c["verdict"], content_check.CONTENT_UNVERIFIABLE)
+        self.assertEqual(content_check.burst_result(1, c)[0], content_check.UNVERIFIED)
+
+    def test_other_bytes_or_no_message_is_never_real(self):
+        c = self.check([self.msg(b"another message entirely, nothing like it", 3.1)])
+        self.assertEqual((c["verdict"], c["why"]), ("not checked", content_check.OTHER_BYTES))
+        c = self.check([])
+        self.assertEqual((c["verdict"], c["why"]), ("not checked", "the check found no message in the burst's audio"))
+        c = self.check([self.msg(self.DATA, 3.1)], mode="1200S")  # the burst was another mode
+        self.assertFalse(content_check.is_real(c))
+
+    def test_a_recording_s_message_is_still_chosen_by_its_start(self):
+        with mock.patch.object(content_check, "run_content_check",
+                               return_value=(0, None, [self.msg(self.DATA, 3.1)])):
+            c = content_check.content_check({"bin-dir": "unused"}, None, {"start_s": 9.0, "mode": "600S"},
+                                            self.DATA, 0.0, 20.0)
+        self.assertEqual((c["verdict"], c["why"]), ("not checked", "the check found no message at gale-rx's start"))
 
 
 class AppendixC(tg.Base):

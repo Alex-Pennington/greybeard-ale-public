@@ -34,5 +34,7 @@ export const COMPOSE_KEYS = {
   get procedure() { return c('procedure'); },
   get urgency() { return c('urgency'); },
   get back() { return c('back'); },
+  /** The key that opens the folded rows; only a profile that folds them has it (the layout's `fold`). */
+  get more() { return c('more'); },
 } satisfies Record<string, SheetKey>;
 

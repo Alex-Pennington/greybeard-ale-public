@@ -10,10 +10,15 @@ import { isUnverified, noHeader, stateTone, type MsgRow } from './rows';
 import { rowState } from './keys';
 import { unknown } from './text';
 import { decodeSource, NO_HEADER } from '../check';
+import { heardOf, heardSlots, namesDecode } from '../decode';
 
 /** A row's message id; a modem decode carries a compact dim tag (check.ts decodeSource()), as MAIN shows. */
 export function idCell(m: MsgRow): ReactNode {
-  return isUnverified(m) ? <>{m.id} <span className={css.dim} data-testid="decode-tag" {...tt('msg-list.decode-tag', { source: decodeSource() })} /></> : m.id;
+  if (!isUnverified(m)) return m.id;
+  // The new profile names the waveform, channel label and size; classic keeps its short tag (decode.ts).
+  const h = heardOf(m);
+  if (h && namesDecode()) return <>{m.id} <span className={css.dim} data-testid="decode-tag" {...tt('msg-list.decode-heard', heardSlots(h))} /></>;
+  return <>{m.id} <span className={css.dim} data-testid="decode-tag" {...tt('msg-list.decode-tag', { source: decodeSource() })} /></>;
 }
 
 /** A row's From or To cell: a decode with no header shows a dim mark, never UNKNOWN. */
@@ -33,6 +38,13 @@ export interface Column<T> {
   right?: boolean;
   /** The cell's hover text, when it has one (HEARD's last heard: its age). */
   title?: (row: T) => string | undefined;
+  /**
+   * A group's name: the neighbouring columns with the same group share one head over their own
+   * (OUTBOX's Arrived? over its three marks). Columns with none span both head rows.
+   */
+  group?: string;
+  /** A tag for tests and the harness, set on the column's head and cells (data-mark). */
+  mark?: string;
 }
 
 const TONE: Record<string, string | undefined> = {
@@ -62,6 +74,7 @@ export function MsgList<T extends MsgRow | { id: string }>({
   const { dispatch, questionOpen } = useFrame();
   const body = useRef<HTMLTableSectionElement>(null);
 
+  const grouped = columns.some((c) => c.group);
   const follow = scrollOn === undefined;
   useEffect(() => {
     const tr = body.current?.children[sel] as HTMLElement | undefined;
@@ -73,7 +86,19 @@ export function MsgList<T extends MsgRow | { id: string }>({
     <div className={css.listWrap} data-testid={testid}>
       <table className={css.list}>
         <thead>
-          <tr>{columns.map((c) => <th data-testid="msg-list-head" data-text-id={textIdOf(c.head)} key={c.head} className={c.right ? css.right : undefined}>{c.head}</th>)}</tr>
+          <tr>
+            {columns.map((c, i) => {
+              if (!c.group) return <th data-testid="msg-list-head" data-text-id={textIdOf(c.head)} key={c.head} rowSpan={grouped ? 2 : undefined} className={c.right ? css.right : undefined}>{c.head}</th>;
+              if (columns[i - 1]?.group === c.group) return null;
+              const span = columns.slice(i).findIndex((x) => x.group !== c.group);
+              return <th data-testid="msg-list-group" data-text-id={textIdOf(c.group)} key={`group-${c.group}`} colSpan={span < 0 ? columns.length - i : span} className={css.groupHead}>{c.group}</th>;
+            })}
+          </tr>
+          {grouped && (
+            <tr>
+              {columns.map((c, i) => c.group ? <th data-testid="msg-list-head" data-text-id={textIdOf(c.head)} data-mark={c.mark} key={c.head} className={columns[i - 1]?.group !== c.group ? css.groupStart : undefined}>{c.head}</th> : null)}
+            </tr>
+          )}
         </thead>
         <tbody ref={body}>
           {rows.map((r, n) => {
@@ -96,10 +121,10 @@ export function MsgList<T extends MsgRow | { id: string }>({
                 onMouseEnter={() => dispatch({ type: 'hover', help: t('msg-list.row-help', { id: r.id }) })}
                 onMouseLeave={() => dispatch({ type: 'hover', help: null })}
               >
-                {columns.map((c) => {
+                {columns.map((c, i) => {
                   // A cell whose words are one sheet entry names it (src/sheet.ts textIdOf).
                   const v = c.cell(r, n);
-                  return <td data-testid="msg-list-cell" data-text-id={typeof v === 'string' ? textIdOf(v) : undefined} key={c.head} className={c.right ? css.right : undefined} title={c.title?.(r)}>{v}</td>;
+                  return <td data-testid="msg-list-cell" data-text-id={typeof v === 'string' ? textIdOf(v) : undefined} data-mark={c.mark} key={c.head} className={[c.right ? css.right : '', c.group && columns[i - 1]?.group !== c.group ? css.groupStart : ''].filter(Boolean).join(' ') || undefined} title={c.title?.(r)}>{v}</td>;
                 })}
               </tr>
             );

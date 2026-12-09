@@ -17,6 +17,7 @@ const ANSWER_KEYS = ['answer_tx_ms', 'answer_order_ms', 'answer_gate_ms', 'answe
 const NOT_INDIVIDUAL = 'to is an individual ALE address: 1 to 15 of A-Z and 0-9; group calls, AllCall and AnyCall are not placed';
 
 export interface AleHost {
+  service: string;
   now(): number;
   conn(): number;
   emcon(): boolean;
@@ -27,12 +28,13 @@ export interface AleHost {
   channelOf?(service: string, channel: string): string | null;
 }
 
-interface Dialog { to: string; service: string; channel: string; conn: number; at: number; state: 'prepared' | 'spent' }
+interface Dialog { followOn: string; to: string; service: string; channel: string; conn: number; at: number; state: 'prepared' | 'spent' }
 interface Call { claim: string; to: string; service: string; channel: string; placed: number; state: 'calling' | 'linked' | 'failed' | 'ended'; why: string; since: number; at: number }
 
 export class StubAle {
   /** The radio ALE link control runs on, or '' (with `none`, why there is none). */
   radio = 'ft897d';
+  followOn: { service: string; channel: string; role: 'data' | 'voice' }[] = [];
   none = '';
   /** How the next call ends after linkMs (tests): linked, or failed with this why. */
   answer: 'linked' | string = 'linked';
@@ -55,7 +57,7 @@ export class StubAle {
   handle(cmd: string, s: (k: string) => string): CoreReply {
     if (this.h.training()) return { ok: false, error: ALE_TRAINING };
     switch (cmd) {
-      case 'ale_call_prepare': return this.prepare(s('service'), s('to'), s('channel'));
+      case 'ale_call_prepare': return this.prepare(s('service'), s('to'), s('channel'), s('follow_on'));
       case 'ale_call_confirm': return this.confirm(s('prepare_id'), s('confirm'));
       case 'ale_call_cancel': return this.cancel(s('prepare_id'));
       case 'ale_call_release': return this.release(s('claim'));
@@ -64,7 +66,7 @@ export class StubAle {
     }
   }
 
-  private prepare(service: string, to: string, pick = ''): CoreReply {
+  private prepare(service: string, to: string, pick = '', followOn = ''): CoreReply {
     if (!service) return { ok: false, error: 'give the service the ALE call is in (service)' };
     if (!INDIVIDUAL.test(to)) return { ok: false, error: NOT_INDIVIDUAL };
     if (this.h.emcon()) return { ok: false, error: 'EMCON is on: no ALE call is placed until it is off; nothing sent' };
@@ -78,8 +80,8 @@ export class StubAle {
     if (!channel) return { ok: false, error: `the station controller names no send channel for ${service}: no ALE call in it; not prepared` };
     for (const d of this.dialogs.values()) if (d.conn === this.h.conn()) d.state = 'spent';
     const id = `AC-${(++this.seq).toString(16).padStart(16, '0')}`;
-    this.dialogs.set(id, { to, service, channel, conn: this.h.conn(), at: this.h.now(), state: 'prepared' });
-    return { ok: true, prepare_id: id, expires_s: 120, confirm: { kind: 'ale_call', to, service, channel, control: 'local' } };
+    this.dialogs.set(id, { to, service, channel, followOn, conn: this.h.conn(), at: this.h.now(), state: 'prepared' });
+    return { ok: true, prepare_id: id, expires_s: 120, confirm: { kind: 'ale_call', to, service, channel, control: 'local', ...(followOn ? { follow_on: followOn } : {}) } };
   }
 
   private confirm(id: string, y: string): CoreReply {
@@ -91,7 +93,7 @@ export class StubAle {
     if (this.h.now() - d.at < 500) return { ok: false, error: 'too soon after the prompt (under 0.5 s): gale-key would refuse it; still held' };
     d.state = 'spent';
     const claim = `C-${(this.seq * 4099).toString(16)}`;
-    this.sent.push({ cmd: 'claim', owner: 'core', service: d.service, kind: 'operator', to: d.to, channel: d.channel });
+    this.sent.push({ cmd: 'claim', owner: 'core', service: d.service, kind: 'operator', to: d.to, channel: d.channel, ...(d.followOn ? { follow_on: d.followOn } : {}) });
     this.calls.unshift({ claim, to: d.to, service: d.service, channel: d.channel, placed: this.h.now(), state: 'calling', why: '', since: 0, at: 0 });
     this.calls.splice(8);
     return { ok: true, kind: 'ale_call', claim, to: d.to, service: d.service, channel: d.channel, granted: true };
@@ -120,7 +122,7 @@ export class StubAle {
     const iso = (t: number) => new Date(t).toISOString().replace(/\.\d+Z$/, 'Z');
     return {
       ok: true,
-      ale: { radio: this.radio, running: this.radio !== '', service: this.radio ? 'amateur' : '', why: this.radio ? '' : this.none },
+      ale: { radio: this.radio, running: this.radio !== '', service: this.radio ? this.h.service : '', why: this.radio ? '' : this.none, follow_on: this.followOn },
       // A call that linked carries a practice reply start beside Twr, as the core gives the controller's.
       calls: this.calls.map((c) => ({
         claim: c.claim, to: c.to, service: c.service, channel: c.channel, placed: iso(c.placed), state: c.state, why: c.why, since: c.state === 'linked' ? iso(c.since) : '',

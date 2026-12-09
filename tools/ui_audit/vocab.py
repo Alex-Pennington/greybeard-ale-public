@@ -665,18 +665,18 @@ def ST(sid, term, rx, cite, note="", predecessor="", flags=0):
 
 
 STANDARD_TERMS = [
-    ST("qsl", "QSL", r"\bQSL\b", f"not found in AM 6 Annexes I and J or the Net Plan; {S['acp131']}, operating signals table, PDF p.35: 'QSL: Can you acknowledge receipt? / I am acknowledging receipt'",
+    ST("qsl", "QSL", r"\bQSL\b", f"not found in AM 6 Annex I or the Net Plan; {S['acp131']}, operating signals table, PDF p.35: 'QSL: Can you acknowledge receipt? / I am acknowledging receipt'",
        "The receipt a station sends back. Defined as an operating signal; MARSCOMAP uses it as the name of the receipt.", f"{S['mm']}: QSL response, PDF p.9"),
-    ST("dtg", "DTG", r"\bDTG\b|\bdate-time group\b", f"{S['am6j']}, J.1.3 The ACP Schematic, PDF p.6 (format line 5 carries precedence and DTG; the example DTG includes the month); {S['acp167']}, 'Date-time Group (DTG)', PDF p.89; {S['acp127']}, para 113, PDF p.14",
+    ST("dtg", "DTG", r"\bDTG\b|\bdate-time group\b", f"{S['am6j']}, J.1.3 The ACP Schematic, PDF p.6; {S['acp167']}, 'Date-time Group (DTG)', PDF p.89; {S['acp127']}, para 113, PDF p.14",
        "Six digits, a zone letter and a month. dtgText() in screens/msg/rows.ts draws DDHHMMZ with no month when the core gives no dtg (rows.ts, 'dtgText'): that differs from the standard form.", ""),
     ST("prec", "precedence (PREC, ROUTINE, PRIORITY, IMMEDIATE, FLASH)", r"\bPREC\b|\bprecedence\b|\b(ROUTINE|PRIORITY|IMMEDIATE|FLASH)\b",
-       f"{S['am6j']}, J.1.1 and J.1.3, PDF p.2 and p.6 (the drafter determines the precedence; format line 5); {S['am6i']}, COMTRAFICSUM sets, PDF p.9 (precedence as RR, PP, OO); {S['acp127']}, Section VII para 150, PDF p.27 (four degrees, prosigns Z O P R); {S['acp167']}, 'Precedence Designations', PDF p.160",
+       f"{S['am6j']}, J.1.1 and J.1.3, PDF p.2 and p.6; {S['am6i']}, COMTRAFICSUM sets, PDF p.9 (precedence as RR, PP, OO); {S['acp127']}, Section VII para 150, PDF p.27 (four degrees, prosigns Z O P R); {S['acp167']}, 'Precedence Designations', PDF p.160",
        "'Urgency' is not a standard word; the standard word is 'precedence', and the interface shows both ('Urgency (PREC)', 'Priority (P)')."),
-    ST("emcon", "EMCON", r"\bEMCON\b", f"{S['acp167']}, 'Emission Control (EMCON)', PDF p.102; not found in AM 6 Annexes A, B (and Sup 3), C, G, I, J, the Net Plan (SEP 2019 and 4 Jan 2021), the TTP 60 m or the Region 4 appendix (Annexes D and E not read)",
+    ST("emcon", "EMCON", r"\bEMCON\b", f"{S['acp167']}, 'Emission Control (EMCON)', PDF p.102; not found in AM 6 Annexes B (and Sup 3), C, G, I, the Net Plan (SEP 2019 and 4 Jan 2021), the TTP 60 m or the Region 4 appendix (Annexes D and E not read)",
        "ACP 167 defines EMCON as selective control of emissions and 'Radio Silence' (PDF p.170) as all or certain radio equipment kept inoperative; the status strip says both, 'radio silence ON (EMCON)'."),
     ST("radio-silence", "radio silence", r"\bradio silence\b", f"{S['acp167']}, 'Radio Silence', PDF p.170; not found in the AM 6 documents listed under EMCON"),
-    ST("ri", "routing indicator (RI)", r"\bRI\b|\brouting indicators?\b", f"{S['am6j']}, J.1.1 (the drafter selects routing indicators where used), PDF p.2; {S['acp127']}, para 123, PDF p.15"),
-    ST("serial", "serial (station serial number)", r"\bserial\b", f"{S['am6j']}, J.1.3 schematic format line 3 (call sign and serial number), PDF p.6; {S['acp127']}, para 129 Station Serial Number, PDF p.16"),
+    ST("ri", "routing indicator (RI)", r"\bRI\b|\brouting indicators?\b", f"{S['am6j']}, J.1.1, PDF p.2; {S['acp127']}, para 123, PDF p.15"),
+    ST("serial", "serial (station serial number)", r"\bserial\b", f"{S['am6j']}, J.1.3 The ACP Schematic, PDF p.6; {S['acp127']}, para 129 Station Serial Number, PDF p.16"),
     ST("svc", "service message (SVC)", r"\bSVC\b|\bservice message\b", f"{S['am6j']}, J.1.4.4 Service Messages, PDF p.5; {S['acp127']}, para 125 Service Message, PDF p.16"),
     ST("ale", "ALE and its states (available, linking, linked, scanning)", r"\bALE\b|\blinked\b|\blinking\b|\bno link\b|\bscanning\b",
        f"{S['141b']} Appendix A, A.3.1 Terms (Available, Linking, Linked states; a scanning controller scans in the available state and stops when linking), PDF p.55",
@@ -694,14 +694,14 @@ STANDARD_TERMS = [
        f"{S['am6np']}, access control section, PDF p.5 (Free Net, Net Control Station, Directed Net, listen-before-transmit); {S['acp131']}, contents 'Circuit discipline and net control', PDF p.5",
        "No AM 6 or ACP document read defines a 'net open / net due / next net' display."),
     ST("comtraf", "COMTRAFSTAT / COMTRAFSUM", r"\bCOMTRAF(STAT|SUM|ICSUM)\b",
-       f"{S['am6i']}, COMMUNICATIONS TRAFFIC SUMMARY (COMTRAFICSUM), PDF p.9 (contents p.1); {S['am6j']} and ACP 121, 127, 131, 167: no COMTRAFSTAT",
-       "AM 6 spells the message type COMTRAFICSUM; the interface says COMTRAFSUM. COMTRAFSTAT is not found in AM 6 Annexes I and J or in the ACP texts. Both spellings come from the core's screen spec and the predecessor.",
+       f"{S['am6i']}, COMMUNICATIONS TRAFFIC SUMMARY (COMTRAFICSUM), PDF p.9 (contents p.1); ACP 121, 127, 131, 167: no COMTRAFSTAT",
+       "AM 6 spells the message type COMTRAFICSUM; the interface says COMTRAFSUM. COMTRAFSTAT is not found in AM 6 Annex I or in the ACP texts. Both spellings come from the core's screen spec and the predecessor.",
        f"{S['mm']}: 'Generate COMTRAFSTAT', PDF p.34"),
     ST("aknldg", "acknowledge message (AKNLDG, ZEV)", r"\bAKNLDG\b|\bZEV\b|\backnowledge\b",
-       f"{S['am6i']}, ACKNOWLEDGE MESSAGE (AKNLDG), PDF p.5 ('acknowledge receipt of a message'); {S['am6j']}, J.2 operating signal ZEV (request to acknowledge a message), PDF p.9",
-       "In AM 6 an acknowledgement of a message is the AKNLDG message type; the interface's 'QSL receipt' is the ACP 131 operating signal. AM 6 Annexes I and J do not use QSL."),
+       f"{S['am6i']}, ACKNOWLEDGE MESSAGE (AKNLDG), PDF p.5 ('acknowledge receipt of a message'); {S['am6j']}, J.2 Common operating signals used in the handling of messages, PDF p.9",
+       "In AM 6 an acknowledgement of a message is the AKNLDG message type; the interface's 'QSL receipt' is the ACP 131 operating signal. AM 6 Annex I does not use QSL."),
     ST("exercise", "exercise / training message (ZEU)", r"\bexercise\b|\bZEU\b",
-       f"{S['am6j']}, J.2 operating signal ZEU (exercise message), PDF p.9; J.1.1.4 Exercise Messages and Notional Information, PDF p.2",
+       f"{S['am6j']}, J.2 Common operating signals used in the handling of messages, PDF p.9; J.1.1.4 Exercise Messages and Notional Information, PDF p.2",
        "The interface says TRAINING and 'practice'; the standards say exercise."),
     ST("monthly-report", "monthly report", r"\bmonthly report\b|\bMONTHLY\b",
        f"{S['am6i']}, INDIVIDUAL MEMBER MONTHLY REPORT, PDF p.17",
@@ -1544,9 +1544,14 @@ def render_md(d, layer_of):
 STD_BY_ID = {t["id"]: t for t in STANDARD_TERMS}
 
 
+# The per-string detail: vocab.json keeps the findings and the counts, the records go to local/ui-audit/vocab.full.json.
+DETAIL = {"records": None}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out-dir", default=DEFAULT_OUT)
+    ap.add_argument("--full-out", default=None, help="where vocab.full.json (every record, untracked) goes")
     ap.add_argument("--check", action="store_true", help="exit 1 when the files on disk differ from a fresh run")
     a = ap.parse_args(argv)
     names = sheetmod.profiles(SRC)
@@ -1556,7 +1561,8 @@ def main(argv=None):
         d = build(recs, digest, table, layer_of, ents, S)
         results[p] = (render_md(d, layer_of), d)
     md, data = sheetmod.combine(names, results, insert_after=3)
-    js = json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+    tracked, full = sheetmod.split_full(data, DETAIL)
+    js = json.dumps(tracked, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
     md_p = os.path.join(a.out_dir, "vocab.md")
     js_p = os.path.join(a.out_dir, "vocab.json")
     if a.check:
@@ -1568,6 +1574,7 @@ def main(argv=None):
         f.write(md)
     with open(js_p, "w", encoding="utf-8") as f:
         f.write(js)
+    sheetmod.write_full(sheetmod.full_dir(a.full_out, a.out_dir, DEFAULT_OUT), "vocab", full, indent=1, sort_keys=True)
     print(f"vocab: {data['strings']} strings, {sum(c['internal'] for c in data['counts_by_surface'].values())} internal; wrote {md_p} and {js_p}")
     if not data["state_word_type_check"]["match"]:
         print("vocab: WARNING the StateWord type and STATE_DEFS differ", file=sys.stderr)

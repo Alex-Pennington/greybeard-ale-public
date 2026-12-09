@@ -4,26 +4,38 @@
 
   python3 -I view.py
 
-run.sh starts it, as marscom, in ~/ale-scan. It serves http://127.0.0.1:8731/ to the Pi's own browser and binds
-127.0.0.1 only; it refuses any other address and takes no arguments. Standard library only.
+run.sh starts it, as marscom, in ~/ale-scan. The Pi is headless, so the page is open to the tester's home LAN (Alex,
+2026-12-07): http://<the Pi's LAN address>:8731/ or http://<hostname>.local:8731/ from any machine on his home
+network, and http://127.0.0.1:8731/ on the Pi itself. It takes no arguments. Standard library only.
+
+  Listens on 0.0.0.0:8731, every IPv4 address of the Pi, so a new DHCP lease needs no restart.
+  Clients: only loopback 127.0.0.0/8, the private LANs 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16, and link-local
+            169.254.0.0/16. Every other client, the marscom tunnel's 100.64.0.0/10 included, has its connection
+            closed before its request is read.
+  Host:     must be <name>:8731, where <name> is 127.0.0.1, localhost, this Pi's hostname, <hostname>.local, or an
+            IPv4 address of this Pi (case-insensitive), read again on every request; anything else is 404. This keeps
+            a page from another site out through DNS rebinding.
 
   GET /         one page, refreshed by a meta refresh every 10 s, no script and nothing loaded from elsewhere:
                 whether ale-scan is running and since when (from run.sh's own lines in ale-scan.log), the newest
                 WWV or clock line ale-scan wrote, and the log's last 40 lines, HTML-escaped.
   GET /healthz  "ok".
-Anything else is 404, and so is a request whose Host is not this page's own address. It reads only ale-scan.log
-beside this file; it writes nothing and takes no path from a request.
+Anything else is 404. It reads only ale-scan.log beside this file, and /proc/net/fib_trie for this Pi's addresses; it
+writes nothing and takes no path from a request.
 
 Deployed by tools/tester_scan.py from deploy/tester-scan/view.py.
 """
 import html
 import http.server
+import ipaddress
 import os
 import re
+import socket
 import sys
 import threading
 
-HOST = "127.0.0.1"
+HOST = "0.0.0.0"
+TEST_HOST = "127.0.0.1"  # the tests bind loopback only
 PORT = 8731
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOG = os.path.join(HERE, "ale-scan.log")
@@ -33,7 +45,9 @@ REFRESH_S = 10
 TITLE = "MARSCOM: your station"
 SCANNING = "Your station is scanning HFN"
 STOPPED = "Your station's scanner is stopped"
-HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+FIB_TRIE = "/proc/net/fib_trie"
+TUNNEL = ipaddress.IPv4Network("100.64.0.0/10")  # the marscom WireGuard tunnel's range (CGNAT), never served
+LANS = tuple(ipaddress.IPv4Network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
 # run.sh's own lines: "<UTC> run.sh: ale-scan starting", "... ale-scan exited N; restarting in 30 s", "... stopped"
 RUNNER_RE = re.compile(rb"^(\S+) run\.sh: (ale-scan starting|ale-scan exited -?\d+; restarting in 30 s|stopped)$")
@@ -42,10 +56,63 @@ WWV_RE = re.compile(rb"^ale-scan: .*(?:\bWWV\b|\bwwv\b|\bclock\b)")
 
 
 def check_address(host):
-    """The one address this page binds: 127.0.0.1. Any other is refused."""
-    if host != HOST:
+    """The address this page binds: 0.0.0.0. The tests bind 127.0.0.1; any other is refused."""
+    if host not in (HOST, TEST_HOST):
         raise ValueError(f"view.py binds {HOST} only, not {host!r}")
     return host
+
+
+def client_allowed(addr):
+    """True for a client on loopback (127/8), a private LAN (10/8, 172.16/12, 192.168/16) or link-local (169.254/16);
+    False for any other address, the tunnel's 100.64.0.0/10 among them, and for anything that is not IPv4."""
+    try:
+        ip = ipaddress.IPv4Address(addr)
+    except ValueError:
+        return False
+    if ip in TUNNEL:
+        return False
+    return ip.is_loopback or ip.is_link_local or (ip.is_private and any(ip in n for n in LANS))
+
+
+def parse_fib_trie(text):
+    """This machine's own IPv4 addresses: every "/32 host LOCAL" entry in /proc/net/fib_trie's text."""
+    out, last = set(), None
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("|-- "):
+            last = line[4:]
+        elif line.startswith("/32 host LOCAL") and last is not None:
+            out.add(last)
+    return out
+
+
+def local_addresses(path=FIB_TRIE):
+    """This machine's IPv4 addresses now, read from /proc/net/fib_trie; an unreadable file gives none."""
+    try:
+        with open(path, encoding="ascii", errors="replace") as f:
+            return parse_fib_trie(f.read())
+    except OSError:
+        return set()
+
+
+def host_allowed(host, hostname, addresses):
+    """True when the Host header is <name>:8731 and <name> (case-insensitive) is 127.0.0.1, localhost, hostname,
+    <hostname>.local or one of addresses (this machine's IPv4 addresses). Anything else is False."""
+    name, sep, port = (host or "").rpartition(":")
+    if not sep or port != str(PORT):
+        return False
+    name = name.lower()
+    names = {"127.0.0.1", "localhost"}
+    hostname = (hostname or "").lower()
+    if hostname:
+        names |= {hostname, hostname + ".local"}
+    if name in names:
+        return True
+    try:
+        ip = ipaddress.IPv4Address(name)
+    except ValueError:
+        return False
+    return str(ip) == name and name in addresses
 
 
 class LogState:
@@ -156,7 +223,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         raise AttributeError(name)
 
     def do_GET(self):
-        if self.headers.get("Host", "") not in HOSTS:
+        if not host_allowed(self.headers.get("Host", ""), socket.gethostname(), local_addresses()):
             return self.not_found()
         if self.path == "/healthz":
             return self.send(200, "ok\n", "text/plain; charset=utf-8")
@@ -170,22 +237,27 @@ class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
+    def verify_request(self, request, client_address):
+        """A client off loopback and the private LANs has its connection closed before its request is read."""
+        return client_allowed(client_address[0])
+
 
 def make_server(host=HOST, port=PORT, log=LOG):
-    """The server, bound to 127.0.0.1 and nothing else. port is PORT; the tests give 0."""
+    """The server, bound to 0.0.0.0 (the tests give 127.0.0.1) and nothing else. port is PORT; the tests give 0."""
     check_address(host)
     handler = type("BoundHandler", (Handler,), {"state": LogState(log)})
     srv = Server((host, port), handler)
-    if srv.server_address[0] != HOST:
+    if srv.server_address[0] != host:
         srv.server_close()
-        raise ValueError(f"view.py bound {srv.server_address[0]!r}, not {HOST}")
+        raise ValueError(f"view.py bound {srv.server_address[0]!r}, not {host}")
     return srv
 
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv:
-        sys.stderr.write("view.py takes no arguments: it serves http://%s:%d/ only\n" % (HOST, PORT))
+        sys.stderr.write("view.py takes no arguments: it serves %s:%d to loopback and the private LAN only\n"
+                         % (HOST, PORT))
         return 2
     srv = make_server()
     try:

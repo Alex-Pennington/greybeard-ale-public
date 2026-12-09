@@ -5,17 +5,20 @@
 // and w open the full HEALTH, CALLS and HEARD screens. One key gets here: n on the start screen,
 // and a click on the title bar's state word or any radio part of the status strip.
 // (The key is n: I would be i, STATION, with Caps Lock on.)
+// The new profile's layout `details-panels` adds, last, "what this box runs with" (BoxTable in parity/Settings.tsx), which
+// classic keeps on SETTINGS: read only, from what the core serves, and it reads its own sources.
 
 import { notFitted } from '../../frame/fit';
-import { useCallback } from 'react';
+import { Fragment, useCallback, useState } from 'react';
 import { useActions, useFrame, type Action } from '../../state/context';
 import { pathless, radioState } from '../../frame/radio-state';
 import css from '../../frame/frame.module.css';
 import { agoText, channelText, clockText, signalQualityText, usePolled } from '../radio/common';
 import { clockLine, gpsLines } from '../radio/Health';
 import { txRows } from '../radio/Calls';
-import { t, tt } from '../../sheet';
+import { layoutOf, t, tt } from '../../sheet';
 import { keyed } from '../radio/words';
+import { BoxTable } from './Settings';
 
 export const DETAILS_FEED_MS = 2000;
 export const DETAILS_HEARD_MS = 10_000;
@@ -31,13 +34,14 @@ export function Details() {
   const feed = usePolled(readFeed, DETAILS_FEED_MS, state.link);
   const heard = usePolled(readHeard, DETAILS_HEARD_MS, state.link);
   const station = state.layer === 'station';
+  const [boxAgain, setBoxAgain] = useState(0);
   const actions: Action[] = [
     ...(station ? [
       { ...keyed('radio-DETAILS', 'health'), run: () => dispatch({ type: 'open', screen: 'HEALTH' }) },
       { ...keyed('radio-DETAILS', 'calls'), run: () => dispatch({ type: 'open', screen: 'CALLS' }) },
       { ...keyed('radio-DETAILS', 'stations'), run: () => dispatch({ type: 'open', screen: 'HEARD' }) },
     ] : []),
-    { ...keyed('radio-DETAILS', 'again'), run: () => { void feed.load(); void heard.load(); } },
+    { ...keyed('radio-DETAILS', 'again'), run: () => { void feed.load(); void heard.load(); setBoxAgain((n) => n + 1); } },
     { ...keyed('radio-DETAILS', 'back'), run: () => dispatch({ type: 'back' }) },
   ];
   useActions(actions);
@@ -61,6 +65,8 @@ export function Details() {
   return (
     <section className={state.link === 'up' ? css.screen : `${css.screen} ${css.stale}`} data-testid="screen-DETAILS">
       <h1 data-testid="details-title" className={css.h1} {...tt('details-title')} />
+      {layoutOf('details-panels').map((id) => ({
+        table: <Fragment key="table">
       <table className={css.shown} data-testid="details-table">
         <tbody>
           <tr data-testid="details-state"><th data-testid="details-state-label" {...tt('details-state-label')} /><td data-testid="details-state-value" {...tt('details-state-value', { word: rs.word ?? '-', why: rs.why })} /></tr>
@@ -69,6 +75,8 @@ export function Details() {
           <tr data-testid="details-health"><th data-testid="details-health-label" {...tt('details-health-label')} /><td data-testid="details-health-value">{healthText}</td></tr>
         </tbody>
       </table>
+        </Fragment>,
+        panes: <Fragment key="panes">
       <div className={css.panes}>
         <div className={css.panel} data-testid="details-calls">
           <div data-testid="details-calls-title" className={css.panelTitle} {...tt('details-calls-title')} />
@@ -85,6 +93,9 @@ export function Details() {
           ))}
         </div>
       </div>
+        </Fragment>,
+        box: <BoxTable key="box" again={boxAgain} />,
+      } as Record<string, React.ReactNode>)[id] ?? null)}
       <p data-testid="details-hint" className={css.dim} {...tt(station ? 'details-hint.station' : 'details-hint')} />
     </section>
   );

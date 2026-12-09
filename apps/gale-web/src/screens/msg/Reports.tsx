@@ -3,9 +3,9 @@
 // (calls.ts W2_READS).
 //
 // Pick the first and last day (UTC) and the lines per page, then 1 station log, 2 COMTRAFSTAT or
-// 3 COMTRAFSUM. A date is typed as YYYY-MM-DD or moved in place: Up a day earlier, Down a day
+// 3 COMTRAFICSUM. A date is typed as YYYY-MM-DD or moved in place: Up a day earlier, Down a day
 // later, PgUp and PgDn a month, the wheel one day per notch (up earlier, as gale-term's), or a
-// click on the month grid beside it. COMTRAFSUM opens the core's draft in MSG-COMPOSE, to be
+// click on the month grid beside it. COMTRAFICSUM opens the core's draft in MSG-COMPOSE, to be
 // checked and sent like any message after its own question: nothing is sent from here.
 //
 // e (export) writes the report shown to the station's export folder, through the core's
@@ -34,7 +34,7 @@ export const LINES_MIN = 10;
 export const LINES_MAX = 200;
 
 /**
- * What COMTRAFSUM's RECEIVED leaves out (walk defect 7, by design in the core): it counts in-box
+ * What COMTRAFICSUM's RECEIVED leaves out (walk defect 7, by design in the core): it counts in-box
  * messages the core read as traffic (state received, src/api_inbox.cpp comtrafsum). Modem decodes,
  * stored whole with no content check, are not traffic yet, so they are in no count; INBOX lists
  * them. The screen says so rather than changing what the core counts.

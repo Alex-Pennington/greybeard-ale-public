@@ -7,7 +7,7 @@ import { voiceProfile } from '../core/voice';
 // (the heading line `routing` and the TO lines `to`), the subject as `subj` and the text as
 // `remarks`: To fills both addressee fields, and memberMap() says which key each member field
 // fills, for whatever template a draft names. A template with no subject field (FREE_FORM) gets
-// the subject as the text's first line, as gale-term does for the COMTRAFSUM draft.
+// the subject as the text's first line, as gale-term does for the COMTRAFICSUM draft.
 //
 // B (gale-term parity, gale_term.py:2099, 2177-2180): a template picker (compose_templates, read
 // once) and a precedence choice (the template's prec field and its choices), below Text so the
@@ -242,6 +242,10 @@ export function Compose() {
   const [procs, setProcs] = useState<ProcedureChoice[]>([]);
   const pickRefs = { template: useRef<HTMLSelectElement>(null), procedure: useRef<HTMLSelectElement>(null), prec: useRef<HTMLSelectElement>(null) };
   const [fields, setFields] = useState<FormField[] | null>(null);
+  /** The service the form on screen was fetched for ('' none): its defaults are that service's. */
+  const [formFor, setFormFor] = useState('');
+  /** The template and procedure the form on screen is for: a fetch for another service alone keeps it shown. */
+  const formOf = useRef('');
   const [title, setTitle] = useState('');
   /** The procedure compose_form says the form is in: shown until compose_templates answers. */
   const [formProc, setFormProc] = useState('');
@@ -253,6 +257,7 @@ export function Compose() {
   const [transport, setTransport] = useState('');
   const [picked, setPicked] = useState(draft?.service ?? '');
   const voiceInput = useRef<HTMLInputElement>(null);
+  const voiceSelection = useRef(0);
   const [voiceFile, setVoiceFile] = useState<{ service: string; profile: string; file: File }>();
   const [voicePick, setVoicePick] = useState("");
   const [modePick, setModePick] = useState<{ service: string; mode: string }>();
@@ -261,10 +266,12 @@ export function Compose() {
   });
   /** What is typed in the asked fields (askedFields), by template key; started afresh with each form. */
   const [more, setMore] = useState<Record<string, string>>({});
+  const [moreOpen, setMoreOpen] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [issues, setIssues] = useState<Issue[]>([]);
   const [preview, setPreview] = useState('');
   const live = useRef(true);
+  const draftRevision = useRef(0);
   /** The member field the cursor was last in: Ctrl+Shift+V pastes there. */
   // The first field the member still has to fill: To, else Subject, else Text (a reply_draft
   // fills To and Subject).
@@ -293,28 +300,6 @@ export function Compose() {
     };
   }, [api]);
 
-  useEffect(() => {
-    live.current = true;
-    setFields(null);
-    // A form fetched again starts unblinded: an error belongs to the form it was given for.
-    setLoadError(null);
-    api.compose_form({ template, procedure: draft?.procedure }).then((r) => {
-      if (!live.current) return;
-      if (!r.ok) setLoadError(String(r.error ?? t('compose-no-reply')));
-      else {
-        const got = (r.fields as FormField[]) ?? [];
-        // The asked fields start from a draft's values (reply_draft), else empty: never a made-up default.
-        setMore(Object.fromEntries(askedFields(got).map((f) => [f.key, draft?.values?.[f.key] ?? ''])));
-        setFields(got);
-        setTitle(String(r.title ?? template));
-        setFormProc(String(r.procedure ?? ''));
-      }
-    });
-    return () => {
-      live.current = false;
-    };
-  }, [api, template, draft?.procedure]);
-
   // The cursor is in the first field the member has to fill, from the first frame, before the
   // form's defaults arrive, so the first keys typed are never lost; nothing moves it afterwards.
   useEffect(() => {
@@ -332,6 +317,14 @@ export function Compose() {
   const secretAsked = (k: Asked) => blind || all.some((f) => keysFor(k).includes(f.key) && fieldSecret(f, all));
   const anySecret = blind || all.some((f) => fieldSecret(f, all));
   const shown = all.filter((f) => !filled.has(f.key));
+  // A profile whose layout names `fold` in compose-shown folds the rows after it under one line, opened by one key;
+  // compose-standard then lists the core's fields the standards set, which stay in view (UI review E15). Classic has no `fold`.
+  const shownLayout = layoutOf('compose-shown');
+  const foldAt = shownLayout.indexOf('fold');
+  const folds = foldAt >= 0;
+  const standard = folds ? layoutOf('compose-standard') : [];
+  const shownStandard = shown.filter((f) => !folds || standard.includes(f.key));
+  const shownMore = shown.filter((f) => folds && !standard.includes(f.key));
   const derived = all.filter((f) => map.to.includes(f.key));
   const precField = all.find((f) => f.key === 'prec');
   const prec = draft?.prec ?? String(precField?.default ?? 'R');
@@ -365,6 +358,49 @@ export function Compose() {
     : picked ? t('compose-service-picked', { name: serviceName(picked), why: notHeld })
     : only ? t('compose-service-only', { name: serviceName(only), why: notHeld })
     : t('compose-service-unknown', { why: notHeld });
+
+  // The form, for the message's service (the core's docs/api.md, compose_form `service`): its
+  // defaults are that service's, its own address in the originator's lines. Every key but the
+  // member's own goes in the request as the form gives it, so a form fetched for no service would
+  // send the station's call as the originator in every service. It is fetched again when the
+  // service changes; with no service yet (no To) it is the form for none, and still composes.
+  useEffect(() => {
+    let on = true;
+    live.current = true;
+    const of = `${template}\u0000${draft?.procedure ?? ''}`;
+    // Another service alone keeps the form shown and what is typed in it; a new template or
+    // procedure starts afresh.
+    const fresh = formOf.current !== of;
+    if (fresh) {
+      setFields(null);
+      // A form fetched again starts unblinded: an error belongs to the form it was given for.
+      setLoadError(null);
+    }
+    api.compose_form({ template, procedure: draft?.procedure, ...(service ? { service } : {}) }).then((r) => {
+      if (!on || !live.current) return;
+      if (!r.ok) {
+        setLoadError(String(r.error ?? t('compose-no-reply')));
+        formOf.current = '';
+      } else {
+        const got = (r.fields as FormField[]) ?? [];
+        // The asked fields start from a draft's values (reply_draft), else empty: never a made-up
+        // default. For another service alone, what is typed stays.
+        setMore((was) => Object.fromEntries(askedFields(got).map((f) => [f.key, (!fresh ? was[f.key] : undefined) ?? draft?.values?.[f.key] ?? ''])));
+        setLoadError(null);
+        setFields(got);
+        setFormFor(service);
+        formOf.current = of;
+        setTitle(String(r.title ?? template));
+        setFormProc(String(r.procedure ?? ''));
+      }
+    });
+    return () => {
+      on = false;
+      live.current = false;
+    };
+  }, [api, template, draft?.procedure, service]);
+  /** The form on screen is for the message's service: until then its defaults are another's. */
+  const formReady = fields !== null && formFor === service;
   const tpl = templates.find((t) => t.id === template);
   /** The template may go in the message's service; one whose services the core doesn't name is left to the core. */
   const offered = (t: TemplateChoice) => !service || !t.services || t.services.includes(service);
@@ -411,8 +447,8 @@ export function Compose() {
 
   // The procedure goes in the request only when one is picked (or a reply names one): left out, the
   // core uses the template's usual one, which is what COMPOSE shows.
-  const fieldsToSend = () => {
-    const req = buildRequest(template, all, vals, draft?.prec, draft?.values, more);
+  const fieldsToSend = (form: readonly FormField[] = all) => {
+    const req = buildRequest(template, form, vals, draft?.prec, draft?.values, more);
     if (draft?.procedure) req.procedure = draft.procedure;
     if (payloadMode) {
       req.service = service;
@@ -432,7 +468,7 @@ export function Compose() {
   }, [fields, draft?.prec]);
 
   const checkTyped = async () => {
-    if (!fields || !(vals.to_station || vals.subject || vals.text || Object.values(more).some(Boolean))) return;
+    if (!formReady || !(vals.to_station || vals.subject || vals.text || Object.values(more).some(Boolean))) return;
     const r = await api.compose_check(fieldsToSend());
     if (!live.current || !r.ok) return;
     setIssues(Array.isArray(r.issues) ? (r.issues as Issue[]) : []);
@@ -442,7 +478,7 @@ export function Compose() {
   const send = () => {
     // The form first, as checkTyped waits for it: without its fields the request has no address
     // keys, and the core's check would name a field the member did fill. No question, nothing sent.
-    if (!fields) {
+    if (!fields || loadError !== null) {
       return say(loadError !== null ? t('compose-say-form-unreadable', { error: loadError }) : t('compose-say-form-loading'), true);
     }
     const to = vals.to_station.trim();
@@ -458,13 +494,24 @@ export function Compose() {
     if (service && tpl && !offered(tpl)) return say(t('compose-say-template-refused', { service: serviceName(service), title: tpl.title }), true);
     if (service && tpl && procedure && !procOffered.includes(procedure)) return say(t('compose-say-procedure-refused', { service: serviceName(service), name: procName(procedure) }), true);
     // An empty To carries no service: the core's check says To is empty, beside the field.
-    const req = service ? { ...fieldsToSend(), service } : fieldsToSend();
+    const reqOf = (form: readonly FormField[]) => (service ? { ...fieldsToSend(form), service } : fieldsToSend(form));
+    // The form for this service, as for no other: its defaults carry the service's own address. A
+    // send made before the form for a new service has come fetches that form inside the question's
+    // check, before anything is checked or written.
+    let req = reqOf(all);
+    const stale = !formReady;
+    const submittedRevision = draftRevision.current;
     ask({
       title: sendTitle(vals.subject.trim(), to, draft?.replyTo),
       gate: 'traffic',
       // The message's service (its address's), and the answered message's: they are one, or it is a crossing.
       service: { items: draft?.replyTo ? [service, draft.service] : [service], what: draft?.replyTo ? t('compose-ask-what-reply', { to, replyTo: draft.replyTo }) : t('compose-ask-what-message', { to }), text: () => Object.values(req).join('\n') },
       check: async () => {
+        if (stale) {
+          const f = await api.compose_form({ template, procedure: draft?.procedure, ...(service ? { service } : {}) });
+          if (!f.ok) return { ok: false, text: t('compose-say-form-unreadable', { error: String(f.error ?? t('compose-no-reply')) }) };
+          req = reqOf((f.fields as FormField[]) ?? []);
+        }
         const chk = await api.compose_check(req);
         if (!chk.ok) return { ok: false, text: t('compose-say-not-sent', { why: String(chk.error ?? t('compose-no-reply')) }) };
         const got = Array.isArray(chk.issues) ? (chk.issues as Issue[]) : [];
@@ -489,7 +536,22 @@ export function Compose() {
       // A burst send (gale-key): it writes the message; the question keys it (confirm/controller.ts).
       write: async () => {
         const r = await api.compose_send(req);
-        if (r.ok && live.current) {
+        // The write can finish after the operator has started revising the draft.
+        if (r.ok && live.current && draftRevision.current !== submittedRevision) {
+          const hidden = (Object.keys(vals) as Asked[]).filter(secretAsked);
+          const hiddenMore = asked.filter((f) => fieldSecret(f, all)).map((f) => f.key);
+          // Clear submitted hidden values that have not been replaced.
+          if (hidden.length) setVals((current) => {
+            const next = { ...current };
+            for (const key of hidden) if (next[key] === vals[key]) next[key] = '';
+            return next;
+          });
+          if (hiddenMore.length) setMore((current) => {
+            const next = { ...current };
+            for (const key of hiddenMore) if (next[key] === more[key]) next[key] = '';
+            return next;
+          });
+        } else if (r.ok && live.current) {
           setVals(EMPTY);
           setMore(Object.fromEntries(asked.map((f) => [f.key, ''])));
           setPicked('');
@@ -513,6 +575,7 @@ export function Compose() {
       say(t('compose-say-voice-empty'), true);
       return;
     }
+    const submittedSelection = voiceSelection.current;
     ask({
       title: t('compose-voice-title', { to }),
       gate: 'traffic',
@@ -537,7 +600,8 @@ export function Compose() {
         }
         const clip_b64 = btoa(String.fromCharCode(...new Uint8Array(data)));
         const reply = await api.send_voice({ to, service, profile: voiceId, clip_b64 });
-        if (reply.ok && live.current) {
+        // The operator can select another file before the core finishes the first write.
+        if (reply.ok && live.current && voiceSelection.current === submittedSelection) {
           setVoiceFile(undefined);
           if (voiceInput.current) voiceInput.current.value = '';
         }
@@ -573,6 +637,7 @@ export function Compose() {
     setIssues([]);
     setPreview('');
     // A new template starts from its own usual precedence.
+    ++draftRevision.current;
     dispatch({ type: 'draftSet', template: id, prec: pick?.prec || undefined });
   };
   const pickProcedure = (id: string) => {
@@ -583,10 +648,12 @@ export function Compose() {
     setIssues([]);
     setPreview('');
     // The template's usual one is kept as no pick, so the draft names a procedure only when it is another.
+    ++draftRevision.current;
     dispatch({ type: 'draftSet', procedure: id === tpl?.procedure ? '' : id });
   };
   const pickPrec = (p: string) => {
     if (questionOpen) return say(t('compose-say-answer-first'), true);
+    ++draftRevision.current;
     dispatch({ type: 'draftSet', prec: p });
   };
 
@@ -620,6 +687,7 @@ export function Compose() {
     { ...COMPOSE_KEYS.template, run: () => pickRefs.template.current?.focus() },
     { ...COMPOSE_KEYS.procedure, run: () => pickRefs.procedure.current?.focus() },
     { ...COMPOSE_KEYS.urgency, run: () => pickRefs.prec.current?.focus() },
+    ...(folds ? [{ ...COMPOSE_KEYS.more, run: () => setMoreOpen((o) => !o) }] : []),
     { ...COMPOSE_KEYS.back, run: leave },
   ]);
 
@@ -630,6 +698,7 @@ export function Compose() {
   };
   // A pick is for the address it was made for: another address in To is asked afresh.
   const set = (k: Asked, v: string) => {
+    ++draftRevision.current;
     if (k === 'to_station' && v.trim() !== vals.to_station.trim()) {
       setPicked('');
       setModePick(undefined);
@@ -660,6 +729,7 @@ export function Compose() {
             <select id="f-service" data-testid="f-service" className={css.input} value={picked} disabled={questionOpen}
               onFocus={() => dispatch({ type: 'hover', help: t('compose-help-service') })}
               onChange={(e) => {
+                ++draftRevision.current;
                 setPicked(e.target.value);
                 setModePick(undefined);
               }}>
@@ -698,7 +768,10 @@ export function Compose() {
             onFocus: () => dispatch({ type: 'hover', help: (t('compose-help-field', { label: f.label, hint: f.hint ?? '' }) + (f.example ? t('compose-help-example', { example: f.example }) : '')).trim() }),
             onBlur: () => void checkTyped(),
           };
-          const put = (v: string) => setMore({ ...more, [f.key]: v });
+          const put = (v: string) => {
+            ++draftRevision.current;
+            setMore({ ...more, [f.key]: v });
+          };
           const issue = issues.find((i) => i.level === 'error' && i.field === f.key);
           return (
             <div key={f.key} style={{ display: 'contents' }}>
@@ -725,7 +798,10 @@ export function Compose() {
           <>
             <label data-testid="compose-transport-label" className={css.fieldLabel} htmlFor="f-transport" {...tt('compose-transport-label')} />
             <select id="f-transport" data-testid="f-transport" className={css.input} value={transport} disabled={questionOpen}
-              onChange={(e) => setTransport(e.target.value)}>
+              onChange={(e) => {
+                ++draftRevision.current;
+                setTransport(e.target.value);
+              }}>
               <option value="" {...tt('f-transport-auto')} />
               <option value="arq" {...tt('f-transport-arq')} />
               <option value="non-arq" {...tt('f-transport-non-arq')} />
@@ -740,7 +816,10 @@ export function Compose() {
           <>
             <label data-testid="compose-payload-mode-label" className={css.fieldLabel} htmlFor="f-payload-mode" {...tt('compose-payload-mode-label')} />
             <select data-testid="f-payload-mode" id="f-payload-mode" className={css.input} value={payloadMode} disabled={questionOpen}
-              onChange={(e) => setModePick({ service, mode: e.target.value })}>
+              onChange={(e) => {
+                ++draftRevision.current;
+                setModePick({ service, mode: e.target.value });
+              }}>
               {payloadModes.map((mode) => <option key={mode} value={mode}>{mode}</option>)}
             </select>
           </>
@@ -761,6 +840,7 @@ export function Compose() {
             <label data-testid="compose-voice-clip-label" className={css.fieldLabel} htmlFor="f-voice-clip" {...tt('compose-voice-clip-label', { name: voice.name })} />
             <input data-testid="f-voice-clip" key={service + voiceId} ref={voiceInput} id="f-voice-clip" type="file" accept={voice.suffix} disabled={questionOpen}
               onChange={(e) => {
+                ++voiceSelection.current;
                 const file = e.currentTarget.files?.[0];
                 setVoiceFile(file ? { service, profile: voiceId, file } : undefined);
               }} />
@@ -807,7 +887,8 @@ export function Compose() {
       </>
     ),
   };
-  // The shown table's rows by id, in the order the sheet's layout gives (compose-shown).
+  // The shown table's rows by id, in the order the sheet's layout gives (compose-shown); the ids after `fold` only while it is open.
+  const shownIds = shownLayout.filter((_, i) => !folds || i <= foldAt || moreOpen);
   const shownParts: Record<string, ReactNode> = {
     'derived': (
       <>
@@ -824,9 +905,39 @@ export function Compose() {
           {shown.map((f) => (
             <tr key={f.key} data-testid={`shown-${f.key}`}>
               <th data-testid="shown-field-label" data-text-id="core">{f.label}</th>
-              <td data-testid="shown-field-value">{fieldSecret(f, all) ? secretShown() : shownValue(f.key, f.key === 'prec' ? prec : String(f.default ?? ''))}</td>
+              <td data-testid="shown-field-value">{fieldSecret(f, all) ? secretShown() : shownValue(f.key, f.key !== 'prec' ? String(f.default ?? '') : prec)}</td>
             </tr>
           ))}
+      </>
+    ),
+    'shown-standard': (
+      <>
+          {shownStandard.map((f) => (
+            <tr key={f.key} data-testid={`shown-${f.key}`}>
+              <th data-testid="shown-field-label" data-text-id="core">{f.label}</th>
+              <td data-testid="shown-field-value">{fieldSecret(f, all) ? secretShown() : shownValue(f.key, f.key !== 'prec' ? String(f.default ?? '') : prec)}</td>
+            </tr>
+          ))}
+      </>
+    ),
+    'shown-more': (
+      <>
+          {shownMore.map((f) => (
+            <tr key={f.key} data-testid={`shown-${f.key}`}>
+              <th data-testid="shown-field-label" data-text-id="core">{f.label}</th>
+              <td data-testid="shown-field-value">{fieldSecret(f, all) ? secretShown() : shownValue(f.key, String(f.default ?? ''))}</td>
+            </tr>
+          ))}
+      </>
+    ),
+    'fold': (
+      <>
+          {folds && (
+            <tr data-testid="shown-more">
+              <th data-testid="shown-more-label" {...tt('shown-more-label', { n: shownMore.length + 2 + (keyField ? 0 : 1) })} />
+              <td data-testid="shown-more-value" {...tt(moreOpen ? 'shown-more-closes' : 'shown-more-opens', { key: COMPOSE_KEYS.more.show ?? COMPOSE_KEYS.more.key })} />
+            </tr>
+          )}
       </>
     ),
     'class': (
@@ -891,10 +1002,10 @@ export function Compose() {
           {otherIssues.map((i, n) => <li data-testid="issues-other-item" data-text-id="core" key={n}>{i.text} {i.fix}</li>)}
         </ul>
       )}
-      <table className={css.shown} data-testid="shown">
+      <table className={css.shown} data-testid="shown" data-lists={listsRead ? 'read' : 'loading'}>
         <caption data-testid="shown-caption">{t('shown-caption')}{title ? t('shown-caption-title', { title }) : ''}</caption>
         <tbody>
-          {layoutOf('compose-shown').map((id) => <Fragment key={id}>{shownParts[id]}</Fragment>)}
+          {shownIds.map((id) => <Fragment key={id}>{shownParts[id]}</Fragment>)}
         </tbody>
       </table>
       {preview && <pre className={css.preview} data-testid="preview" data-text-id="core">{preview.replace(/\r+\n/g, '\n')}</pre>}

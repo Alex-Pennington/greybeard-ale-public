@@ -37,12 +37,13 @@ values. No service's name is in this code.
   {"version": 1, "service": "S", "channels": [{"label": "L", "dial_hz": N, "mode": "USB"}, ...]}
 
 A row may also carry "use" (what it is for, never a frequency) and "ant_rx"/"ant_tx" (the tuner
-ports, 1 or 2).
+ports, 1 or 2). An ALE follow-on row declares both "ale_net" and "ale_role".
 """
 import json
 import os
 import re
 import sys
+from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import services  # noqa: E402  (the same file rules, and the service name rule)
@@ -53,7 +54,10 @@ VERSION = 1
 LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.+-]{0,31}$")
 MODES = ("USB", "LSB", "AM", "FM", "CW")
 ROW_KEYS = ("label", "dial_hz", "mode")
-OPTIONAL_KEYS = ("use", "ant_rx", "ant_tx")  # what the core and the tuner take with the label
+OPTIONAL_KEYS = ("use", "ant_rx", "ant_tx", "ale_net", "ale_role")
+ALE_NET_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
+ALE_ROLES = ("calling", "voice", "data")
+ALE_DIAL_UNIT_HZ = 100  # MIL-STD-188-141B Appendix A Figure A-61
 USE_RE = re.compile(r"^[ -~]{0,40}$")
 FOUR_DIGITS = re.compile(r"\d{4}")  # a use is never a frequency
 MATCH_HZ = 50  # the core's match: two dials closer than this are one channel
@@ -96,6 +100,10 @@ def _check(obj, stem):
         for k in ("ant_rx", "ant_tx"):
             if k in r and (isinstance(r[k], bool) or r[k] not in (1, 2)):
                 raise Refused("%s (%s): %s must be 1 or 2" % (where, r["label"], k))
+        if "ale_net" in r or "ale_role" in r:
+            net, role = r.get("ale_net"), r.get("ale_role")
+            if not isinstance(net, str) or not ALE_NET_RE.fullmatch(net) or role not in ALE_ROLES:
+                raise Refused("%s: ALE follow-on needs ale_net and ale_role (calling, voice or data)" % where)
         if r["label"] in seen:
             raise Refused("label %s is in the file twice" % r["label"])
         seen.add(r["label"])
@@ -154,6 +162,41 @@ def by_label(tables):
         for r in rows:
             out.setdefault(r["label"], []).append(dict(r))
     return out
+
+
+def follow_on(rows, table, calling_label, role, *, automatic, wire=None):
+    """Eligible rows in table order, or one local match to an incoming wire offer.
+
+    This station's channel record declares one dial and one sideband per row.
+    A split offer therefore has no matching row.
+    """
+    if role not in ("voice", "data") or (automatic and role == "voice"):
+        return []
+    svc = table["service"]
+    calling = [r for r in rows if r["service"] == svc and r["label"] == calling_label]
+    if len(calling) != 1 or calling[0].get("ale_role") != "calling":
+        return []
+    net = calling[0]["ale_net"]
+    traffic = [r for r in rows if r["service"] == svc and r.get("ale_net") == net
+               and r.get("ale_role") in ("data", "voice")]
+    dial_counts = Counter((r["dial_hz"], r["mode"]) for r in traffic)
+    matches = []
+    for row in traffic:
+        dial, mode = row["dial_hz"], row["mode"]
+        if row["ale_role"] != role or dial_counts[dial, mode] != 1:
+            continue
+        units, remainder = divmod(dial, ALE_DIAL_UNIT_HZ)
+        # The row's sideband goes on the wire (Figure A-61); the radio tunes every claim's channel in its own
+        # data mode (the table's default_mode, never a sideband), so the two are not compared.
+        if remainder or mode not in ("USB", "LSB"):
+            continue
+        if dial == calling[0]["dial_hz"]:
+            continue
+        if wire is not None and wire != (units, units, mode, mode):
+            continue
+        if services.key_refusal(table, dial, data=role == "data", automatic=automatic) is None:
+            matches.append(row)
+    return [] if wire is not None and len(matches) != 1 else matches
 
 
 def find(tables, service, label=None, dial_hz=None):

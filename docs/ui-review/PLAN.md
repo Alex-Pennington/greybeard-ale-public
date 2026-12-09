@@ -565,11 +565,41 @@ is used. The walk coordinator owns the harness (rule 1, `ROADMAP.md:350`), so th
    "linked".
 3. If they disagree, file the disagreement to the core's owner, and the UI shows the station controller's view.
 
+**Measured (T1, core `2337b27` = saga/feat/appliance-core; step "link up / link ended: status.link and ale_calls read at the
+same moment on both stations", `tools/agent_walk.py` `link_sources`, in T1's ALE case; one full T1 run, exit 0).** Both
+stations of the pair, `status` then `ale_calls` back to back:
+
+| Moment | `status.link` (both stations) | `status.linked` | `ale_calls.linked` | Same? |
+|---|---|---|---|---|
+| Link up | `reachable` false, `source` "ale-scan", `links_reported` false, no station up | absent from `status` | caller side: one link, role `caller`; called side: one link, role `called` | No |
+| Link ended | the same | absent | empty on both | Yes (both say no link) |
+
+So the two disagree while a link is up: `status.link` is the scanner's link state read from ale-scan's control socket
+(`--link-socket`, `docs/api.md` "status"), and T1's stand has no scanner (`reachable` false, `links_reported` false), so it
+reports no link. `ale_calls.linked`, the station controller's view, reports the link on both stations, with the role.
+What this does not show: `status.link` on a station whose scanner runs. T1 has no scanner, so it cannot answer that. Under
+step 3 the UI shows the station controller's view (`ale_calls`).
+
 ### Task 3.2: does a loaded key come into "Keys now"? (E5)
 
 1. T1 loads a made-up tape that is current today, then reads `rally_status.keys_now` and `keys_list`.
 2. The result decides E5's fix. If the key comes into use, KEYS needs wording only. If it does not, KEYS needs the
    layout in Phase 5, with the rule for when a held key comes into use taken from the core's source.
+
+**Measured (T1, core `2337b27`; step "a made-up key tape current today, loaded at A: rally_status.keys_now and keys_list
+read", `tools/agent_walk.py` `key_tape_reads`, first step of T1's ALE case; one full T1 run, exit 0).** A made-up pna-aes
+tape (3 daily keys, the first from 00:00Z today to 00:00Z tomorrow; secrets are hashes of a fixed phrase; the core's
+`keys.cpp` `format_tape` format, with the `COMPLIANCE` line), loaded with `key_import` at 11:43Z the same day, then wiped
+with `key_zeroize`:
+
+- `key_import`: ok, added 3, already 0, expired 0, `compliance` "CNSA 2.0 compliant".
+- `keys_list`: three keys; the first `state` "current", `usable` true; the other two `state` "next".
+- `rally_status.keys_now`: one key, the tape's first (today's) key.
+
+So a loaded key that is current today comes into "Keys now" at once. The core's rule (`api_server.cpp` `rally_status`) lists
+the keyring's `for_sending()` keys. This reads only a tape current today; a tape starting later, or one already past, was not
+loaded, so when a held key comes into use at its start time is not measured here. By step 2's own terms the result is "the key
+comes into use": KEYS needs wording only for the key current today.
 
 ---
 
@@ -929,7 +959,7 @@ screens/settings/acts.ts:570
    - *Training*, as now: no standard basis. ACP 167(I) defines Training as modem equalization (PDF p.202).
    - *Practice traffic*: no standard basis found, and no collision.
    - *Exercise*: ACP 167(I), Exercise, Communications (PDF p.106); AM 6 Annex J (FOUO), J.1.1.4 (PDF p.2) and
-     signal ZEU (PDF p.9). In the standards, exercise traffic goes on the air marked as exercise, while this
+     J.2 (PDF p.9). In the standards, exercise traffic goes on the air marked as exercise, while this
      mode keeps everything off the air. COMPOSE already has an "Exercise name" row for the EXER set.
    - *COMEX*: AM 6 Annex I (SEP 2019), "In MARS refer to exercises as MARS COMEX" (PDF p.3). The same
      on-the-air difference applies.

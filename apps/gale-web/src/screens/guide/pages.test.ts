@@ -31,9 +31,17 @@ describe('the core\'s own guide pages (src/core/core-guide, a copy of the core\'
     const listed = (g.handle({ cmd: 'guide_list' }, ctx).pages as { id: string }[]).map((p) => p.id).filter((id) => !/^(FORM|TYPE)-/.test(id));
     expect(listed).toEqual(core);
   });
+  it('SETTINGS, DETAILS and KEYS have a page of their own (UI review Phase 7)', () => {
+    const g = new StubGuide();
+    for (const screen of ['SETTINGS', 'DETAILS', 'KEYS']) {
+      const r = g.handle({ cmd: 'guide_help', screen }, ctx);
+      expect(r.found, screen).toBe(true);
+      expect((r.page as { id: string }).id, screen).toBe(screen);
+    }
+  });
   it('a screen the core has no page for: found false, and the core\'s MAIN page', () => {
     const g = new StubGuide();
-    for (const screen of ['DETAILS', 'SETTINGS', 'RX-LOG', 'NO-DATA']) {
+    for (const screen of ['RX-LOG', 'NO-DATA']) {
       const r = g.handle({ cmd: 'guide_help', screen }, ctx);
       expect(r.found, screen).toBe(false);
       expect(r.asked, screen).toBe(screen);

@@ -4,6 +4,8 @@
 // screens too), MSG-VIEW goes back to the in box, and a question asked on the old store closes.
 // jsdom events are untrusted, so a question opens here and is never answered: the yes is proven
 // in acts.test.ts and the Playwright walks.
+import { screenDef } from '../../screens';
+import { t as expectedSheetText } from '../../sheet';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../../App';
@@ -50,12 +52,14 @@ describe('TRAINING is a Station screen', () => {
     const { core } = setup();
     key('t');
     expect(id()).toBe('MAIN');
-    expect(help()).toMatch(/under Station setup: press F8 first/);
+    expect(help()).toBe(sheetT('note.station-only', { what: screenDef('TRAINING').label }));
     key('F8');
     key('t');
     expect(id()).toBe('TRAINING');
-    await waitFor(() => expect(screen.getByTestId('training-on').textContent).toMatch(/^OFF/));
-    expect(screen.getByTestId('training-real').textContent).toBe('3 received, 0 waiting to send, 0 no frame ACK; modem decodes and messages waiting for the key are not counted');
+    await waitFor(() => expect(screen.getByTestId('training-on').textContent).toBe(sheetT('training-on.off')));
+    expect(screen.getByTestId('training-real').textContent).toBe(sheetT('training-real.counts', {
+      received: 3, waiting: 0, key: '', unacked: 0, again: '', emcon: '',
+    }) + sheetT('training-real.leaves'));
     key('t');
     const q = await screen.findByTestId('confirm');
     expect(q.textContent).toContain(sheetT('training-ask.on.ask'));
@@ -68,7 +72,7 @@ describe('TRAINING is a Station screen', () => {
     await screen.findByTestId('training-state');
     key('R');
     const q = await screen.findByTestId('confirm');
-    expect(q.textContent).toMatch(/Start the practice over\?/);
+    expect(q.textContent).toContain(expectedSheetText('training-reload.ask'));
     expect(q.textContent).toContain(sheetT('training-reload.l3'));
   });
   it('in the Operate layer there is no way in or out', async () => {

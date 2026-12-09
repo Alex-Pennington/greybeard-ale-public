@@ -11,6 +11,7 @@
 #include "api/modem.h"
 #include "modem/m110a_codec.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <vector>
@@ -100,6 +101,39 @@ void d1d2() {
     }
 }
 
+void serial_chunks(Mode mode) {
+    for (bool shaping : {false, true}) {
+        TxConfig config;
+        config.mode = mode;
+        config.use_pulse_shaping = shaping;
+        ModemTX serial(config);
+        const size_t block_bits = serial.serial_block_bits();
+        const size_t expected = mode_bitrate(mode) * (mode_is_long(mode) ? 48 : 6) / 10;
+        check(block_bits == expected, "serial block size matches the air rate and interleaver span");
+        if (!block_bits) return;
+
+        const auto bytes = payload((2 * block_bits + 31) / 8);
+        std::vector<int> bits(bytes.size() * 8);
+        for (size_t i = 0; i < bits.size(); ++i) bits[i] = (bytes[i / 8] >> (i % 8)) & 1;
+        auto whole = ModemTX(config).encode(bytes);
+        auto preamble = serial.begin_serial();
+        check(whole.ok() && preamble.ok(), "serial and whole-burst encoders start");
+        if (!whole.ok() || !preamble.ok()) return;
+
+        Samples chunks = preamble.value();
+        check(!serial.encode_serial({1}, false).ok(), "partial nonfinal block refused");
+        for (size_t i = 0; i < bits.size(); i += block_bits) {
+            const size_t end = std::min(i + block_bits, bits.size());
+            auto chunk = serial.encode_serial({bits.begin() + i, bits.begin() + end}, end == bits.size());
+            check(chunk.ok(), "serial chunk encode");
+            if (!chunk.ok()) return;
+            chunks.insert(chunks.end(), chunk.value().begin(), chunk.value().end());
+        }
+        check(chunks == whole.value(), mode_name(mode).c_str());
+        check(!serial.encode_serial({}, true).ok(), "finished stream refuses another chunk");
+    }
+}
+
 void rate() {
     for (float sr : {8000.0f, 9600.0f, 44100.0f, 48000.0f}) {
         const bool want = sr == 48000.0f;
@@ -126,6 +160,9 @@ void rate() {
 int main() {
     level();
     d1d2();
+    for (Mode mode : MODES) serial_chunks(mode);
+    serial_chunks(Mode::M75_SHORT);
+    serial_chunks(Mode::M75_LONG);
     rate();
     printf(failures ? "test_modem_tx: %d FAILED\n" : "test_modem_tx: all passed\n", failures);
     return failures ? 1 : 0;

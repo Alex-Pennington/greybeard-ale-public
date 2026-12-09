@@ -16,6 +16,8 @@ test('take duty, keep the station log, and leave a turnover', async ({ page }) =
   await page.routeWebSocket('ws://127.0.0.1:4101/ws', (socket) => {
     socket.onMessage((message) => {
       const { rid, expect_store, ...request } = JSON.parse(String(message));
+      // The screen-profile row is read by the app, not by this recording: the core has none to give (#166).
+      if (request.cmd === 'settings_list') return void socket.send(JSON.stringify({ ok: false, error: 'not in this recording', rid }));
       const fields = Object.keys(request);
       const matches = pairs.filter(({ request: sample }) => Object.keys(sample).length === fields.length
         && fields.every((field) => request[field] === sample[field]));

@@ -1,5 +1,6 @@
 // MSG-INBOX and MSG-VIEW rendered against the stub core: keys and mouse (jsdom events are untrusted, so
 // a question opens here and its yes is proven in acts.test.ts and the Playwright walk).
+import { t as expectedSheetText } from '../../sheet';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../App';
@@ -23,6 +24,9 @@ const key = (k: string, extra: Partial<KeyboardEventInit> = {}) => fireEvent.key
 const idOf = (testid: string) => screen.getByTestId(testid).getAttribute('data-id');
 const selected = (list: string) => document.querySelector(`[data-testid^="${list}-row-"][aria-selected="true"]`)?.getAttribute('data-id');
 
+const workflowText = (state: 'NEW' | 'READ') =>
+  expectedSheetText('in-state', { word: expectedSheetText(`in-state-${state}`), state });
+
 describe('MSG-INBOX', () => {
   it('m opens it from MAIN; rows newest first in the spec columns, in plain words first', async () => {
     setup();
@@ -30,10 +34,12 @@ describe('MSG-INBOX', () => {
     await screen.findByTestId('inbox-row-0');
     expect(screen.getByTestId('screen-id').textContent).toBe('MSG-INBOX');
     const heads = [...document.querySelectorAll('[data-testid="inbox"] th')].map((x) => x.textContent);
-    expect(heads).toEqual(['#', 'DTG', 'Urgency (PREC)', 'From', 'To', 'Message (MSG ID)', 'State']);
+    expect(heads).toEqual(
+      ['record', 'dtg', 'prec', 'from', 'to', 'id', 'state'].map((column) => expectedSheetText(`msg-col-${column}`)),
+    );
     expect(idOf('inbox-row-0')).toBe('AAM493-7');
-    expect(screen.getByTestId('inbox-row-0').textContent).toContain('New (NEW)');
-    expect(screen.getByTestId('inbox-row-1').textContent).toContain('Priority (P)');
+    expect(screen.getByTestId('inbox-row-0').textContent).toContain(workflowText('NEW'));
+    expect(screen.getByTestId('inbox-row-1').textContent).toContain(expectedSheetText('prec-word', { word: expectedSheetText('prec-P'), letter: 'P' }));
   });
 
   it('Down, Up, End and Home move the selection; Enter opens MSG-VIEW and marks it read, without a question', async () => {
@@ -41,7 +47,7 @@ describe('MSG-INBOX', () => {
     await screen.findByTestId('inbox-row-0');
     expect(selected('inbox')).toBeUndefined(); // B1: nothing is selected until the operator selects
     key('Enter');
-    expect(screen.getByTestId('help-line').textContent).toMatch(/pick a message first/);
+    expect(screen.getByTestId('help-line').textContent).toBe(expectedSheetText('msg.pick-first'));
     key('ArrowDown');
     expect(selected('inbox')).toBe('AAM493-7');
     key('ArrowDown');
@@ -56,7 +62,7 @@ describe('MSG-INBOX', () => {
     expect(screen.queryByTestId('confirm')).toBeNull();
     expect(calls(core, 'get').map((c) => c.read)).toEqual(['Y']);
     expect(core.inbox[0].state).toBe('READ');
-    await waitFor(() => expect(screen.getByTestId('view-state').textContent).toBe('Read (READ) · Unconfirmed'));
+    await waitFor(() => expect(screen.getByTestId('view-state').textContent).toBe(expectedSheetText('in-state.delivery', { workflow: workflowText('READ'), delivery: expectedSheetText('delivery-unconfirmed') })));
     key('Escape');
     await screen.findByTestId('inbox-row-0');
     expect(selected('inbox')).toBe('AAM493-7');
@@ -119,30 +125,32 @@ describe('MSG-INBOX', () => {
     await screen.findByTestId('inbox-row-0');
     key('ArrowDown');
     key('k');
-    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toBe('QSL AAM493-7: marked (nothing sent; K sends the receipt)'));
+    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toBe(expectedSheetText('do-qsl.done', { id: 'AAM493-7' })));
     expect(screen.queryByTestId('confirm')).toBeNull();
     expect(calls(core, 'qsl')).toEqual([{ cmd: 'qsl', id: 'AAM493-7' }]);
     key('e');
-    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toMatch(/AAM493-7 exported: AAM493-7.txt/));
+    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toContain(expectedSheetText('do-export.done', { id: 'AAM493-7', files: 'AAM493-7.txt' })));
     key('x');
-    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toBe('AAM493-7 marked processed: u puts it back'));
+    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toBe(expectedSheetText('do-mark.done', { id: 'AAM493-7', state: 'processed' })));
     await waitFor(() => expect(screen.queryByTestId('inbox-row-2')).toBeNull());
     expect(screen.queryByTestId('confirm')).toBeNull();
     key('u');
     await waitFor(() => expect(screen.getByTestId('help-line').textContent).toMatch(/^AAM493-7 is back/));
     await screen.findByTestId('inbox-row-2');
     key('u');
-    expect(screen.getByTestId('help-line').textContent).toBe('nothing to undo here');
+    expect(screen.getByTestId('help-line').textContent).toBe(expectedSheetText('undo.nothing'));
     // x took AAM493-7 out of the list, so nothing is selected now (B1): select it again.
     key('K');
-    expect(screen.getByTestId('help-line').textContent).toMatch(/pick a message first/);
+    expect(screen.getByTestId('help-line').textContent).toBe(expectedSheetText('msg.pick-first'));
     key('ArrowDown');
     key('K');
-    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toMatch(/send the receipt/));
+    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(expectedSheetText('qsl-title', { id: 'AAM493-7' })));
     fireEvent.keyDown(screen.getByTestId('confirm'), { key: 'n' });
     core.modem = 'STANAG 5066 node';
     key('K');
-    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toMatch(/not sent: the core's route is not gale-tx/));
+    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toBe(expectedSheetText('confirm.refused', {
+      refused: expectedSheetText('ask.refused-not-sent'), why: expectedSheetText('gate.route-not-wav', { route: core.modem }),
+    })));
     // The first K wrote the receipt before its question (gale-key); n left it written, never keyed.
     // Two qsl calls: k (marked, nothing sent) and K's write (send Y).
     expect(calls(core, 'qsl').map((x) => x.send)).toEqual([undefined, 'Y']);
@@ -157,7 +165,7 @@ describe('MSG-INBOX', () => {
     key('ArrowDown');
     key('r');
     await screen.findByTestId('shown-routing');
-    expect(screen.getByRole('heading').textContent).toBe('Reply to AAM494-2 (COMPOSE)');
+    expect(screen.getByRole('heading').textContent).toBe(expectedSheetText('compose-title-reply', { replyTo: 'AAM494-2' }));
     expect((screen.getByTestId('f-to_station') as HTMLInputElement).value).toBe('AAM494');
     expect((screen.getByTestId('f-subject') as HTMLInputElement).value).toBe('SUPPLY REPORT');
     expect(document.activeElement).toBe(screen.getByTestId('f-text'));
@@ -224,7 +232,7 @@ describe('MSG-VIEW', () => {
     expect(screen.queryByTestId('confirm')).toBeNull();
     await waitFor(() => expect(screen.getByTestId('view-tag').textContent).toBe('PRACTICE TAG'));
     expect(screen.queryByTestId('panel-tag')).toBeNull();
-    expect(screen.getByTestId('help-line').textContent).toBe('tag set: u puts the old tag back');
+    expect(screen.getByTestId('help-line').textContent).toBe(expectedSheetText('do-tag.set'));
     key('u');
     await waitFor(() => expect(screen.getByTestId('view-tag').textContent).toBe('-'));
     expect(calls(core, 'tag').map((c) => c.text)).toEqual(['PRACTICE TAG', '']);
@@ -233,30 +241,30 @@ describe('MSG-VIEW', () => {
   it('T opens the send-again panel filled in (To the sender, DE this station, keys by name); Ctrl+Enter asks a traffic question', async () => {
     const { core } = await openView();
     await waitFor(() => expect(screen.getByTestId('station').textContent).toBe('AAM491'));
-    key('T');
+    key('a');
     await screen.findByTestId('panel-transmit');
     expect((screen.getByTestId('f-tx-to') as HTMLInputElement).value).toBe('AAM493');
     await waitFor(() => expect((screen.getByTestId('f-tx-de') as HTMLInputElement).value).toBe('AAM491'));
     await waitFor(() => expect(screen.getByTestId('f-tx-key').textContent).toContain('PRACTICE-NET'));
     fireEvent.keyDown(screen.getByTestId('f-tx-to'), { key: 'Enter', ctrlKey: true });
-    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain("Queue on the station's outbox as audio (WAV); the radio is not keyed."));
-    expect(screen.getByTestId('confirm').textContent).toMatch(/Send AAM493-7 again to AAM493/);
+    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(expectedSheetText('gate.wav-queued')));
+    expect(screen.getByTestId('confirm').textContent).toContain(expectedSheetText('ask-retransmit.title', { id: 'AAM493-7', to: 'AAM493' }));
     // Written before the question (gale-key); nothing is keyed before the y.
     expect(calls(core, 'retransmit')).toHaveLength(1);
     expect(calls(core, 'key_confirm')).toHaveLength(0);
   });
 
-  it('E opens the corrected-copy editor holding the text; Ctrl+Enter saves at once; u removes it', async () => {
+  it('C opens the corrected-copy editor holding the text; Ctrl+Enter saves at once; u removes it', async () => {
     const { core } = await openView();
-    key('E');
+    key('c');
     const ed = await screen.findByTestId('f-correct');
     expect((ed as HTMLTextAreaElement).value).toContain('GENTEXT/REMARKS/PRACTICE TEXT ONE//');
     fireEvent.change(ed, { target: { value: 'PRACTICE FIX' } });
     fireEvent.keyDown(ed, { key: 'Enter', ctrlKey: true });
-    await waitFor(() => expect(screen.getByTestId('view-pane').textContent).toContain('the corrected copy (E)'));
+    await waitFor(() => expect(screen.getByTestId('view-pane').textContent).toContain('the corrected copy (C)'));
     expect(screen.queryByTestId('confirm')).toBeNull();
     key('u');
-    await waitFor(() => expect(screen.getByTestId('view-pane').textContent).not.toContain('the corrected copy (E)'));
+    await waitFor(() => expect(screen.getByTestId('view-pane').textContent).not.toContain('the corrected copy (C)'));
     expect(core.inbox[0].corrected).toBe(false);
   });
 
@@ -276,14 +284,14 @@ describe('MSG-VIEW', () => {
     setup({ screen: 'MSG-VIEW', msg: 'AAM491-17' }, core);
     await screen.findByTestId('view-head');
     // #28 item 3: the tag and the corrected copy are in-box marks too, which the core refuses on it.
-    for (const k of ['k', 'K', 'x', 'd', 'r', 't', 'E']) expect(screen.queryByTestId(`action-${k}`)).toBeNull();
+    for (const k of ['k', 'K', 'x', 'd', 'r', 't', 'c']) expect(screen.queryByTestId(`action-${k}`)).toBeNull();
     key('t');
-    key('E');
+    key('c');
     expect(screen.queryByTestId('panel-tag')).toBeNull();
     expect(screen.queryByTestId('f-tag')).toBeNull();
     expect(calls(core, 'tag')).toHaveLength(0);
     expect(calls(core, 'correct')).toHaveLength(0);
-    expect(screen.getByTestId('view-state').textContent).toMatch(/^Waiting \(QUEUED\)( - |$)/);
+    expect(screen.getByTestId('view-state').textContent).toContain(expectedSheetText('out-state', { word: expectedSheetText('out-state-queued'), state: 'QUEUED' }));
   });
 
   it('#28 item 5: one Esc in the tag box closes it, and nothing is set; the next Esc goes back', async () => {

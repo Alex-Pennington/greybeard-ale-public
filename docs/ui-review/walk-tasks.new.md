@@ -19,7 +19,7 @@ ACPs and MIL-STD-188-141B are from the library in `~/msc-handoff/standards/` on 
 | e. turn radio silence (EMCON) on | completed | 4 | 0 | MAIN > SETTINGS |
 | f. find a station heard today | completed | 2 | 0 | MAIN > HEARD |
 | g. load or replace a key, and confirm on screen that it is the one in use | stopped | 6 | 2 | MAIN > KEYS |
-| h. change a setting, and confirm on screen that it was saved and when it takes effect | completed | 16 | 1 | MAIN > SETTINGS |
+| h. change a setting, and confirm on screen that it was saved and when it takes effect | completed | 9 | 2 | MAIN > SETTINGS |
 
 ## a. read a received message
 
@@ -33,7 +33,7 @@ ACPs and MIL-STD-188-141B are from the library in `~/msc-handoff/standards/` on 
 | 1 | (no key)<br>power-on: the start screen; MAIN lists the newest received, one line each, with no key | MAIN (Operate) | main-received: "Received (4)" |  |
 | 2 | `m` | MSG-INBOX (Operate) | inbox-row-0: "3 3290411 Routine (R) AAM493 AAM491 AAM493-7 New (NEW) · Unconfirmed" |  |
 | 3 | `ArrowDown`<br>nothing is selected until the member selects | MSG-INBOX (Operate) | inbox-row-0: "3 3290411 Routine (R) AAM493 AAM491 AAM493-7 New (NEW) · Unconfirmed" |  |
-| 4 | `Enter`<br>opening it marks it read | MSG-VIEW (Operate) | view-state: "Read (READ) · Unconfirmed"<br>view-pane: "SUBJ/NET CHECK-IN//"<br>view-pane: "GENTEXT/REMARKS/PRACTICE TEXT ONE//"<br>view-pane: "NNNN" | AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019) GENADMIN Message, Table 1 GENADMIN Schematic, p. I-3 (PDF 3): MSGID, SUBJ and GENTEXT, the sets the form fills and the view shows<br>AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016) J.1.3 The ACP Schematic, p. J-3 (PDF 4): the message as ACP format lines, as the view shows it<br>ACP 127(G) paras 142-144, schematic diagram and PLAINDRESS format lines, p. 1-15 (PDF 25): the message as format lines (routing line, FM, TO, BT, text, BT, NNNN); lines 1, 2, 3, 11, 12, 13 and 16 mandatory<br>AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016) Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams, p. J-5 (PDF 6): precedence, DTG and the end of message in the ACP-127 schematic<br>ACP 127(G) para 114, End-of-Message indicator, p. 1-4 (PDF 14): NNNN ends the message |
+| 4 | `Enter`<br>opening it marks it read | MSG-VIEW (Operate) | view-state: "Read (READ) · Unconfirmed"<br>view-pane: "SUBJ/NET CHECK-IN//"<br>view-pane: "GENTEXT/REMARKS/PRACTICE TEXT ONE//"<br>view-pane: "NNNN" | AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019) GENADMIN Message, Table 1 GENADMIN Schematic, p. I-3 (PDF 3): MSGID, SUBJ and GENTEXT, the sets the form fills and the view shows<br>AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016) J.1.3 The ACP Schematic, p. J-3 (PDF 4): the message as ACP format lines, as the view shows it<br>ACP 127(G) paras 142-144, schematic diagram and PLAINDRESS format lines, p. 1-15 (PDF 25): the message as format lines (routing line, FM, TO, BT, text, BT, NNNN); lines 1, 2, 3, 11, 12, 13 and 16 mandatory<br>AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016) Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams, p. J-5 (PDF 6): the precedence and DTG the screens show<br>ACP 127(G) para 114, End-of-Message indicator, p. 1-4 (PDF 14): NNNN ends the message |
 
 ## b. send a routine message to one station
 
@@ -50,7 +50,7 @@ ACPs and MIL-STD-188-141B are from the library in `~/msc-handoff/standards/` on 
 | 4 | `Tab` | MSG-COMPOSE (Operate) |  |  |
 | 5 | typed "NET CHECK-IN"<br>Subject | MSG-COMPOSE (Operate) |  | AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019) GENADMIN Message, Table 1 GENADMIN Schematic, p. I-3 (PDF 3): MSGID, SUBJ and GENTEXT, the sets the form fills and the view shows |
 | 6 | `Tab` | MSG-COMPOSE (Operate) |  |  |
-| 7 | typed "ALL WELL HERE"<br>Text; the urgency is filled in: routine unless changed; filled in by the core, never typed | MSG-COMPOSE (Operate) | f-prec: "Routine (PRECEDENCE R)"<br>shown-dtg: "Date-time group stamped by the core when it is sent (DTG)"<br>shown-service: "Service MARS (the only service this station works; AAM492 is not in the Station book (BOOK))" | AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019) GENADMIN Message, Table 1 GENADMIN Schematic, p. I-3 (PDF 3): MSGID, SUBJ and GENTEXT, the sets the form fills and the view shows<br>AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016) Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams, p. J-5 (PDF 6): precedence, DTG and the end of message in the ACP-127 schematic<br>ACP 127(G) paras 150-151, Precedence, p. 1-17 (PDF 27): four degrees of precedence; routine is R, repeated in the routing line (RR)<br>AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016) Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams, p. J-5 (PDF 6): precedence, DTG and the end of message in the ACP-127 schematic<br>ACP 127(G) para 113, Date-Time Group, p. 1-4 (PDF 14): the DTG of the message |
+| 7 | typed "ALL WELL HERE"<br>Text; the urgency is filled in: routine unless changed; filled in by the core, never typed; the rows the standards do not set are folded: the send question names the service | MSG-COMPOSE (Operate) | f-prec: "Routine (PRECEDENCE R)"<br>shown-dtg: "Date-time group stamped by the core when it is sent (DTG)"<br>shown-more: "8 more, filled in Alt+M opens" | AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019) GENADMIN Message, Table 1 GENADMIN Schematic, p. I-3 (PDF 3): MSGID, SUBJ and GENTEXT, the sets the form fills and the view shows<br>AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016) Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams, p. J-5 (PDF 6): the precedence and DTG the screens show<br>ACP 127(G) paras 150-151, Precedence, p. 1-17 (PDF 27): four degrees of precedence; routine is R, repeated in the routing line (RR)<br>AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016) Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams, p. J-5 (PDF 6): precedence, DTG and the end of message in the ACP-127 schematic<br>ACP 127(G) para 113, Date-Time Group, p. 1-4 (PDF 14): the DTG of the message |
 | 8 | `Control+Enter` | MSG-COMPOSE (Operate) | confirm: "Queue on the station's outbox as audio (WAV); the radio is not keyed." | AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016) J.1.4.1 PLAINDRESS, p. J-4 (PDF 5): the message type the station sends |
 | 9 | `y` | MSG-COMPOSE (Operate) | help-line: "Queued AAM491-17 to AAM492: it is in Waiting to send (OUTBOX). It goes when the transmitter keys it; Waiting to send (OUTBOX) shows it sent"<br>st-queued: "waiting 1" |  |
 
@@ -68,9 +68,9 @@ Notes:
 | # | Key or typed | Screen (layer) | Read on screen | Standard |
 |---|---|---|---|---|
 | 1 | (no key)<br>power-on: the start screen; the status strip counts receipts back; it does not say for which message | MAIN (Operate) | st-counts: "in 4 acked 0 no frame ACK 0 receipted 1" |  |
-| 2 | `o`<br>the State column says "Next hop receipted"; the receipt column names the addressee | MSG-OUTBOX (Operate) | screen-MSG-OUTBOX: "Waiting 0 Held 0 Failed 0 Receipted 1"<br>outbox-row (AAM491-17): "13 3290411 Routine (R) AAM492 AAM491-17 - Sent (SENT) · Next hop receipted Station receipt (QSL) from AAM492 at YYYY-MM-DD HH:MMZ" | AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016) J.1.2.4 ACP-131; J.2 Common operating signals used in the handling of messages, p. J-3 (PDF 4); J-8 (PDF 9): operating signals come from ACP 131<br>ACP 131(F) operating signal QSL, p. 2-25 (PDF 35); also 3-54 (PDF 138): QSL: "I am acknowledging receipt" |
+| 2 | `o`<br>Arrived? names the three marks apart: Frame ACK, Delivery, Station receipt (QSL); the last names the addressee | MSG-OUTBOX (Operate) | screen-MSG-OUTBOX: "Waiting 0 Held 0 Failed 0 Receipted 1"<br>outbox-row (AAM491-17): "13 3290411 Routine (R) AAM492 AAM491-17 - Sent (SENT) - Next hop receipted AAM492 at YYYY-MM-DD HH:MMZ" | AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016) J.1.2.4 ACP-131; J.2 Common operating signals used in the handling of messages, p. J-3 (PDF 4); J-8 (PDF 9): the operating signals the screens name<br>ACP 131(F) operating signal QSL, p. 2-25 (PDF 35); also 3-54 (PDF 138): QSL: "I am acknowledging receipt" |
 | 3 | `ArrowDown` | MSG-OUTBOX (Operate) |  |  |
-| 4 | `Enter` | MSG-VIEW (Operate) | screen-MSG-VIEW: "Sent (SENT) - Station receipt (QSL) from AAM492 at YYYY-MM-DD HH:MMZ" | AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016) J.1.2.4 ACP-131; J.2 Common operating signals used in the handling of messages, p. J-3 (PDF 4); J-8 (PDF 9): operating signals come from ACP 131<br>ACP 131(F) operating signal QSL, p. 2-25 (PDF 35); also 3-54 (PDF 138): QSL: "I am acknowledging receipt" |
+| 4 | `Enter` | MSG-VIEW (Operate) | view-arrived: "AAM492 at YYYY-MM-DD HH:MMZ (its row CHAT-XXXXXXXX)" | AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016) J.1.2.4 ACP-131; J.2 Common operating signals used in the handling of messages, p. J-3 (PDF 4); J-8 (PDF 9): the operating signals the screens name<br>ACP 131(F) operating signal QSL, p. 2-25 (PDF 35); also 3-54 (PDF 138): QSL: "I am acknowledging receipt" |
 
 Notes:
 
@@ -85,16 +85,16 @@ Notes:
 
 | # | Key or typed | Screen (layer) | Read on screen | Standard |
 |---|---|---|---|---|
-| 1 | (no key)<br>power-on: the start screen; status strip, from the core's status.link (parts.tsx st-link); MAIN's Call panel, from ale_calls (main/link.ts) | MAIN (Operate) | st-link: "linked AAM492"<br>main-ale: "ALE link: none"<br>main-call: "[ Call ] from the Station book: F8, x, b, then l"<br>main-incoming: "Answer and Decline: not available. The station answers by itself while ALE answers is on (SETTINGS, a)" | MIL-STD-188-141B Appendix A, A.5.5.3.4 Acknowledgment, p. 130 (PDF 135): both stations enter the linked state and alert the operator<br>MIL-STD-188-141B Appendix A, A.5.5.3.5 Link termination, p. 131 (PDF 136): the link ends and the station returns to the available state |
+| 1 | (no key)<br>power-on: the start screen; status strip, from the station controller's ale_calls (parts.tsx st-link): the one place that answers "linked"; MAIN's Call panel, from ale_calls (main/link.ts callRows) | MAIN (Operate) | st-link: "no link"<br>main-last-call: "Last call: none"<br>main-call: "[ Call ] from the Station book: F8, x, b, then l"<br>main-incoming: "Answer and Decline: not available. The station answers by itself while ALE answers is on (SETTINGS, a)" | MIL-STD-188-141B Appendix A, A.5.5.3.4 Acknowledgment, p. 130 (PDF 135): both stations enter the linked state and alert the operator<br>MIL-STD-188-141B Appendix A, A.5.5.3.5 Link termination, p. 131 (PDF 136): the link ends and the station returns to the available state |
 
 Notes:
 
-- Read with no key, on MAIN. Two places answer and on the stub they disagree: the status strip reads "linked AAM492" and the Call panel reads "ALE link: none".
+- Read with no key, on MAIN. One place answers: the status strip reads "no link" from ale_calls. The Call panel gives the last call ("Last call: none"), not the link. The stub's status.link names AAM492 linked, and the strip does not read it.
 - Seeing the link needs no link control. MAIN says where one is made: the Call panel points to the Station book, where l places a call and r ends it (main-call-stage), and the Incoming panel says Answer and Decline are not available, as the core has no command for them (inc-call.answer, and HELP's help-no-keying). So no step here is recorded "not available".
 
 NOT DETERMINABLE:
 
-- Whether status.link and ale_calls disagree on a real core: on the stub they are separate fixtures. A real core's status and ale_calls during a link would answer it (the T1 ALE case reads both).
+- Whether status.link and ale_calls disagree on a real core with a scanner running: T1 has no scanner (Task 3.1). The strip shows the station controller's view either way.
 
 ## e. turn radio silence (EMCON) on
 
@@ -130,7 +130,7 @@ Notes:
 
 ## g. load or replace a key, and confirm on screen that it is the one in use
 
-- Status: **stopped**: KEYS after the load: the loaded key PRACX01 shows under "Keys held", and "Keys now" still names PRA01. KEYS offers no key that puts a held key into use.
+- Status: **stopped**: KEYS after the load: the loaded key PRACX01 shows under the keys held, and the keys in use still name PRAC1. KEYS offers no key that puts a held key into use.
 - Start: `?stub=1`
 - Keys (6): `F8` `j` `L` `Control+Enter` `Enter` `y`
 - Screens: MAIN > KEYS
@@ -139,13 +139,13 @@ Notes:
 |---|---|---|---|---|
 | 1 | (no key)<br>power-on: the start screen | MAIN (Operate) |  |  |
 | 2 | `F8`<br>KEYS is in the Station setup layer only | MAIN (Station setup) |  |  |
-| 3 | `j` | KEYS (Station setup) | keys-now: "Keys now: PRA01 (PRACTICE-NET, not CNSA 2.0 compliant)."<br>keys-tape: "Keys held: PRAC1 (PRACTICE-NET, not CNSA 2.0 compliant). Cipher slot: pna-aes (built in), version 1." |  |
+| 3 | `j` | KEYS (Station setup) | keys-now: "In use now, the keys this box sends with: PRAC1 (PRACTICE-NET, not CNSA 2.0 compliant)."<br>keys-tape: "Keys held, in use or not: PRAC1 (PRACTICE-NET, not CNSA 2.0 compliant). Cipher slot: pna-aes (built in), version 1." |  |
 | 4 | `L` | KEYS (Station setup) |  |  |
 | 5 | typed "TAPE PRACX\nKEY 00 MADEUPKEYMATERIALQX7"<br>the key tape, pasted into a masked box | KEYS (Station setup) |  |  |
 | 6 | `Control+Enter` | KEYS (Station setup) | confirm: "Type LOAD, Enter, then y to load it." |  |
 | 7 | typed "LOAD" | KEYS (Station setup) |  |  |
 | 8 | `Enter` | KEYS (Station setup) |  |  |
-| 9 | `y`<br>the loaded key is listed as held; "Keys now" still names the key that was in use before | KEYS (Station setup) | help-line: "loaded: tape PRACX for PRACX-NET (not CNSA 2.0 compliant): 1 key(s) added, 0 held already, 0 expired"<br>keys-tape: "Keys held: PRAC1 (PRACTICE-NET, not CNSA 2.0 compliant), PRACX01 (PRACX-NET, not CNSA 2.0 compliant). Cipher slot: pna-aes (built in), version 1."<br>keys-now: "Keys now: PRA01 (PRACTICE-NET, not CNSA 2.0 compliant)." |  |
+| 9 | `y`<br>the loaded key is listed as held; the key in use is still the one that was in use before | KEYS (Station setup) | help-line: "loaded: tape PRACX for PRACX-NET (not CNSA 2.0 compliant): 1 key(s) added, 0 held already, 0 expired"<br>keys-tape: "Keys held, in use or not: PRAC1 (PRACTICE-NET, not CNSA 2.0 compliant), PRACX01 (PRACX-NET, not CNSA 2.0 compliant). Cipher slot: pna-aes (built in), version 1."<br>keys-now: "In use now, the keys this box sends with: PRAC1 (PRACTICE-NET, not CNSA 2.0 compliant)." |  |
 
 Notes:
 
@@ -159,27 +159,21 @@ NOT DETERMINABLE:
 
 - Status: **completed**
 - Start: `?stub=1`
-- Keys (16): `F8` `x` `ArrowDown` `ArrowDown` `ArrowDown` `ArrowDown` `ArrowDown` `ArrowDown` `ArrowDown` `ArrowDown` `ArrowDown` `ArrowDown` `Enter` `Backspace` `Control+Enter` `y`
+- Keys (9): `F8` `x` `/` `Enter` `ArrowDown` `Enter` `Backspace` `Control+Enter` `y`
 - Screens: MAIN > SETTINGS
 
 | # | Key or typed | Screen (layer) | Read on screen | Standard |
 |---|---|---|---|---|
 | 1 | (no key)<br>power-on: the start screen | MAIN (Operate) |  |  |
 | 2 | `F8`<br>SETTINGS is in the Station setup layer only | MAIN (Station setup) |  |  |
-| 3 | `x` | SETTINGS (Station setup) | settings-rows: "Tries before a message fails 3 1 to 20 operator, none" |  |
-| 4 | `ArrowDown` | SETTINGS (Station setup) |  |  |
-| 5 | `ArrowDown` | SETTINGS (Station setup) |  |  |
-| 6 | `ArrowDown` | SETTINGS (Station setup) |  |  |
-| 7 | `ArrowDown` | SETTINGS (Station setup) |  |  |
-| 8 | `ArrowDown` | SETTINGS (Station setup) |  |  |
-| 9 | `ArrowDown` | SETTINGS (Station setup) |  |  |
-| 10 | `ArrowDown` | SETTINGS (Station setup) |  |  |
-| 11 | `ArrowDown` | SETTINGS (Station setup) |  |  |
-| 12 | `ArrowDown` | SETTINGS (Station setup) |  |  |
-| 13 | `ArrowDown` | SETTINGS (Station setup) | settings-rows-row (Tries before a message fails): "Tries before a message fails 3 1 to 20 operator, none" |  |
-| 14 | `Enter` | SETTINGS (Station setup) |  |  |
-| 15 | `Backspace`<br>the box opens holding the value now, with the cursor after it | SETTINGS (Station setup) |  |  |
-| 16 | typed "5" | SETTINGS (Station setup) |  |  |
-| 17 | `Control+Enter` | SETTINGS (Station setup) | confirm: "Set it?" |  |
-| 18 | `y`<br>saved, and when it takes effect: at the next start; the row shows the new value and when it takes effect; the screen's own line on when settings take effect | SETTINGS (Station setup) | help-line: "Tries before a message fails is 5; takes effect from the next start"<br>settings-rows-row (Tries before a message fails): "Tries before a message fails 5 (from the next start) 1 to 20 operator, none"<br>screen-SETTINGS: "Every setting is yours to change: some at once, some at the next start. A row marked locked is one this box refuses: Enter says why. r drops your value." |  |
+| 3 | `x` | SETTINGS (Station setup) |  |  |
+| 4 | `/`<br>Find: a box that shows only the settings whose label holds what is typed (E12) | SETTINGS (Station setup) |  |  |
+| 5 | typed "Tries" | SETTINGS (Station setup) |  |  |
+| 6 | `Enter`<br>leaves the box and keeps what was typed | SETTINGS (Station setup) | settings-rows: "Tries before a message fails 3 1 to 20 operator, none" |  |
+| 7 | `ArrowDown` | SETTINGS (Station setup) | settings-rows-row (Tries before a message fails): "Tries before a message fails 3 1 to 20 operator, none" |  |
+| 8 | `Enter` | SETTINGS (Station setup) |  |  |
+| 9 | `Backspace`<br>the box opens holding the value now, with the cursor after it | SETTINGS (Station setup) |  |  |
+| 10 | typed "5" | SETTINGS (Station setup) |  |  |
+| 11 | `Control+Enter` | SETTINGS (Station setup) | confirm: "Set it?" |  |
+| 12 | `y`<br>saved, and when it takes effect: at the next start; the row shows the new value and when it takes effect; the screen's own line on when settings take effect | SETTINGS (Station setup) | help-line: "Tries before a message fails is 5; takes effect from the next start"<br>settings-rows-row (Tries before a message fails): "Tries before a message fails 5 (from the next start) 1 to 20 operator, none"<br>screen-SETTINGS: "Every setting is yours to change: some at once, some at the next start. A row marked locked is one this box refuses: Enter says why. r drops your value." |  |
 

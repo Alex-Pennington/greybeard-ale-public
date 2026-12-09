@@ -1,6 +1,7 @@
 // B1 (W1 review): the selection is the operator's, by message id. An arrival never moves it; a
 // selected message that leaves the list leaves nothing selected; nothing acts on a message the
 // operator did not select. Arrivals are injected into the stub while a list is shown.
+import { t as expectedSheetText } from '../../sheet';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../../App';
@@ -55,7 +56,7 @@ describe('MSG-INBOX', () => {
     await waitFor(() => expect(screen.getByTestId('inbox-row-0').getAttribute('data-id')).toBe('AAM492-8'), LATER);
     expect(selected('inbox')).toBe('AAM493-7');
     key('x');
-    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toBe('AAM493-7 marked processed: u puts it back'));
+    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toBe(expectedSheetText('do-mark.done', { id: 'AAM493-7', state: 'processed' })));
     expect(calls(core, 'mark').map((c) => c.id)).toEqual(['AAM493-7']);
     expect(core.inbox.find((m) => m.id === 'AAM492-8')!.processed).toBe(false);
   });
@@ -119,8 +120,11 @@ describe('MSG-OUTBOX', () => {
     await waitFor(() => {
       const row = screen.getByTestId('outbox-row-0');
       expect(row.getAttribute('data-state')).toBe('delivered');
-      expect(row.textContent).toContain('Delivered by 5066 ARQ');
-      expect(row.textContent).not.toContain('Unconfirmed');
+      expect(row.textContent).toContain(expectedSheetText('out-state-delivered'));
+      // The State cell never adds a delivery word beside "Delivered by 5066 ARQ"; the new profile's
+      // Delivery mark says Delivered (arrived.on), not Unconfirmed.
+      expect(row.querySelectorAll('td')[6].textContent).not.toContain('Unconfirmed');
+      expect(row.querySelector('[data-mark="delivery"]')?.textContent).toBe(expectedSheetText('delivery-delivered'));
     }, LATER);
   });
 

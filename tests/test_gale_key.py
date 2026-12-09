@@ -613,7 +613,7 @@ class Fixture(unittest.TestCase):
     def keying(self, **kw):
         """keying.json as the core writes it (its world and tx_world are no longer read)."""
         d = {"version": 1, "ptt_line": "RTS", "cat_ptt": False, "world": "both", "tx_world": "mars",
-             "engineering_readouts": False, "station": "TESTCALL", "updated_at": 1}
+             "engineering_readouts": False, "screen_profile": "new:en", "station": "TESTCALL", "updated_at": 1}
         d.update(kw)
         with open(self.keying_path, "w") as f:
             json.dump(d, f)
@@ -2453,6 +2453,24 @@ class Standing(InProcess):
         self.assertNotIn("key-up", self.events())
         self.assertIn("allows no ale sends", self.h({"cmd": "prepare", "kind": "standing:ale",
                                                     "service": "auto-svc"})["reason"])
+
+    def test_follow_on_reply_has_its_own_standing_grant_and_key_scope(self):
+        table = fixture_table("amateur")
+        table["messages"]["automatic_modes"].append("ale_follow_on")
+        self.put_table(table)
+        self.s.tables = gale_key.services.load_all(self.services, owner_uid=os.getuid(), quiet=True)
+        frame = {"service": "amateur", "channel": "TEST1A", "control": "automatic", "final": False}
+        binding = {"to": CALL, "peer": SVC_CALL}
+        self.grant("ale", "amateur")
+        self.assertFalse(self.key("ale", ale_follow_on=binding, **frame)["keyed"])
+        self.grant("ale_follow_on", "amateur")
+        self.assertIn("follow-on reply", self.key("ale_follow_on", **frame)["reason"])
+        self.assertIn("follow-on reply", self.key("ale_follow_on", ale_follow_on={"to": SVC_CALL,
+                                                                                 "peer": CALL}, **frame)["reason"])
+        self.passed_grant(self.key("ale_follow_on", ale_follow_on=binding, **frame))
+        self.assertIn("automatic-control segments", self.key("ale_follow_on", ale_follow_on=binding,
+                                                              **dict(frame, channel="TEST2B"))["reason"])
+        self.assertNotIn("key-up", self.events())
 
     def test_the_ale_grant_covers_the_answer_to_a_call_to_our_own_address_only(self):
         """Alex, 2026-11-30: never a call, an acknowledgment, a TWAS or a message under ale, and never
@@ -4947,6 +4965,82 @@ class Terminal(Base):
             src = f.read()
         for gone in ("--dummy-load", "KEY_HOSTS", "host_allowed", "interlock_state", '"--wav"', "--bench"):
             self.assertNotIn(gone, src)
+
+
+class RlsuGate(unittest.TestCase):
+    """rlsu_gate, a prepared RLSU reply's wait at its PTT for the controller's go (ale_ctl rlsu_ready), against a
+    stand-in controller socket that answers each rlsu_reply ask with the next of its answers (the last repeats).
+    The listen times are made up, in ms after the call's end."""
+
+    LISTEN = {"clear": False, "until_ms": None, "quiet_since_ms": 440.0, "quiet_end_ms": 880.0,
+              "max_dbfs": -45.5, "busy_dbfs": -46.0}
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp(prefix="gk-rlsu.", dir=os.environ.get("TMPDIR") or None)
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.path = os.path.join(self.d, "rx.sock")
+        self.srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.srv.bind(self.path)
+        self.srv.listen(8)
+        self.answers, self.asked, self.stop = [], [], False
+        t = threading.Thread(target=self.serve, daemon=True)
+        t.start()
+        self.addCleanup(lambda: (setattr(self, "stop", True), t.join(2), self.srv.close()))
+
+    def serve(self):
+        self.srv.settimeout(0.05)
+        while not self.stop:
+            try:
+                c, _ = self.srv.accept()
+            except OSError:
+                continue
+            with c:
+                buf = b""
+                while b"\n" not in buf:
+                    d = c.recv(4096)
+                    if not d:
+                        break
+                    buf += d
+                self.asked.append((time.time(), json.loads(buf.split(b"\n", 1)[0])))
+                a = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+                c.sendall(json.dumps(a).encode() + b"\n")
+
+    def gate(self, target_in=0.15):
+        o = types.SimpleNamespace(hc=types.SimpleNamespace(rx_socket=self.path), unkey_poll=lambda: False)
+        now = time.time()
+        sched = {"frame": "7", "target": now + target_in, "latest": now + target_in + 0.092}
+        return gale_key.Service.rlsu_gate(o, sched, CLAIM), sched, time.time()
+
+    def test_a_go_keys_at_the_reply_s_target_less_the_ptt_lead(self):
+        self.answers = [{"ok": True, "ready": True, "listen": self.LISTEN}]
+        why, sched, at = self.gate()
+        self.assertIsNone(why)
+        self.assertEqual(self.asked[0][1], dict(gale_key.RX_REQUEST, rlsu_reply="7", claim=CLAIM))
+        self.assertGreaterEqual(self.asked[0][0], sched["target"] - gale_key.PTT_SETTLE_S - 0.010 - 0.002,
+                                "not asked before the slot's PTT lead")
+        self.assertLess(at, sched["target"] - gale_key.PTT_SETTLE_S + 0.03)
+
+    def test_a_missed_deadline_says_what_the_listen_read(self):
+        self.answers = [{"ok": True, "ready": False, "listen": self.LISTEN}]
+        why, sched, at = self.gate()
+        self.assertEqual(why, "RLSU reply missed its PTT deadline (listen: clear=no until=- quiet_since=440 ms "
+                              "quiet_end=880 ms max 0-0.9 s=-45.5 dBFS busy=-46 dBFS)")
+        self.assertGreaterEqual(at, sched["latest"] - gale_key.PTT_SETTLE_S - 0.010 - 0.002)
+
+    def test_a_missed_deadline_with_no_rlsu_clear_says_so(self):
+        self.answers = [{"ok": True, "ready": False, "listen": {"rlsu_clear": "absent"}}]
+        why, _sched, _at = self.gate()
+        self.assertEqual(why, "RLSU reply missed its PTT deadline (listen: RLSU_CLEAR absent)")
+
+    def test_a_cancelled_reply_carries_the_listen_it_last_had(self):
+        self.answers = [{"ok": True, "ready": False, "listen": self.LISTEN}, {"ok": False, "ready": None}]
+        why, _sched, _at = self.gate()
+        self.assertTrue(why.startswith("RLSU reply clearance is unavailable (listen: clear=no "), why)
+
+    def test_a_controller_with_no_listen_gives_the_bare_reason(self):
+        self.answers = [{"ok": True, "ready": False}]
+        why, _sched, _at = self.gate()
+        self.assertEqual(why, "RLSU reply missed its PTT deadline")
 
 
 if __name__ == "__main__":

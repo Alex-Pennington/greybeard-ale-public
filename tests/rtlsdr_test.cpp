@@ -202,6 +202,7 @@ static void test_stream_r828d() {
     CHECK(s.open(2000000, 1600, err));
     CHECK(s.direct_mode() == 0 && c.direct == 0);  // the V4: no direct sampling
     CHECK(c.gain == 297);                         // 30 dB: the nearest step, 29.7
+    CHECK(s.gain_status() == "gain 29.7 dB");
     CHECK(c.ppm == 3);
     // before the first tune nothing passes
     auto b0 = buf(4096, 200, 60);
@@ -258,6 +259,7 @@ static void test_direct_v3() {
     std::string err;
     CHECK(s.open(2000000, 1600, err));
     CHECK(s.direct_mode() == 2 && c.direct == 2);  // auto: Q branch
+    CHECK(s.gain_status() == "no tuner gain control");
     CHECK(s.tune(7400000, err, 3));                // and the attenuation steps leave the gain alone
     CHECK(c.gain == -1);
     int lo = 1, hi = 1;

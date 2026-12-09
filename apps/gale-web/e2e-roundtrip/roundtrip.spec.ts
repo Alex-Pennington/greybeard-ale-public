@@ -18,7 +18,7 @@ import { chromium, expect, test, type Browser, type Page } from '@playwright/tes
 import { KioskRelay, relayMethods, RelayUI } from './relay';
 import { standInRelay } from './standin';
 import { arqTrip, bothWays, capWait, composeTo, keepLink, resultText, roundTrip, STEPS, waitOut, wentOut, type RoundTripOptions, type RoundTripResult } from './roundtrip';
-import { goTo, lineApi, PlaywrightUI, until, yes, type CallLog, type Station } from './station';
+import { goTo, lineApi, railEntry, PlaywrightUI, until, yes, type CallLog, type Station, type StationAPI } from './station';
 import { lead, pattern, words } from './sheet';
 
 const env = (k: string, d: string) => process.env[k] || d;
@@ -67,17 +67,18 @@ test('T1: the round trip both ways, both stations driven by Playwright', async (
   expect(r.ok).toBe(true);
 });
 
-async function grantAle(ui: PlaywrightUI, service: string): Promise<void> {
+async function grantAle(ui: PlaywrightUI, api: StationAPI, service: string): Promise<void> {
   const page = ui.page;
-  const settings = page.getByTestId('rail-SETTINGS');
-  if (!(await settings.isVisible())) await page.keyboard.press('F8');
-  await settings.click();
+  await (await railEntry(page, 'SETTINGS')).click();
   await expect(page.getByTestId('screen-id')).toHaveText('SETTINGS');
   await page.keyboard.press('p');
   await expect(page.getByTestId('screen-id')).toHaveText('STEPS');
   const ale = page.getByTestId('steps').locator('[data-id="ale_answer"]');
-  // The core's why for a step not granted yet.
-  await expect(ale).toContainText('not granted');
+  // The core's why for a step not granted yet, as its steps reply gives it (read only).
+  const row = ((await api.call('steps')).steps as Record<string, { ok?: boolean; why?: string }> | undefined)?.ale_answer;
+  expect(row?.ok).not.toBe(true);
+  expect(row?.why).toBeTruthy();
+  await expect(ale).toContainText(row!.why!);
   await ale.click();
   await page.keyboard.press('Enter');
   const typed = page.getByTestId('confirm-typed');
@@ -97,7 +98,7 @@ test('T1: a kiosk standing grant names its service until EMCON revokes it', asyn
   const { page } = ui;
   const api = lineApi(A.name, A.api);
   await expect(page.getByTestId('st-core')).toHaveText(words('strip.core-up'));
-  await grantAle(ui, service!);
+  await grantAle(ui, api, service!);
 
   await page.keyboard.press('F9');
   await expect(page.getByTestId('screen-id')).toHaveText('BBS-ROUTES');
@@ -164,7 +165,7 @@ test('T1: standing routing returns received traffic over the simulated air', asy
   };
   await expect(page.getByTestId('st-core')).toHaveText(words('strip.core-up'));
   await page.keyboard.press('F8');
-  await page.getByTestId('rail-BBS-SETUP').click();
+  await (await railEntry(page, 'BBS-SETUP')).click();
   await expect(page.getByTestId('screen-id')).toHaveText('BBS-SETUP');
   await expect(page.getByTestId('bbs-val-ack')).toHaveText(words('bbs-field.ack.auto'));
   await page.getByTestId('bbs-row-ack').dblclick();
@@ -186,7 +187,7 @@ test('T1: standing routing returns received traffic over the simulated air', asy
   await expect(page.getByTestId('routes-standing')).toContainText(words('keying.grant', { mode: words('mode.routing'), service }));
 
   // Grant routing before Machine mode can start the ACKs left by the receipt walk.
-  await page.getByTestId('rail-BBS-SETUP').click();
+  await (await railEntry(page, 'BBS-SETUP')).click();
   await expect(page.getByTestId('screen-id')).toHaveText('BBS-SETUP');
   await expect(page.getByTestId('bbs-val-machine_mode')).toHaveText(words('bbs-value.off'));
   await page.getByTestId('bbs-row-machine_mode').click();
@@ -215,7 +216,7 @@ test('T1: standing routing returns received traffic over the simulated air', asy
   await expect(inbox).toBeVisible({ timeout: wait });
   await inbox.dblclick();
   await expect(b.ui.page.getByTestId('view-pane')).toContainText(subject);
-  await page.getByTestId('rail-BBS-SETUP').click();
+  await (await railEntry(page, 'BBS-SETUP')).click();
   await expect(page.getByTestId('screen-id')).toHaveText('BBS-SETUP');
   await expect(page.getByTestId('bbs-val-ack')).toHaveText(words('bbs-field.ack.off'));
   await page.getByTestId('bbs-row-ack').dblclick();
@@ -259,12 +260,10 @@ test('T1: standing routing returns received traffic over the simulated air', asy
   // watched link and revoke the four simultaneous grants together.
   await goTo(a.ui, 'BBS-ROUTES');
   await turnRoutingOn();
-  await grantAle(a.ui, service);
+  await grantAle(a.ui, a.api, service);
 
   const caller = b.ui.page;
-  const book = caller.getByTestId('rail-BOOK');
-  if (!(await book.isVisible())) await caller.keyboard.press('F8');
-  await book.click();
+  await (await railEntry(caller, 'BOOK')).click();
   await expect(caller.getByTestId('screen-id')).toHaveText('BOOK');
   await caller.locator('[data-testid^="book-row-"]').filter({ hasText: a.addr }).click();
   await caller.keyboard.press('l');
@@ -293,7 +292,7 @@ test('T1: standing routing returns received traffic over the simulated air', asy
   await expect(page.getByTestId('routes-routing')).toHaveText(words('bbs-value.on'));
   await page.getByTestId('action-o').click();
   await expect(page.getByTestId('routes-routing')).toHaveText(words('bbs-value.off'));
-  await page.getByTestId('rail-BBS-SETUP').click();
+  await (await railEntry(page, 'BBS-SETUP')).click();
   await expect(page.getByTestId('bbs-val-machine_mode')).toHaveText(words('bbs-value.on'));
   await page.getByTestId('bbs-row-machine_mode').click();
   await page.keyboard.press('Enter');

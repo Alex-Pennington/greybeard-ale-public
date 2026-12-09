@@ -152,7 +152,7 @@ export function keyingOf(st: unknown): Keying | null {
 }
 
 /** A mode in words as the sheet has it; a mode it has none for stays as the core named it. */
-const modeWordsOf = (m: string): string => (['machine', 'routing', 'auto_qsl', 'ale'].includes(m) ? modeWords(m) : m);
+const modeWordsOf = (m: string): string => (modeWords(m));
 
 /** The standing grants in words: "routing, auto-QSL", or "none". */
 export function standingText(k: Keying | null): string {

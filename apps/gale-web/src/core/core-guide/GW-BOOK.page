@@ -3,7 +3,12 @@ PAGE GW-BOOK
 TITLE Station book
 KIND screen
 SCREENS GW-BOOK BOOK
-HELP ? guide
+HELP a add  Enter edit  Del remove  t calls heard  g read again
+KEY a Adds a book entry.
+KEY Enter Edits the selected entry.
+KEY Del Asks to remove the selected entry.
+KEY t Asks to turn automatic addition of calls heard on or off.
+KEY g Reads the book again.
 SEE GW-STATION GW-SCHEDULE FORM-BOOK
 BEGIN_TEXT
 Names for the stations you work: a call and the name you know it by,

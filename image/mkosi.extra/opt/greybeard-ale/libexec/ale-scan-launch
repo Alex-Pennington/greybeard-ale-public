@@ -94,6 +94,14 @@ PLAN=$L/plans/scan.plan
 [ -f "$PLAN" ] || wait_here "no plan" "no local/plans/scan.plan"
 
 # 4. The radio.
+SDR_INPUT=$(python3 -I "$G/tools/sdr_input.py" 2>&1) || {
+  why="the radio table's SDR input: ${SDR_INPUT#sdr_input: }"
+  say "refused: $why" >&2
+  exit 2
+}
+ANTENNA=()
+[ -n "$SDR_INPUT" ] && ANTENNA=(--antenna "$SDR_INPUT")
+
 api_stop() {  # sdrplay.service down, and not left failed (it dumps core on SIGTERM)
   systemctl stop sdrplay.service
   [ "$(systemctl is-active sdrplay.service)" = failed ] && systemctl reset-failed sdrplay.service
@@ -110,7 +118,7 @@ while :; do
   say "starting ale-scan: plan local/plans/scan.plan, engine $ENGINE, control $CONTROL, $COMMIT"
   at=$(stat -c %s "$LOG" 2>/dev/null || echo 0)
   tried=$(date +%s)
-  as_gale "$G/bin/ale-scan" --plan "$PLAN" --engine "$ENGINE" --control "$CONTROL" --wwv-dir "$L/wwv" --max-hold-secs 600 -v \
+  as_gale "$G/bin/ale-scan" --plan "$PLAN" --engine "$ENGINE" --control "$CONTROL" --wwv-dir "$L/wwv" --max-hold-secs 600 "${ANTENNA[@]}" -v \
     2>> "$LOG" >> "$L/words.jsonl"
   rc=$?
   say "ale-scan exited $rc"

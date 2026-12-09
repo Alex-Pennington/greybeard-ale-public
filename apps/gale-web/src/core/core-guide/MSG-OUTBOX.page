@@ -18,4 +18,13 @@ UNACKED, and you requeue it to send it again.
 
 Held messages wait for something: a link to their station, a net slot
 (as resent parts do), or the end of EMCON.
+
+Arrived? keeps three facts apart, each from its own field of the message.
+Frame ACK is the link's acknowledgement from the next station (STANAG 5066
+node to node): yes, no (none came back), or - when the message is not at
+that point yet. Delivery is what the core knows of delivery beyond that
+link: Delivered, Queued for forwarding, Next hop receipted or Unconfirmed.
+Station receipt (QSL) is the receipt the far station sent back (ACP 131):
+who sent it and when, or - while none has come. A frame ACK is not a
+receipt, and a receipt can come with no frame ACK.
 END

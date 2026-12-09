@@ -1,6 +1,7 @@
 // What appliance-core 80f5721 offers where gale-web already had a place for it: modem decodes in
 // the in box with every byte shown and no UNVERIFIED anywhere (Alex 2026-11-26, screens/check.ts); r (Reply) through reply_draft; the status
 // strip's net and counts. The store stamp and the refusal are in core/radio.test.ts.
+import { t as expectedSheetText } from '../../sheet';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../../App';
@@ -44,9 +45,12 @@ describe('modem decodes: no content check, every byte shown', () => {
     core.practiceDecodes();
     setup({ screen: 'MSG-VIEW', msg: 'DEC-0a1b2c3d4e5f' }, core);
     const note = await screen.findByTestId('view-unverified');
-    expect(note.textContent).toMatch(/^no content check: nothing has compared these bytes with what was sent\. The sender is not known\./);
+    const noteText = t('view-unverified.note', {
+      why: t('check.no-check-line', { prefix: t('check.words-none'), why: t('check.why-decode') }),
+      bytes: t('check.decode-bytes-note'),
+    });
+    expect(note.textContent).toBe(t('view-unverified', { note: noteText, bytes: 50 }));
     expect(note.textContent).not.toMatch(/unverified/i);
-    expect(note.textContent).toMatch(/ 50 bytes\.$/);
     const pane = await screen.findByTestId('view-pane');
     await waitFor(() => expect(pane.textContent).toBe('PRACTICE BURST TEXT\\tTAB\\r\\x00\\xffEND\nLINE TWO \\\\ BACKSLASH'));
   });
@@ -64,7 +68,7 @@ describe('modem decodes: no content check, every byte shown', () => {
     };
     setup({ screen: 'MSG-VIEW', msg: 'DEC-0a1b2c3d4e5f' }, core);
     expect((await screen.findByTestId('view-voice')).textContent).toContain('Codec2 700C');
-    expect(screen.getByRole('button', { name: 'Play speech' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: t('view-voice-play') })).toBeTruthy();
   });
   it('r on a decode says there is no known sender, and drafts nothing', async () => {
     const core = new StubCore();
@@ -72,7 +76,7 @@ describe('modem decodes: no content check, every byte shown', () => {
     setup({ screen: 'MSG-VIEW', msg: 'DEC-0a1b2c3d4e5f' }, core);
     await screen.findByTestId('view-unverified');
     key('r');
-    await waitFor(() => expect(help()).toBe('no reply: a modem decode has no known sender'));
+    await waitFor(() => expect(help()).toBe(expectedSheetText('reply.decode')));
     expect(core.calls.filter((c) => c.cmd === 'reply_draft')).toEqual([]);
   });
   it('the row helpers', () => {
@@ -95,7 +99,7 @@ describe('r (Reply) through reply_draft', () => {
     key('ArrowDown'); // AAM494-2, PRIORITY, SUPPLY REPORT
     key('r');
     await waitFor(() => expect(screen.getByTestId('screen-id').textContent).toBe('MSG-COMPOSE'));
-    expect(screen.getByRole('heading').textContent).toBe('Reply to AAM494-2 (COMPOSE)');
+    expect(screen.getByRole('heading').textContent).toBe(expectedSheetText('compose-title-reply', { replyTo: 'AAM494-2' }));
     expect((screen.getByTestId('f-to_station') as HTMLInputElement).value).toBe('AAM494');
     expect((screen.getByTestId('f-subject') as HTMLInputElement).value).toBe('SUPPLY REPORT');
     expect(core.calls.filter((c) => c.cmd === 'reply_draft')).toEqual([{ cmd: 'reply_draft', id: 'AAM494-2' }]);
@@ -124,13 +128,15 @@ describe('r (Reply) through reply_draft', () => {
 
 describe('the status strip words', () => {
   it('net, next net, counts and the scanner', () => {
-    expect(netText('NET-3', null)).toBe('net NET-3 open');
-    expect(netText('', { name: 'TUESDAY NET', state: 'due', start: Date.UTC(2026, 10, 25, 19, 0) / 1000 })).toBe('net DUE TUESDAY NET 19:00Z');
-    expect(netText(undefined, { name: 'TUESDAY NET', state: 'upcoming', start: Date.UTC(2026, 10, 25, 19, 0) / 1000 })).toBe('next net TUESDAY NET 19:00Z');
+    expect(netText('NET-3', null)).toBe(t('strip.net-open', { net: 'NET-3' }));
+    expect(netText('', { name: 'TUESDAY NET', state: 'due', start: Date.UTC(2026, 10, 25, 19, 0) / 1000 })).toBe(t('strip.net-due-at', { name: 'TUESDAY NET', at: '19:00Z' }));
+    expect(netText(undefined, { name: 'TUESDAY NET', state: 'upcoming', start: Date.UTC(2026, 10, 25, 19, 0) / 1000 })).toBe(t('strip.net-next-at', { name: 'TUESDAY NET', at: '19:00Z' }));
     expect(netText(undefined, null)).toBeNull();
-    expect(countsText({ received: 4, acked: 2, unacked: 1 })).toBe('in 4  acked 2  no frame ACK 1');
-    expect(scannerText({ scanner: 'held', hold_window: 2 })).toBe('scanner HOLD w2');
-    expect(scannerText({ scanner: 'scan', reachable: false })).toBe('scanner NOT ANSWERING');
+    expect(countsText({ received: 4, acked: 2, unacked: 1 })).toBe([
+      t('strip.counts-in', { n: 4 }), t('strip.counts-acked', { n: 2 }), t('strip.counts-no-ack', { n: 1 }),
+    ].join(t('strip.counts-sep')));
+    expect(scannerText({ scanner: 'held', hold_window: 2 })).toBe(expectedSheetText('strip.scanner-hold', { window: '2' }));
+    expect(scannerText({ scanner: 'scan', reachable: false })).toBe(expectedSheetText('strip.scanner-not-answering'));
     expect(scannerText(undefined)).toBeNull();
     // Walk defect 11: in training the practice station answers status and has no scanner.
     expect(scannerText({ scanner: 'scan', reachable: false }, true)).toBe(t('strip.scanner-training'));

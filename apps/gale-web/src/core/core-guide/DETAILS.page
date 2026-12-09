@@ -1,0 +1,14 @@
+PAGE DETAILS
+TITLE Details
+KIND screen
+SCREENS DETAILS
+HELP g read again  Esc back  ? guide
+SEE HEALTH CALLS HEARD SETTINGS START
+BEGIN_TEXT
+The scanner at a glance, and nothing here changes anything: the clock,
+GPS and health, the newest calls, and the stations heard best.
+
+Last comes what this box runs with: a read-only table of what comes with
+the unit, and where each source of data stands. A line the core serves
+nothing for says so. To change a setting, go to SETTINGS.
+END

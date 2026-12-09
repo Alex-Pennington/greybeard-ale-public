@@ -21,6 +21,11 @@ controller, the one that enforces the cap:
 Each is held to the run's service table's keys_per_hour too, and to gale-key's ceiling (MAX_KEY_PER_HOUR); the cap is
 not changed here. Read only on the stations: nothing is written there, and nothing keys.
 
+The dev stations keep no hourly key cap (Alex, 2026-12-07: "during dev there is no key limit on dummy loads"): gale-key's
+host file sets key-per-hour = off (its status gives cap.per_hour null), and gale-rx.conf sets key-per-hour = off for a
+radio head. A controller with its cap off has room for any run, and a station with every cap off passes at once. Choice
+6 no longer runs this step; the engineering kiosk's e12 and tools/step0_keyed.py still do.
+
 The run needs RUN_KEYS at each station. When every station has that room, exit 0. Otherwise it waits, polling, and logs
 each change. Where the controller's record gives each key's time (the station controller), it says when the room comes
 back, and refuses at once when that is past the wait. Exit 2, naming the station, when the run needs more than a
@@ -31,12 +36,16 @@ import argparse
 import base64
 import datetime
 import json
+import os
+import re
 import subprocess
 import sys
+import tempfile
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 STATIONS = ("gangleri", "har")
-SERVICE = "amateur"  # the run's service (choice 6 runs in amateur)
 # The keys choice 6 takes at each station, budgeted from the controllers' own counts per run on 2026-12-04 (gale-key's
 # KEY-UP lines on Gangleri, the controller's orders to draws-send on Har): Gangleri 55, 55, 56, 57 and 65; Har 51, 51,
 # 52, 53 and 68. The runs of 65 and 68 ended in stage 6's second link, and no run reached stage 7. A stage 6 link keys 7
@@ -96,9 +105,20 @@ if os.path.exists(sock):
             time.sleep(1)
     cap = rep.get("cap") if isinstance(rep, dict) else None
     per, used = (cap or {}).get("per_hour"), (cap or {}).get("used")
-    if not isinstance(per, int) or not isinstance(used, int):
+    if not isinstance(used, int) or not (per is None and "per_hour" in cap or isinstance(per, int)):
         say(ok=False, why="gale-key's status gives no hourly key count")
-    out.append({"name": "gale-key", "per_hour": min(per, ceiling), "used": used, "times": None})
+    # per_hour null: gale-key's host file sets key-per-hour = off, and no cap holds there, the table's neither
+    out.append({"name": "gale-key", "per_hour": None if per is None else min(per, ceiling), "used": used, "times": None})
+def rx_cap_off():
+    try:
+        with open(os.path.expanduser(ARGS["rx_conf"]), encoding="utf-8") as f:
+            for ln in f:
+                k, sep, v = ln.partition("=")
+                if sep and k.strip() == "key-per-hour":
+                    return v.split("#", 1)[0].strip() == "off"
+    except (OSError, UnicodeDecodeError):
+        pass
+    return False
 path = os.path.expanduser(ARGS["unit_keys"])
 if os.path.exists(path):
     times = []
@@ -106,15 +126,20 @@ if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
             for ln in f:
                 try:
-                    t = json.loads(ln).get("t")
+                    row = json.loads(ln)
+                    t, svc = row.get("t"), row.get("service")
                 except (ValueError, AttributeError):
                     continue
-                if isinstance(t, (int, float)) and not isinstance(t, bool) and 0 <= now - t < 3600:
+                # each key line names its service; the controller counts a service's own keys, and a line with
+                # no service (an old file) is in none
+                if (isinstance(t, (int, float)) and not isinstance(t, bool) and 0 <= now - t < 3600
+                        and svc == ARGS["service"]):
                     times.append(t)
     except (OSError, UnicodeDecodeError) as e:
         say(ok=False, why="the station controller's key record cannot be read (%s)" % type(e).__name__)
     if tcap is not None:  # the station controller holds a radio head to its table's keys_per_hour alone
-        out.append({"name": "station controller", "per_hour": ceiling, "used": len(times), "times": sorted(times)})
+        out.append({"name": "station controller", "per_hour": None if rx_cap_off() else ceiling, "used": len(times),
+                    "times": sorted(times)})
 if not out:
     say(ok=False, why="neither gale-key nor the station controller's key record is there to read")
 say(ok=True, now=now, controllers=out)
@@ -122,6 +147,7 @@ say(ok=True, now=now, controllers=out)
 
 READ_ARGS = {"key_sock": "/run/gale-key/key.sock",
              "unit_keys": "~/.local/share/greybeard-ale/private/rx-sched/unit-keys.jsonl",
+             "rx_conf": "~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf",
              "services_dir": "/etc/greybeard-ale/services", "ceiling": MAX_KEY_PER_HOUR}
 
 
@@ -146,11 +172,16 @@ def read_station(station, service, run=subprocess.run):
 def judge(station, rep, need):
     """One station: {"station", "name", "per_hour", "room", "ready_in", "never"}, from the controller with the least
     room. ready_in: seconds until every controller has room for the run (0 now; None when a short controller's record
-    gives no key times). never: why the run can never fit in an hour there, or None."""
+    gives no key times). never: why the run can never fit in an hour there, or None. A controller whose per_hour is None
+    keeps no hourly cap: room for any run. With every controller so, per_hour and room are None."""
     st = None
     ready_in = 0.0
     for c in rep["controllers"]:
         per, used = c["per_hour"], c["used"]
+        if per is None:
+            if st is None:
+                st = {"station": station, "name": c["name"], "per_hour": None, "room": None}
+            continue
         room = per - used
         if need > per:
             return {"station": station, "name": c["name"], "per_hour": per, "room": room, "ready_in": None,
@@ -161,7 +192,7 @@ def judge(station, rep, need):
             r = (max(0.0, sorted(times)[drop - 1] + HOUR_S - rep["now"])
                  if times is not None and drop <= len(times) else None)
             ready_in = None if ready_in is None or r is None else max(ready_in, r)
-        if st is None or room < st["room"]:
+        if st is None or st["room"] is None or room < st["room"]:
             st = {"station": station, "name": c["name"], "per_hour": per, "room": room}
     return dict(st, ready_in=ready_in, never=None)
 
@@ -170,9 +201,17 @@ def at_utc(now, s):
     return datetime.datetime.fromtimestamp(now + s, datetime.timezone.utc).strftime("%H:%MZ")
 
 
+def has_room(st, need):
+    """True when the station has room for need keys: its controllers keep no cap, or the least room is enough."""
+    return st["room"] is None or st["room"] >= need
+
+
 def line(states, need, now):
     parts = []
     for st in states:
+        if st["per_hour"] is None:
+            parts.append(f"{st['station']} no hourly key cap ({st['name']})")
+            continue
         p = f"{st['station']} {max(0, st['room'])} of {st['per_hour']} ({st['name']})"
         if st["ready_in"] is None:
             p += ", room for the run when its oldest keys leave the hour"
@@ -182,14 +221,41 @@ def line(states, need, now):
     return f"key room this hour: {'; '.join(parts)}; the run needs {need} at each"
 
 
+def configured_service():
+    """Use the same service selection as the station walks."""
+    import agent_walk as aw
+    import fresh_station
+
+    try:
+        env = fresh_station.t2_env(fresh_station.read_bare(fresh_station.DEFAULT_BARE))
+        if env.get("GALE_RT_SERVICE"):
+            return env["GALE_RT_SERVICE"]
+        with tempfile.TemporaryDirectory(prefix="key-room-") as scratch:
+            ios = {st: aw.StationIO(st, scratch, ctl=False) for st in STATIONS}
+            try:
+                return aw.rt_service(ios, {}, stations=STATIONS)
+            finally:
+                for io in ios.values():
+                    io.close()
+    except (fresh_station.Refused, aw._NoService, aw.DriverError, OSError) as exc:
+        raise ValueError(aw.mask(str(exc))) from exc
+
+
 def main(argv=None, run=subprocess.run, clock=time.time, sleep=time.sleep, out=print):
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     ap.add_argument("--need", type=int, default=RUN_KEYS)
     ap.add_argument("--max-wait-s", type=float, default=MAX_WAIT_S)
     ap.add_argument("--poll-s", type=float, default=POLL_S)
-    ap.add_argument("--service", default=SERVICE)
+    ap.add_argument("--service", help="override the service selected by the station walk")
     ap.add_argument("--station", action="append", choices=STATIONS)
     o = ap.parse_args(argv)
+    try:
+        service = o.service or configured_service()
+        if not re.fullmatch(r"[a-z0-9_-]+", service):
+            raise ValueError("invalid service name")
+    except ValueError as exc:
+        out(f"refused: {exc}")
+        return 2
     start = clock()
     last = None
     first = True
@@ -198,7 +264,7 @@ def main(argv=None, run=subprocess.run, clock=time.time, sleep=time.sleep, out=p
         left = o.max_wait_s - (now - start)
         states, unread = [], []
         for station in o.station or STATIONS:
-            rep = read_station(station, o.service, run=run)
+            rep = read_station(station, service, run=run)
             if rep.get("ok") is not True:
                 unread.append(f"{station}: cannot be read: {rep.get('why') or 'no answer'}")
                 continue
@@ -217,7 +283,7 @@ def main(argv=None, run=subprocess.run, clock=time.time, sleep=time.sleep, out=p
         if text != last:
             out(text)
             last = text
-        if not unread and all(st["room"] >= o.need for st in states):
+        if not unread and all(has_room(st, o.need) for st in states):
             out(f"key room: every station has room for the run's {o.need} keys"
                 + (f", after {round((now - start) / 60)} min" if now - start >= 60 else ""))
             return 0
@@ -228,7 +294,7 @@ def main(argv=None, run=subprocess.run, clock=time.time, sleep=time.sleep, out=p
                     f"{at_utc(now, st['ready_in'])}, past the {round(o.max_wait_s / 60)} min wait")
             return 2
         if left <= 0:
-            short = [st["station"] for st in states if st["room"] < o.need] + [u.split(":")[0] for u in unread]
+            short = [st["station"] for st in states if not has_room(st, o.need)] + [u.split(":")[0] for u in unread]
             out(f"refused: {', '.join(short)}: no room for the run's {o.need} keys after the "
                 f"{round(o.max_wait_s / 60)} min wait")
             return 2

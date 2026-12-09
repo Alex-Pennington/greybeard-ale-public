@@ -76,7 +76,8 @@ public:
                        uint8_t* unanimous_votes_out = nullptr,
                        GolayMode golay_mode = GolayMode::Mode3_4,
                        const float* tone_powers_49x8 = nullptr,
-                       SoftQuality* soft_out = nullptr);
+                       SoftQuality* soft_out = nullptr,
+                       bool (*alternate_word)(uint32_t) = nullptr);
 
     /// greybeard-ale: combine the three copies of each bit by summed log-likelihood
     /// from the tone powers (tone_powers_49x8 given) instead of the 2/3 vote.

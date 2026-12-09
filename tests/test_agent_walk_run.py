@@ -10,12 +10,14 @@ are never issued); no real call, frequency or serial is in this file.
 import io
 import json
 import shutil
+import subprocess
 import os
 import sys
 import tempfile
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -212,6 +214,78 @@ class Tiers(unittest.TestCase):
         self.assertLess(build, vitest, "vitest's offline check reads dist/")
         self.assertEqual(aw.T0_CHECKS[build][1], ["npx", "vite", "build"])
 
+    def test_t0_runs_the_service_names_check(self):
+        self.assertIn(([sys.executable, "-I", "tests/test_no_service_names.py"], aw.REPO),
+                      [(argv, cwd) for _, argv, cwd in aw.T0_CHECKS])
+
+    def test_t0_runs_the_ste_check_and_it_never_fails_t0(self):
+        steps = {label: (argv, cwd) for label, argv, cwd in aw.T0_CHECKS}
+        self.assertIn(([sys.executable, "-I", "tests/test_ste_check.py"], aw.REPO), steps.values())
+        self.assertEqual(steps[aw.T0_STE_LABEL], ([sys.executable, "-I", "tools/ste_check.py"], aw.REPO))
+        with tempfile.TemporaryDirectory() as tmp:
+            st = aw._check(aw.T0_STE_LABEL, steps[aw.T0_STE_LABEL][0], aw.REPO, tmp)
+        self.assertEqual(st["result"], "pass", "warnings only")
+        self.assertTrue(any(x.startswith("ste check en/new:") for x in st["evidence"]), st["evidence"])
+        self.assertTrue(any(x.startswith("ste check ste/new:") for x in st["evidence"]), st["evidence"])
+
+    def test_t0_runs_each_ui_audit_check_and_the_audit_tests(self):
+        steps = [(argv, cwd) for _, argv, cwd in aw.T0_CHECKS]
+        for n in ("vocab", "naming", "editable", "keymap", "simplecase"):
+            self.assertIn(([sys.executable, "-I", f"tools/ui_audit/{n}.py", "--check"], aw.REPO), steps)
+            self.assertTrue(os.path.exists(os.path.join(aw.REPO, "tools", "ui_audit", f"{n}.py")))
+        tests = next(argv for label, argv, _ in aw.T0_CHECKS if label.startswith("ui audit tests"))
+        self.assertEqual(tests[0], "bash")
+        for t in tests[4:]:
+            self.assertTrue(os.path.exists(os.path.join(aw.REPO, t)), t)
+        self.assertEqual(len(tests[4:]), 5)
+
+    def test_t0_runs_the_stub_e2e_specs_with_t1_s_browser(self):
+        import t1_inputs
+        real_resolve, real_check, calls = t1_inputs.resolve, aw._check, []
+        tmp = tempfile.mkdtemp(dir=os.environ.get("TMPDIR") or None)
+        try:
+            t1_inputs.resolve = lambda *a, **kw: calls.append(("resolve", kw.get("use_running"))) or {
+                "env": {"PLAYWRIGHT_BROWSERS_PATH": "/pw", "GALE_T1_BROWSER": "/pw/x"}}
+            aw._check = lambda label, argv, cwd, rundir, env=None, timeout=1800: calls.append(
+                (label, argv, cwd, env.get("PLAYWRIGHT_BROWSERS_PATH"), timeout)) or self.assertEqual(
+                (env.get("GALE_TASK_WALK_CHECK"), env.get("TMPDIR")), ("1", os.path.join(aw.REPO, "local", "tmp"))) or {
+                "label": label, "result": "pass", "seconds": 1.0, "evidence": []}
+            st = aw.run_t0_e2e(tmp, out=lambda *_: None)
+            self.assertEqual(st["result"], "pass")
+            self.assertEqual(calls, [("resolve", True),
+                                     (aw.T0_E2E, ["npx", "playwright", "test", "--output", os.path.join(tmp, "e2e")],
+                                      aw.GALE_WEB, "/pw", aw.T0_E2E_TIMEOUT_S)])
+
+            def missing(*a, **kw):
+                raise t1_inputs.InputsMissing([("Playwright browser", "install failed")])
+            t1_inputs.resolve = missing
+            st = aw.run_t0_e2e(tmp, out=lambda *_: None)
+            self.assertEqual((st["label"], st["result"]), (aw.T0_E2E, "fail"))
+            self.assertIn("no Playwright browser", st["evidence"][0])
+        finally:
+            t1_inputs.resolve, aw._check = real_resolve, real_check
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_t0_runs_the_e2e_step_after_the_checks_and_its_failure_fails_t0(self):
+        real_check, real_e2e, order = aw._check, aw.run_t0_e2e, []
+        tmp = tempfile.mkdtemp(dir=os.environ.get("TMPDIR") or None)
+        try:
+            aw._check = lambda label, *a, **kw: order.append(label) or {"line": None, "kind": "check", "label": label,
+                                                                        "result": "pass", "seconds": 0, "evidence": []}
+            aw.run_t0_e2e = lambda rundir, out=None: order.append("e2e") or {
+                "line": None, "kind": "check", "label": aw.T0_E2E, "result": "fail", "seconds": 1,
+                "evidence": ["FAIL: w4-guide", "log: x"]}
+            rc = aw.run_t0(summary_dir=os.path.join(tmp, "out"), out=lambda *_: None)
+            self.assertEqual(rc, 1)
+            self.assertEqual(order[-1], "e2e")
+            self.assertEqual(order[:-1], [label for label, _, _ in aw.t0_plan()])
+            with open(os.path.join(tmp, "out", "last.json")) as f:
+                s = json.load(f)
+            self.assertEqual(s["first_failure"]["step"], aw.T0_E2E)
+        finally:
+            aw._check, aw.run_t0_e2e = real_check, real_e2e
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_t0_installs_first_on_a_fresh_tree(self):
         tmp = tempfile.mkdtemp(dir=os.environ.get("TMPDIR") or None)
         try:
@@ -348,16 +422,19 @@ class StandUnits(unittest.TestCase):
         finally:
             aw.run_t1 = real
 
-    def _t1(self, tmp, **k):
+    def _t1(self, tmp, during=None, **k):
         """run_t1 with its inputs, its phases and its pair faked: (exit code, summary, run_stand_phase calls)."""
         import t1_inputs
-        names = ("run_appa_tx_phase", "run_stand_phase", "start_pair", "_stop", "pair_service", "_check", "_fold_roundtrip")
+        names = ("run_appa_tx_phase", "run_stand_phase", "run_aqc_phase", "run_payload_mode_phase", "start_pair", "_stop", "pair_service",
+                 "_check", "_fold_roundtrip")
         real = {n: getattr(aw, n) for n in names}
         real_resolve, stands, got = t1_inputs.resolve, [], {}
         t1_inputs.resolve = lambda *a, **kw: {"core_bin": "/c", "services_from": "/s", "modem_bin": "/m", "core_commit": None,
                                               "env": {}, "steps": []}
         aw.run_appa_tx_phase = lambda *a, **kw: None
-        aw.run_stand_phase = lambda s, *a, **kw: stands.append(kw.get("reply_windows", False))
+        aw.run_stand_phase = lambda s, *a, **kw: stands.append(kw.get("reply_windows", False)) or (during and during())
+        aw.run_aqc_phase = lambda s, *a, **kw: stands.append("aqc")
+        aw.run_payload_mode_phase = lambda s, *a, **kw: stands.append("payload modes")
         aw.start_pair = lambda *a, **kw: (None, None)
         aw._stop = lambda *a, **kw: None
         aw.pair_service = lambda *a: "svc"
@@ -372,11 +449,74 @@ class StandUnits(unittest.TestCase):
             for n, f in real.items():
                 setattr(aw, n, f)
 
+    def _lock_path(self, tmp):
+        real = aw.T1_LOCK
+        aw.T1_LOCK = os.path.join(tmp, "state", "t1-ports.lock")
+        self.addCleanup(setattr, aw, "T1_LOCK", real)
+
+    @staticmethod
+    def _lock_free():
+        import fcntl
+        fd = os.open(aw.T1_LOCK, os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            return False
+        finally:
+            os.close(fd)
+
+    def test_t1_holds_the_ports_lock_through_the_stand_and_lets_go(self):
+        tmp = tempfile.mkdtemp(dir=os.environ.get("TMPDIR") or None)
+        try:
+            self._lock_path(tmp)
+            held = []
+            rc, s, stands = self._t1(tmp, during=lambda: held.append(self._lock_free()))
+            self.assertEqual(held, [False, False], "the lock is held while each stand runs")
+            self.assertTrue(self._lock_free(), "and released when the run ends")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_t1_lets_go_of_the_ports_lock_after_a_failing_stand(self):
+        tmp = tempfile.mkdtemp(dir=os.environ.get("TMPDIR") or None)
+        try:
+            self._lock_path(tmp)
+
+            def boom():
+                raise aw.DriverError("stand blew up")
+            with self.assertRaises(aw.DriverError):
+                self._t1(tmp, during=boom)
+            self.assertTrue(self._lock_free(), "a failed stand leaves no lock behind")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_a_second_holder_waits_until_the_first_lets_go_and_says_so(self):
+        import threading
+        tmp = tempfile.mkdtemp(dir=os.environ.get("TMPDIR") or None)
+        try:
+            self._lock_path(tmp)
+            said, got_it = [], threading.Event()
+
+            def second():
+                with aw.t1_ports_lock(out=said.append):
+                    got_it.set()
+            with aw.t1_ports_lock(out=lambda *_: None):
+                t = threading.Thread(target=second)
+                t.start()
+                self.assertFalse(got_it.wait(0.5), "the second holder waits while the first holds")
+                self.assertEqual(len(said), 1)
+                self.assertIn("waiting", said[0])
+            self.assertTrue(got_it.wait(5), "and takes the lock once the first lets go")
+            t.join(5)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_default_t1_runs_the_reply_windows_stand_after_the_controller_stand(self):
         tmp = tempfile.mkdtemp(dir=os.environ.get("TMPDIR") or None)
         try:
             rc, s, stands = self._t1(tmp)
-            self.assertEqual(stands, [False, True], "the controller stand, then the reply-windows stand")
+            self.assertEqual(stands, [False, True, "aqc", "payload modes"],
+                             "the controller stand, then the reply-windows stand, then the AQC stand, then the payload modes")
             self.assertEqual(rc, 0)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -387,7 +527,9 @@ class StandUnits(unittest.TestCase):
             rc, s, stands = self._t1(tmp, use_running=True)
             self.assertEqual(stands, [], "no stand against cores started elsewhere")
             self.assertEqual(rc, 1)
-            p = s["phases"][-1]
+            pm = s["phases"][-1]
+            self.assertEqual((pm["name"], pm["result"]), ("T1 payload modes", "skip"), "the payload modes need their stand")
+            p = next(x for x in s["phases"] if x["name"] == aw.T1_RW_STAND)
             self.assertEqual((p["name"], p["result"]), (aw.T1_RW_STAND, "fail"))
             self.assertIn("--use-running", p["steps"][0]["label"])
             self.assertEqual(s["first_failure"]["phase"], aw.T1_RW_STAND)
@@ -586,7 +728,7 @@ class FakeOps:
         self.calls.append("build_modem")
         if self.modem_fails:
             return None, "cmake finds no C++ compiler: apt install g++ (log: x)"
-        for n in __import__("t1_inputs").MODEM_PROGRAMS:
+        for n in __import__("t1_inputs").BUILT_MODEM_PROGRAMS:
             _exe(os.path.join(out_dir, "bin", n))
         return os.path.join(out_dir, "bin"), None
 
@@ -631,6 +773,31 @@ class T1Inputs(unittest.TestCase):
         self.assertEqual({k: again[k] for k in ("core_bin", "services_from", "modem_bin")},
                          {k: got[k] for k in ("core_bin", "services_from", "modem_bin")})
         self.assertTrue(all(x["how"].startswith(("kept", "there")) for x in again["steps"]), again["steps"])
+
+    def test_rlsu_sources_change_the_modem_key(self):
+        subprocess.run(["git", "init", "-q", self.tmp], check=True)
+        src = os.path.join(self.tmp, "src")
+        os.makedirs(src)
+        with patch.object(self.ti, "REPO", self.tmp):
+            ops = self.ti.Ops()
+            for filename in sorted(os.listdir(os.path.join(ROOT, "src"))):
+                if not filename.startswith("ale3g"):
+                    continue
+                with self.subTest(filename=filename):
+                    path = os.path.join(src, filename)
+                    before = ops.modem_key()
+                    with open(path, "w") as f:
+                        f.write("first version")
+                    first = ops.modem_key()
+                    with open(path, "w") as f:
+                        f.write("second version")
+                    self.assertNotEqual(before, first)
+                    self.assertNotEqual(first, ops.modem_key())
+
+    def test_rlsu_programs_are_in_the_made_modem_set(self):
+        got = self.resolve(FakeOps(self.tmp))
+        for name in ("ale3g-gen", "ale3g-decode"):
+            self.assertTrue(os.access(os.path.join(got["modem_bin"], name), os.X_OK), name)
 
     def test_a_new_key_builds_again_and_drops_the_stale_one(self):
         self.resolve(FakeOps(self.tmp))
@@ -864,10 +1031,14 @@ class AleCase(unittest.TestCase):
         self.assertEqual((ok, said[:10]), (False, "unproven: "))
         self.assertFalse(aw.reply_verdict(head + "reply started 900.0 ms after the call (Twr 1306.7 ms)")[0],
                          "a line from before the bound: unproven")
-        self.assertEqual(aw.reply_verdict(head + "reply started 900.0 ms after the call (Twr ?)"),
+        import gale_sheet
+        unknown = gale_sheet.words("ale.reply", {"ms": "900.0", "twr": gale_sheet.words("ale.unknown"), "late": "", "not": "",
+                                                 "early": gale_sheet.words("ale.early-by", {"ms": "4.0"})})
+        self.assertEqual(aw.reply_verdict(head + unknown),
                          (False, "the call line shows the reply start, 900.0 ms, and no Twr beside it"))
-        self.assertEqual(aw.reply_verdict(head + aw.NO_REPLY_START),
-                         (False, f"the call line shows no reply start ({aw.NO_REPLY_START}), so the reply window (Twr) is not proven"))
+        none = gale_sheet.words("ale.no-reply-start")
+        self.assertEqual(aw.reply_verdict(head + none),
+                         (False, f"the call line shows no reply start ({none}), so the reply window (Twr) is not proven"))
         self.assertEqual(aw.reply_verdict(head.rstrip("; ")),
                          (False, "the call line shows no reply start (no reply start on the line), so the reply window (Twr) is not proven"))
 

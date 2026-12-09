@@ -1,6 +1,7 @@
 // The frame walk (spec sections 2, 3 and 8): every screen by key and by mouse, against the stub.
 import { expect, test } from '@playwright/test';
-import { expectFrame, openStub } from './helpers';
+import { expectFrame, openByRail, openStub } from './helpers';
+import { layoutOf } from '../src/sheet';
 import { expectEntry, expectHolds, key, literal, words } from './sheet';
 
 const OPERATE = { m: 'MSG-INBOX', c: 'MSG-COMPOSE', o: 'MSG-OUTBOX' };
@@ -95,12 +96,14 @@ test('mouse: rail, F-key bar, status counters, hover help and right click', asyn
   await openStub(page);
   await page.getByTestId('rail-MSG-INBOX').click();
   await expect(page.getByTestId('screen-id')).toHaveText('MSG-INBOX');
-  await expect(page.getByTestId('rail-MSG-INBOX')).toHaveAttribute('aria-current', 'page');
+  // classic marks the current screen on the rail; the new profile draws the rail on MAIN only (sheet layout rail-screens).
+  if (layoutOf('rail-screens').includes('*')) await expect(page.getByTestId('rail-MSG-INBOX')).toHaveAttribute('aria-current', 'page');
+  else await expect(page.getByTestId('rail')).toHaveCount(0);
   await page.getByTestId('fkey-F5').click();
   await expect(page.getByTestId('screen-id')).toHaveText('MSG-OUTBOX');
   await page.mouse.click(700, 300, { button: 'right' });
   await expect(page.getByTestId('screen-id')).toHaveText('MSG-INBOX');
-  await page.getByTestId('rail-MAIN').click();
+  await openByRail(page, 'MAIN');
   await page.getByTestId('st-failed').click();
   await expect(page.getByTestId('screen-id')).toHaveText('MSG-OUTBOX');
   await page.getByTestId('fkey-F8').hover();
@@ -108,7 +111,7 @@ test('mouse: rail, F-key bar, status counters, hover help and right click', asyn
   await page.getByTestId('fkey-F8').click();
   await expectEntry(page.getByTestId('layer'), 'layer.station');
   for (const id of ['MSG-PENDING', 'MSG-SEARCH', 'MSG-ACTIVITY', 'MSG-REPORTS', 'BBS-SETUP', 'BBS-GUARD', 'BBS-ROUTES', 'RESENDS']) {
-    await page.getByTestId(`rail-${id}`).click();
+    await openByRail(page, id);
     await expect(page.getByTestId('screen-id')).toHaveText(id);
     await expectFrame(page);
   }

@@ -2,11 +2,12 @@ PAGE RADIO
 TITLE The scanner
 KIND screen
 SCREENS RADIO
-HELP h hold  r release  c record  p plan  ? guide
-KEY h Hold: stay on one window of the plan, at most 15 minutes.
+HELP h hold  H pick window  r release  c record  g read again  ? guide
+KEY h Holds the displayed window for 10 minutes.
+KEY H Holds a window you enter for up to 900 seconds.
 KEY r Release: scan again.
 KEY c Record a channel for a while (at most 15 minutes).
-KEY p Switch to another scan plan, without a restart.
+KEY g Reads scanner status again, or the radio table if there is no scanner.
 SEE CALLS HEALTH CAPTURES
 BEGIN_TEXT
 The radio listens by scanning: it visits each window of the scan plan in
@@ -19,7 +20,10 @@ Channels are shown by name. A channel in your channel plan shows its
 designator; one the scan plan labels shows that label; any other shows
 its place in the scan plan, W2C1 for window 2, channel 1.
 
-Hold, release, record and plan are orders to the scanner. It takes them
+The radio table shows name, role, keying, channel, service, mode,
+state and claim for each radio.
+
+Hold, release and record are orders to the scanner. It takes them
 at its own pace, between visits: the screen shows "order pending" until
 it has. Every hold and every recording ends by itself, after 15 minutes at
 most. None of them transmits: the scanner only listens.

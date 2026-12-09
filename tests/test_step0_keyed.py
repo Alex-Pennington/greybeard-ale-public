@@ -238,9 +238,11 @@ class Out(list):
 class StationFiles(unittest.TestCase):
     def setUp(self):
         self.d = scratch()
-        os.makedirs(os.path.join(self.d, "services"))
-        self.svc = {"service": "amateur", "transmit": True,
-                    "radio": {"payload_modes": ["600S"], "voice_modes": ["melpe-2400"]}}
+        os.makedirs(os.path.join(self.d, "services"), mode=0o755)
+        with open(os.path.join(REPO, "tests", "fixtures", "services", "amateur.json")) as f:
+            self.svc = json.load(f)
+        self.svc["keying"]["step0_bench"] = True
+        self.svc["radio"].update(payload_modes=["600S"], voice_modes=["melpe-2400"])
         self.write_svc()
 
     def tearDown(self):
@@ -249,15 +251,28 @@ class StationFiles(unittest.TestCase):
     def write_svc(self):
         with open(os.path.join(self.d, "services", "amateur.json"), "w") as f:
             json.dump(self.svc, f)
+        os.chmod(os.path.join(self.d, "services", "amateur.json"), 0o644)
+
+    def test_shipped_service_opts_in_to_keyed_engineering(self):
+        with tempfile.TemporaryDirectory() as installed:
+            shipped = os.path.join(REPO, "plans", "services")
+            for name in os.listdir(shipped):
+                if name.endswith(".json"):
+                    target = os.path.join(installed, name)
+                    shutil.copyfile(os.path.join(shipped, name), target)
+                    os.chmod(target, 0o644)
+            configured = s0.services.step0_service(installed, os.getuid())
+        self.assertTrue(configured["transmit"])
+        self.assertTrue(configured["keying"]["step0_bench"])
 
     def test_gangleri_table_is_worked(self):
-        f = s0.station_facts(os.path.join(REPO, "plans", "radios.json"), os.path.join(self.d, "services"))
+        f = s0.station_facts(os.path.join(REPO, "plans", "radios.json"), os.path.join(self.d, "services"), owner_uid=os.getuid())
         self.assertEqual(f["sdr"]["driver"], "ale-scan")
         self.assertEqual(f["payload_modes"], ["600S"])
 
     def test_radio_head_is_refused(self):
         with self.assertRaisesRegex(s0.Refused, "radio head"):
-            s0.station_facts(os.path.join(REPO, "plans", "radios-har.json"), os.path.join(self.d, "services"))
+            s0.station_facts(os.path.join(REPO, "plans", "radios-har.json"), os.path.join(self.d, "services"), owner_uid=os.getuid())
 
     def test_no_sdr_row_is_refused(self):
         with open(os.path.join(REPO, "plans", "radios.json")) as f:
@@ -267,7 +282,7 @@ class StationFiles(unittest.TestCase):
         with open(p, "w") as f:
             json.dump(t, f)
         with self.assertRaisesRegex(s0.Refused, "no receive-only SDR"):
-            s0.station_facts(p, os.path.join(self.d, "services"))
+            s0.station_facts(p, os.path.join(self.d, "services"), owner_uid=os.getuid())
 
     def test_no_sdr_row_is_worked_when_none_is_needed(self):
         with open(os.path.join(REPO, "plans", "radios.json")) as f:
@@ -276,7 +291,7 @@ class StationFiles(unittest.TestCase):
         p = os.path.join(self.d, "radios.json")
         with open(p, "w") as f:
             json.dump(t, f)
-        f = s0.station_facts(p, os.path.join(self.d, "services"), need_sdr=False)
+        f = s0.station_facts(p, os.path.join(self.d, "services"), need_sdr=False, owner_uid=os.getuid())
         self.assertIsNone(f["sdr"])
         self.assertEqual(f["transmitter"]["ptt"], "gale-key")
 
@@ -284,11 +299,12 @@ class StationFiles(unittest.TestCase):
         self.svc["transmit"] = False
         self.write_svc()
         with self.assertRaisesRegex(s0.Refused, "does not transmit"):
-            s0.station_facts(os.path.join(REPO, "plans", "radios.json"), os.path.join(self.d, "services"))
+            s0.station_facts(os.path.join(REPO, "plans", "radios.json"), os.path.join(self.d, "services"), owner_uid=os.getuid())
 
-    def test_only_amateur(self):
-        with self.assertRaisesRegex(s0.Refused, "amateur service only"):
-            s0.station_facts(service="mars")
+    def test_service_must_match_opt_in(self):
+        with self.assertRaisesRegex(s0.Refused, "not the opted-in Step 0 service"):
+            s0.station_facts(os.path.join(REPO, "plans", "radios.json"), os.path.join(self.d, "services"),
+                             service="test-svc", owner_uid=os.getuid())
 
 # ---- preconditions ---------------------------------------------------------------------------
 
@@ -435,6 +451,19 @@ class DriveLevel(unittest.TestCase):
         self.assertEqual(drive_level.sdr_onset(stairs), -12.0)
         stairs, _floor = drive_level.stairs_reading(stairs_capture(0.0), RATE, T0 + LAG - 1, self.ITEM)
         self.assertIsNone(drive_level.sdr_onset(stairs), "no onset at or below the top stair")
+
+    def test_onset_follows_the_measured_slope(self):
+        levels = list(range(-30, -4, 2))
+        receive = [20 + 1.10 * (level + 30) for level in levels[:-2]]
+        receive.extend([receive[-1] + 0.8] * 2)
+        stairs = [dict(level_dbfs=level, rx_db=rx, snr_db=rx) for level, rx in zip(levels, receive)]
+        self.assertEqual(drive_level.sdr_onset(stairs), -8)
+
+    def test_an_isolated_bad_stair_refuses_the_reading(self):
+        stairs = [dict(level_dbfs=level, rx_db=rx, snr_db=rx) for level, rx in
+                  zip(range(-30, -18, 2), (20, 8, 24, 26, 28, 30))]
+        with self.assertRaisesRegex(s0.Failed, "out of line with its neighbours"):
+            drive_level.sdr_onset(stairs)
 
     def meter_run(self, **mkw):
         """Meter over the stairs on the fake clock, read at POLL_S as eng_direct's meter_monitor reads it."""
@@ -590,6 +619,22 @@ class BenchSteps(unittest.TestCase):
         self.assertNotIn("own SDR", out.text())  # a station with no SDR of its own makes these steps
         self.assertIn("attested agent", out.text())
         self.assertEqual(out[-1], "bench-steps: exit 0: done: bench, PTT line")
+
+    def test_bench_confirms_the_selected_service_only(self):
+        def selected():
+            return dict(facts(sdr=None)(), service="test-svc")
+
+        io = BenchIO()
+        rc, out = self.run_bs(io, "bench", f=selected)
+        self.assertEqual(rc, 2, out.text())
+        self.assertEqual(self.steps_made(io), [("step_prepare", "bench"), ("step_cancel", None)])
+
+        io = BenchIO()
+        io.bench_prepare["confirm"]["service"] = "test-svc"
+        rc, out = self.run_bs(io, "bench", f=selected)
+        self.assertEqual(rc, 0, out.text())
+        self.assertEqual(io.calls[0]["service"], "test-svc")
+        self.assertEqual(self.steps_made(io), [("step_prepare", "bench"), ("step_confirm", "y")])
 
     def test_bench_refused_without_the_dummy_load(self):
         io = BenchIO()

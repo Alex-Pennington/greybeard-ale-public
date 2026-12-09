@@ -65,27 +65,31 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
+import gale_sheet  # noqa: E402
 from gale_sheet import words  # noqa: E402
 
 PAIR = ("gangleri", "har")
 MODES = ("machine", "auto_qsl")               # the standing modes this step grants, and turns off
-MODE_WORDS = {"machine": "machine mode", "auto_qsl": "auto-QSL"}  # gale-web core/scanner.ts MODE_WORDS
+MODE_WORDS = {"machine": "machine mode", "auto_qsl": "auto-QSL"}  # this step's own words for them, in what it writes
+MODE_TAGS = {"machine": "mode.machine", "auto_qsl": "mode.auto_qsl"}  # the screen's: gale-web core/scanner.ts modeWords
 SPEC_T3 = "T3 standing: the sending kiosk through its relay"
 SPEC_T1 = "T1 standing: the sending page through a stand-in relay"
 RESULT_T3, RESULT_T1 = "standing-t3", "standing-t1"
 PW_TIMEOUT_S = 15 * 60
 NPM_CI_S = 15 * 60
-# BBS-SETUP (gale-web screens/bbs): its heading, its rows' labels and value words, its questions and result lines.
-BBS_HEAD = r"^Answer by itself \(MACHINE MODE\)$"
-# The words the kiosk draws, read from its sheet in the default profile (tools/gale_sheet.py), never copied here.
-ROW_MACHINE, ROW_ACK = words("bbs-field.machine_mode"), "Acknowledge"
-ACK_OFF = words("bbs-field.ack.off")   # the Acknowledge row's off choice as drawn (Task 1.8: OFF in new, off in classic)
-MACHINE_ASKS = words("bbs-acts.mm-question")
-SAVE_ASKS = "Save them?"
-STANDING_LINE = re.compile(r"^Standing grants \(each turned on with its own y\): (.*)$", re.M)
-# What s says on the help line when it asks nothing (screens/bbs/acts.ts askBbsSave: its `refused` words, and the
-# screen's own "nothing changed"); the confirmer refuses before the question with "<refused>: <why>".
-MACHINE_REFUSED, SAVE_REFUSED, NOTHING_CHANGED = words("bbs-acts.mm-refused"), "not saved", "nothing changed"
+# BBS-SETUP (gale-web screens/bbs/BbsSetup.tsx), read by tag (agent_walk's screen block): the screen by its id, each
+# row by its key (bbs-row-<key>), its value by the entry the value cell names (bbs-val-<key>: fields.ts valueTag), the
+# questions and the refusals by their entries, and the standing grants line by its entry's words (bbs-standing).
+BBS_SCREEN = "BBS-SETUP"
+ROW_MACHINE, ROW_ACK = "machine_mode", "ack"            # the rows' keys
+MACHINE_ON, MACHINE_OFF = "bbs-value.on", "bbs-value.off"  # the Machine mode row's values
+ACK_AUTO, ACK_OFF = "bbs-field.ack.auto", "bbs-field.ack.off"  # the Acknowledge row's choices
+MACHINE_ASKS = ("bbs-acts.mm-question", {})
+SAVE_ASKS = ("bbs-acts.save-question", {})
+STANDING_TIDS = {"bbs-standing": "bbs-standing", "routes-standing": "routes-standing"}  # testid: its entry
+# What s says on the help line when it asks nothing (screens/bbs/acts.ts askBbsSave: the confirmer's refusal with its
+# `refused` words, "<refused>: <why>", and the screen's own bbs-acts.nothing-changed).
+MACHINE_REFUSED, SAVE_REFUSED, NOTHING_CHANGED = "bbs-acts.mm-refused", "bbs-acts.save-refused", "bbs-acts.nothing-changed"
 # gale-key's answer to every request but status while a key is in progress (tools/gale_key.py one(), busy_poll):
 # a standing prepare asked then is refused with it, and asked again once the key is down.
 BUSY_KEYED = "busy: keyed"
@@ -102,8 +106,8 @@ TEST_SUBJ = re.compile(r"^SUBJ/STANDING STEP \d{1,6}//$")
 TEST_REMARKS = "GENTEXT/REMARKS/Station runs itself check//"
 LEFT_STATES = ("queued", "written")   # waiting to go: an operator's send stays written until his y, which never comes
 # MSG-OUTBOX (gale-web screens.ts: F5; screens/msg/keys.ts OUTBOX_KEYS.cancel x; msg/acts.ts askCancel)
-OUTBOX_HEAD = r"^MSG-OUTBOX$"
-CANCEL_ASKS = "Cancel it?"
+OUTBOX_SCREEN = "MSG-OUTBOX"
+CANCEL_ASKS = ("ask-cancel.question", {})
 
 
 class Refused(Exception):
@@ -246,49 +250,66 @@ def link_format(io, peer, fmt=None):
 # ---- the grant walk, on the far station's kiosk ------------------------------------------------------------------
 
 def grants_line(text):
-    m = STANDING_LINE.search(text)
-    return m.group(1).strip() if m else None
+    """The standing grants a BBS screen's line names (bbs-standing, routes-standing): the words after its entry's,
+    or None when the screen shows no such line."""
+    import agent_walk as aw
+    for e in aw.tagged(text, tuple(STANDING_TIDS)):
+        line = e["text"].strip()
+        for w in gale_sheet.words_all(STANDING_TIDS[e["tid"]]):
+            if line.startswith(w.strip()):
+                return line[len(w.strip()):].strip()
+    return None
 
 
 def wants_line(line, service, modes=MODES):
-    """True when the kiosk's standing grants line names each mode in the service ("machine mode (amateur)")."""
-    return bool(line) and all(f"{MODE_WORDS[m]} ({service})" in line for m in modes)
+    """True when the kiosk's standing grants line names each mode in its service (keying.grant), in one profile's
+    words."""
+    if not line:
+        return False
+    return any(all(words("keying.grant", {"mode": words(MODE_TAGS[m], profile=p), "service": service}, profile=p) in line
+                   for m in modes) for p in gale_sheet.profiles())
+
+
+def none_line(line):
+    """True when the standing grants line names none (keying.none)."""
+    import agent_walk as aw
+    return line is not None and aw.is_words(line, "keying.none")
 
 
 def refusal_line(text, refused):
-    """The help line's refusal (a line starting '<one of refused>: '), or None."""
-    for x in text.splitlines():
-        s = x.strip()
-        if any(s.startswith(r + ":") for r in refused):
-            return s
+    """The help line's words when s asked nothing: the confirmer's refusal of an act whose refused words are entry
+    `refused`, or NOTHING_CHANGED; None otherwise."""
+    import agent_walk as aw
+    h = aw.help_line(text)
+    if h is not None and (aw.refused_by(h, refused) or aw.shows(h, NOTHING_CHANGED)):
+        return h["text"].strip()
     return None
 
 
 def save_y(drv, press, question, refused, station):
-    """s on BBS-SETUP, then the keyboard y to question. The confirmer may refuse before the question opens; its line
-    names why. gale-key busy keying (a grant just made can release a backlog of held receipts to key at once) is
-    waited out: s again every BUSY_PAUSE_S, for up to BUSY_S. Any other refusal is a DriverError naming it at once.
-    Returns how many times s was refused busy."""
+    """s on BBS-SETUP, then the keyboard y to question (an entry and its slots). The confirmer may refuse before the
+    question opens; its line names why. gale-key busy keying (a grant just made can release a backlog of held receipts
+    to key at once) is waited out: s again every BUSY_PAUSE_S, for up to BUSY_S. Any other refusal is a DriverError
+    naming it at once. Returns how many times s was refused busy."""
     import agent_walk as aw
-    refused = (refused, NOTHING_CHANGED)
     end, busy = time.time() + BUSY_S, 0
 
     def asked(t):
-        return question in t and aw.QUESTION_OPEN.search(t)
+        return aw.question_shows(t, question)
     while True:
         press("s")  # a key clears the help line's last note (App.tsx clearNote): what shows next is this s's
         text = aw._wait_screen(drv, lambda t: asked(t) or refusal_line(t, refused), aw.ALE_STEP_S,
-                               aw.mask(f'the question "{question}"'))
+                               aw.mask(f'the question "{words(*question)}"'))
         if asked(text):
             time.sleep(aw.ARM_S)
             press("y")
             return busy
         why = refusal_line(text, refused)
-        if BUSY_KEYED in why and time.time() < end:
+        if BUSY_KEYED in why and time.time() < end:   # gale-key's own words, as the core passes them on
             busy += 1
             time.sleep(BUSY_PAUSE_S)
             continue
-        raise aw.DriverError(aw.mask(f'{station}: s asked no "{question}"'
+        raise aw.DriverError(aw.mask(f'{station}: s asked no "{words(*question)}"'
                                      f'{f" (busy {busy} times first)" if busy else ""}: the screen says: {why}'))
 
 
@@ -309,58 +330,58 @@ def bbs_grant_walk(io, drv, service):
             time.sleep(0.5)
         raise aw.DriverError(f"{io.station}: {what}: not within {GRANT_S} s")
 
-    def row(press, label):
-        return aw._select_row(drv, press, lambda x: x.strip().startswith(label + " "), label)
+    def row(press, key):
+        return aw._select_where(drv, press, lambda e: e["row"] == f"bbs-row-{key}", key)
 
-    def reads(label, value, what):
-        """The row shows value: the draft is drawn (or the save's reload is done) before the next key."""
-        def ok(t):
-            return any(x.strip().startswith(label + " ") and x.rstrip().endswith(value) for x in t.splitlines())
-        aw._wait_screen(drv, ok, 15, what)
+    def value(t, key):
+        """The entry a row's value cell names (bbs-val-<key>), or None."""
+        cell = next(iter(aw.tagged(t, f"bbs-val-{key}")), None)
+        return cell["id"] if cell else None
 
-    def change(press, label, value, what):
-        """Enter on the row until it reads value (a reload that lands after the key redraws the held value)."""
+    def reads(key, value_tag, what):
+        """The row shows value_tag: the draft is drawn (or the save's reload is done) before the next key."""
+        aw._wait_screen(drv, lambda t: value(t, key) == value_tag, 15, what)
+
+    def change(press, key, value_tag, what):
+        """Enter on the row until it reads value_tag (a reload that lands after the key redraws the held value)."""
         for _ in range(3):
-            row(press, label)
+            row(press, key)
             press("Enter")
             try:
-                reads(label, value, what)
+                reads(key, value_tag, what)
                 return
             except aw.DriverError:
                 continue
-        reads(label, value, what)
+        reads(key, value_tag, what)
 
     def steps(press):
         done = []
-        aw._wait_screen(drv, lambda t: aw.kiosk_state(t) == ("MAIN", "Operate"), 20, "the kiosk on MAIN, Operate")
-        for k, rx in (("F8", r"^Station setup$"), ("F10", r"^MAIN$"), ("b", BBS_HEAD)):
-            press(k)
-            aw._wait_rx(drv, rx, 10)
-        aw._wait_screen(drv, lambda t: ROW_MACHINE in t and ROW_ACK in t, 15, "the BBS-SETUP rows")
+        to_bbs_setup(drv, press)
+        aw._wait_screen(drv, lambda t: value(t, ROW_MACHINE) and value(t, ROW_ACK), 15, "the BBS-SETUP rows")
         # machine mode
         if "machine" not in keying(io):
-            line = row(press, ROW_MACHINE)
-            if line.rstrip().endswith("ON"):        # ON with no grant: Enter turns it OFF at once (direct.ts)
+            text = row(press, ROW_MACHINE)
+            if value(text, ROW_MACHINE) == MACHINE_ON:   # ON with no grant: Enter turns it OFF at once (direct.ts)
                 press("Enter")
                 wait_core(lambda: not bbs(io)["machine_mode"], "machine mode to read OFF")
-                reads(ROW_MACHINE, "OFF", "the Machine mode row to read OFF")
+                reads(ROW_MACHINE, MACHINE_OFF, "the Machine mode row to read OFF")
                 done.append("machine mode was ON with no grant: turned OFF first")
-            change(press, ROW_MACHINE, "ON", "the Machine mode row to read ON before s")
+            change(press, ROW_MACHINE, MACHINE_ON, "the Machine mode row to read ON before s")
             busy = save_y(drv, press, MACHINE_ASKS, MACHINE_REFUSED, io.station)
             wait_core(lambda: "machine" in keying(io), "the core to hold the machine mode grant")
-            reads(ROW_MACHINE, "ON", "the screen to read its settings again after the save")
+            reads(ROW_MACHINE, MACHINE_ON, "the screen to read its settings again after the save")
             done.append(f"machine mode ON (y){busy_words(busy)}")
         else:
             done.append("machine mode already granted")
         # auto-QSL
         if "auto_qsl" not in keying(io):
-            line = row(press, ROW_ACK)
-            if line.rstrip().endswith("auto QSL"):  # auto with no grant: off and saved first, so on asks the grant
-                change(press, ROW_ACK, ACK_OFF, f"the Acknowledge row to read {ACK_OFF} before s")
+            text = row(press, ROW_ACK)
+            if value(text, ROW_ACK) == ACK_AUTO:    # auto with no grant: off and saved first, so on asks the grant
+                change(press, ROW_ACK, ACK_OFF, "the Acknowledge row to read off before s")
                 save_y(drv, press, SAVE_ASKS, SAVE_REFUSED, io.station)
                 wait_core(lambda: bbs(io)["ack"] == "off", "Acknowledge to read off")
                 done.append("Acknowledge was auto QSL with no grant: saved off first")
-            change(press, ROW_ACK, "auto QSL", "the Acknowledge row to read auto QSL before s")
+            change(press, ROW_ACK, ACK_AUTO, "the Acknowledge row to read auto QSL before s")
             busy = save_y(drv, press, SAVE_ASKS, SAVE_REFUSED, io.station)
             wait_core(lambda: "auto_qsl" in keying(io), "the core to hold the auto-QSL grant")
             done.append(f"Acknowledge auto QSL (y){busy_words(busy)}")
@@ -371,6 +392,16 @@ def bbs_grant_walk(io, drv, service):
         done.append(f"standing grants: {grants_line(text)}")
         return done
     return aw._walk(drv, steps)
+
+
+def to_bbs_setup(drv, press):
+    """From MAIN, Operate to BBS-SETUP: F8 (Station setup), F10 (MAIN), b."""
+    import agent_walk as aw
+    aw._wait_screen(drv, aw.on_screen("MAIN", "Operate"), 20, "the kiosk on MAIN, Operate")
+    for k, ok, what in (("F8", aw.in_layer("Station setup"), "Station setup"), ("F10", aw.on_screen("MAIN"), "MAIN"),
+                        ("b", aw.on_screen(BBS_SCREEN), BBS_SCREEN)):
+        press(k)
+        aw._wait_screen(drv, ok, 10, what)
 
 
 def walk_on(io, fn):
@@ -410,10 +441,10 @@ def outbox_cancel_walk(io, drv, mid):
     import agent_walk as aw
 
     def steps(press):
-        aw._wait_screen(drv, lambda t: aw.kiosk_state(t) == ("MAIN", "Operate"), 20, "the kiosk on MAIN, Operate")
+        aw._wait_screen(drv, aw.on_screen("MAIN", "Operate"), 20, "the kiosk on MAIN, Operate")
         press("F5")
-        aw._wait_rx(drv, OUTBOX_HEAD, 10)
-        aw._select_row(drv, press, lambda x: mid in x.split(), mid)
+        aw._wait_screen(drv, aw.on_screen(OUTBOX_SCREEN), 10, OUTBOX_SCREEN)
+        aw._select_where(drv, press, lambda e: e["row"].startswith("outbox-row-") and e["rid"] == mid, mid)  # data-id
         press("x")
         aw._answer_y(drv, press, CANCEL_ASKS)
         end = time.time() + GRANT_S

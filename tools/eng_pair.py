@@ -9,7 +9,7 @@ the sweep through eng_gates and records it on Har's own SDR (one host, every gat
 not touched. When it has not, both stations take part, each in the take-over (tools/eng_takeover.py enter), each
 running its half of tools/eng_direct.py over its own ssh pipe:
 
-  1. Har: `eng_direct.py e15-send` takes Har over, reads its dial's amateur channel, the Pi's TX_MAX_SECONDS and
+  1. Har: `eng_direct.py e15-send` takes Har over, reads its dial's configured bench channel, the Pi's TX_MAX_SECONDS and
      its clock, builds the sweep, checks every eng_gates gate, and says ready (nothing keyed).
   2. Gangleri: `eng_direct.py e15-record --label L ...` takes Gangleri over (its PTT port held clear), starts
      rsp2-record on the channel table's dial for L, and says recording after LEAD_S unkeyed.

@@ -4,17 +4,21 @@
 // screenshot is taken (Alex, 2026-11-29). No frequency appears anywhere.
 import { expect, test, type Page } from '@playwright/test';
 import { expectFrame, openStub } from './helpers';
-import { expectEntry, expectHolds } from './sheet';
+import { expectEntry, expectHolds, format, formatPattern, literal, pattern, words } from './sheet';
 
 const noDial = async (page: Page) => expect(await page.locator('body').innerText()).not.toMatch(/\b\d{3,5}\.\d{1,3}\b|[kM]Hz/i);
+// A line's time and quality as the sheet's formats draw them (rx.ts shortTime, qualityText); the stream, event,
+// waveform and result are the stub core's own values.
+const time = formatPattern('rxlog-time-short', { dd: /\d{2}/, hh: /\d{2}/, mm: /\d{2}/ }).source;
+const quality = (n: number): string => literal(format('rxlog-quality', { n }));
 type Stub = { __galeStub: { core: { rx: { emit: (l: Record<string, unknown>) => void } } } };
 
 test('MAIN: the newest line for each receiver is on screen at 1280x720', async ({ page }) => {
   await openStub(page);
   const rsp2 = page.getByTestId('main-rx-rsp2');
   const ft897 = page.getByTestId('main-rx-ft897d');
-  await expect(rsp2).toContainText(/^RSP2 \d{2}-\d{4}Z rsp2:scan:1 failed 110A 300L 3\.1 dB no decode/);
-  await expect(ft897).toContainText(/^FT897D \d{2}-\d{4}Z ft897d:PRAC-NET lost/);
+  await expect(rsp2).toContainText(new RegExp(`^RSP2 ${time} rsp2:scan:1 failed 110A 300L ${quality(3.1)} no decode`));
+  await expect(ft897).toContainText(new RegExp(`^FT897D ${time} ft897d:PRAC-NET lost`));
   await expect(rsp2).toBeInViewport({ ratio: 1 });
   await expect(ft897).toBeInViewport({ ratio: 1 });
   await expectFrame(page);
@@ -73,7 +77,14 @@ test('RX LOG: y opens it; the list, filters, colours and a burst are on screen a
   await page.getByTestId('rxlog-list-row-0').dblclick();
   await expect(page.locator('[data-testid^="rxlog-burst-line-"]')).toHaveCount(3);
   await expect(page.getByTestId('rxlog-burst-line-0')).toContainText(/\d{2}:\d{2}:\d{2}\.123Z/);
-  await expect(page.getByTestId('rxlog-burst-capture')).toContainText(/^rsp2 recording of .*, 30 s, on PRAC-A; the burst is at 8 s to 9 s$/);
+  // The burst's recording (RxLog.tsx rxlog-burst-capture): the stub's radio, span, channel and burst, in the sheet's words.
+  const capture = page.getByTestId('rxlog-burst-capture');
+  await expect(capture).toHaveAttribute('data-text-id', 'rxlog-burst-capture');
+  await expect(capture).toHaveText(new RegExp(`^${pattern('rxlog-burst-capture', {
+    who: 'rsp2', span: words('rxlog-burst-capture.span', { span: format('radio-span-s', { n: 30 }) }),
+    channel: words('rxlog-burst-capture.channel', { channel: 'PRAC-A' }),
+    burst: words('rxlog-burst-capture.burst-to', { start: format('rxlog-sec', { n: 8 }), end: format('rxlog-sec', { n: 9 }) }),
+  }).source}$`));
   await expectHolds(page.getByTestId('rxlog-burst-play'), 'rxlog-burst-play');
   await expect(page.getByTestId('rxlog-burst')).toBeInViewport();
   expect(await page.content()).not.toMatch(/_PRACTICE|cap1|\.wav/);

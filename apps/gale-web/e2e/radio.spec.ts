@@ -3,7 +3,7 @@
 // with the store expected; c and p are one question each, answered only by a trusted keyboard y.
 // Modem decodes show every byte, and no screen says UNVERIFIED (Alex 2026-11-26). No frequency appears anywhere.
 import { expect, test, type Page } from '@playwright/test';
-import { expectFrame, openStub, yes } from './helpers';
+import { expectFrame, openStub, yes, openByRail } from './helpers';
 import { CHANGING } from '../src/core/calls';
 import { expectEntry, expectEntryLike, expectHolds, format, literal, pattern, tail, words } from './sheet';
 
@@ -56,7 +56,7 @@ test('RADIO: h holds at once with the store expected, r releases; c asks and rec
 test('CALLS and HEARD: INCOMING on top; HEARD Enter opens the station\'s calls; nothing changes', async ({ page }) => {
   await openStub(page);
   await page.keyboard.press('F8');
-  await page.getByTestId('rail-CALLS').click();
+  await openByRail(page, 'CALLS');
   await expect(page.getByTestId('calls-incoming')).toHaveText(pattern('calls-incoming', { caller: 'AAM492', called: 'AAM491', channel: 'PRAC-A', quality: quality('16.0', 24) }));
   await expect(page.getByTestId('calls-list-row-0').getByRole('cell', { name: '24', exact: true })).toBeVisible();
   await expect(page.getByTestId('calls-list-row-2').getByRole('cell', { name: words('radio.score.unknown'), exact: true })).toBeVisible();
@@ -103,13 +103,19 @@ test('HEALTH and CAPTURES: read only; a recording\'s file name is never drawn; F
 for (const method of ['keyboard', 'click'] as const) {
   test(`MAIN opens a decode from Received by ${method}`, async ({ page }) => {
     await openStub(page, '&decodes=1');
-    const row = page.getByTestId('main-received').getByRole('button', { name: new RegExp(literal(tail('main-received-nocheck'))) });
+    const row = page.getByTestId('main-received').locator('[data-id="DEC-0a1b2c3d4e5f"]');
+    await expect(row).toContainText(pattern('main-received-heard', { time: /\d\d:\d\d/, waveform: '110A', channel: 'PRAC-A', size: '50 bytes' }));
     if (method === 'keyboard') {
-      await row.focus();
-      await expect(row).toBeFocused();
+      // Down picks rows in turn until the decode's is picked; Enter opens its details, Enter again MSG-VIEW.
+      for (let n = 0; n < 8 && (await row.getAttribute('data-selected')) !== 'true'; n++) await page.keyboard.press('ArrowDown');
+      await expect(row).toHaveAttribute('data-selected', 'true');
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('main-decode-modem')).toContainText('110A');
       await page.keyboard.press('Enter');
     } else {
-      await row.click();
+      await row.dblclick();
+      await expect(page.getByTestId('main-decode-channel')).toContainText('PRAC-A');
+      await page.getByTestId('main-decode-view').click();
     }
     await expect(page.getByTestId('screen-id')).toHaveText('MSG-VIEW');
     await expectEntryLike(page.getByTestId('view-unverified'), 'view-unverified', { bytes: 50 });

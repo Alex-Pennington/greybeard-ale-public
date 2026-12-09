@@ -34,7 +34,7 @@ export function textPageId(text: string): string {
 const trainingLine = (): string => t('guide-acts.training');
 
 /** Guide E: write page `id` with `text`. */
-export function askPagePut(ask: Ask, api: Api, id: string, text: string, after: () => void): void {
+export function askPagePut(ask: Ask, api: Api, id: string, text: string, after: (ok: boolean) => void): void {
   const want = id.toUpperCase();
   let training = false;
   let origin = '';
@@ -65,7 +65,7 @@ export function askPagePut(ask: Ask, api: Api, id: string, text: string, after: 
     refused: t('guide-acts.put-refused'),
     act: async () => {
       const r = await api.guide_page_put(text);
-      after();
+      after(r.ok);
       if (!r.ok) return { text: r.delivery === 'unknown' ? t('guide-acts.put-lost', { want, why: err(r) }) : t('guide-acts.put-failed', { why: err(r) }), error: true };
       return { text: t('guide-acts.put-done', { id: String(r.id ?? want), result: String(r.result ?? t('guide-acts.saved')) }) };
     },

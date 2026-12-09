@@ -105,6 +105,7 @@ CALL = "N0CALL"  # the station's own address (--station), the placeholder call o
 UNIX_PATH_MAX = 107
 RATE = 8_000_000
 SEG_S = 1.3  # the replay repeats the call's first 1.25 s this often, so every 2 s visit hears a call begin
+STAND_DWELL_S = 2.0  # a stand plan's dwell: longer than the call the replay repeats (SEG_S)
 MAX_HOLD_S = 3  # ale-scan --max-hold-secs: a window with a call on is held, and this ends the visit
 VISIT_S = 4.0  # a visit held MAX_HOLD_S, and the retune (0.8 s on saga)
 # The launcher's stubs: no sdrplay.service, no systemd, no other program holding the radio.
@@ -123,6 +124,20 @@ def have_numpy():
     except ImportError:
         return False
     return True
+
+
+def stand_plan(text):
+    """A scan plan as the stand scans it: the visit is STAND_DWELL_S, with no scan_rate line. The repo's
+    amateur plans scan at 2 channels per second (dwell about 1.1 s, MIL-STD-188-141B A.4.2.1), under the
+    1.25 s call the replay repeats, so a visit that begins mid-call would not hear it begin; the fixtures'
+    own plans (tests/fixtures/harness) say dwell 2.0 and carry no scan_rate."""
+    out = []
+    for ln in text.splitlines():
+        k = ln.split()[0] if ln.split() else ""
+        if k == "scan_rate":
+            continue
+        out.append(f"dwell {STAND_DWELL_S:g}" if k == "dwell" else ln)
+    return "\n".join(out) + "\n"
 
 
 def data_fill():
@@ -215,7 +230,7 @@ class Harness(unittest.TestCase):
                 os.chmod(dst, 0o644)
             dst = os.path.join(cls.st, f["t"]["receive"]["scan_plan"])
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            shutil.copyfile(f["plan_src"], dst)
+            write(dst, stand_plan(pathlib.Path(f["plan_src"]).read_text()))
             cls.chans[s] = {r["label"]: r["dial_hz"] for r in chan_rows(f["channels"])}
         shutil.copyfile(os.path.join(REPO, "plans", "radios.json"), p("etc", "radios.json"))
         for n in os.listdir(os.path.join(REPO, "plans", "radios")):

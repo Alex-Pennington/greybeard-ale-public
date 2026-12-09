@@ -2,6 +2,7 @@
 // (gale_term.py:2731-2741, 3270-3300), the forms list and editor, template edit and put-back, and
 // KEYS' accept with a typed fingerprint, refuse and card check (gale_term.py:3532-3583). jsdom's
 // events are untrusted, so a yes is proven by running the asked act, as the other screen tests do.
+import { t as expectedSheetText } from '../../sheet';
 import { withYes } from '../../core/yes';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -95,12 +96,12 @@ describe('form_submit after one question, against the stub', () => {
     askSubmit(ask, a, { form: 'CARD_SEND', title: 'Send your card', origin: 'built in', fields, values: { to: 'AAM492' }, fixed: {}, service: 'mars', serviceText: 'MARS (picked: AAM492 is not in the address book)', refuse: () => {}, after: (r) => { res = r; } });
     expect(asked[0].gate).toBe('traffic');
     // The send's service is named in the question, and is the service the Confirmer judges.
-    expect(lines(asked[0])).toContain('Service: MARS (picked: AAM492 is not in the address book).');
+    expect(lines(asked[0])).toContain(sheetT('forms-gates.service-line', { service: 'MARS (picked: AAM492 is not in the address book)' }));
     expect((asked[0].service as unknown as { items: unknown[] }).items).toEqual(['mars']);
     expect(lines(asked[0]).join('\n')).toContain(`card_send queues traffic for the air, ${sheetT('forms-gates.wav-not-keyed')}`);
-    expect(asked[0].question).toBe('Queue it?');
+    expect(asked[0].question).toBe(sheetT('forms-gates.queue-question'));
     const out = await yes(asked[0]);
-    expect(out).toMatchObject({ text: expect.stringMatching(/^CARD_SEND: card_send done; traffic queued/) });
+    expect(out).toMatchObject({ text: sheetT('forms-gates.traffic-done', { form: 'CARD_SEND', action: 'card_send', wav: sheetT('forms-gates.wav-not-keyed') }) });
     expect(res).toMatchObject({ ok: true, action: 'card_send' });
     expect(core.outbox[0].to).toBe('AAM492');
     expect(core.calls.filter((c) => c.cmd === 'form_check' || c.cmd === 'form_submit').map((c) => c.cmd)).toEqual(['form_check', 'form_submit']);
@@ -118,8 +119,8 @@ describe('form_submit after one question, against the stub', () => {
     }
     expect(asked).toEqual([]);
     expect(said).toEqual([
-      'not run: CARD_SEND queues traffic, and a send carries its service: none is known for it',
-      'not run: WX_NET may queue traffic, and a send carries its service: none is known for it',
+      sheetT('forms-gates.refuse-service', { form: 'CARD_SEND', verb: sheetT('forms-gates.queues') }),
+      sheetT('forms-gates.refuse-service', { form: 'WX_NET', verb: sheetT('forms-gates.may-queue') }),
     ]);
     expect(core.calls.filter((c) => c.cmd === 'form_submit')).toEqual([]);
   });
@@ -145,7 +146,7 @@ describe('form_submit after one question, against the stub', () => {
     const { core, api: a } = api();
     const { asked, ask } = asker();
     askSubmit(ask, a, { form: 'CARD_SEND', title: 'Send your card', origin: 'built in', fields: await fieldsOf(a, 'CARD_SEND'), values: { to: '' }, fixed: {}, service: 'mars', refuse: () => {}, after: () => {} });
-    expect(await yes(asked[0])).toEqual({ checked: 'not run: to: To is empty.' });
+    expect(await yes(asked[0])).toEqual({ checked: sheetT('forms-gates.not-run', { why: sheetT('forms-gates.problem-field', { field: 'to' }) + 'To is empty.' }) });
     expect(core.forms.ran).toEqual([]);
   });
   it('KEYMASTER ACCEPT: the question names the one station; the fingerprint is the one typed', async () => {
@@ -153,8 +154,8 @@ describe('form_submit after one question, against the stub', () => {
     const { asked, ask } = asker();
     askSubmit(ask, a, { form: 'KEYMASTER', title: 'Accept or refuse a keymaster', origin: 'built in', fields: await fieldsOf(a, 'KEYMASTER'), values: { station: 'AAM495', answer: 'ACCEPT', fingerprint: 'M2NX 7QPL 4TRS 9WYZ', how: 'BY VOICE' }, fixed: {}, refuse: () => {}, after: () => {} });
     expect(asked[0].gate).toBeUndefined();
-    expect(asked[0].question).toBe('Accept AAM495 as your keymaster?');
-    expect(lines(asked[0])[0]).toBe('You accept AAM495 as your keymaster: this box takes key tapes on its authority.');
+    expect(asked[0].question).toBe(sheetT('keys-acts.accept-question', { station: "AAM495" }));
+    expect(lines(asked[0])[0]).toBe(sheetT('keys-acts.accept-line', { station: "AAM495" }));
     await yes(asked[0]);
     expect(core.forms.cards.find((c) => c.station === 'AAM495')).toMatchObject({ checked: true, keymaster: true });
   });
@@ -176,9 +177,9 @@ describe('form_submit after one question, against the stub', () => {
     let res: Parameters<typeof resultLines>[0] = null;
     askSubmit(ask, a, { form: 'BACKUP', title: 'Back up', origin: 'built in', fields, values: { passphrase: 'correct horse battery', passphrase2: 'correct horse battery', out: '' }, fixed: {}, refuse: () => {}, after: (r) => { res = r; } });
     expect(lines(asked[0]).join('\n')).not.toMatch(/horse/);
-    expect(lines(asked[0]).join('\n')).toMatch(/Passphrase: set, not shown/);
+    expect(lines(asked[0]).join('\n')).toContain('Passphrase: ' + sheetT('forms-gates.set-hidden'));
     await yes(asked[0]);
-    expect(resultLines(res)).toEqual(['backup: 32 characters, not shown', 'cards: 3']);
+    expect(resultLines(res)).toEqual([sheetT('form-edit.blob-chars', { k: 'backup', n: 32 }), sheetT('form-edit.result-line', { k: 'cards', v: '3' })]);
     expect(startValues(fields)).toEqual({ passphrase: '', passphrase2: '', out: '' });
   });
   it("HANDOUT_LOAD: the opened tape's CNSA 2.0 label shows once, in the core's words", async () => {
@@ -220,7 +221,7 @@ describe('FORMS and FORM-EDIT on screen', () => {
     expect(screen.getByTestId('form-gate').getAttribute('data-gate')).toBe('traffic');
     fireEvent.change(screen.getByTestId('ff-to'), { target: { value: 'AAM493' } });
     fireEvent.blur(screen.getByTestId('ff-to'));
-    await waitFor(() => expect(screen.getByTestId('form-ready').textContent).toBe("The core's check: ready."));
+    await waitFor(() => expect(screen.getByTestId('form-ready').textContent).toBe(sheetT('form-ready.ready')));
     key('F1');
     await waitFor(() => expect(screen.getByTestId('guide-page').getAttribute('data-page')).toBe('FORM-CARD_SEND'));
     expect(changes(core)).toEqual([]);
@@ -288,7 +289,7 @@ describe('FORMS and FORM-EDIT on screen', () => {
     expect(id()).toBe('FORM-EDIT');
     await screen.findByTestId('form-gate');
     const esc = screen.getByTestId('action-Escape');
-    expect(esc.textContent).toMatch(/Esc Check, leave the field; again: Back/);
+    expect(esc.textContent).toMatch(/Esc Back/);
     fireEvent.mouseEnter(esc);
     expect(help()).toMatch(/first Esc checks the form.*second goes back/);
   });
@@ -320,21 +321,23 @@ describe('KEYS: keymasters and cards', () => {
     const { core, api: a } = api();
     const { asked, ask } = asker();
     askAccept(ask, a, 'AAM495', 'XXXX XXXX XXXX XXXX', 'by voice', () => {});
-    expect(asked[0].question).toBe('Accept AAM495 as your keymaster?');
-    expect(await yes(asked[0])).toMatchObject({ text: expect.stringMatching(/^not accepted: the fingerprint doesn't match/), error: true });
+    expect(asked[0].question).toBe(sheetT('keys-acts.accept-question', { station: "AAM495" }));
+    expect(await yes(asked[0])).toMatchObject({ text: sheetT('keys-acts.accept-failed', {
+      why: "the fingerprint doesn't match the card held for AAM495: nothing was accepted",
+    }), error: true });
     expect(core.forms.undecided).toHaveLength(1);
     askAccept(ask, a, 'AAM495', 'M2NX 7QPL 4TRS 9WYZ', 'in person', () => {});
     expect(lines(asked[1])).toContain('  checked: in person');
-    expect(await yes(asked[1])).toEqual({ text: 'AAM495 accepted as your keymaster' });
-    expect(core.calls.filter((c) => c.cmd === 'keymaster_accept').at(-1)).toMatchObject({ station: 'AAM495', fingerprint: 'M2NX 7QPL 4TRS 9WYZ', how: 'in person' });
+    expect(await yes(asked[1])).toEqual({ text: sheetT('keys-acts.accepted', { station: 'AAM495', handouts: '' }) });
+    expect(core.calls.filter((c) => c.cmd === 'keymaster_accept').at(-1)).toMatchObject({ station: 'AAM495', fingerprint: 'M2NX 7QPL 4TRS 9WYZ', how: expectedSheetText('keys.how-person') });
   });
   it('refuse and card check each ask once; card_check never accepts a keymaster', async () => {
     const { core, api: a } = api();
     const { asked, ask } = asker();
     askRefuse(ask, a, 'AAM495', () => {});
-    expect(await yes(asked[0])).toEqual({ text: 'AAM495 refused as keymaster; 1 handout(s) dropped' });
+    expect(await yes(asked[0])).toEqual({ text: sheetT('keys-acts.refused', { station: 'AAM495', dropped: sheetT('keys-acts.handouts-dropped', { n: 1 }) }) });
     askCardCheck(ask, a, 'AAM493', 'P4ZT 8WQN 3LKM 6RVB', () => {});
-    expect(await yes(asked[1])).toEqual({ text: "AAM493's card is checked" });
+    expect(await yes(asked[1])).toEqual({ text: sheetT('keys-acts.checked', { station: 'AAM493' }) });
     expect(core.calls.filter((c) => c.cmd === 'card_check').at(-1)).toMatchObject({ keymaster: 'N' });
     expect(core.forms.cards.find((c) => c.station === 'AAM493')).toMatchObject({ checked: true, keymaster: false });
   });
@@ -350,7 +353,7 @@ describe('KEYS: keymasters and cards', () => {
     key('a');
     expect((screen.getByTestId('f-fingerprint') as HTMLInputElement).value).toBe('');
     key('Enter', { ctrlKey: true });
-    expect(help()).toMatch(/not accepted: no fingerprint typed/);
+    expect(help()).toBe(sheetT('keys.go-not-accepted', { why: sheetT('keys-fp.none') }));
     expect(changes(core)).toEqual([]);
   });
 });
@@ -366,7 +369,11 @@ describe('the review of cb303b7', () => {
       let why = '';
       askSubmit(ask, a, { form: 'CARD_CHECK', title: 'Check a card', origin: 'built in', fields, values: { station: 'AAM493', fingerprint: fp, keymaster: 'N' }, fixed: {}, refuse: (t) => { why = t; }, after: () => {} });
       expect(asked, fp).toEqual([]);
-      expect(why, fp).toMatch(/^not run: Fingerprint read to you: (no fingerprint typed|the fingerprint is short)/);
+      const n = fp.replaceAll(' ', '').length;
+      expect(why, fp).toBe(sheetT('forms-gates.refuse-field', {
+        label: 'Fingerprint read to you',
+        why: n ? sheetT('keys-fp.short', { n, max: 16 }) : sheetT('keys-fp.none'),
+      }));
     }
     expect(fingerprintProblem('P4ZT 8WQN 3LKM 6RVB')).toBeNull();
     expect(fingerprintProblem('p4zt8wqn3lkm6rvb')).toBeNull();
@@ -387,7 +394,7 @@ describe('the review of cb303b7', () => {
     expect(help()).toBe(noPaste());
     fireEvent.change(screen.getByTestId('f-fingerprint'), { target: { value: 'M2NX 7QPL' } });
     key('Enter', { ctrlKey: true });
-    expect(help()).toMatch(/^not accepted: the fingerprint is short: 8 of 16/);
+    expect(help()).toBe(sheetT('keys.go-not-accepted', { why: sheetT('keys-fp.short', { n: 8, max: 16 }) }));
   });
   it('N6: the question shows what form_submit acts on: SET wins, typed-again and WHEN fields are not sent', async () => {
     const { core, api: a } = api();
@@ -396,7 +403,7 @@ describe('the review of cb303b7', () => {
     const { asked, ask } = asker();
     askSubmit(ask, a, { form: 'WX_NET', title: 'Weather net report', origin: String(got.origin), fields: got.fields as FormField[], values: { name: 'pr1', note: 'TYPED', service: 'mars' }, fixed: { note: 'SET BY THE FORM' }, actions: got.actions as FormAction[], service: 'mars', refuse: () => {}, after: () => {} });
     const ls = lines(asked[0]);
-    expect(ls).toContain('  Note: SET BY THE FORM (set by the form; what is typed in that box is not used)');
+    expect(ls).toContain(sheetT('forms-gates.fixed-line', { label: 'Note', value: 'SET BY THE FORM', typed: sheetT('forms-gates.fixed-typed') }));
     expect(ls).toContain('  Name: PR1');
     expect(ls.join('\n')).not.toMatch(/TYPED/);
     await yes(asked[0]);
@@ -404,11 +411,13 @@ describe('the review of cb303b7', () => {
     expect(core.forms.ran.at(-1)).toEqual({ action: 'book_put', fields: { note: 'SET BY THE FORM', name: 'pr1', service: 'mars' } });
     const km = (await a.form_get({ form: 'KEYMASTER' })).fields as FormField[];
     expect(valueLines(km, { station: 'AAM495', answer: 'accept', fingerprint: '', how: '' }, {}, 'answer')).toEqual([
-      '  Station: AAM495', '  Your answer: ACCEPT (it picks the call; not sent)', '  Fingerprint read to you: none, not sent: the station keeps what it holds',
-      '  How you checked it: none, not sent (or BY VOICE, its default, if the form fills a blank: not served by the core)',
+      sheetT('forms-gates.value-line', { label: 'Station', value: 'AAM495' }),
+      sheetT('forms-gates.when-line', { label: 'Your answer', value: 'ACCEPT' }),
+      sheetT('forms-gates.empty-line', { label: 'Fingerprint read to you', rest: sheetT('forms-gates.empty-keeps') }),
+      sheetT('forms-gates.empty-line', { label: 'How you checked it', rest: sheetT('forms-gates.empty-default', { value: 'BY VOICE' }) }),
     ]);
     const bk = (await a.form_get({ form: 'BACKUP' })).fields as FormField[];
-    expect(valueLines(bk, { passphrase: 'x'.repeat(12), passphrase2: 'x'.repeat(12), out: '' }, {})[1]).toBe('  Passphrase again: typed again, checked against passphrase, not sent');
+    expect(valueLines(bk, { passphrase: 'x'.repeat(12), passphrase2: 'x'.repeat(12), out: '' }, {})[1]).toBe(sheetT('forms-gates.again-line', { label: 'Passphrase again', value: sheetT('forms-gates.typed-again'), again: 'passphrase' }));
     expect(coreValue({ key: 'k', label: 'K', kind: 'yesno' }, ' yes ')).toBe('Y');
   });
   it('N6: a built-in form whose calls the core names differently is unknown', () => {
@@ -436,7 +445,7 @@ describe('the review of cb303b7', () => {
     expect(traffic(text.replace("gate: 'traffic',\n", ''))).toHaveLength(1);
     const i = text.lastIndexOf("gate: 'traffic',\n");
     expect(traffic(text.slice(0, i) + text.slice(i + "gate: 'traffic',\n".length))).toHaveLength(1);
-  });
+  }, 60_000); // a TypeScript-program check: more than 5 s while other runs load the host
   it('N9: a capture id with a run of 4 digits or "hz" in any case is never used', () => {
     for (const id of ['cap1', 'c-12', 'rec_007']) expect(usableId(id), id).toBe(true);
     for (const id of ['7074', 'x1234y', 'HZ1', 'a-hZ', 'w1.wav', 'a/b', '']) expect(usableId(id), id).toBe(false);

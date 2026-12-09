@@ -15,8 +15,8 @@
 #                                 station's SDR records it (tools/eng_pair.py --cross)
 #   scripts/test-menu.sh e16 [--since D]   every dev and tester station's ALE word logs compared over the last D
 #                                 (default 24h), from saga (tools/station_logs_compare.py); it keys nothing
-#   scripts/test-menu.sh 6        the test: key room on both stations (it waits for it), --fresh Gangleri, --fresh
-#                                 Har, T2 on both, T3, the ALE leg, the
+#   scripts/test-menu.sh 6        the test: --fresh Gangleri, --fresh Har (no wait for key room: the dev stations
+#                                 keep no hourly key cap), T2 on both, T3, the ALE leg, the
 #                                 station-runs-itself step (stage 5), the EMCON step (stage 5), the RLSU step (stage 6),
 #                                 the station voice step, then EMCON, ALE answers and standing grants off on both
 #                                 stations (pass or fail); one exit code; it asks nothing
@@ -274,10 +274,10 @@ c_t2_both() {  # T2 from saga on both stations, read only, with the bare files' 
 # c_update_t3: choice 6. The stations are updated before every round trip, from this checkout: --fresh
 # Gangleri, then --fresh Har (each deploys, grants ALE ANSWER as it confirms DUMMY LOAD, and its T2 checks that
 # station alone), then T2 on both stations, then T3, then the ALE leg, then stage 5's station step (the station runs
-# itself), then stage 5's EMCON step (EMCON revokes every grant), then stage 6's RLSU step, then the station voice step (Alex, 2026-12-04: "Run 5 and 6 first"). First of
-# all, the key room step (tools/key_room.py): it waits, logged, until each station's own controller has room this hour
-# for the keys the run needs, or refuses with exit 2 naming the station (choice 6, 2026-12-04: Gangleri's gale-key
-# reached its hourly key cap in stage 6, revoked its ALE grant and refused its ARQ replies). It stops
+# itself), then stage 5's EMCON step (EMCON revokes every grant), then stage 6's RLSU step, then the station voice step (Alex, 2026-12-04: "Run 5 and 6 first"). It
+# does not wait for key room: the dev stations keep no hourly key cap (Alex, 2026-12-07: "during dev there is no key
+# limit on dummy loads"; gale-key's and gale-rx.conf's key-per-hour = off), so the key room step is listed as not
+# waited for. It stops
 # at the first step that is not 0 and exits with that step's code; EMCON, ALE answers and the standing grants go off on
 # both stations at the end whatever happened. It asks nothing. The last lines list each step and its exit.
 c_update_t3() {
@@ -294,9 +294,9 @@ c_update_t3() {
     return 2
   fi
   ale_trap   # --fresh grants ALE answers: from here, they go off however the run ends
-  c_key_room; rc=$?
-  got[0]=$KEY_ROOM
+  got[0]="not waited for"
   n=1
+  c_scan_cleanup; rc=$?   # first: a test service an earlier run's scan step left installed is taken out
   if [ $rc = 0 ]; then
     for st in gangleri har; do
       c_fresh "$st"; rc=$?
@@ -332,6 +332,24 @@ c_update_t3() {
     c_voice; rc=$?
     got[9]=$VOICE
   fi
+  if [ $rc = 0 ]; then   # the unattended steps (c_scan_services to c_payload_modes), listed after the off steps below
+    c_scan_services; rc=$?
+  fi
+  if [ $rc = 0 ]; then
+    c_word_label; rc=$?
+  fi
+  if [ $rc = 0 ]; then
+    c_payload_modes; rc=$?
+  fi
+  if [ $rc = 0 ]; then   # the transmit-path steps (c_key_order, c_air_steps), listed after the off steps below
+    c_key_order; rc=$?
+  fi
+  if [ $rc = 0 ]; then
+    c_air_steps; rc=$?
+  fi
+  if [ $rc = 0 ]; then   # LQA by service, last: it brings in a test service and keys one ALE call (c_lqa_service)
+    c_lqa_service; rc=$?
+  fi
   ale_off_all || { [ $rc != 0 ] || rc=1; }
   ale_untrap
   got[10]=$EMCON_OFF
@@ -339,28 +357,22 @@ c_update_t3() {
   got[12]=$GRANTS_OFF
   echo "== steps"
   for i in 0 1 2 3 4 5 6 7 8 9 10 11 12; do echo "${label[$i]}: ${got[$i]}"; done
+  echo "$SCAN_CLEANUP_STEP: ${SCAN_CLEANUP:-not run}"
+  echo "$SCAN_SERVICES_STEP: ${SCAN_SERVICES:-not run}"
+  echo "$WORD_LABEL_STEP: ${WORD_LABEL:-not run}"
+  echo "$PAYLOAD_MODES_STEP: ${PAYLOAD_MODES:-not run}"
+  echo "$KEY_ORDER_STEP: ${KEY_ORDER:-not run}"
+  echo "$AIR_STEPS_STEP: ${AIR_STEPS:-not run}"
+  echo "$LQA_SERVICE_STEP: ${LQA_SERVICE:-not run}"
   return $rc
 }
 
-# ---- choice 6's key room step (tools/key_room.py), before anything else in the run ----
-# Each station's own controller (gale-key, or the station controller on a radio head) read over ssh, read only; it
-# waits, logged, until both have room this hour for the keys the run needs. Its exit 2 (no room within its wait, or
-# a station that cannot be read) is reported as refused, with its reason; the run's exit is still 2.
-KEY_ROOM_STEP="Key room this hour on both stations (the run's keys)"
-KEY_ROOM=   # the step's outcome for the steps list: "exit N", or "refused (exit 2): <why>"
-
-c_key_room() {
-  local rc out why
-  echo "== key room on both stations (tools/key_room.py)"
-  out=$(python3 -u -I "$REPO/tools/key_room.py" | tee /dev/stderr); rc=$?
-  if [ $rc = 2 ]; then
-    why=$(printf '%s\n' "$out" | grep -m1 '^refused: ' | sed 's/^refused: //')
-    KEY_ROOM="refused (exit 2)${why:+: $why}"
-  else
-    KEY_ROOM="exit $rc"
-  fi
-  return $rc
-}
+# ---- choice 6's key room: not waited for ----
+# Alex, 2026-12-07: "during dev there is no key limit on dummy loads". The dev stations keep no hourly key cap
+# (gale-key's host file and gale-rx.conf set key-per-hour = off), so choice 6 runs no key room step; the steps list
+# keeps its line, as not waited for. The engineering kiosk's e12 still reads key room (eng_keyed), and passes at once
+# where every cap is off.
+KEY_ROOM_STEP="Key room this hour on both stations (no hourly key cap in dev)"
 
 # ---- Stage 7's station voice step (choice 6, after the ALE leg and the stage 5 and 6 steps) ----
 # Alex, 2026-12-03: Stage 7's station voice test is a scripted step of choice 6, "But i provide the voice files, me
@@ -443,6 +455,71 @@ EMCON_STEP="Stage 5 EMCON revokes every grant, both stations (SETTINGS e)"
 EMCON=   # the step's outcome for the steps list
 
 c_emcon() { leg_step EMCON emcon_leg.py; }
+
+# ---- choice 6's transmit-path steps (after the voice step) ----
+# tools/key_order_leg.py: on each station with gale-key, a key order and a prepare from a process outside the station
+# controller's unit (the ssh session's own) must be refused as not the controller's, and gale-key must read not keyed,
+# its PTT lines low and its keys this hour unchanged; it keys nothing (ROADMAP stage 2: "gale-key refusing an order
+# that did not come from the controller"). tools/air_steps_leg.py: on each station where they apply, the bench key and
+# the PTT line as e12 makes them, then the first on-air step (refused again and nothing keyed where it is recorded,
+# walked where it is not), in the station's Step 0 service, each key 5 s into the dummy load; a radio head is not run
+# (docs/test-procedure.md, "Choice 6: gale-key takes orders from the controller only" and "Choice 6: the bench key
+# and the first on-air step").
+KEY_ORDER_STEP="gale-key refuses an order not from the station controller, both stations (keys nothing)"
+AIR_STEPS_STEP="Bench key, PTT line and first on-air step into the dummy load (Step 0 service)"
+KEY_ORDER=   # each step's outcome for the steps list
+AIR_STEPS=
+
+c_key_order() { leg_step KEY_ORDER key_order_leg.py; }
+
+c_air_steps() { leg_step AIR_STEPS air_steps_leg.py; }
+
+# ---- choice 6's unattended steps (after the voice step, before the transmit-path steps) ----
+# Alex, 2026-12-07: fill the test gaps, the unattended legs and the features with unit tests only.
+# tools/scan_services_leg.py: on each station with a scanner, a service turned off from the kiosk leaves the scan the
+# scanner reports and turned on again rejoins it, on the plan it ran; the station ends as it began; nothing keys.
+# tools/word_label_leg.py: on each station, the
+# ALE word rows received this run carry their channel's label; read only. tools/payload_modes_leg.py: each payload
+# mode of the Step 0 service's table, one short plain message each way, keyed into the dummy loads, decoded and content
+# checked on the far station's RX-LOG (docs/test-procedure.md, "Choice 6: services leave and rejoin the scan" to
+# "Choice 6: payload modes on the air").
+# tools/lqa_service_leg.py runs last, after the transmit-path steps (Tyr, 2026-12-08: the other new steps get their run
+# even when it fails): through each station's core, LQA is kept and reported per service, and the far station's call is
+# heard in the run's service and no other. A station that works one service gets a receive-only test service on some
+# of its own channel table's dials for the step, and the far station keys one ALE call in the run's service, into the
+# dummy loads, while both are scanned; the station ends as it began (docs/test-procedure.md, "Choice 6: LQA by
+# service").
+SCAN_SERVICES_STEP="Services leave and rejoin the scan, each station with a scanner (keys nothing)"
+LQA_SERVICE_STEP="LQA kept and reported per service, a test service beside the run's (last; one ALE call in the run's service, into the dummy loads)"
+WORD_LABEL_STEP="Received ALE word rows carry their channel's label, both stations (read only)"
+PAYLOAD_MODES_STEP="Payload modes both directions, decoded and content checked (Step 0 service, into the dummy loads)"
+SCAN_SERVICES=   # each step's outcome for the steps list
+LQA_SERVICE=
+WORD_LABEL=
+PAYLOAD_MODES=
+
+c_scan_services() { leg_step SCAN_SERVICES scan_services_leg.py; }
+
+# The scan step brings in a test service on a station that works one (tools/scan_services_leg.py, step 0 and 6). A run
+# killed past its restore leaves it installed, with the step's folder on the station as its marker: choice 6 takes it
+# out first, before the deploys, with the step's own remove and read-back (--cleanup). Nothing keys; with nothing left
+# it only reads. A failure stops the run there.
+SCAN_CLEANUP_STEP="Test service left by an earlier scan step taken out, each station (first; keys nothing)"
+SCAN_CLEANUP=   # the step's outcome for the steps list
+
+c_scan_cleanup() {
+  local rc out
+  out=$(python3 -I "$REPO/tools/scan_services_leg.py" --cleanup); rc=$?
+  echo "$out"
+  SCAN_CLEANUP="exit $rc"
+  return $rc
+}
+
+c_lqa_service() { leg_step LQA_SERVICE lqa_service_leg.py; }
+
+c_word_label() { leg_step WORD_LABEL word_label_leg.py; }
+
+c_payload_modes() { leg_step PAYLOAD_MODES payload_modes_leg.py; }
 
 c_show_t3() {
   on gangleri "cat $STATE/last.txt" || { echo "no last.txt on gangleri"; return 1; }
@@ -709,7 +786,7 @@ c_idle_cpu() {
 # code. None asks anything.
 # Design v2 section D ("Full control, own gates"): every choice but e12 runs inside the take-over, as
 # `eng_takeover.py enter -- eng_direct.py eN`: the appliance is stopped, the choice reads CAT itself, and each key goes
-# through tools/eng_gates.py (its take-over, dummy-load, amateur, key-time, hourly-cap and level gates) with an
+# through tools/eng_gates.py (its take-over, dummy-load, service, key-time, hourly-cap and level gates) with an
 # rsp2-record capture in the job's scratch. A keyed one first checks that no round trip runs on the station. e12 stays
 # on the appliance path: key room there (tools/key_room.py --station), then the core's bench steps. e15 (#133) runs
 # both stations at once from saga (tools/eng_pair.py). e16 runs on saga only (tools/station_logs_compare.py): it reads
@@ -877,8 +954,8 @@ menu() {
      2 to 4 end with EMCON, ALE answers and standing grants off on each station deployed, pass or fail
   5  T2 only (the preflight unit on Gangleri)
   6  T3: fresh Gangleri, fresh Har, T2 on both, gale-roundtrip, the ALE leg, the station runs itself (stage 5),
-     EMCON revokes every grant (stage 5), RLSU (stage 6), the station voice step, after waiting for key room this
-     hour on both stations; stops at the first that is not 0; then EMCON, ALE answers and standing grants off on
+     EMCON revokes every grant (stage 5), RLSU (stage 6), the station voice step (no wait for key room: no
+     hourly key cap in dev); stops at the first that is not 0; then EMCON, ALE answers and standing grants off on
      both stations, pass or fail.
   7  Show the last T3 last.txt
   8  Show the tail of the last fresh log for a station

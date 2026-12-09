@@ -32,6 +32,7 @@ REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "tools"))
 
 import deploy_station as ds  # noqa: E402
+import fresh_station as fs  # noqa: E402
 
 ME = pwd.getpwuid(os.getuid()).pw_name
 MYGROUP = grp.getgrgid(os.getgid()).gr_name
@@ -558,7 +559,7 @@ class ShippedMaps(unittest.TestCase):
         # ale_leg.py imports fresh_station.py (#107)
         both = ["tools/agent_walk.py", "tools/ale_leg.py", "tools/fresh_station.py", "tools/standing_leg.py",
                 "tools/rlsu_leg.py", "tools/emcon_leg.py", "scripts/deploy_station.sh", "tools/deploy_station.py"]
-        sheets = subprocess.run(["git", "-C", REPO, "ls-files", "apps/gale-web/sheets"],
+        sheets = subprocess.run(["git", "-C", REPO, "ls-files", "apps/gale-web/sheets", "apps/gale-web/lang"],
                                 capture_output=True, text=True, check=True).stdout.split()
         self.assertTrue(sheets)
         both += ["tools/gale_sheet.py", "apps/gale-web/src/sheet.ts"] + sheets
@@ -574,6 +575,27 @@ class ShippedMaps(unittest.TestCase):
                     self.assertIn(f"{co}/{f}", runs)
         start = next(u for u in m["units"] if u["unit"] == "gale-roundtrip-start.path")
         self.assertFalse(start["job"])
+
+    def test_har_tracks_the_periodic_ale_catchup(self):
+        home = "/home/u"
+        checkout = f"{home}/greybeard-ale"
+        unit_dir = f"{home}/.config/systemd/user"
+        manifest = ds.parse_map(read(os.path.join(STATIONS, "har.map")), home, "har.map")
+        entries = {entry["run"]: entry["kind"] for entry in manifest["entries"]}
+        script = f"{checkout}/scripts/ale_catchup_station.sh"
+        service = f"{unit_dir}/ale-catchup.service"
+        timer = f"{unit_dir}/ale-catchup.timer"
+        for path, kind in ((script, "run"), (service, "local"), (timer, "local")):
+            with self.subTest(path=path):
+                self.assertEqual(entries.get(path), kind)
+        units = {(u["scope"], u["unit"]): u for u in manifest["units"]}
+        catchup = units["user", "ale-catchup.service"]
+        self.assertTrue(catchup["job"])
+        self.assertEqual(set(catchup["files"]), {service, script, f"{checkout}/scripts/lib_store.sh",
+                                                f"{checkout}/tools/scan_set.py", f"{checkout}/tools/store_catchup.py"})
+        timer_unit = units["user", "ale-catchup.timer"]
+        self.assertFalse(timer_unit["job"])
+        self.assertEqual(timer_unit["files"], [timer])
 
     def test_each_station_builds_ale_link_and_fresh_names_it_in_gale_rx_conf(self):
         """ROADMAP stage 4: each station builds ale-link (src/ale_link.cpp) and copies it beside the decoder's
@@ -592,12 +614,14 @@ class ShippedMaps(unittest.TestCase):
                 # Har's radio is the 857Draws unit: its orders ride one held-open ssh connection
                 # (docs/station-controller.md, "A radio head")
                 # Har's radio head writes its bursts for draws-send in the RAM outbox (issue #98)
-                more = [(conf, "draws-ssh-hold", "yes"), (conf, "unit-spool", "/run/greybeard/tx/unit-tx")] \
-                    if n == "har.map" else []
+                # and, on the dev station, keeps no hourly key cap (Alex, 2026-12-07)
+                more = [(conf, "draws-ssh-hold", "yes"), (conf, "key-per-hour", "off"),
+                        (conf, "unit-spool", "/run/greybeard/tx/unit-tx")] if n == "har.map" else []
+                lag = [(conf, "defer-lag-s", "30"), (conf, "scanner-lag-file", "%t/ale-scan.lag.json")]
                 node = run[:-len("ale-link")] + "s5066-node"  # the 5066 node beside it, on the radio (step 3)
                 arq = [(conf, "s5066-node", node), (conf, "s5066-air", "radio"),
                        (conf, "appa-tx-spool", "/run/greybeard/tx/appa-tx/spool.wav")]
-                self.assertEqual([(k["run"], k["key"], k["value"]) for k in m["keys"]], [(conf, "ale-link", run)] + arq + more)
+                self.assertEqual([(k["run"], k["key"], k["value"]) for k in m["keys"]], [(conf, "ale-link", run)] + arq + lag + more)
                 rx = next(u for u in m["units"] if u["unit"] == "gale-rx.service")
                 self.assertIn(run, rx["files"])
                 self.assertIn(conf, rx["files"])
@@ -659,7 +683,7 @@ class ShippedMaps(unittest.TestCase):
                         "appliance-core.service", "gale-kiosk.service", "gale-kiosk-state.service",
                         "ale-engine.service", "ale-scan.service", "ale-lqa.service", "pi:draws-rtpsend.service",
                         "pi:rigctld-draws.service", "pi:draws-ptt-safe.service", "pi:draws-txplay.service",
-                        "chrony.service", "pi:chrony.service"},
+                        "chrony.service", "pi:chrony.service", "ale-catchup.service", "ale-catchup.timer"},
         }
         for n, units in want.items():
             m = ds.parse_map(read(os.path.join(STATIONS, n)), "/home/u", n)
@@ -734,6 +758,55 @@ class ShippedMaps(unittest.TestCase):
                 for scope, unit in et.PLAN[st]:
                     if unit != "ale-world.path":  # retired: the deploy disables it
                         self.assertIn(unit, et.DROPINS[st][scope], f"{scope} {unit} is stopped but has no drop-in")
+
+    def test_each_station_gives_the_scanner_a_lag_file_and_gale_rx_the_same_one(self):
+        """#10: a fresh deploy sets the scanner's GALE_SCAN_LAG_FILE (a drop-in beside ale-scan, in the station user's
+        runtime dir) and gale-rx.conf's defer-lag-s and scanner-lag-file, naming the same path."""
+        drop = read(os.path.join(REPO, "deploy", "units", "60-greybeard-scan-lag.conf"))
+        self.assertIn('Environment="GALE_SCAN_LAG_FILE=%t/ale-scan.lag.json"\n', drop)
+        self.assertLess(drop.index("[Service]"), drop.index("Environment="))
+        for st in ("gangleri", "har"):
+            with self.subTest(station=st):
+                m = ds.parse_map(read(os.path.join(STATIONS, f"{st}.map")), "/home/u", f"{st}.map")
+                d = "/home/u/.config/systemd/user/ale-scan.service.d/60-greybeard-scan-lag.conf"
+                e = {x["run"]: x for x in m["entries"]}[d]
+                self.assertEqual((e["kind"], e["src"], e["mode"]), ("copy", "deploy/units/60-greybeard-scan-lag.conf", 0o644))
+                self.assertIn(d, {f for x in m["units"] if x["unit"] == "ale-scan.service" for f in x["files"]})
+                keys = {k["key"]: k["value"] for k in m["keys"] if k["run"].endswith("/rx-sched/gale-rx.conf")}
+                self.assertEqual(keys["scanner-lag-file"], "%t/ale-scan.lag.json")  # --fresh: the user's runtime dir
+                self.assertEqual(fs.runtime_value(keys["scanner-lag-file"]),
+                                 os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "ale-scan.lag.json"))
+                self.assertGreater(float(keys["defer-lag-s"]), 0)
+
+    def test_each_live_decoder_finds_the_check_s_tools_and_restarts_with_its_check(self):
+        """#15, #175: live-110a checks each burst it delivers with tools/content_check.py, which runs
+        reencode_check.py, modem_tx_wav and m110a_rx from --check-bin-dir, else beside --modem. Each station's
+        map installs all three in that directory, and the unit restarts when content_check.py changes (live-110a
+        imports it once). Gangleri's m110_lan runs from build/m110-lan/bin, which holds none of them."""
+        seen = 0
+        for n in self.maps():
+            text = read(os.path.join(STATIONS, n))
+            m0 = ds.parse_map(text, "/home/u", n)
+            for e in m0["entries"]:
+                if not (e["kind"] == "copy" and e["src"].startswith("scripts/units/")
+                        and "live_110a.py run" in read(os.path.join(REPO, e["src"]))):
+                    continue
+                unit = read(os.path.join(REPO, e["src"]))
+                home = re.search(r"^Environment=HOME=(\S+)$", unit, re.M).group(1)
+                m = ds.parse_map(text, home, n)  # the unit names absolute paths under the station user's home
+                exec_ = re.search(r"^ExecStart=((?:.*\\\n)*.*)$", unit, re.M).group(1).replace("\\\n", " ")
+                arg = lambda k: (re.search(rf"--{k} (\S+)", exec_) or [None, None])[1]
+                bin_dir = arg("check-bin-dir") or os.path.dirname(arg("modem"))
+                running = {x["run"] for x in m["entries"]}
+                name = os.path.basename(e["run"])
+                with self.subTest(map=n, unit=name):
+                    seen += 1
+                    for tool in ("reencode_check.py", "modem_tx_wav", "m110a_rx"):
+                        self.assertTrue(os.path.join(bin_dir, tool) in running, f"{tool} is not installed in {bin_dir}")
+                    [u] = [u for u in m["units"] if u["unit"] == name]
+                    for mod in ("live_110a.py", "content_check.py"):
+                        self.assertIn(f"{home}/greybeard-ale/tools/{mod}", u["files"], f"{name} does not restart on {mod}")
+        self.assertEqual(seen, 2, "one live decoder unit per station")
 
     def test_every_local_import_is_mapped(self):
         """Each mapped tools/*.py's own imports and the sibling tools it runs are mapped too."""
@@ -828,6 +901,43 @@ class FakeStation(unittest.TestCase):
         rc, out = self.run_main("deploy")
         self.assertEqual(rc, 0, out)
         return out
+
+    # -- the private data folders end owner-only (issue #134)
+
+    def private_tree(self, mode):
+        priv = os.path.join(self.home, ".local/share/greybeard-ale/private")
+        sub = os.path.join(priv, "rx-sched")
+        os.makedirs(sub)
+        inner = os.path.join(sub, "gale-rx.conf")
+        write(inner, "x=1\n", 0o664)
+        for d in (priv, sub):
+            os.chmod(d, mode)
+        return priv, sub, inner
+
+    def test_deploy_tightens_an_existing_private_folder_to_0700(self):
+        priv, sub, inner = self.private_tree(0o775)
+        before = os.stat(inner)
+        out = self.deployed()
+        self.assertEqual(stat.S_IMODE(os.stat(priv).st_mode), 0o700, out)
+        self.assertEqual(stat.S_IMODE(os.stat(sub).st_mode), 0o700, out)
+        self.assertIn(f"TIGHTENED {priv} from 0775 to 0700", out)
+        after = os.stat(inner)  # what is inside is never touched
+        self.assertEqual((after.st_mode, after.st_mtime_ns, after.st_ino), (before.st_mode, before.st_mtime_ns, before.st_ino))
+        self.assertEqual(read(inner), "x=1\n")
+
+    def test_dry_run_names_the_tightening_and_changes_nothing(self):
+        priv, sub, _ = self.private_tree(0o775)
+        rc, out = self.run_main("deploy", "--dry-run")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"WOULD TIGHTEN {priv} from 0775 to 0700", out)
+        self.assertEqual(stat.S_IMODE(os.stat(priv).st_mode), 0o775)
+
+    def test_a_missing_or_owner_only_private_folder_is_left_alone(self):
+        out = self.deployed()  # none there: none made
+        self.assertFalse(os.path.lexists(os.path.join(self.home, ".local/share/greybeard-ale")), out)
+        priv, _, _ = self.private_tree(0o700)
+        self.assertNotIn("TIGHTEN", self.deployed())
+        self.assertEqual(stat.S_IMODE(os.stat(priv).st_mode), 0o700)
 
     # -- verify before any deploy
 

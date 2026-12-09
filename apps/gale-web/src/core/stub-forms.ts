@@ -277,7 +277,7 @@ export class StubForms {
         return {
           ok: true, station: this.station, fingerprint: this.fingerprint,
           keymasters: this.cards.filter((c) => c.keymaster).map((c) => ({ station: c.station, fingerprint: c.fingerprint })),
-          cards: this.cards.length, keys_now: [{ indicator: 'PRA01', net: 'PRACTICE-NET', check: 'PRACTICE', ...label(false) }],
+          cards: this.cards.length, keys_now: [{ indicator: 'PRAC1', net: 'PRACTICE-NET', check: 'PRACTICE', ...label(false) }],
           undecided: this.undecided.map((u) => ({ station: u.station, fingerprint: u.fingerprint, question: u.question })),
           next: this.undecided.length ? this.undecided[0].question : 'Nothing waits on you.',
         };

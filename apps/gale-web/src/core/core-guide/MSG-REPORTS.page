@@ -2,10 +2,10 @@ PAGE MSG-REPORTS
 TITLE Reports
 KIND screen
 SCREENS MSG-REPORTS
-HELP 1 station log  2 COMTRAFSTAT  3 COMTRAFSUM  e export  ? guide
+HELP 1 station log  2 COMTRAFSTAT  3 COMTRAFICSUM  e export  ? guide
 KEY 1 Station log for the dates you picked.
 KEY 2 COMTRAFSTAT: traffic still pending.
-KEY 3 COMTRAFSUM: a period summary, opened as a draft to send.
+KEY 3 COMTRAFICSUM: a period summary, opened as a draft to send.
 KEY e Exports the report to a file.
 SEE MSG-COMPOSE
 BEGIN_TEXT
@@ -13,6 +13,6 @@ Pick the first and last day (UTC), then the report. A summary opens in
 Compose as a draft: check it, then send it like any message.
 
 COMTRAFSTAT lists outgoing traffic not yet delivered, with messages written
-to the outbox that still wait for the key (WRITTEN). COMTRAFSUM counts as
+to the outbox that still wait for the key (WRITTEN). COMTRAFICSUM counts as
 SENT only what went on the air: a written message not keyed yet is not sent.
 END

@@ -68,6 +68,7 @@ delete it once setup has worked.
 
 - It adds an account named `marscom` that we use to run our tests. It has no password.
 - It makes that account an administrator: it can use `sudo` without a password.
+- It lets that account use your radio's serial port and your PC's sound devices.
 - It installs the remote login program (OpenSSH) if your PC doesn't have it yet. It turns on remote
   login for `marscom` only with our key. Your own accounts keep the login they had.
 - If it installs OpenSSH itself, remote login accepts keys only, never passwords.

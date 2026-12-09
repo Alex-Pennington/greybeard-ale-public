@@ -27,8 +27,9 @@ writes a station's markers, and the dummy-load step is not touched (an air key d
 Every unit is named gale-rt-<tag>-<station>-<program>.service, carries RuntimeMaxSec, and is stopped
 by Stand.close(), which agent_walk runs in t1's finally, on SIGINT and on SIGTERM. Ports: the web and
 API ports of tools/agent_walk.py RT_PORTS, the RTP groups and m110_lan's ports below; agent_walk t1
-runs under the t1 ports lock, which covers all of them. Calls are made-up placeholders that fit the
-amateur table's call pattern; the channels are the public HFN list of plans/channels.
+runs under the t1 ports lock, which covers all of them. Each station works the three test services, AFMARS, AMARS
+and ARS (tests/make_test_services.py writes them into tests/fixtures/test-services: one template, three sets of
+made-up values), each from a made-up address of its own; calls, addresses, labels and dials are all made up.
 """
 import json
 import os
@@ -51,36 +52,42 @@ import gale_key  # noqa: E402
 from test_gale_key import GUARD as KEY_GUARD  # noqa: E402
 from test_gale_rx import FAKE_ARECORD, GUARD as RX_GUARD, FakeFT897, ask_unix, write  # noqa: E402
 
-SERVICE = "amateur"        # the service the round trip runs in
-FIX = os.path.join(HERE, "fixtures", "harness")
+# The stand's services, the test services of tests/make_test_services.py (Alex, 2026-12-07: "tests needing several
+# services use AMARS, AFMARS, ARS"). tools/agent_walk.py names none of them: it takes them from here by role.
+SERVICE = "afmars"         # the round trip's: gale-rx parks on it with every service on (the first by name, table_park)
+SECOND = "amars"           # the multi-service case sends and receipts in it from the screens (tests/rt_services.py)
+THIRD = "ars"              # and checks one message and its receipt in it too
+SERVICES = (SERVICE, SECOND, THIRD)
+FIX = os.path.join(HERE, "fixtures", "test-services")
 # Each service's files: its table, its channel table of record, and the root its scan plan's path is under.
-# amateur: the repo's own (the public HFN list); mars: the harness's made-up table, channels and identity file.
-SERVICE_FILES = {
-    "amateur": (os.path.join(REPO, "plans", "services", "amateur.json"), os.path.join(REPO, "plans", "channels", "amateur.json"), REPO),
-    "mars": (os.path.join(FIX, "plans", "services", "mars.json"), os.path.join(FIX, "plans", "channels", "mars.json"), FIX),
-}
+SERVICE_FILES = {sv: (os.path.join(FIX, "plans", "services", f"{sv}.json"), os.path.join(FIX, "plans", "channels", f"{sv}.json"), FIX)
+                 for sv in SERVICES}
 SERVICE_TABLE, CHANNEL_TABLE = SERVICE_FILES[SERVICE][:2]
 RADIO = "ft897d"           # plans/radios.json's name for the FT-897D
+# No hourly key cap on the stand: its keying goes into no transmitter, as the dev stations' into dummy loads (Alex,
+# 2026-12-07: "during dev there is no key limit on dummy loads"; gale-key's host file and gale-rx.conf, 18aac7ff).
+# max-key-s and every other gate stay.
+KEY_PER_HOUR = "off"
 UNIT_PREFIX = "gale-rt-"
 UNIT_MAX_S = 3600          # a unit outlives a killed runner by at most this
 UNIX_PATH_MAX = 107
 
-# The two stations: made-up calls (the amateur table's pattern), their ports and their receive streams.
-# A station has a call (--station: the frame's name, its message ids) and an address in each service it
-# works: a service whose table names an identity file sends from that file's first address, any other
-# from the call (the core's service_address, core.cpp:305-327; ROADMAP 4.1 rule 11; MIL-STD-188-141B
-# Appendix A, A.4.3.2, p. 59). Both stations are shaped as Gangleri and Har are set up by
-# deploy_station.sh --fresh (ROADMAP 4.1 rules 10 and 12): amateur only, the core given --station, and the
-# station call equal to the amateur address, which the amateur identity file holds (shape AA9AAA9). A call
-# that differs from its address is the core lane's own case (its parked PR 13), not the stand's. Every
-# value is made up with a Q prefix, which is never issued (the repo's fixture convention).
+# The two stations: made-up calls, their ports and their receive streams. A station has a call (--station: the
+# frame's name, its message ids) and an address in each service it works: a service whose table names an identity
+# file sends from that file's first address, any other from the call (the core's service_address, core.cpp:305-327;
+# ROADMAP 4.1 rule 11; MIL-STD-188-141B Appendix A, A.4.3.2, p. 59). Both stations are shaped as Gangleri and Har are
+# set up by deploy_station.sh --fresh (ROADMAP 4.1 rules 10 and 12): the core given --station, and the station call
+# equal to its address in the round trip's service. A call that differs from its address is the core lane's own case
+# (its parked PR 13), not the stand's. Each station works every test service, from an address of its own in each,
+# fitting that service's call_pattern. Every value is made up with a Q prefix, which is never issued (the repo's
+# fixture convention).
 STATIONS = (
-    {"key": "a", "call": "QQ9AAA1", "services": ("amateur",), "identity": {"amateur": "QQ9AAA1"},
+    {"key": "a", "call": "QQ9AAA1", "services": SERVICES, "identity": {SERVICE: "QQ9AAA1", SECOND: "QQMAA1", THIRD: "QQRAA1"},
      "api": 4110, "web": 4101, "group": "239.192.85.41", "rtp": 5140, "modem": 3340, "ale": 4791,
      # the 5066 node (docs/station-controller.md, "The 5066 node"): its SIS port, gale-rx's record port, its side of
      # s5066-channel, and its node address, made up from the node docs' test range
      "s5066": 4793, "s5066rec": 4794, "chan": 4797, "node": 0x0000101},
-    {"key": "b", "call": "QQ9BBB2", "services": ("amateur",), "identity": {"amateur": "QQ9BBB2"},
+    {"key": "b", "call": "QQ9BBB2", "services": SERVICES, "identity": {SERVICE: "QQ9BBB2", SECOND: "QQMBB2", THIRD: "QQRBB2"},
      "api": 4111, "web": 4102, "group": "239.192.85.42", "rtp": 5142, "modem": 3350, "ale": 4792,
      "s5066": 4795, "s5066rec": 4796, "chan": 4798, "node": 0x0000102,
      # B is shaped as Har: its radio is a radio head, the 857Draws unit (plans/radios-har.json), on a fake Pi
@@ -210,6 +217,57 @@ print(json.dumps({"event": "tx", "port": "left", "file": os.path.basename(wav), 
 '''
 
 
+# The AQC stand (issues #155 and #154; tools/agent_walk.py run_aqc_phase): the same two stations, with addresses that
+# fit AQC-ALE's six characters (MIL-STD-188-141B Appendix A, A.4.5.2), made up with the Q prefix as above.
+AQC_CALLS = {"a": "QQ9AA1", "b": "QQ9BB2"}
+# The follow-on net the stand's copy of the channel table declares (docs/ale-follow-on-channel.md, "Channel table"):
+# the park channel calls, and the first other row of the table that is an eligible data channel carries the traffic.
+FOLLOW_ON_NET = "T1"
+FOLLOW_ON_ROLE = "data"
+
+
+def aqc_stations():
+    """STATIONS with AQC addresses: each station's call and every address it sends from."""
+    return tuple(dict(s, call=AQC_CALLS[s["key"]], identity={sv: AQC_CALLS[s["key"]] for sv in s["identity"]})
+                 for s in STATIONS)
+
+
+def follow_on_marked(rows, calling, traffic):
+    """The channel rows with the follow-on net marked: calling on `calling`, FOLLOW_ON_ROLE on `traffic`."""
+    out = []
+    for r in rows:
+        r = dict(r)
+        if r["label"] == calling:
+            r.update(ale_net=FOLLOW_ON_NET, ale_role="calling")
+        elif r["label"] == traffic:
+            r.update(ale_net=FOLLOW_ON_NET, ale_role=FOLLOW_ON_ROLE)
+        out.append(r)
+    return out
+
+
+def follow_on_pick(table, rows):
+    """(calling, traffic): the park channel calls, and traffic is the first other row of the table that
+    channels.follow_on finds eligible for an automatic data follow-on (the called station's reply) and for an
+    operator's (the caller's). Labels only. StandError when no row of the table is."""
+    import channels
+    calling = table["receive"]["park_channel"]
+    for r in rows:
+        if r["label"] == calling:
+            continue
+        marked = [dict(x, service=table["service"]) for x in follow_on_marked(rows, calling, r["label"])]
+        if all([x["label"] for x in channels.follow_on(marked, table, calling, FOLLOW_ON_ROLE, automatic=auto)]
+               == [r["label"]] for auto in (True, False)):
+            return calling, r["label"]
+    raise StandError(f"no row of the {table['service']} channel table is an eligible follow-on {FOLLOW_ON_ROLE} "
+                     f"channel for its park channel {calling}")
+
+
+def follow_on_labels(service=SERVICE):
+    """(calling, traffic) labels of the AQC stand's follow-on net in service."""
+    table = json.load(open(SERVICE_FILES[service][0], encoding="utf-8"))
+    return follow_on_pick(table, json.load(open(SERVICE_FILES[service][1], encoding="utf-8"))["channels"])
+
+
 def park_channel(service=SERVICE):
     return json.load(open(SERVICE_FILES[service][0], encoding="utf-8"))["receive"]["park_channel"]
 
@@ -221,6 +279,19 @@ def park_dial_hz(service=SERVICE):
 
 def channel_labels(service):
     return [r["label"] for r in json.load(open(SERVICE_FILES[service][1], encoding="utf-8"))["channels"]]
+
+
+def display_name(service):
+    """A service's name as its table gives it (display_name), else the table's service name."""
+    with open(SERVICE_FILES[service][0], encoding="utf-8") as f:
+        t = json.load(f)
+    return t.get("display_name") or t.get("service") or service
+
+
+def multi_service_case(stand, env, rundir, web, line, address_of):
+    """The stand's multi-service case (tests/rt_services.py run_case), for tools/agent_walk.py t1."""
+    import rt_services
+    return rt_services.run_case(stand, env, rundir, web, line, address_of)
 
 
 def address(spec, service=SERVICE):
@@ -314,6 +385,31 @@ def api_call(port, req, timeout=15):
     return json.loads(buf.split(b"\n", 1)[0])
 
 
+class Line:
+    """One held connection to a core's line API: a y dialog (standing_prepare, step_prepare, ale_call_prepare) is
+    confirmed only on the connection that prepared it (the core's docs/api.md)."""
+
+    def __init__(self, port, timeout=200):
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=timeout)
+        self.buf = b""
+
+    def __call__(self, **req):
+        self.sock.sendall(json.dumps(req).encode() + b"\n")
+        while b"\n" not in self.buf:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise OSError("the core closed the line connection")
+            self.buf += chunk
+        line, self.buf = self.buf.split(b"\n", 1)
+        return json.loads(line)
+
+    def close(self):
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
 def tail(path, n=25):
     try:
         return "".join(pathlib.Path(path).read_text(errors="replace").splitlines(True)[-n:])
@@ -324,8 +420,13 @@ def tail(path, n=25):
 class Station:
     """One station's directories, files and programs, under root/<key>/."""
 
-    def __init__(self, spec, root, peer, core_bin, modem_bin, web_root, units, arq_audio=False, rlsu_modems=None):
+    def __init__(self, spec, root, peer, core_bin, modem_bin, web_root, units, arq_audio=False, rlsu_modems=None,
+                 aqc=None):
         self.s, self.peer = spec, peer
+        # The AQC stand: None off; else whether this station works the service with AQC at start (its service
+        # table's copy lists aqc-ale among its waveforms), its tables carrying the follow-on net and the follow-on
+        # reply mode either way.
+        self.aqc = aqc
         self.k, self.call = spec["key"], spec["call"]
         self.d = os.path.join(root, self.k)
         self.core_bin, self.web_root, self.units = core_bin, web_root, units
@@ -337,8 +438,11 @@ class Station:
         self.ale_link = os.path.join(modem_bin, "ale-link")
         self.s5066_node = os.path.join(modem_bin, "s5066-node")
         self.ctl_sock, self.key_sock = self.p("run", "control.sock"), self.p("gk", "key.sock")
-        self.live_sock, self.sis_sock = self.p("run", "live.sock"), self.p("run", f"sis-{SERVICE}.sock")
-        for x in (self.ctl_sock, self.key_sock, self.live_sock, self.sis_sock, self.p("gk", "unkey.sock")):
+        self.live_sock = self.p("run", "live.sock")
+        # gale-rx's SIS socket for each service the station works (one per transmitting table), beside its control socket
+        self.sis_socks = {sv: self.p("run", f"sis-{sv}.sock") for sv in spec["services"]}
+        self.sis_sock = self.sis_socks[SERVICE]
+        for x in (self.ctl_sock, self.key_sock, self.live_sock, *self.sis_socks.values(), self.p("gk", "unkey.sock")):
             if len(x) > UNIX_PATH_MAX:
                 raise StandError(f"{x}: too long for a Unix socket; give the stand a shorter directory")
         self.radio = None
@@ -374,6 +478,22 @@ class Station:
             for src, dst in ((table, p("etc/services", f"{sv}.json")), (chans, p("etc/channels", f"{sv}.json"))):
                 shutil.copyfile(src, dst)
                 os.chmod(dst, 0o644)
+            if sv == SERVICE and self.aqc is not None:
+                # The follow-on net in the copies (docs/ale-follow-on-channel.md): the channel table's calling and
+                # traffic rows, and the follow-on reply mode in the service table's automatic modes.
+                import services as service_rules
+                service_path, chan_path = pathlib.Path(p("etc/services", f"{sv}.json")), pathlib.Path(p("etc/channels", f"{sv}.json"))
+                service_table, chan_table = json.loads(service_path.read_text()), json.loads(chan_path.read_text())
+                chan_table["channels"] = follow_on_marked(chan_table["channels"], *follow_on_pick(service_table, chan_table["channels"]))
+                modes = service_table["messages"]["automatic_modes"]
+                if service_rules.ALE_FOLLOW_ON_MODE not in modes:
+                    modes.append(service_rules.ALE_FOLLOW_ON_MODE)
+                # The stand's calls here are AQC-ALE's six characters (AQC_CALLS), which the template's seven-character
+                # call pattern does not match: the copy's pattern is the made-up prefix, a digit, two letters, a digit.
+                service_table["keying"]["call_pattern"] = "^QQ[0-9][A-Z]{2}[0-9]$"
+                service_path.write_text(json.dumps(service_table))
+                chan_path.write_text(json.dumps(chan_table))
+                self.write_aqc_table()
             if sv == SERVICE and self.voice_modes:
                 service_path = pathlib.Path(p("etc/services", f"{sv}.json"))
                 service_table = json.loads(service_path.read_text())
@@ -407,7 +527,7 @@ class Station:
         self.plan = p("db", f"{self.call}.channels")
         write(p("gk/gale-key.conf"), "".join(f"{k} = {v}\n" for k, v in {
             "ptt-port": p("gk/ptt.fake"), "ptt-line": "rts", "cat-ptt": "off", "audio-card": "FAKECARD",
-            "max-key-s": "30", "station-dir": p("st"), "state-dir": p("gk/state"), "socket": self.key_sock,
+            "max-key-s": "30", "key-per-hour": KEY_PER_HOUR, "station-dir": p("st"), "state-dir": p("gk/state"), "socket": self.key_sock,
             "unkey-socket": p("gk/unkey.sock"), "channel-plan": self.plan, "outbox": p("spool"),
             "core-api": f"127.0.0.1:{self.s['api']}", "rx-socket": self.ctl_sock,
             "controller-unit": self.units.name(self.kind("rx")), "approver-socket": p("gk/approve.sock")}.items()), 0o644)
@@ -423,10 +543,11 @@ class Station:
                     "ale-rlsu-decoder": os.path.join(self.rlsu_modems, "ale3g-decode"),
                     "ale-rlsu-channel": "0", "ale-rlsu-busy-dbfs": "-50",
                     "ale-rlsu-order-lead-ms": "155" if self.head else "115"}
-        write(p("priv/gale-rx.conf"), "".join(f"{k} = {v}\n" for k, v in {
+        self.rx_conf = {
             **head, **rlsu, "scu17-serial": "TEST0000", "audio-card": "CODEC",
             "decode": "no", "decode-unit": "none", "schedule-host": "local", "schedule-path": p("sched"),
             "store": p("store"), "terminal": f"rt-{self.k}", "min-free-gb": "0", "host-conf": p("gk/gale-key.conf"),
+            "key-per-hour": KEY_PER_HOUR,
             "claim-max-s": str(CLAIM_MAX_S),
             "gale-key-socket": self.key_sock, "services-dir": p("etc/services"), "radio-table": p("etc/radios.json"),
             "control-socket": self.ctl_sock, "live-socket": self.live_sock,
@@ -444,12 +565,14 @@ class Station:
             **S5066_STAND,
             **({"s5066-air": "radio", "s5066-data-rate": str(appa_tx.MODES["600S"][0]),
                 "appa-tx": f"127.0.0.1:{self.appa_port}", "appa-tx-spool": p("run", "appa.wav")}
-               if self.arq_audio else {})}.items()))
-        # Its node address and the other station's, as --fresh deploys them (docs/deploy-station.md, "The 5066 node
-        # address"), made up
-        write(p("st/local", SERVICE, "own_5066_address.txt"), f"# made up (T1 stand)\n0x{self.s['node']:07X}\n")
-        write(p("st/local", SERVICE, "peer_5066_addresses.txt"),
-              f"# made up (T1 stand)\n{address(self.peer)} 0x{self.peer['node']:07X}\n")
+               if self.arq_audio else {})}
+        self.write_rx_conf()
+        # Its node address and the other station's, in each service it works, as --fresh deploys them
+        # (docs/deploy-station.md, "The 5066 node address"; one value per station per service), made up
+        for sv in self.s["services"]:
+            write(p("st/local", sv, "own_5066_address.txt"), f"# made up (T1 stand)\n0x{self.s['node']:07X}\n")
+            write(p("st/local", sv, "peer_5066_addresses.txt"),
+                  f"# made up (T1 stand)\n{address(self.peer, sv)} 0x{self.peer['node']:07X}\n")
         if self.head:
             self.seed_markers()
         self.env = {
@@ -487,6 +610,36 @@ class Station:
         self.air_argv = [sys.executable, "-I", os.path.join(HERE, "rt_air.py"), "--spool", p("air"),
                          "--group", self.peer["group"], "--port", str(self.peer["rtp"]), "--status", p("air-status.json"),
                          "--dial-file", os.path.join(os.path.dirname(self.d), self.peer["key"], "dial")]
+
+    def write_rx_conf(self):
+        """gale-rx.conf from rx_conf."""
+        write(self.p("priv/gale-rx.conf"), "".join(f"{k} = {v}\n" for k, v in self.rx_conf.items()))
+
+    def write_aqc_table(self):
+        """The service table's copy with aqc-ale among its waveforms while the station works the service with AQC,
+        and without it otherwise (the per-service AQC option, docs/ale-aqc.md); ale stays listed either way."""
+        import services as service_rules
+        path = pathlib.Path(self.p("etc/services", f"{SERVICE}.json"))
+        table = json.loads(path.read_text())
+        waveforms = [w for w in table["radio"]["waveforms"] if w != service_rules.AQC_ALE_WAVEFORM]
+        if self.aqc:
+            waveforms.append(service_rules.AQC_ALE_WAVEFORM)
+        table["radio"]["waveforms"] = waveforms
+        path.write_text(json.dumps(table))
+        os.chmod(path, 0o644)
+
+    def set_aqc(self, on):
+        """AQC on or off for the service (the AQC stand): the service table's copy rewritten, the controller
+        restarted to load it, and ready again with ale-link (started with or without --aqc-resource) and SIS
+        served to the core. The core keeps the table it loaded at its start: it takes nothing from aqc-ale."""
+        self.aqc = bool(on)
+        self.write_aqc_table()
+        self.units.restart(self.kind("rx"))
+        self.ready("rx")
+        self.wait(lambda: self.ctl({"cmd": "status"})["ale"]["running"], "ale-link under the controller")
+        self.wait(lambda: SERVICE in ((self.ctl({"cmd": "status"}).get("sis") or {}).get("sockets") or []),
+                  "SIS served to the core")
+        self.wait(lambda: self.ctl({"cmd": "status"})["send_channel"].get(SERVICE) == park_channel(), "the send channel")
 
     def build_pi(self):
         """The radio head's fake Pi: its ssh, sudo, station.env and tx-enabled file, and draws-send here."""
@@ -594,8 +747,12 @@ class Station:
 class Stand:
     """The two stations, brought up in the installer's order, each as the kiosk sets it up."""
 
-    def __init__(self, core_bin, modem_bin, web_root, root=None, tag=None, out=print, self_copy=False, arq_audio=False, rlsu_modems=None):
+    def __init__(self, core_bin, modem_bin, web_root, root=None, tag=None, out=print, self_copy=False, arq_audio=False, rlsu_modems=None,
+                 aqc=False):
+        """aqc: the AQC stand (AQC_CALLS, the follow-on net in the tables): B works the service with AQC from its start,
+        A without it until Station.set_aqc, so A's first call to B is a baseline 2G call."""
         self.out = out
+        self.specs = aqc_stations() if aqc else STATIONS
         self.arq_audio = arq_audio
         base = os.environ.get("TMPDIR") or os.path.join(REPO, ".t")
         os.makedirs(base, exist_ok=True)
@@ -620,9 +777,11 @@ class Stand:
         self.channel = os.path.join(modem_bin, "s5066-channel")
         if not os.path.isfile(os.path.join(web_root, "index.html")):
             raise StandError(f"no built gale-web at {web_root}")
-        a, b = STATIONS
-        self.st = [Station(a, self.root, a if self_copy else b, core_bin, modem_bin, web_root, self.units, arq_audio, rlsu_modems),
-                   Station(b, self.root, b if self_copy else a, core_bin, modem_bin, web_root, self.units, arq_audio, rlsu_modems)]
+        a, b = self.specs
+        self.st = [Station(a, self.root, a if self_copy else b, core_bin, modem_bin, web_root, self.units, arq_audio, rlsu_modems,
+                           aqc=False if aqc else None),
+                   Station(b, self.root, b if self_copy else a, core_bin, modem_bin, web_root, self.units, arq_audio, rlsu_modems,
+                           aqc=True if aqc else None)]
 
     @property
     def calls(self):
@@ -641,7 +800,7 @@ class Stand:
                                text=True, timeout=60)
             if r.returncode != 0:
                 raise StandError(f"{x.call}: gale-rx refresh-schedule: {(r.stdout + r.stderr).strip()[-600:]}")
-        a, b = STATIONS
+        a, b = self.specs
         # the 5066 nodes' air (docs/s5066-node.md, "The simulated channel"): each station's gale-rx connects its side
         if not self.arq_audio:
             self.units.start("s5066-channel", [self.channel, "--a", f"127.0.0.1:{a['chan']}", "--b",
@@ -680,8 +839,11 @@ class Stand:
         for x in self.st:
             x.start("air")
         for x in self.st:
-            x.wait(lambda x=x: x.ctl({"cmd": "status"})["send_channel"].get(SERVICE) == park_channel(), "the send channel")
-            x.wait(lambda x=x: SERVICE in ((x.ctl({"cmd": "status"}).get("sis") or {}).get("sockets") or []), "SIS served to the core")
+            for sv in x.s["services"]:  # each service's send channel (its park) and its SIS socket served to the core
+                x.wait(lambda x=x, sv=sv: x.ctl({"cmd": "status"})["send_channel"].get(sv) == park_channel(sv),
+                       f"the {sv} send channel")
+                x.wait(lambda x=x, sv=sv: sv in ((x.ctl({"cmd": "status"}).get("sis") or {}).get("sockets") or []),
+                       f"{sv} SIS served to the core")
             x.wait(lambda x=x: x.live_status().get("dte_up") and x.live_status().get("modem_alive"), "the live decoder's modem")
         for x in self.st:
             x.wait(lambda x=x: x.ctl({"cmd": "status"})["ale"]["running"], "ale-link under the controller")
@@ -692,8 +854,8 @@ class Stand:
             # The far station's air reaches this station's live decoder: multicast loops back on this host.
             x.wait(lambda x=x: x.live_status().get("received", 0) > 0,
                    f"RTP from the air on {x.s['group']}:{x.s['rtp']} (multicast on this host, TTL 0)", timeout=30)
-        self.out(f"stand up: {self.calls[0]} web {STATIONS[0]['web']} api {STATIONS[0]['api']}, "
-                 f"{self.calls[1]} web {STATIONS[1]['web']} api {STATIONS[1]['api']}; units {self.units.prefix}*")
+        self.out(f"stand up: {self.calls[0]} web {self.specs[0]['web']} api {self.specs[0]['api']}, "
+                 f"{self.calls[1]} web {self.specs[1]['web']} api {self.specs[1]['api']}; units {self.units.prefix}*")
 
     def close(self):
         """Every unit stopped, the fake radios closed. Never raises; safe to call twice."""
@@ -712,7 +874,7 @@ def _port_free(port):
 
 def build_modem(out_dir, jobs=None):
     """m110_lan and m110a_tx_file into out_dir/bin, from this tree's third_party/m110-modem (the way
-    scripts/rehearse_sis.sh builds m110a_tx_file), and ale-link from this tree. Returns the bin directory."""
+    scripts/rehearse_sis.sh builds m110a_tx_file), and the ALE and 5066 programs from this tree. Returns the bin directory."""
     src = os.path.join(REPO, "third_party", "m110-modem")
     b = os.path.join(out_dir, "modem")
     binp = os.path.join(out_dir, "bin")
@@ -746,8 +908,9 @@ def build_modem(out_dir, jobs=None):
             if subprocess.run(argv, stdout=f, stderr=subprocess.STDOUT).returncode != 0:
                 raise StandError(f"the ale-link build failed: {log}")
         run2(["cmake", "-S", REPO, "-B", ale, "-DCMAKE_BUILD_TYPE=Release"])
-        run2(["cmake", "--build", ale, "--target", "ale-link", "s5066-node", "s5066-channel", "-j" + j])
-    for n in ("ale-link", "s5066-node", "s5066-channel"):
+        targets = ("ale-link", "s5066-node", "s5066-channel", "ale3g-gen", "ale3g-decode")
+        run2(["cmake", "--build", ale, "--target", *targets, "-j" + j])
+    for n in targets:
         if not os.access(os.path.join(ale, n), os.X_OK):
             raise StandError(f"no {n} after the build: {log}")
         shutil.copy2(os.path.join(ale, n), os.path.join(binp, n))

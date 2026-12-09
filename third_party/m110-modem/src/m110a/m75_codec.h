@@ -95,16 +95,20 @@ inline std::complex<float> psk8(int t) {
 
 /// K=7 rate 1/2 convolutional code, 5.3.2.3.3 and figure 4, in the shift convention of
 /// M110ACodec::fec_encode (the newest bit enters at 0x40): T1 = 0x5B, T2 = 0x79, T1 first.
-inline std::vector<int> conv_encode(const std::vector<int>& bits) {
+inline std::vector<int> conv_encode(const std::vector<int>& bits, int& state) {
     std::vector<int> out;
     out.reserve(bits.size() * 2);
-    int state = 0;
     for (int b : bits) {
         state = (state >> 1) | (b ? 0x40 : 0);
         out.push_back(__builtin_parity(state & 0x5B));
         out.push_back(__builtin_parity(state & 0x79));
     }
     return out;
+}
+
+inline std::vector<int> conv_encode(const std::vector<int>& bits) {
+    int state = 0;
+    return conv_encode(bits, state);
 }
 
 /// The information bits followed, with message_end, by the EOM most significant digit
@@ -120,22 +124,25 @@ inline std::vector<int> message_bits(std::vector<int> bits, bool message_end) {
 }
 
 /**
- * Data symbols of a 75 bps message, from the first symbol after the preamble.
+ * Data symbols for a complete 75 bps interleaver block or the final chunk.
+ * Each block starts at the same scrambler offset and exceptional-set position.
  *
  * @param bits         information bits, 0 or 1, in transmit order
  * @param mode         ModeId::M75NS or ModeId::M75NL
- * @param message_end  append EOM and flush (5.3.2.2.3, 5.3.2.2.4)
+ * @param fec_register  convolutional encoder state carried between chunks
+ * @param final        finish and pad the last block
+ * @param message_end  append EOM and flush on the final chunk (5.3.2.2.3, 5.3.2.2.4)
  * @param positions    if given, receives each symbol's 8-PSK position (0-7)
  */
-inline std::vector<std::complex<float>> encode_symbols(const std::vector<int>& bits, ModeId mode,
-                                                       bool message_end,
+inline std::vector<std::complex<float>> encode_chunk(const std::vector<int>& bits, ModeId mode,
+                                                       int& fec_register, bool final, bool message_end,
                                                        std::vector<int>* positions = nullptr) {
     const auto& cfg = ModeDatabase::get(mode);
     MultiModeInterleaver il(cfg.interleaver);
     const int block = il.block_size();
     const int per_block = sets_per_block(mode);
 
-    std::vector<int> coded = conv_encode(message_bits(bits, message_end));
+    std::vector<int> coded = conv_encode(final ? message_bits(bits, message_end) : bits, fec_register);
     while (coded.size() % block != 0) coded.push_back(0);
 
     DataScramblerFixed scr;
@@ -157,6 +164,13 @@ inline std::vector<std::complex<float>> encode_symbols(const std::vector<int>& b
         }
     }
     return out;
+}
+
+inline std::vector<std::complex<float>> encode_symbols(const std::vector<int>& bits, ModeId mode,
+                                                       bool message_end,
+                                                       std::vector<int>* positions = nullptr) {
+    int fec_register = 0;
+    return encode_chunk(bits, mode, fec_register, true, message_end, positions);
 }
 
 /// Info bits -> coded bits as the transmitter sends them before interleaving, for the

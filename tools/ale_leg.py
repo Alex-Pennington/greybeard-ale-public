@@ -229,7 +229,7 @@ def main_reads(caller, called, ios, addrs, state, on_kiosk, out):
     return rc
 
 
-INCOMING = "Incoming"  # the frame's state word while a call to this station heard on the scanner is fresh (radio-state.ts)
+INCOMING = "Incoming"  # the state word's data-state while a call to this station heard on the scanner is fresh (radio-state.ts StateWord)
 
 
 def scan_heard_walk(io, drv):
@@ -308,6 +308,41 @@ def scan_checks(caller_io, called_io, pick, out):
     return rc
 
 
+def grant_answer(called, ios, on_kiosk, out, seen):
+    """The called station's ALE ANSWER, granted in STEPS from its kiosk (the leg's step 2), given what its SETTINGS
+    ALE answers line read (seen: 'ON' or 'off'). 0 when granted or already on, 1 on a failure, EXIT_NOT_RUN where the
+    row does not apply. A station whose answers are off answers no call: its controller refuses the scanner's cue."""
+    if seen == "ON":
+        out(f"PASS {called}: ALE answers already ON (--fresh); steps confirms it")
+        return 0
+    try:
+        got, keys = on_kiosk(ios[called], lambda d: aw.ale_steps_walk(ios[called], d))
+    except aw.NotApplicable as e:
+        out(f"not run: {called}: {e}")
+        return EXIT_NOT_RUN
+    except FAILURES as e:
+        out(f"FAIL {called}: {why(e)}{screen_note(ios[called], 'steps', e)}")
+        return 1
+    out(f"PASS {called}: STEPS {'granted' if got == 'granted' else 'reads'} ALE ANSWER; steps confirms it "
+        f"(pressed {' '.join(keys)})")
+    return 0
+
+
+def answers_read(st, ios, on_kiosk, out):
+    """The station's ALE answers line, read from its kiosk's SETTINGS (the leg's step 1, one station): ('ON' or
+    'off', 0), or (None, the exit: 1 on a failure, EXIT_NOT_RUN where the row does not apply)."""
+    try:
+        seen, keys = on_kiosk(ios[st], lambda d, io=ios[st]: aw.ale_answers_walk(io, d))
+    except aw.NotApplicable as e:
+        out(f"not run: {st}: {e}")
+        return None, EXIT_NOT_RUN
+    except FAILURES as e:
+        out(f"FAIL {st}: SETTINGS: {why(e)}{screen_note(ios[st], 'settings', e)}")
+        return None, 1
+    out(f"PASS {st}: SETTINGS reads ALE answers {seen} (pressed {' '.join(keys) or 'nothing'})")
+    return seen, 0
+
+
 def leg(caller, called, ios, addrs, on_kiosk=aw.on_kiosk, out=print, scanning=False, traffic=None, keep=None, arq=None, reply_windows=False, sis_delivery=False):
     """The walk; its exit code. ios: {station: StationIO}; addrs: {station: its address in the run's service};
     on_kiosk(io, fn) runs fn(driver) on that station's kiosk. traffic, keep and arq: the runners of 3t, 6b and 6c."""
@@ -328,19 +363,9 @@ def leg(caller, called, ios, addrs, on_kiosk=aw.on_kiosk, out=print, scanning=Fa
             out(f"not run: {st}: {reason}")
         return EXIT_NOT_RUN
     # 2. the called station's ALE ANSWER, granted in STEPS from its kiosk
-    if seen[called] == "ON":
-        out(f"PASS {called}: ALE answers already ON (--fresh); steps confirms it")
-    else:
-        try:
-            got, keys = on_kiosk(ios[called], lambda d: aw.ale_steps_walk(ios[called], d))
-        except aw.NotApplicable as e:
-            out(f"not run: {called}: {e}")
-            return EXIT_NOT_RUN
-        except FAILURES as e:
-            out(f"FAIL {called}: {why(e)}{screen_note(ios[called], 'steps', e)}")
-            return 1
-        out(f"PASS {called}: STEPS {'granted' if got == 'granted' else 'reads'} ALE ANSWER; steps confirms it "
-            f"(pressed {' '.join(keys)})")
+    rc = grant_answer(called, ios, on_kiosk, out, seen[called])
+    if rc:
+        return rc
     # 2b. a scanning called station: the caller picks a channel in its scan plan other than its park, so its cue
     # must move its transceiver (Alex, 2026-12-01: "BOOK picks the channel")
     pick = None
@@ -602,13 +627,13 @@ def called_book_read(caller, called, ios, addrs, on_kiosk, out):
         out(f"FAIL {called}: BOOK: {why(e)}{screen_note(ios[called], 'book read', e)}")
         return 1
     rc = 0
-    want = f"Linked to {addrs[caller]} (it called this station)"
-    if any(x.startswith(want) for x in lines):
-        out(f"PASS {called}: BOOK: {aw.mask(want)}")
+    link = aw.book_links(lines, to=addrs[caller], role="called")   # book-ale-link: the caller called this station
+    if link:
+        out(f"PASS {called}: BOOK: {aw.mask(link[0])}")
     else:
         out(f"FAIL {called}: BOOK shows no link to the caller: {aw.mask('; '.join(lines)) or 'no ALE line'}")
         rc = 1
-    answered = next((x for x in lines if x.startswith(f"ALE call from {addrs[caller]}: answered")), '')
+    answered = next(iter(aw.book_answers(lines, addrs[caller], ("linked", "failed"))), '')
     for x in aw.answer_measure_lines(answered):
         out(f"MEASURED {called}: BOOK: {aw.mask(x)}")
     return rc
@@ -1427,7 +1452,7 @@ def incoming_read(caller, called, ios, addrs, on_kiosk, out):
     except FAILURES as e:
         out(f"FAIL {called}: MAIN: {why(e)}{screen_note(ios[called], 'main incoming', e)}")
         return 1
-    if INCOMING in text:
+    if any(e["st"] == INCOMING for e in aw.tagged(text, "state-word")):
         said = "MAIN: Incoming, the call heard on its scanner" + (" from the caller" if addrs[caller] in text else "")
         out(f"PASS {called}: {said} (pressed {' '.join(keys) or 'nothing'})")
         return 0

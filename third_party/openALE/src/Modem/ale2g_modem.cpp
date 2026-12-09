@@ -340,7 +340,7 @@ DecodedCandidate Demodulator::try_decode_() const
     c.word_energy   = energy_sum;
     SoftQuality q;
     c.decoded_ok    = ALEDecoder::decode(sym, c.word, c.fec, &c.unanimous_votes,
-                                         tracker_.golay_mode(), soft ? pw : nullptr, &q);
+                                         tracker_.golay_mode(), soft ? pw : nullptr, &q, alternate_word_);
     // greybeard-ale: soft gate stands in for the vote gate, except on the hard fallback
     c.soft          = soft && !q.hard;
     return c;

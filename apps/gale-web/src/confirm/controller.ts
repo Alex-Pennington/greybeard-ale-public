@@ -70,7 +70,7 @@ import { namesIn, otherLines, otherNames, privateOthers } from './other-names';
 import { withWrite, withYes } from '../core/yes';
 import { keyingOf, standingText, coreText } from '../core/scanner';
 import { KEYING, prepared, STEP_ID_PREFIX, stepResult, type StepName } from '../core/steps';
-import { ALE_ID_PREFIX, aleLines, aleResult } from '../core/ale';
+import { ALE_ID_PREFIX, aleLines, aleResult, type FollowOnRole } from '../core/ale';
 import { sheet, t } from '../sheet';
 
 export { storeWords };
@@ -138,7 +138,7 @@ export interface ConfirmSpec {
    * the keyboard y ale_call_confirm places the call, an operator claim whose frames gale-key keys
    * under control local. Every other close sends ale_call_cancel. `done` runs after the act.
    */
-  ale?: { to: string; service: string; channel?: string; done?: () => void };
+  ale?: { to: string; service: string; channel?: string; followOn?: FollowOnRole; done?: () => void };
   /**
    * Run first, inside the question's own flight: e.g. compose_check. ok false stops here and
    * shows `text`; nothing opens.
@@ -399,8 +399,8 @@ export class Confirmer {
         // is already empty (the message is queued) and no question shows until it is written (choice 6,
         // 2026-12-04: the core took 16 s to write a stage-5 send while receiving, and the screen said nothing).
         const writeAbandoned = () => stale() || this.conn !== conn0;
-        const notYet = await this.waitWritten(wr.ids, writeAbandoned, (left) => {
-          if (!writeAbandoned()) this.d.say(`${wr.text}; ${writePending(left)}`);
+        const notYet = await this.waitWritten(wr.ids, writeAbandoned, (left, gap) => {
+          if (!writeAbandoned()) this.d.say(`${wr.text}; ${writePending(left, gap)}`);
         });
         if (stale()) {
           if (flight === this.flight) this.d.say(`${droppedText()}; ${t('confirm.ids-stay-outbox', { ids: wr.ids.join(', ') })}`);
@@ -465,11 +465,17 @@ export class Confirmer {
       } else if (spec.ale) {
         // An ALE call: the core reads the controller's status and holds the y; the summary names the
         // address, the service and the channel the call goes on.
-        const { to, service, channel } = spec.ale;
-        const p = await this.d.api.ale_call_prepare({ service, to, ...(channel ? { channel } : {}) });
+        const { to, service, channel, followOn } = spec.ale;
+        const p = await this.d.api.ale_call_prepare({ service, to, ...(channel ? { channel } : {}),
+          ...(followOn ? { follow_on: followOn } : {}) });
         if (!p.ok || typeof p.prepare_id !== 'string' || !p.prepare_id.startsWith(ALE_ID_PREFIX)) {
           if (p.ok && typeof p.prepare_id === 'string') this.keyCancel(p.prepare_id);
           this.d.say(t('confirm.refused', { refused, why: p.ok ? t('confirm.no-ale-dialog') : coreText(p.error ?? noReply()) }), true);
+          return;
+        }
+        if (followOn && (p.confirm as { follow_on?: unknown } | undefined)?.follow_on !== followOn) {
+          this.keyCancel(p.prepare_id);
+          this.d.say(t('confirm.refused', { refused, why: t('ale.follow-on.unconfirmed') }), true);
           return;
         }
         prepareIds.push(p.prepare_id);
@@ -507,22 +513,32 @@ export class Confirmer {
    * null when every one is written. pending runs once, with what is not written yet, when the second
    * look (one WRITTEN_POLL_MS on, past the core's usual write tick) still finds any not written.
    */
-  private async waitWritten(ids: string[], stale: () => boolean, pending?: (left: string[]) => void): Promise<string | null> {
+  private async waitWritten(ids: string[], stale: () => boolean, pending?: (left: string[], gap: boolean) => void): Promise<string | null> {
     const waitMs = this.d.writtenWaitMs ?? WRITTEN_WAIT_MS;
     const left = new Map(ids.map((id) => [id, Date.now() + waitMs]));
+    // The core says a queued write waits for the turnaround gap (held_for_gap_s, docs/api.md queue):
+    // the screen learns it from the core, and says so; it is told again when that changes.
+    const gapHeld = new Set<string>();
+    let said: boolean | undefined;
     for (let look = 0; !stale(); look++) {
       for (const [id, end] of left) {
         const g = await this.d.api.get({ id });
         if (stale()) return null;
         const m = g.ok && Array.isArray(g.messages) ? (g.messages[0] as Record<string, unknown> | undefined) : undefined;
         const st = String(m?.state ?? '').toLowerCase();
-        if (st === 'written') left.delete(id);
-        else if (st === 'queued') left.set(id, Date.now() + waitMs);
+        if (st === 'written') { left.delete(id); gapHeld.delete(id); }
+        else if (st === 'queued') {
+          left.set(id, Date.now() + waitMs);
+          if (Number(m?.held_for_gap_s) > 0) gapHeld.add(id); else gapHeld.delete(id);
+        }
         else if (['failed', 'cancelled', 'expired', 'sent', 'acked', 'held', 'unacked'].includes(st)) return t('confirm.wait-not-written', { id, state: coreText(st) });
         else if (Date.now() >= end) return t('confirm.wait-not-confirmed', { id });
       }
       if (!left.size) return null;
-      if (look === 1) pending?.([...left.keys()]);
+      if (look >= 1 && said !== gapHeld.size > 0) {
+        said = gapHeld.size > 0;
+        pending?.([...left.keys()], said);
+      }
       await new Promise((r) => setTimeout(r, WRITTEN_POLL_MS));
     }
     return null;
@@ -738,7 +754,7 @@ export class Confirmer {
     const k = await this.d.api.key_confirm({ prepare_id: id, confirm: 'Y' });
     if (!k.ok) {
       const e = coreText(k.error ?? noReply());
-      return { ok: false, lost: dialogGone().some((g) => String(k.error ?? '').startsWith(g)), text: t('confirm.not-keyed', { error: e }) };
+      return { ok: false, lost: CORE_DIALOG_GONE_ERRORS.some((g) => String(k.error ?? '').startsWith(g)), text: t('confirm.not-keyed', { error: e }) };
     }
     // `controller` is the station controller's reply; for one release the core gives the same object as `gale_key`.
     const reply = k.controller && typeof k.controller === 'object' ? k.controller : k.gale_key;
@@ -895,8 +911,8 @@ export const WRITTEN_WAIT_MS = 10_000;
 export const WRITTEN_POLL_MS = 250;
 
 /** The line while a burst send waits for the core to write what it queued: the question comes after. */
-export function writePending(ids: readonly string[], _waitMs?: number): string {
-  return t('confirm.write-pending', { ids: ids.join(', ') });
+export function writePending(ids: readonly string[], gap = false): string {
+  return t(gap ? 'confirm.write-held-gap' : 'confirm.write-pending', { ids: ids.join(', ') });
 }
 
 /** The least time from a prepare to its key_confirm (the core refuses under 0.5 s). */
@@ -906,7 +922,12 @@ export const KEY_MIN_MS = 600;
  * The core's words when it no longer holds the y dialog on this connection (appliance-core 270063f,
  * src/gale_key.cpp GaleKey::take): the question is lost, as on a reconnect.
  */
-const dialogGone = (): string[] => [t('confirm.dialog-gone-1'), t('confirm.dialog-gone-2'), t('confirm.dialog-gone-3')];
+// The key_confirm API returns these errors from gale_key.cpp. They are wire values.
+const CORE_DIALOG_GONE_ERRORS = [
+  'no such y dialog held (cancelled, used or expired): open it again',
+  "that y dialog has expired (gale-key's token lasts 120 s): open it again",
+  'that y dialog was opened on another connection: confirm it there, or open it again here',
+];
 
 /** The modes gale-web turns on, by the words its questions use, as the core names them. */
 

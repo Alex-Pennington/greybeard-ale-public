@@ -13,14 +13,14 @@
 // tests read it without a screen. Labels and addresses only: the core sends no frequency.
 
 import { clockText, type AleView } from '../../core/ale';
-import { t } from '../../sheet';
+import { layoutOf, t } from '../../sheet';
 
 export type LinkTone = 'up' | 'calling' | 'ended' | 'failed' | 'none';
 
 export interface LinkRow {
   text: string;
   tone: LinkTone;
-  testid: 'main-ale-up' | 'main-ale-calling' | 'main-ale-end' | 'main-ale-none';
+  testid: 'main-ale-up' | 'main-ale-calling' | 'main-ale-end' | 'main-ale-none' | 'main-last-call';
 }
 
 /** The words that open each line: T1 and the ALE leg read MAIN's text by them (tools/agent_walk.py). Read from the sheet on use. */
@@ -84,4 +84,47 @@ export function linkRows(v: AleView): LinkRow[] {
   }
   if (!rows.length) rows.push({ text: v.none ? t('main-ale-none.no-control', { lead: LINK_WORDS.none, why: v.none }) : LINK_WORDS.none, tone: 'none', testid: 'main-ale-none' });
   return rows;
+}
+
+/** True where the sheet's MAIN keeps the link on the status strip and the Call panel shows the last call (layout main-call). */
+export const lastCallLayout = (): boolean => layoutOf('main-call').includes('last-call');
+
+interface LastCall { peer: string; role: string; channel: string; service: string; at: string; why: string; order: string }
+
+/**
+ * The newest call that is neither calling nor waiting, placed here (calls) or to this station (answers), by its time: a
+ * call placed here by the time of its end, else the time it was placed; an answer by its time. null when there is none.
+ */
+export function newestCall(v: AleView): LastCall | null {
+  const all: LastCall[] = [
+    ...v.calls.filter((c) => c.state !== 'calling' && c.state !== 'waiting').map((c) => ({
+      peer: c.to, role: 'caller', channel: c.channel, service: c.service, at: c.at || c.placed, why: c.why, order: c.at || c.placed,
+    })),
+    ...v.answers.map((x) => ({ peer: x.from, role: 'called', channel: x.channel, service: x.service, at: x.at, why: x.why, order: x.at })),
+  ];
+  // ISO 8601 UTC from the one controller: text order is time order. A row with no time sorts last.
+  return all.reduce<LastCall | null>((best, e) => (best === null || e.order > best.order ? e : best), null);
+}
+
+/**
+ * The Call panel's lines under the layout that keeps the link on the strip (PLAN.md, Phase 5, MAIN B): each call placed
+ * here still calling or waiting, and, with none calling, "Last call: <peer> (<role>) on <channel> (<service>) at <time>:
+ * <why>" or "Last call: none". The link itself is on the status strip only, from the same ale_calls.
+ */
+export function callRows(v: AleView): LinkRow[] {
+  if (!v.ok) return [{ text: t('main-last-call.why', { why: v.why }), tone: 'none', testid: 'main-last-call' }];
+  const rows = linkRows({ ...v, linked: [], answers: [], calls: v.calls.filter((c) => c.state === 'calling' || c.state === 'waiting') })
+    .filter((r) => r.testid === 'main-ale-calling');
+  if (rows.length) return rows;
+  const last = newestCall(v);
+  if (last) {
+    return [{
+      text: t('main-last-call', {
+        peer: last.peer, role: roleWords(last.role), where: where(last.channel, last.service),
+        at: last.at ? t('main-ale-end.at', { time: clockText(last.at) }) : '', why: last.why ? t('main-ale-why', { why: last.why }) : '',
+      }),
+      tone: 'ended', testid: 'main-last-call',
+    }];
+  }
+  return [{ text: v.none ? t('main-last-call.no-control', { why: v.none }) : t('main-last-call.none'), tone: 'none', testid: 'main-last-call' }];
 }

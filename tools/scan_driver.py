@@ -16,6 +16,7 @@ keys: the scanner only receives. A request that must ask the scanner is answered
 import json
 import os
 import socket
+import subprocess
 import threading
 import time
 
@@ -28,6 +29,18 @@ CUE_FRESH_S = 5.0  # a cue whose word is older than this is not acted on (a rest
 ASK_TIMEOUT_S = 3.0
 MAX_SECONDS = 900
 DEFAULT_HOLD_S = 600
+# The scanner's unit, the station user's own (deploy/stations/*.map: unit user ale-scan.service). Its launcher starts
+# ale-scan with --services, the services worked when it starts (scripts/ale_scan_gangleri.sh), and ale-scan refuses a
+# plan naming any other with these words (src/ale_scan.cpp load_plan). A table installed after the scanner started is
+# such a service: the scanner is restarted, and its launcher builds the same scan set from the tables and the list.
+SCANNER_UNIT = "ale-scan.service"
+NOT_STARTED_WITH = "is not one this scanner was started with"
+RESTART_TIMEOUT_S = 60
+
+
+def restarts_for(error):
+    """True when the scanner's refusal of a plan is a service it was not started with: a restart takes it."""
+    return NOT_STARTED_WITH in str(error or "")
 
 
 class Refused(Exception):
@@ -415,13 +428,36 @@ class ScanDriver:
                 return {"ok": True, "radio": self.radio(), "plan": name, "scanned": [],
                         "why": f"the scanner did not answer ({why}): it scans this when it starts"}
             if rep.get("ok") is not True:
-                return {"ok": False, "reason": str(rep.get("error") or "the scanner refused the plan")}
+                err = str(rep.get("error") or "the scanner refused the plan")
+                self.r.log("scan-plan-refused", plan=name, scanned=",".join(r["scanned"]), error=err)
+                if not restarts_for(err):
+                    return {"ok": False, "reason": err}
+                why = self.restart_scanner()
+                self.r.log("scanner-restart", ok=not why, plan=name, scanned=",".join(r["scanned"]),
+                           error=why or None, why=err)
+                if why:
+                    return {"ok": False, "reason": f"{err}; the scanner could not be restarted to take it: {why}"}
+                self.ordered = None  # the launcher builds this scan set at its start; what it runs then is reported
+                self.poll_once()
+                return {"ok": True, "radio": self.radio(), "plan": name, "scanned": r["scanned"],
+                        "why": "the scanner was started without a service on the list: it is restarted, and scans "
+                               "this when it is up"}
             self.ordered = name
             self.r.log("scan-set", plan=name, scanned=",".join(r["scanned"]), summary=r["summary"])
             self.poll_once()
             return {"ok": True, "radio": self.radio(), "plan": name, "scanned": r["scanned"],
                     "why": "the scanner takes the plan between visits"}
         return run
+
+    def restart_scanner(self):
+        """systemctl --user restart the scanner's unit; "" or why not. Run from the rescan's thread."""
+        sc = getattr(self.r, "systemctl_bin", None)
+        argv = [(sc() if callable(sc) else None) or "systemctl", "--user", "restart", SCANNER_UNIT]
+        try:
+            p = subprocess.run(argv, capture_output=True, text=True, timeout=RESTART_TIMEOUT_S)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return type(e).__name__
+        return "" if p.returncode == 0 else f"exit {p.returncode}: {(p.stderr or p.stdout).strip()[-200:]}"
 
     def running_plan_or_none(self):
         last = self.snapshot()[0]

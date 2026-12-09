@@ -206,6 +206,27 @@ export function askRelease(ask: Ask, api: Api, m: Msg, after: () => void): void 
 }
 
 /**
+ * A message left `written` with no question (a write the screen stopped waiting for, a question
+ * closed): the y question for it again. It writes nothing: the message is written already, so the
+ * key step takes it from here (prepare, then the y).
+ */
+export function askKeyWritten(ask: Ask, m: Msg, after: () => void): void {
+  ask({
+    title: t('ask-keywritten.title', { id: m.id }),
+    gate: 'traffic',
+    service: { items: [m], what: `${m.id}` },
+    lines: (modem) => [keyingLine(modem ?? ''), t('ask-keywritten.line', { id: m.id, to: m.to ?? unknown() }), t('ask-route', { modem: String(modem) })],
+    question: t('ask-keywritten.question'),
+    refused: t('ask-keywritten.refused'),
+    standingMayKey: true,
+    write: async () => {
+      after();
+      return { text: t('ask-keywritten.done', { id: m.id }), ids: [m.id] };
+    },
+  });
+}
+
+/**
  * R: put an unacked, failed, cancelled or held message back in the queue (`requeue`). Traffic. An unacked
  * one went out and no frame ACK came: the core leaves it until the operator sends it again, and the question says so.
  */

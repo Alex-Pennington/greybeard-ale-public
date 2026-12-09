@@ -53,7 +53,9 @@ The service comes with each order: no transmit world. Every rule that differs be
 key time, keys per hour, automatic modes) is read from the service's table through tools/services.py,
 read once at start. An order whose service has no table is refused. gale-key's own hard caps,
 MAX_KEY_CAP_S and MAX_KEY_PER_HOUR (and the host file's max-key-s and key-per-hour, at most those),
-apply on top of the table's.
+apply on top of the table's. key-per-hour = off in the host file turns every hourly key cap off, gale-key's own
+and the service tables' keys_per_hour: the dev stations, keying into dummy loads (Alex, 2026-12-07: "during dev
+there is no key limit on dummy loads"). max-key-s and every other gate stay.
 
 The operator's y is checked in the kiosk and the core (Alex, lean SIS, #18 D11 and D13): the
 controller orders an operator's air key (kind air, control local) with no token, and gale-key runs
@@ -221,6 +223,7 @@ LABEL_RE = radio_mode.LABEL_RE
 ADDRESS_RE = re.compile(r"^[A-Z0-9@]{1,15}$")
 CONTROLS = ("automatic", "local")
 MAX_KEY_PER_HOUR = 120  # no setting and no table raises the cap above this
+KEY_CAP_OFF = "off"  # the host file's key-per-hour = off: no hourly key cap (the dev stations)
 ID_FORMS = ("cw",)  # the station ID forms gale-key can make
 # The operator's y, enforced where the send happens: a key needs a one-shot token from "prepare",
 # bound to the item, spent on use, good for CONFIRM_TTL_S and not before CONFIRM_MIN_S.
@@ -268,6 +271,23 @@ SYSTEMCTL_TIMEOUT_S = 5.0
 CLAIM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
 SHA256_RE = re.compile(r"[0-9a-f]{64}")  # wav_sha256 in a key order: hashlib's hexdigest, matched whole
 BUSY_IO_S = 0.05  # while keyed, a key-socket request is read and answered within this, or dropped
+
+
+def rlsu_listen_text(listen):
+    """A prepared RLSU reply's refusal suffix: what the controller said its traffic listen read (ale_ctl rlsu_listen),
+    times in ms after the call's end. "RLSU_CLEAR absent" when ale_rlsu.py sent none; empty when the controller was
+    never asked or gave no listen."""
+    if not isinstance(listen, dict):
+        return ""
+    if listen.get("rlsu_clear") == "absent":
+        return " (listen: RLSU_CLEAR absent)"
+
+    def v(key, unit=""):
+        x = listen.get(key)
+        return "-" if x is None else f"{x:g}{unit}"
+    return (f" (listen: clear={'yes' if listen.get('clear') else 'no'} until={v('until_ms', ' ms')} "
+            f"quiet_since={v('quiet_since_ms', ' ms')} quiet_end={v('quiet_end_ms', ' ms')} "
+            f"max 0-0.9 s={v('max_dbfs', ' dBFS')} busy={v('busy_dbfs', ' dBFS')})")
 
 
 def rx_radio(path, timeout=RX_TIMEOUT_S, rlsu_reply=None):
@@ -1624,13 +1644,15 @@ class HostConf:
             raise Refused(f"host file {path}: controller-unit is a systemd unit name ending .service")
         try:
             self.max_key_s = float(g("max-key-s", MAX_KEY_CAP_S))
-            self.key_per_hour = int(g("key-per-hour", MAX_KEY_PER_HOUR))
+            # None: key-per-hour = off, no hourly key cap at all (the dev stations; module docstring)
+            kph = g("key-per-hour", str(MAX_KEY_PER_HOUR))
+            self.key_per_hour = None if kph == KEY_CAP_OFF else int(kph)
         except ValueError:
-            raise Refused(f"host file {path}: max-key-s and key-per-hour are numbers")
+            raise Refused(f"host file {path}: max-key-s is a number, key-per-hour a number or {KEY_CAP_OFF}")
         if not 0 < self.max_key_s <= MAX_KEY_CAP_S:
             raise Refused(f"host file {path}: max-key-s more than 0, at most {MAX_KEY_CAP_S:g}")
-        if not 0 <= self.key_per_hour <= MAX_KEY_PER_HOUR:
-            raise Refused(f"host file {path}: key-per-hour 0 to {MAX_KEY_PER_HOUR}")
+        if self.key_per_hour is not None and not 0 <= self.key_per_hour <= MAX_KEY_PER_HOUR:
+            raise Refused(f"host file {path}: key-per-hour 0 to {MAX_KEY_PER_HOUR}, or {KEY_CAP_OFF}")
         self.audio_card = g("audio-card")
         self.station_dir = expand(g("station-dir", "~/greybeard-ale"))
         self.local_dir = os.path.join(self.station_dir, "local")
@@ -2236,13 +2258,19 @@ class Service:
         return sum(1 for _, s in self.key_times if service is None or s == service)
 
     def key_room(self, now):
+        """The status's cap: per_hour None when the host file turns the hourly cap off."""
         used = self.cap_used(now)
         limit = self.hc.key_per_hour
+        if limit is None:
+            return {"per_hour": None, "used": used, "resets_at": 0}
         resets_at = sorted(t for t, _ in self.key_times)[used - limit] + 3600 if 0 < limit <= used else 0
         return {"per_hour": limit, "used": used, "resets_at": resets_at}
 
     def cap_check(self, now, table):
-        """Refused when gale-key's own hourly cap, or the service's (inside it), has no room."""
+        """Refused when gale-key's own hourly cap, or the service's (inside it), has no room. Neither applies
+        with key-per-hour = off."""
+        if self.hc.key_per_hour is None:
+            return
         used = self.cap_used(now)
         if used >= self.hc.key_per_hour:
             raise Refused(f"the hourly key cap is reached ({used} of {self.hc.key_per_hour} in the last hour)")
@@ -2398,7 +2426,7 @@ class Service:
             why.append("the core does not answer: EMCON cannot be checked")
         elif core.get("emcon") is not False:
             why.append("EMCON is on")
-        if out["cap"]["used"] >= self.hc.key_per_hour:
+        if self.hc.key_per_hour is not None and out["cap"]["used"] >= self.hc.key_per_hour:
             why.append("the hourly key cap is reached")
         if not out["bench_confirmed"]:
             why.append(f"the PTT method {k.method} is not confirmed on the bench")
@@ -2531,24 +2559,30 @@ class Service:
         return None
 
     def rlsu_gate(self, schedule, claim):
-        """After waveform and watchdog preparation, wait for the live receive go before PTT."""
+        """After waveform and watchdog preparation, wait for the controller's go before PTT: from the reply's target
+        less the PTT lead, ask (rx_radio, rlsu_reply) until it answers ready or the latest start less the lead has
+        passed. The controller's go holds the frame, its claim and the ale grant; the traffic listen is reported with
+        it, not waited on (141B Notice 1 C.5.2.4.2.3). A refusal carries what the listen read (rlsu_listen_text)."""
         start = schedule["target"] - PTT_SETTLE_S - 0.010
         stop = schedule["latest"] - PTT_SETTLE_S - 0.010
         monotonic_stop = time.monotonic() + max(0, stop - time.time())
+        listen = None
         while time.time() < stop and time.monotonic() < monotonic_stop:
             if self.unkey_poll() or signal.sigpending().intersection(BLOCKED):
-                return "RLSU reply cancelled before PTT"
+                return "RLSU reply cancelled before PTT" + rlsu_listen_text(listen)
             if time.time() < start:
                 time.sleep(min(0.01, max(0, start - time.time())))
                 continue
             reply = rx_radio(self.hc.rx_socket, min(0.04, max(0.001, stop - time.time())),
                              {"rlsu_reply": schedule["frame"], "claim": claim})
             if reply is None:
-                return "RLSU reply clearance is unavailable"
+                return "RLSU reply clearance is unavailable" + rlsu_listen_text(listen)
+            if isinstance(reply.get("listen"), dict):
+                listen = reply["listen"]
             if reply.get("ready") is True and time.time() < stop:
                 return None
             time.sleep(0.01)
-        return "RLSU reply missed its PTT deadline"
+        return "RLSU reply missed its PTT deadline" + rlsu_listen_text(listen)
 
     @staticmethod
     def made(p):
@@ -2655,9 +2689,11 @@ class Service:
             self.revoke("EMCON on" if core is not None else "the core does not answer")
             return
         now = time.time()
-        if core_cap_reached(core) or self.cap_used(now) >= self.hc.key_per_hour:
+        if core_cap_reached(core) or (self.hc.key_per_hour is not None and self.cap_used(now) >= self.hc.key_per_hour):
             self.revoke("the hourly cap is reached")
             return
+        if self.hc.key_per_hour is None:
+            return  # key-per-hour = off: no service's hourly cap either
         self.revoke("the hourly cap of the service is reached",
                     [(s, m) for s, m in self.grants
                      if s not in self.tables or self.cap_used(now, s) >= self.service_cap(self.tables[s])])
@@ -2954,6 +2990,21 @@ class Service:
             raise Refused(f"the ale grant covers an answer to a call to this station's own {table['service']} "
                           "address only")
 
+    def ale_follow_on_check(self, req, standing, table):
+        """Confine the follow-on grant to an individual in-link reply."""
+        reply = req.get("ale_follow_on")
+        if standing != services.ALE_FOLLOW_ON_MODE:
+            if reply is not None:
+                raise Refused("ale_follow_on belongs to the follow-on reply grant alone")
+            return
+        if not isinstance(reply, dict) or set(reply) != {"to", "peer"} or req.get("final") is not False:
+            raise Refused("the follow-on reply grant requires an individual reply under an active claim")
+        own = service_call(self.hc, table)[0]
+        to, peer = reply["to"], reply["peer"]
+        if (not all(isinstance(x, str) and len(x) <= 6 and ALE_INDIVIDUAL_RE.fullmatch(x) for x in (to, peer)) or
+                to != own or peer == to):
+            raise Refused("the follow-on reply grant requires an individual AQC link to this station")
+
     @staticmethod
     def radio_mismatch(rx, p):
         """None when the controller's report of the radio is the order's: dial, mode, channel,
@@ -3000,10 +3051,13 @@ class Service:
                 table = self.table_of(req)
                 svc = table["service"]
                 self.ale_answer_check(req, standing, table)
+                self.ale_follow_on_check(req, standing, table)
                 if (svc, standing) not in self.grants:
                     raise Refused(f"no standing grant for {standing} in service {svc}: the operator's y when turning "
                                   "it on grants it")
                 p = self.plan(req, now, peer_uid)
+            elif req.get("ale_follow_on") is not None:
+                raise Refused("ale_follow_on belongs to the follow-on reply grant alone")
             elif req.get("ale_answer") is not None:
                 raise Refused("ale_answer belongs to a key under the standing grant of ale alone")
             elif tok is None and self.from_controller(peer_pid):

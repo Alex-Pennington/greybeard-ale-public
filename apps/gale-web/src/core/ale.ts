@@ -19,6 +19,11 @@ const t = (v: unknown): string => coreText(v ?? '');
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && /^[a-z_]{1,32}$/.test(x)) : []);
 
+export type FollowOnRole = 'data' | 'voice';
+export interface FollowOnChoice { service: string; channel: string; role: FollowOnRole }
+export const isFollowOnRole = (v: unknown): v is FollowOnRole => v === 'data' || v === 'voice';
+export const followOnWords = (role: FollowOnRole): string => say(role === 'data' ? 'ale.follow-on.data' : 'ale.follow-on.voice');
+
 /** The prefix of an ALE call's prepare id (the core's docs/api.md, "ale_call_prepare"). */
 export const ALE_ID_PREFIX = 'AC-';
 /** An individual ALE address: 1 to 15 of A-Z and 0-9 (the core's and the controller's own rule). */
@@ -53,6 +58,7 @@ export function aleAddress(e: Callable): { to: string } | { why: string } {
 export function aleLines(p: CoreReply): string[] {
   const c = obj(p.confirm) ?? {};
   const lines = [say('ale.confirm-line', { channel: t(c.channel) || say('ale.unknown'), service: t(c.service) || say('ale.unknown'), control: t(c.control) || say('ale.local') })];
+  if (isFollowOnRole(c.follow_on)) lines.push(followOnWords(c.follow_on));
   const exp = typeof p.expires_s === 'number' ? p.expires_s : null;
   if (exp !== null) lines.push(say('ale.holds-for', { s: Math.round(exp) }));
   return lines;
@@ -138,17 +144,22 @@ export interface AleView {
   service: string;
   none: string;
   calls: AleCall[];
+  followOn: FollowOnChoice[];
   linked: { to: string; role: string; service: string; channel: string; since: string }[];
   answers: AleAnswerRow[];
 }
 
 export function aleView(r: CoreReply | null): AleView {
-  const empty = { radio: '', service: '', none: '', calls: [], linked: [], answers: [] };
+  const empty = { radio: '', service: '', none: '', calls: [], followOn: [], linked: [], answers: [] };
   if (!r) return { ok: false, why: say('ale.not-read'), ...empty };
   if (!r.ok) return { ok: false, why: t(r.error ?? say('ale.no-reply')) || say('ale.no-reply'), ...empty };
   const a = obj(r.ale) ?? {};
   return {
     ok: true, why: '', radio: t(a.radio), service: t(a.service), none: t(a.radio) ? '' : t(a.why) || say('ale.no-link-control'),
+    followOn: arr(a.follow_on).flatMap((row) => {
+      const service = t(row.service), channel = t(row.channel);
+      return service && channel && isFollowOnRole(row.role) ? [{ service, channel, role: row.role }] : [];
+    }),
     calls: arr(r.calls).map((c) => ({
       claim: t(c.claim), to: t(c.to), placed: t(c.placed), service: t(c.service), channel: t(c.channel), state: t(c.state), why: t(c.why), since: t(c.since), at: t(c.at),
       replyMs: num(c.reply_ms), twrMs: num(c.twr_ms), earlyMs: num(c.reply_early_ms), replyNot: names(c.reply_unmeasured),

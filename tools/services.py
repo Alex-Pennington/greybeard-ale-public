@@ -36,7 +36,12 @@ NOT_NAMES = ("both",)
 HF_HZ = (1_500_000, 30_000_000)
 # ale: answering a 2G ALE call (MIL-STD-188-141B Appendix A, A.5.5.3.3), granted by the operator's y
 # like the others (Alex, 2026-11-30, docs/station-controller.md, "The called station's answer").
-AUTOMATIC_MODES = ("routing", "machine", "auto_qsl", "ale")
+ALE_FOLLOW_ON_MODE = "ale_follow_on"
+# radio.waveforms: "ale" is 2G ALE; "aqc-ale" beside it is the service's opt-in to AQC-ALE (MIL-STD-188-141B
+# Appendix A, A.4.5 and A.5.8), which an AQC station adds to basic 2G and never replaces (A.4.5.1).
+ALE_WAVEFORM = "ale"
+AQC_ALE_WAVEFORM = "aqc-ale"
+AUTOMATIC_MODES = ("routing", "machine", "auto_qsl", "ale", ALE_FOLLOW_ON_MODE)
 TRIMS = ("auto_only",)
 
 log = logging.getLogger("greybeard.services")
@@ -56,7 +61,7 @@ SCHEMA = {
         "waveforms": "texts", "payload_modes": "payload_modes", "voice_modes": "voice_modes",
     },
     "keying": {
-        "station_id": "station_id?", "identity_file": "text?", "call_pattern": "regex",
+        "step0_bench": "bool", "station_id": "station_id?", "identity_file": "text?", "call_pattern": "regex",
         "listen_only_without_call": "bool", "max_key_s": "posnum", "keys_per_hour": "posint",
     },
     "priority": {"radio": "int", "operator": "int", "automatic": "int"},
@@ -75,7 +80,7 @@ SCHEMA = {
 
 
 # Columns a table may leave out. A value present is checked; null is not a value.
-OPTIONAL = ("originator_prefix", "channel_designator", "payload_modes", "voice_modes")
+OPTIONAL = ("originator_prefix", "channel_designator", "payload_modes", "voice_modes", "step0_bench")
 VOICE_MODES = ("codec2-700c", "melpe-600", "melpe-1200", "melpe-2400")
 _PAYLOAD_MODE_RE = re.compile(r"(?:75|150|300|600|1200|2400)[SL]|4800S")
 _PREFIX_RE = re.compile(r"[A-Z0-9-]+( [A-Z0-9-]+)*\Z")
@@ -307,6 +312,18 @@ def load_all(directory=None, owner_uid=0, caller=None, quiet=False):
         for name, why in _refused:
             log.error("service table %s refused: %s", name, why)
     return dict(_tables)
+
+
+def step0_service(directory=None, owner_uid=0):
+    """Return the single trusted service explicitly enabled for Step 0."""
+    tables = load_all(directory, owner_uid=owner_uid, caller="step0", quiet=True)
+    selected = [table for table in tables.values() if table["keying"].get("step0_bench") is True]
+    if len(selected) != 1:
+        raise ServiceError("Step 0 requires exactly one service table with keying.step0_bench enabled")
+    table = selected[0]
+    if not table["transmit"]:
+        raise ServiceError("the Step 0 service table does not transmit on this station")
+    return table
 
 
 def refused():

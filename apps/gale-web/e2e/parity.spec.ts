@@ -101,6 +101,11 @@ test('Shift+F1 from any screen; n opens DETAILS; the state word opens it too; x 
   await page.keyboard.press('F8');
   await page.keyboard.press('x');
   await expect(id(page)).toHaveText('SETTINGS');
+  // The new profile keeps "what this box runs with" on DETAILS, not here.
+  await expect(page.getByTestId('settings-table')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('n');
+  await expect(id(page)).toHaveText('DETAILS');
   await expect(page.getByTestId('set-audio')).toHaveCount(0);
   await expectHolds(page.getByTestId('set-own_addresses'), 'others.kind-station');
   await expectHolds(page.getByTestId('set-send_queue'), 'set-send_queue.there');
@@ -136,7 +141,7 @@ test('Compose: Alt+P picks Priority, Alt+T another template; the send asks once 
   const priority = words('shown-prec', { word: words('prec-P'), value: 'P' });
   await expectHolds(page.getByTestId('shown-prec'), 'shown-prec', { word: words('prec-P'), value: 'P' });
   // The send waits for the address book and the services list ("still loading" until they answer).
-  await expect(page.getByTestId('shown-service')).toContainText(upTo(onlyService(''), ';'));
+  await expect(page.getByTestId('shown')).toHaveAttribute('data-lists', 'read');
   await page.keyboard.press('Control+Enter');
   await expect(page.locator('[data-testid="confirm-line"][data-text-id="compose-ask-to-line"]')).toHaveText(pattern('compose-ask-to-line', { urgency: priority }));
   await yes(page);
@@ -204,7 +209,7 @@ test('CAPTURES: A plays the picked recording through the browser, S stops; no fi
   await page.keyboard.press('A');
   await expectEntryLike(page.getByTestId('captures-playing'), 'captures-playing');
   await expect.poll(() => core(page, () => (window as unknown as Stub).__galeStub.core.calls.filter((c) => c.cmd === 'capture_audio').length)).toBeGreaterThan(0);
-  await page.keyboard.press('S');
+  await page.keyboard.press('t');
   await expect(page.getByTestId('captures-playing')).toHaveCount(0);
   expect(await page.content()).not.toMatch(/_PRACTICE|cap1|\.wav/);
   await noDial(page);

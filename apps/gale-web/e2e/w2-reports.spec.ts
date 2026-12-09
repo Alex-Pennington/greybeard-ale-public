@@ -1,5 +1,5 @@
 // W2 walk against the stub core: MSG-REPORTS in the Station layer, by keyboard, wheel and mouse.
-// It only reads; COMTRAFSUM opens a draft in MSG-COMPOSE and sends nothing.
+// It only reads; COMTRAFICSUM opens a draft in MSG-COMPOSE and sends nothing.
 import { expect, test, type Page } from '@playwright/test';
 import { expectFrame, openStub, stubCalls } from './helpers';
 import { CHANGING } from '../src/core/calls';
@@ -35,7 +35,7 @@ test('MSG-REPORTS: days by keys, wheel and grid; 1 and 2 show; e exports the rep
   await expect(page.getByTestId('help-line')).toContainText(pattern('do-report-export.done', { file: 'comtrafstat-2026-11-03-2026-11-25.txt' }));
   await page.keyboard.press('3');
   await expect(page.getByTestId('screen-id')).toHaveText('MSG-COMPOSE');
-  await expect(page.getByTestId('f-subject')).toHaveValue('COMTRAFSUM 2026-11-03 TO 2026-11-25');
+  await expect(page.getByTestId('f-subject')).toHaveValue('COMTRAFICSUM 2026-11-03 TO 2026-11-25');
   await expect(page.getByTestId('f-text')).toHaveValue(/^RECEIVED {2}Z 0 .*PENDING ACTION NOW 3\n$/s);
   await expect(page.getByTestId('f-text')).toHaveValue(/LINK ACKNOWLEDGED 0 +FAILED OR EXPIRED 0/);
   await expect(page.getByTestId('help-line')).toContainText(pattern('reports-say-draft'));

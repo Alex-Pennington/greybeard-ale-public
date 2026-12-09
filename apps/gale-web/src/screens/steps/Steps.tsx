@@ -94,6 +94,9 @@ export function aleService(r: StepRow, picked: string): string {
 /** How often STEPS reads the round-trip test's summaries. */
 export const ROUNDTRIP_POLL_MS = 5_000;
 export const rtQuestion = () => t('rt.question');
+/** The unit is running in either state systemd reports for it: activating (Type=oneshot, while the run
+ *  goes) or active. The core refuses a start in both (phoenix_nest_mars #8), so both show running (#40). */
+export const rtRunning = (unit: unknown) => unit === 'active' || unit === 'activating';
 
 interface RtSummary { run_id?: string; result?: string; text?: string }
 export const rtTitle = () => t('rt.title');
@@ -152,7 +155,7 @@ export function Steps() {
     if (state.status?.training === true) return say(t('rt-say.training'), true);
     if (!view.ok) return say(t('rt-say.unread', { why: view.why }), true);
     if (!dummy?.ok) return say(t('rt-say.no-dummy'), true);
-    if (rt.reply?.ok && rt.reply.unit === 'activating') return say(t('rt-say.running'), true);
+    if (rt.reply?.ok && rtRunning(rt.reply.unit)) return say(t('rt-say.running'), true);
     // One question, one y, no typed answer: the dummy load is the operator's, confirmed above.
     ask({
       title: rtTitle(), lines: rtLines(), question: rtQuestion(), refused: t('rt.not-started'),
@@ -211,7 +214,7 @@ export function Steps() {
         : (
             <div data-testid="roundtrip">
               <p className={css.dim} data-testid="rt-unit">
-                {rt.reply?.unit === 'activating' ? t('rt-unit.running') : rt.reply?.unit === 'failed' ? t('rt-unit.failed') : t('rt-unit.idle')}
+                {rtRunning(rt.reply?.unit) ? t('rt-unit.running') : rt.reply?.unit === 'failed' ? t('rt-unit.failed') : t('rt-unit.idle')}
                 {dummy?.ok ? t('rt-unit.dummy-ok') : t('rt-unit.dummy-no')}
               </p>
               {(['preflight', 'last'] as const).map((k) => {

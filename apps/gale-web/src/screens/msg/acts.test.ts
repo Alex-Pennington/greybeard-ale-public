@@ -78,7 +78,7 @@ describe.each(TRAFFIC_CASES)('traffic gate: $name', ({ call, run, prep }) => {
     run(r.ask, r.api, id);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toMatch(/: the core's route is not gale-tx WAV files/);
+    expect(r.notes.at(-1)).toContain(t('gate.route-not-wav', { route: 'STANAG 5066 node' }));
     expect(r.calls(call)).toHaveLength(0);
   });
 
@@ -152,10 +152,10 @@ describe('what the traffic acts send, after the yes', () => {
     await r.asked();
     expect(r.c.open!.written).toEqual(['AAM491-17']);
     await r.c.yes(r.c.open!);
-    expect(r.notes.at(-1)).toContain(`QSL AAM493-7: receipt queued AAM491-17: it is in Waiting to send (OUTBOX). ${t('confirm.asked-of-gale-key', { what: 'AAM491-17', note: '\u0000' }).split('\u0000')[0]}`);
+    expect(r.notes.at(-1)).toContain(`${t('ask-qsl.queued', { id: 'AAM493-7', out: 'AAM491-17' })}. ${t('confirm.asked-of-gale-key', { what: 'AAM491-17', note: '\u0000' }).split('\u0000')[0]}`);
     await doQsl(r.api, { training: r.core.training }, IN, (x) => r.notes.push(x), noop);
     expect(r.calls('qsl').map((x) => x.send)).toEqual(['Y', undefined]);
-    expect(r.notes.at(-1)).toMatch(/marked \(nothing sent/);
+    expect(r.notes.at(-1)).toBe(t('do-qsl.done', { id: 'AAM493-7' }));
   });
 
   it('T sends retransmit with confirm Y and the values typed, never a route', async () => {
@@ -175,7 +175,7 @@ describe('what the traffic acts send, after the yes', () => {
     askRetransmit(r.ask, r.api, IN, { to: ' ', de: '', ale: '', key: '', compress: false, lines: '' }, noop);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe('not sent: no recipient (To)');
+    expect(r.notes.at(-1)).toBe(sheetT('ask-retransmit.no-recipient'));
   });
 
   it('a lost reply on a traffic write says unknown, check the outbox, and asks nothing', async () => {
@@ -192,7 +192,7 @@ describe('what the traffic acts send, after the yes', () => {
     askRelease((s) => { p = c.ask(s); }, api, { id, to: 'AAM492', service: 'mars' }, noop);
     await p;
     expect(c.open).toBeNull();
-    expect(r.notes.at(-1)).toMatch(/^unknown: check Waiting to send \(OUTBOX\)/);
+    expect(r.notes.at(-1)).toContain(sheetT('confirm.unknown-send'));
   });
 });
 
@@ -224,14 +224,14 @@ describe('B1: mark all and discard all act on exactly the ids the question named
     askMarkAll(r.ask, r.api, 'pending', noop);
     await r.asked();
     const q = r.c.open!;
-    expect(q.lines[0]).toBe('These 3 message(s) in Needs action are marked processed, and only these:');
-    expect(q.lines[1]).toBe('AAM493-7, AAM494-2, AAM495-11.');
+    expect(q.lines[0]).toBe(t('ask-mark-all.lines', { n: 3, list: t('ask-mark-all.list-pending'), state: t('ask-mark-all.state-processed') }));
+    expect(q.lines[1]).toBe(t('ask-mark-all.ids', { ids: 'AAM493-7, AAM494-2, AAM495-11' }));
     arrive(r.core, 'AAM492-8');
     await r.c.yes(q);
     expect(r.calls('mark_all')).toHaveLength(0);
     expect(r.calls('mark').map((c) => c.id)).toEqual(['AAM493-7', 'AAM494-2', 'AAM495-11']);
     expect(r.core.inbox.find((m) => m.id === 'AAM492-8')!.processed).toBe(false);
-    expect(r.notes.at(-1)).toBe('3 marked processed');
+    expect(r.notes.at(-1)).toBe(t('ask-mark-all.done', { done: 3, state: t('ask-mark-all.state-processed') }));
   });
   it('discard all: the format errors shown, each by id', async () => {
     const r = rig();
@@ -248,7 +248,7 @@ describe('B1: mark all and discard all act on exactly the ids the question named
     askMarkAll(r.ask, r.api, 'pending', noop);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe('nothing needs action');
+    expect(r.notes.at(-1)).toBe(sheetT('ask-mark-all.none-pending'));
     const r2 = rig();
     const handle = r2.core.handle.bind(r2.core);
     r2.core.handle = (req) => {

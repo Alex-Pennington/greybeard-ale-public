@@ -23,6 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -117,10 +118,13 @@ class Ctx:
 # Each returns {key: (value, of)}. Keys are stable: the baseline is keyed by them.
 
 def soft_rx(c):
-    """An ale-rx with SOFT_ARGS, for scorers that take a program path."""
+    """An ale-rx with SOFT_ARGS, for scorers that take a program path. Written aside and moved
+    into place: several soft measures run at once, and one may be running it while another writes."""
     w = c.work / "ale-rx-soft"
-    w.write_text(f'#!/bin/sh\nexec "{c.build.resolve() / "ale-rx"}" {" ".join(SOFT_ARGS)} "$@"\n')
-    w.chmod(0o755)
+    tmp = w.with_name(f"{w.name}.{threading.get_ident()}")
+    tmp.write_text(f'#!/bin/sh\nexec "{c.build.resolve() / "ale-rx"}" {" ".join(SOFT_ARGS)} "$@"\n')
+    tmp.chmod(0o755)
+    os.replace(tmp, w)
     return w
 
 
@@ -148,13 +152,15 @@ def m_t2(c):
     return {"T2.found": (int(m[1]), int(m[2])), "T2.false": (int(m[3]), int(m[2]))}
 
 
-def m_t3_point(snr):
-    """T3 at one SNR: tests/snr_sweep.py's 3 seeds x 40 transmissions (480 words)."""
+def m_t3_point(snr, key="T3", soft=False):
+    """T3 at one SNR: tests/snr_sweep.py's 3 seeds x 40 transmissions (480 words). soft: through
+    ale-rx with SOFT_ARGS, rows under key (T3soft)."""
     def f(c):
-        r = run(PY + [HERE / "snr_sweep.py", c.build / "ale-rx", c.build / "make_ale_wav", c.work / f"snr{snr}",
+        rx = soft_rx(c) if soft else c.build / "ale-rx"
+        r = run(PY + [HERE / "snr_sweep.py", rx, c.build / "make_ale_wav", c.work / f"snr{'soft' if soft else ''}{snr}",
                       f"--snrs={snr}", "--noise-mins", "0"])
         m = grab(rf"^\s*{snr}\s+(\d+)\s+(\d+)\s+[\d.]+\s+(\d+)\s*$", r.stdout, f"snr_sweep {snr} dB")
-        return {f"T3.{snr}dB.found": (int(m[2]), int(m[1])), f"T3.{snr}dB.false": (int(m[3]), int(m[1]))}
+        return {f"{key}.{snr}dB.found": (int(m[2]), int(m[1])), f"{key}.{snr}dB.false": (int(m[3]), int(m[1]))}
     return f
 
 
@@ -241,6 +247,11 @@ def m_gale_tx(c):
 def m_engine_stop(c):
     r = run(PY + [HERE / "engine_stop_test.py", c.build / "ale-engine"])
     return {"engine_stop.pass": (int(r.returncode == 0 and "PASS" in r.stdout), 1)}
+
+
+def m_scan_retune(c):
+    r = run(PY + [HERE / "scan_retune_test.py", c.build / "ale-scan"], timeout=120)
+    return {"scan_retune.pass": (int(r.returncode == 0 and "PASS" in r.stdout), 1)}
 
 
 @needs_sources
@@ -551,6 +562,11 @@ MEASURES = [
     ("gap call_amd", m_gap("call_amd"), ["gap.call_amd.delays_losing_words"]),
     ("T3 -6 dB", m_t3_point("-6"), ["T3.-6dB.found", "T3.-6dB.false"]),
     ("T3 -7 dB", m_t3_point("-7"), ["T3.-7dB.found", "T3.-7dB.false"]),
+    # #3: the soft gate. -2 and -4 dB are where soft decisions once passed false words (a window half
+    # on noise, half on a strong word); -8 dB is where soft showed its gain (94.2 % against 20.8 % hard).
+    ("T3 -2 dB, soft", m_t3_point("-2", "T3soft", True), ["T3soft.-2dB.found", "T3soft.-2dB.false"]),
+    ("T3 -4 dB, soft", m_t3_point("-4", "T3soft", True), ["T3soft.-4dB.found", "T3soft.-4dB.false"]),
+    ("T3 -8 dB, soft", m_t3_point("-8", "T3soft", True), ["T3soft.-8dB.found", "T3soft.-8dB.false"]),
     ("gps host", m_unittest("gps_host.tests_ok", "test_gps_pps_host.py"), ["gps_host.tests_ok"]),
     ("engine reconnect", m_engine_reconnect, ["engine_reconnect.pass"]),
     ("engine tail on stop", m_engine_tail, ["engine_tail.pass"]),
@@ -568,6 +584,7 @@ MEASURES = [
     ("gale-tx loopback", m_gale_tx, ["gale_tx.checks_ok"]),
     ("gps firmware", m_unittest("gps_fw.tests_ok", "test_gps_pps_firmware.py"), ["gps_fw.tests_ok"]),
     ("engine stop", m_engine_stop, ["engine_stop.pass"]),
+    ("scanner retune refused", m_scan_retune, ["scan_retune.pass"]),
     ("engine hook", m_engine_hook, ["engine_hook.pass"]),
     ("repair captures", m_unittest("repair_captures.tests_ok", "test_repair_captures.py"), ["repair_captures.tests_ok"]),
     ("m110a_check", needs_coder(m_unittest("m110a_check.tests_ok", "test_m110a_check.py")),
@@ -576,6 +593,7 @@ MEASURES = [
      ["proofs_guard.tests_ok"]),
     ("LDG tuner", m_unittest("ldg_tuner.tests_ok", "test_ldg_tuner.py"), ["ldg_tuner.tests_ok"]),
     ("gale-tx service tag", m_unittest("gale_tx_world.tests_ok", "test_gale_tx.py"), ["gale_tx_world.tests_ok"]),
+    ("harness: worse rows, bad sha256", m_unittest("harness.tests_ok", "test_run_all_harness.py"), ["harness.tests_ok"]),
     ("clock count", m_bin("clock_count_test"), ["clock_count_test.pass"]),
     ("rsp2 stream", m_bin("rsp2_stream_test"), ["rsp2_stream_test.pass"]),
     ("control socket", m_bin("control_socket_test"), ["control_socket_test.pass"]),
@@ -612,6 +630,13 @@ LABELS = {
     "T3.-7dB.found": "T3 ALE at -7 dB: words found", "T3.-7dB.false": "T3 ALE at -7 dB: false words",
     "T3.noise30min.false": "T3 30 min of noise: false words",
     "T3soft.noise30min.false": "T3 30 min of noise, soft (max-fec 12): false words",
+    "T3soft.-2dB.found": "T3 ALE at -2 dB, soft (max-fec 12): words found",
+    "T3soft.-2dB.false": "T3 ALE at -2 dB, soft (max-fec 12): false words",
+    "T3soft.-4dB.found": "T3 ALE at -4 dB, soft (max-fec 12): words found",
+    "T3soft.-4dB.false": "T3 ALE at -4 dB, soft (max-fec 12): false words",
+    "T3soft.-8dB.found": "T3 ALE at -8 dB, soft (max-fec 12): words found",
+    "T3soft.-8dB.false": "T3 ALE at -8 dB, soft (max-fec 12): false words",
+    "harness.tests_ok": "harness: worse row exits 1, bad sha256 refused",
     "gap.handshake.delays_losing_words": "first word after gap, handshake: delays losing a word",
     "gap.call_amd.delays_losing_words": "first word after gap, call_amd: delays losing a word",
     "gap.call_lqa.delays_losing_words": "first word after gap, call_lqa: delays losing a word",
@@ -625,6 +650,7 @@ LABELS = {
     "engine_stop.pass": "engine closes captures on stop",
     "engine_reconnect.pass": "scanner keeps every word across an engine restart",
     "engine_tail.pass": "scanner stop: a lagging engine records every sample sent",
+    "scan_retune.pass": "scanner rides through a refused retune",
     "wwv_block.pass": "WWV block sheds ALE on engine loss, retries a failed block soon",
     "repair_captures.tests_ok": "repair_captures finishes unclosed captures",
     "engine_stop.pass": "engine closes captures on stop", "engine_hook.pass": "engine runs the capture hook cleanly",

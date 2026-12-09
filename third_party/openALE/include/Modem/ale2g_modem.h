@@ -154,6 +154,8 @@ public:
 
     Demodulator();
 
+    void set_alternate_word_validator(bool (*validator)(uint32_t)) { alternate_word_ = validator; }
+
     void set_word_callback(WordCallback cb) { tracker_.set_word_callback(std::move(cb)); }
 
     /** Register a callback for spectrum/waterfall data.  Pass nullptr to disable. */
@@ -330,6 +332,7 @@ private:
     // ── Grid-lock state machine ─────────────────────────────────────────────
     // All gate / refinement / adaptive-FEC logic lives in WordGridTracker.
     WordGridTracker tracker_;
+    bool (*alternate_word_)(uint32_t) = nullptr;
 
     // ── Spectrum analyser (waterfall data source) ────────────────────────────
     SpectrumAnalyser spectrum_;

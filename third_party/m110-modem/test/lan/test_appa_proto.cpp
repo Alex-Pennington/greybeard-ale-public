@@ -1,6 +1,7 @@
 // Unit checks for m110_lan/appa_proto.h against MIL-STD-188-110D Appendix A.
 // Each check names the paragraph, table or figure it tests.
 #include "m110_lan/appa_proto.h"
+#include "m110_lan/async_serial.h"
 
 #include <cstdio>
 #include <string>
@@ -170,6 +171,19 @@ int main() {
         check(udp::data_payload(false, h, d, 3).size() == 19 && udp::data_payload(true, h, d, 3).size() == 23,
               "Table A-X: ENCODED DATA 16 + data, ENHANCED ENCODED DATA 20 + data");
         check(udp::status_vector(1, true, 3, true) == 0x37, "Figure A-15: rx b6-5, cd b4, tx b3-1, in control b0");
+    }
+    {
+        const appa::AsyncSerial fmt{8, 1, true, false};
+        const auto wire = fmt.encode({1});
+        check(wire == std::vector<uint8_t>({0x02, 0xfe}), "A.5.1.2.8.2.1: 8E1 bit order and mark padding");
+        appa::AsyncSerialReader rx;
+        std::vector<uint8_t> out;
+        bool ok = rx.append(fmt, {0x02}, out) && out.empty() && !rx.complete();
+        ok &= rx.append(fmt, {0xfe}, out) && rx.complete() && out == std::vector<uint8_t>{1};
+        check(ok, "A.5.1.2.8.2.1: a character can span decoder blocks");
+        out.clear();
+        check(!rx.append(fmt, {0x02, 0xfc}, out) && out.empty(),
+              "A.5.1.2.8.2.1: parity mismatch refuses the character");
     }
     printf("\n%d/%d Appendix A protocol checks passed\n", passed, passed + failed);
     return failed ? 1 : 0;

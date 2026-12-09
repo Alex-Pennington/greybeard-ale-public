@@ -1,5 +1,6 @@
 // Another service's private names in a send (confirm/other-names.ts), on the stub core: the
 // table's names_private decides whose names are checked, never a service name in the kiosk.
+import { t as expectedSheetText } from '../sheet';
 import { describe, expect, it } from 'vitest';
 import { makeApi } from '../core/api';
 import { StubCore, StubTransport } from '../core/stub';
@@ -38,8 +39,11 @@ describe('whose names a send is checked against', () => {
     expect(found.map((x) => x.name)).toEqual(['PRAC-NCS', 'PRACTICE NET']);
     expect(namesIn('PRAC-NCSX XPRAC-NCS', names)).toEqual([]);
     const l = otherLines(found, ['the net schedule'], 'Amateur', () => 'MARS');
-    expect(l[0]).toBe("ANOTHER SERVICE'S NAME IN THIS AMATEUR SEND: PRAC-NCS (MARS call), PRACTICE NET (MARS net)");
-    expect(l.at(-1)).toBe('Not checked against: the net schedule (could not be read)');
+    expect(l[0]).toBe(expectedSheetText('others.found', { send: 'AMATEUR', names: [
+      expectedSheetText('others.found-name', { name: 'PRAC-NCS', service: 'MARS', kind: expectedSheetText('others.kind-call') }),
+      expectedSheetText('others.found-name', { name: 'PRACTICE NET', service: 'MARS', kind: expectedSheetText('others.kind-net') }),
+    ].join(', ') }));
+    expect(l.at(-1)).toBe(expectedSheetText('others.not-checked', { what: 'the net schedule' }));
     expect(otherLines([], [], 'x', (k) => k)).toEqual([]);
   });
 });

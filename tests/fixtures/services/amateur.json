@@ -21,6 +21,7 @@
     "voice_modes": ["codec2-700c", "melpe-600", "melpe-1200", "melpe-2400"]
   },
   "keying": {
+    "step0_bench": true,
     "station_id": null,
     "identity_file": "amateur/own_address.txt",
     "call_pattern": "^(?:[A-Z]{1,2}|[A-Z][0-9]|[0-9][A-Z])[0-9][A-Z]{1,4}[0-9]?$",

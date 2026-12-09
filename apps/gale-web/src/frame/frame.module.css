@@ -40,6 +40,15 @@
   color: var(--dim);
 }
 
+.screenIdQuiet {
+  color: var(--dim);
+}
+
+.screenNameLead {
+  color: var(--bright);
+  font-weight: 700;
+}
+
 .layerBadge {
   border: 1px solid var(--line);
   padding: 0 0.5ch;
@@ -716,4 +725,65 @@ select.input option {
   font-weight: 700;
   padding: 0.3em 1ch;
   white-space: normal;
+}
+
+/* A column group's head (the new profile's Arrived? over OUTBOX's three marks): the group's name
+   across its columns, the marks' names on a second row under it. */
+.list th.groupHead {
+  color: var(--bright);
+  text-align: center;
+  border-left: 1px solid var(--line);
+  border-bottom: 1px solid var(--fg);
+}
+
+.list thead tr + tr th {
+  top: 1lh;
+}
+
+.list .groupStart {
+  border-left: 1px solid var(--line);
+}
+
+/* MSG-VIEW's heading (the new profile): precedence and DTG, from, to, in the order of the standard's
+   message heading, above the rest of the head. */
+.heading {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  justify-content: start;
+  gap: 0.1em 3ch;
+  border: 1px solid var(--line);
+  padding: 0.3em 1ch;
+  margin-bottom: 0.5em;
+}
+
+.heading .headingLabel {
+  color: var(--dim);
+}
+
+.heading .headingValue {
+  color: var(--bright);
+}
+
+.heading .headingWide {
+  grid-column: 2 / span 3;
+}
+
+/* MSG-VIEW's Arrived? block for a message sent (the new profile): three marks kept apart. */
+.arrived {
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: start;
+  gap: 0.1em 3ch;
+  border: 1px solid var(--line);
+  padding: 0.3em 1ch;
+  margin: 0.5em 0;
+}
+
+.arrived .arrivedTitle {
+  grid-column: 1 / span 2;
+  color: var(--bright);
+}
+
+.arrived .arrivedLabel {
+  color: var(--dim);
 }

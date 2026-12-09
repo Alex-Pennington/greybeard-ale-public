@@ -1,6 +1,8 @@
 // RESENDS (W2) rendered against the stub's pooled resend queue, by keys and mouse. A Station
 // screen (spec section 8). jsdom events are untrusted, so a question opens here and is never
 // answered: the yes is proven in acts.test.ts and the Playwright walk.
+import { screenDef } from '../../screens';
+import { t as expectedSheetText } from '../../sheet';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../../App';
@@ -9,6 +11,14 @@ import { CHANGING } from '../../core/calls';
 import type { FrameState } from '../../state/frame';
 import { forgetRemembered } from '../msg/MsgList';
 import { t as sheetT } from '../../sheet';
+
+const stateWords = (state: string) => sheetT('resends.state-text', { state, word: sheetT(`resends.state.${state}`) });
+const resendRow = (station: string, parts: string) => sheetT('resends-acts.row', {
+  what: 'tape PRAC1', word: sheetT(parts.includes(' ') ? 'resends-acts.parts' : 'resends-acts.part'), parts, station,
+});
+const room = () => sheetT('resends-acts.room', { room: 12, per: 12 });
+const whenNet = (net: string) => sheetT('resends-acts.when-net', { net });
+const emconRefusal = () => sheetT('resends-acts.not-sent', { why: sheetT('resends-acts.emcon-now') });
 
 afterEach(() => {
   cleanup();
@@ -31,7 +41,7 @@ describe('in the Station layer (spec section 8)', () => {
     setup();
     key(letter!);
     expect(screen.getByTestId('screen-id').textContent).toBe('MAIN');
-    expect(help()).toMatch(/under Station setup: press F8 first/);
+    expect(help()).toBe(sheetT('note.station-only', { what: screenDef(id).label }));
     if (fkey) {
       key(fkey);
       expect(screen.getByTestId('screen-id').textContent).toBe('MAIN');
@@ -55,10 +65,11 @@ describe('RESENDS', () => {
     resends();
     await screen.findByTestId('resends-row-3');
     expect([0, 1, 2, 3].map((i) => screen.getByTestId(`resends-row-${i}`).getAttribute('data-id'))).toEqual(['AAM492-41', 'AAM493-12', 'AAM494-8', 'AAM495-30']);
-    expect(screen.getByTestId('resends-row-0').textContent).toMatch(/tape PRAC1AAM4922 3.*Waiting \(WAIT\)/);
-    expect(screen.getByTestId('resends-row-2').textContent).toMatch(/Asked again: your call \(FLAGGED\)/);
+    expect(screen.getByTestId('resends-row-0').textContent).toContain('tape PRAC1AAM4922 3');
+    expect(screen.getByTestId('resends-row-0').textContent).toContain(stateWords('WAIT'));
+    expect(screen.getByTestId('resends-row-2').textContent).toContain(stateWords('FLAGGED'));
     expect(screen.getByTestId('resends-summary').textContent).toMatch(/Resend queue: 2 sends for 2 stations \(tape PRAC1 parts 2 and 3\)/);
-    expect(screen.getByTestId('resends-room').textContent).toBe('Room this hour: 12 of 12');
+    expect(screen.getByTestId('resends-room').textContent).toBe(sheetT('resends-acts.room', { room: "12", per: "12" }));
     expect(selected('resends')).toBeUndefined();
   });
 
@@ -67,12 +78,12 @@ describe('RESENDS', () => {
     await screen.findByTestId('resends-row-0');
     for (const k of ['s', 'd', 'Enter']) {
       key(k);
-      expect(help()).toMatch(/pick a request first/);
+      expect(help()).toContain(expectedSheetText('resends.pick-request'));
     }
     key('ArrowDown');
     key('s');
-    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toMatch(/Resend tape PRAC1 parts 2 3 for AAM492, as asked in request AAM492-41\./));
-    expect(screen.getByTestId('confirm').textContent).toMatch(/Room this hour: 12 of 12\. When: now\./);
+    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(sheetT('resends-acts.send-resend', { row: resendRow('AAM492', '2 3'), request: 'AAM492-41' })));
+    expect(screen.getByTestId('confirm').textContent).toContain(sheetT('resends-acts.send-cap', { cap: room(), when: sheetT('resends-acts.when-now') }));
     fireEvent.mouseDown(screen.getByTestId('confirm-yes'));
     // The resend was written before the question (gale-key); a click never keys it.
     expect(calls(core, 'parts_queue_send')).toHaveLength(1);
@@ -134,12 +145,17 @@ describe('RESENDS', () => {
     const { core } = resends();
     await screen.findByTestId('resends-row-0');
     key('w');
-    expect(screen.getByTestId('resends-when').textContent).toMatch(/at the net slot/);
+    expect(screen.getByTestId('resends-when').textContent).toBe(sheetT('resends-when.net'));
     fireEvent.change(screen.getByTestId('resends-net'), { target: { value: 'PRACTICE NET' } });
     key('A');
-    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toMatch(new RegExp(`${sheetT('resends-acts.all-head-net', { sends: 2, named: '2 request(s), and only these: AAM492-41 ' }).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*AAM493-12 `)));
-    expect(screen.getByTestId('confirm').textContent).toMatch(/Room this hour: 12 of 12\./);
-    expect(screen.getByTestId('confirm').textContent).toMatch(/When: at the net slot \(PRACTICE NET\)/);
+    const list = [
+      sheetT('resends-acts.all-row', { request: 'AAM492-41', row: resendRow('AAM492', '2 3') }),
+      sheetT('resends-acts.all-row', { request: 'AAM493-12', row: resendRow('AAM493', '2') }),
+    ].join(', ');
+    const named = sheetT('resends-acts.all-named', { n: 2, list, more: '' });
+    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(sheetT('resends-acts.all-head-net', { sends: 2, named })));
+    expect(screen.getByTestId('confirm').textContent).toContain(sheetT('resends-acts.all-room', { room: room() }));
+    expect(screen.getByTestId('confirm').textContent).toContain(whenNet('PRACTICE NET'));
     fireEvent.keyDown(screen.getByTestId('confirm'), { key: 'y' }); // untrusted: not a yes
     fireEvent.click(screen.getByTestId('confirm-yes'));
     expect(screen.getByTestId('confirm')).toBeTruthy();
@@ -152,21 +168,21 @@ describe('RESENDS', () => {
     core.emcon = true;
     setup({ layer: 'station', screen: 'RESENDS' }, core);
     await screen.findByTestId('resends-row-0');
-    expect(screen.getByTestId('resends-row-0').textContent).toMatch(/Held: radio silence \(HELD-EMCON\)/);
+    expect(screen.getByTestId('resends-row-0').textContent).toContain(stateWords('HELD-EMCON'));
     key('ArrowDown');
     for (const k of ['s', 'A']) {
       key(k);
-      await waitFor(() => expect(help()).toMatch(/^not sent: radio silence \(EMCON\) is on/));
+      await waitFor(() => expect(help()).toBe(emconRefusal()));
       expect(screen.queryByTestId('confirm')).toBeNull();
     }
     key('d');
-    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toMatch(/Drop: tape PRAC1 parts 2 3 for AAM492/));
+    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(sheetT('resends-acts.drop-title', { row: resendRow('AAM492', '2 3') })));
     fireEvent.keyDown(screen.getByTestId('confirm'), { key: 'Escape' });
     key('End');
     key('s');
-    expect(help()).toMatch(/^not sent: nothing left to send in AAM495-30 \(Sent \(SENT\)\)/);
+    expect(help()).toBe(sheetT('resends.nothing-to-send', { request: 'AAM495-30', state: stateWords('SENT') }));
     key('d');
-    expect(help()).toMatch(/^not dropped: nothing left to drop in AAM495-30/);
+    expect(help()).toBe(sheetT('resends.nothing-to-drop', { request: 'AAM495-30', state: stateWords('SENT') }));
     expect(changes(core)).toEqual([]);
   });
 
@@ -186,7 +202,7 @@ describe('RESENDS', () => {
     key('ArrowDown');
     for (const k of ['s', 'A']) {
       key(k);
-      expect(help()).toMatch(/^not sent: radio silence \(EMCON\) is on/);
+      expect(help()).toBe(emconRefusal());
       expect(screen.queryByTestId('confirm')).toBeNull();
     }
   });
@@ -197,7 +213,7 @@ describe('RESENDS', () => {
     key('w');
     key('ArrowDown');
     key('s');
-    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toMatch(/When: at the net slot \(the next to sit\)/));
+    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(whenNet(sheetT('resends.next-to-sit'))));
   });
 
   it('a selected request the core no longer lists leaves nothing selected, and stays so when it is back', async () => {
@@ -215,7 +231,7 @@ describe('RESENDS', () => {
     await waitFor(() => expect(document.querySelector('[data-id="AAM492-41"]')).not.toBeNull());
     expect(selected('resends')).toBeUndefined();
     key('s');
-    expect(help()).toMatch(/pick a request first/);
+    expect(help()).toContain(expectedSheetText('resends.pick-request'));
   });
 
   it('in training, s is refused by the traffic gate; nothing asks', async () => {
@@ -226,7 +242,7 @@ describe('RESENDS', () => {
     await screen.findByTestId('resends-row-0');
     key('ArrowDown');
     key('s');
-    await waitFor(() => expect(help()?.startsWith(sheetT('resends-acts.not-sent', { why: sheetT('gate.training-refused') }))).toBe(true));
+    await waitFor(() => expect(help()).toBe(sheetT('confirm.refused', { refused: sheetT('resends-acts.send-refused'), why: sheetT('gate.training-refused') })));
     expect(screen.queryByTestId('confirm')).toBeNull();
   });
 
@@ -250,7 +266,7 @@ describe('RESENDS', () => {
 
   it('nothing asked for says so', async () => {
     setup({ layer: 'station', screen: 'RESENDS' });
-    expect((await screen.findByTestId('resends-empty')).textContent).toBe('no resends asked for');
+    expect((await screen.findByTestId('resends-empty')).textContent).toBe(sheetT('resends.empty'));
     expect(screen.getByTestId('resends-summary').textContent).toMatch(/Resend queue: empty/);
   });
 });

@@ -14,6 +14,8 @@ test('read the current month, request another month, and show a core refusal', a
   await page.routeWebSocket('ws://127.0.0.1:4101/ws', (socket) => {
     socket.onMessage((message) => {
       const { rid, ...request } = JSON.parse(String(message)) as CoreRequest;
+      // The screen-profile row is read by the app, not by this recording: the core has none to give (#166).
+      if (request.cmd === 'settings_list') return void socket.send(JSON.stringify({ ok: false, error: 'not in this recording', rid }));
       calls.push(request);
       const fields = Object.keys(request);
       const match = pairs.find(({ request: sample }) => Object.keys(sample).length === fields.length

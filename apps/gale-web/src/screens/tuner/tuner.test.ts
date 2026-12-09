@@ -2,6 +2,7 @@
 // section 5) and against the real simulator, tools/ldg_tuner.py serve --simulate, which the stub
 // core forwards each tuner call to as it came, as gale-term's tests do. No port is opened and
 // nothing keys.
+import { t as expectedSheetText } from '../../sheet';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { makeApi } from '../../core/api';
 import { StubCore, StubTransport } from '../../core/stub';
@@ -85,9 +86,9 @@ describe.each<Mode>(['stub', 'sim'])('TUNER against the %s tuner', (mode) => {
   it('b and 2 act at once: flat to the core, section 5.2\'s {cmd, args} shape to the daemon, with an integer port', async () => {
     const r = await rig(mode);
     await doBypass(r.api, { training: r.core.training }, r.say, r.seen);
-    expect(r.notes.at(-1)).toBe('bypass: done');
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.done', { what: sheetT('tuner.what.bypass') }));
     await doAntenna(r.api, { training: r.core.training }, 2, r.say, r.seen);
-    expect(r.notes.at(-1)).toBe('antenna 2: done');
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.done', { what: sheetT('tuner.what.antenna', { port: 2 }) }));
     expect(r.changed()).toEqual([{ cmd: 'tuner_bypass' }, { cmd: 'tuner_antenna', port: 2 }]);
     if (r.sim) expect(r.sim.cmds('tuner_bypass', 'tuner_antenna')).toEqual([{ cmd: 'tuner_bypass' }, { cmd: 'tuner_antenna', args: { port: 2 } }]);
     expect((r.block!.relays as Record<string, unknown>).antenna).toBe(2);
@@ -97,20 +98,20 @@ describe.each<Mode>(['stub', 'sim'])('TUNER against the %s tuner', (mode) => {
   it('keyed: the tuner refuses a relay change, and the refusal is shown as it gives it', async () => {
     const r = await rig(mode, { keyed: true });
     await doAntenna(r.api, { training: r.core.training }, 1, r.say, r.seen);
-    expect(r.notes.at(-1)).toMatch(/^antenna 1 refused: refused-keyed: .*keyed; ant1 refused$/);
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.what-refused', { what: sheetT('tuner.what.antenna', { port: 1 }), why: 'refused-keyed: simulated: keyed; ant1 refused' }));
     await doBypass(r.api, { training: r.core.training }, r.say, r.seen);
-    expect(r.notes.at(-1)).toMatch(/^bypass refused: refused-keyed: .*keyed; bypass refused$/);
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.what-refused', { what: sheetT('tuner.what.bypass'), why: 'refused-keyed: simulated: keyed; bypass refused' }));
   });
 
   it('W4 re-check: a relay key pressed while the frame showed training never reaches the real tuner when training went off first', async () => {
     const r = await rig(mode);
     // The key is pressed against the practice store (training true); another client turns it off.
     await doBypass(r.api, { training: true }, r.say, r.seen);
-    expect(r.notes.at(-1)).toBe(`bypass: ${sheetT('store.moved-off', { store: sheetT('store.practice') })}`);
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.what-why', { what: sheetT('tuner.what.bypass'), why: sheetT('store.moved-off', { store: sheetT('store.practice') }) }));
     await doAntenna(r.api, { training: true }, 2, r.say, r.seen);
-    expect(r.notes.at(-1)).toBe(`antenna 2: ${sheetT('store.moved-off', { store: sheetT('store.practice') })}`);
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.what-why', { what: sheetT('tuner.what.antenna', { port: 2 }), why: sheetT('store.moved-off', { store: sheetT('store.practice') }) }));
     await doRecall(r.api, { training: true }, 'PRAC-A', r.say, r.seen);
-    expect(r.notes.at(-1)).toBe(`recall: ${sheetT('store.moved-off', { store: sheetT('store.practice') })}`);
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.what-why', { what: sheetT('tuner.what.recall'), why: sheetT('store.moved-off', { store: sheetT('store.practice') }) }));
     expect(r.changed()).toEqual([]);
     if (r.sim) expect(r.sim.cmds('tuner_bypass', 'tuner_antenna', 'tuner_recall')).toEqual([]);
   });
@@ -119,19 +120,19 @@ describe.each<Mode>(['stub', 'sim'])('TUNER against the %s tuner', (mode) => {
     const r = await rig(mode);
     r.core.training = true;
     await doBypass(r.api, { training: r.core.training }, r.say, r.seen);
-    expect(r.notes.at(-1)).toBe(`bypass: ${tunerTraining()}`);
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.what-why', { what: sheetT('tuner.what.bypass'), why: tunerTraining() }));
     await doAntenna(r.api, { training: r.core.training }, 1, r.say, r.seen);
-    expect(r.notes.at(-1)).toBe(`antenna 1: ${tunerTraining()}`);
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.what-why', { what: sheetT('tuner.what.antenna', { port: 1 }), why: tunerTraining() }));
     await doRecall(r.api, { training: r.core.training }, null, r.say, r.seen);
-    expect(r.notes.at(-1)).toBe(`recall: ${tunerTraining()}`);
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.what-why', { what: sheetT('tuner.what.recall'), why: tunerTraining() }));
     askStore(r.ask, r.api, r.seen);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe(`store: ${tunerTraining()}`);
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.store.training', { why: tunerTraining() }));
     askTune(r.ask, r.api, 'memory', r.seen);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe(`tune: ${tunerTraining()}`);
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.tune.training', { why: tunerTraining() }));
     expect(r.changed()).toEqual([]);
   });
 
@@ -140,14 +141,17 @@ describe.each<Mode>(['stub', 'sim'])('TUNER against the %s tuner', (mode) => {
     r.core.rx.ft897Status = false;
     r.core.rx.radios[0] = { ...r.core.rx.radios[0], channel: null };
     await doRecall(r.api, { training: r.core.training }, null, r.say, r.seen);
-    expect(r.notes.at(-1)).toMatch(/^recall: gale-web doesn't know the transmit radio's channel/);
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.what-why', { what: sheetT('tuner.what.recall'), why: sheetT('tuner.no-channel') }));
     expect(r.changed()).toEqual([]);
   });
 
   it('r: with the transmit radio label from receivers_status, it names the radio and the label and still recalls nothing', async () => {
     const r = await rig(mode);
     await doRecall(r.api, { training: r.core.training }, null, r.say, r.seen);
-    expect(r.notes.at(-1)).toBe("recall: ft897d is on PRAC-NET:2 (net), by its label: gale-web never holds the channel's value, so nothing recalled");
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.what-why', {
+      what: sheetT('tuner.what.recall'),
+      why: sheetT('tuner.no-channel.label.state', { radio: 'ft897d', label: 'PRAC-NET:2', state: 'net' }),
+    }));
     expect(r.core.calls.some((x) => x.cmd === 'tuner_recall')).toBe(false);
     expect(r.changed()).toEqual([]);
   });
@@ -161,7 +165,10 @@ describe.each<Mode>(['stub', 'sim'])('TUNER against the %s tuner', (mode) => {
       { receiver: 'ft897', radio: 'ft897d', available: true, state: 'net', label: 'PRAC-NET:2', why: 'y' },
     ] as never;
     await doRecall(r.api, { training: r.core.training }, null, r.say, r.seen);
-    expect(r.notes.at(-1)).toMatch(/^recall: ft897d is on PRAC-NET:2 \(net\), by its label/);
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.what-why', {
+      what: sheetT('tuner.what.recall'),
+      why: sheetT('tuner.no-channel.label.state', { radio: 'ft897d', label: 'PRAC-NET:2', state: 'net' }),
+    }));
   });
 
   it('s asks one question; the store goes only after the yes; No stores nothing', async () => {
@@ -169,13 +176,13 @@ describe.each<Mode>(['stub', 'sim'])('TUNER against the %s tuner', (mode) => {
     askStore(r.ask, r.api, r.seen);
     await r.asked();
     expect(r.c.open!.spec.gate).toBeUndefined();
-    expect(r.c.open!.lines.join('\n')).toMatch(/Nothing goes on the air\./);
+    expect(r.c.open!.lines.join('\n')).toContain(expectedSheetText('tuner.store.line3'));
     r.c.no();
     expect(r.changed()).toEqual([]);
     askStore(r.ask, r.api, r.seen);
     await r.asked();
     await r.c.yes(r.c.open!);
-    expect(r.notes.at(-1)).toBe('store: done');
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.store.done'));
     expect(r.changed()).toEqual([{ cmd: 'tuner_store' }]);
   });
 
@@ -184,7 +191,7 @@ describe.each<Mode>(['stub', 'sim'])('TUNER against the %s tuner', (mode) => {
     askTune(r.ask, r.api, 'full', r.seen);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe('tune refused: refused-tx-locked: TX is locked: transmit is pinned to gale-tx/WAV, and a tune is a transmit');
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.tune.refused-why', { why: sheetT('tuner.blocked.tx-locked', { why: 'TX is locked: transmit is pinned to gale-tx/WAV, and a tune is a transmit' }) }));
     expect(r.changed()).toEqual([]);
   });
 
@@ -194,7 +201,7 @@ describe.each<Mode>(['stub', 'sim'])('TUNER against the %s tuner', (mode) => {
     askTune(r.ask, r.api, 'full', r.seen);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toMatch(/^tune refused: the core's route is not gale-tx WAV files/);
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.tune.refused') + ': ' + sheetT('gate.route-not-wav', { route: 'STANAG 5066 node' }));
     expect(r.changed()).toEqual([]);
   });
 
@@ -203,11 +210,11 @@ describe.each<Mode>(['stub', 'sim'])('TUNER against the %s tuner', (mode) => {
     askTune(r.ask, r.api, 'memory', r.seen);
     await r.asked();
     expect(r.c.open!.spec.gate).toBe('traffic');
-    expect(r.c.open!.lines[0]).toBe('A memory tune puts RF on the antenna: it is a transmit.');
+    expect(r.c.open!.lines[0]).toBe(sheetT('tuner.tune.line1', { kind: sheetT('tuner.kind.memory') }));
     expect(r.changed()).toEqual([]);
     await r.c.yes(r.c.open!);
     expect(r.changed()).toEqual([{ cmd: 'tuner_tune', kind: 'memory', confirm: 'Y' }]);
-    expect(r.notes.at(-1)).toBe('memory tune: ok');
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.tune.ok', { kind: sheetT('tuner.kind.memory') }));
     expect((r.block!.last_tune as Record<string, unknown>).ok).toBe(true);
   });
 
@@ -217,7 +224,7 @@ describe.each<Mode>(['stub', 'sim'])('TUNER against the %s tuner', (mode) => {
     await r.asked();
     r.core.training = true;
     await r.c.yes(r.c.open!);
-    expect(r.notes.at(-1)).toBe(sheetT('confirm.training-flipped-on', { refused: 'tune refused', store: sheetT('store.own') }));
+    expect(r.notes.at(-1)).toBe(sheetT('confirm.training-flipped-on', { refused: sheetT('tuner.tune.refused'), store: sheetT('store.own') }));
     expect(r.changed()).toEqual([]);
   });
 });
@@ -252,13 +259,13 @@ describe.each<Mode>(['stub', 'sim'])('TUNER per-channel antennas (contract_rev 3
     expect((c.block!.relays as Record<string, unknown>).port_by).toBe('channel');
     expect(JSON.stringify(c.block)).not.toMatch(/freq|hz|1800000/i);
     expect(channelLines(c.block).map(([t]) => t)).toEqual([
-      "Antenna  1, set by the core's channel change (tuner_channel, ant_rx)",
-      'Channel antennas: RX 1 / TX 2   tuner on antenna 1   recalled on 1',
+      sheetT('tuner.ch.antenna', { port: 1, by: sheetT('tuner.port-by.channel') }),
+      sheetT('tuner.ch.line', { rx: 1, tx: 2, port: 1, recalled: sheetT('tuner.ch.recalled', { port: 1 }) }),
     ]);
     const pre = await r.coreCall('tuner_pre_tx');
     expect(pre.result).toMatchObject({ antenna: 2, role: 'ant_tx', switched: true });
     expect(rev3(pre.tuner as Block)).toEqual({ portBy: 'pre_tx', pending: false, since: null });
-    expect(channelLines(pre.tuner as Block).map(([t]) => t)).toContain("  on ant_tx for a transmit: the core's tuner_post_tx puts ant_rx (1) back");
+    expect(channelLines(pre.tuner as Block).map(([t]) => t)).toContain(sheetT('tuner.ch.override', { words: sheetT('tuner.override.transmit', { rx: 1 }) }));
     const post = await r.coreCall('tuner_post_tx');
     expect(post.result).toMatchObject({ antenna: 1, role: 'ant_rx', switched: true });
     expect(rev3(post.tuner as Block)?.portBy).toBe('post_tx');
@@ -285,16 +292,16 @@ describe.each<Mode>(['stub', 'sim'])('TUNER per-channel antennas (contract_rev 3
     const p2 = await r.coreCall('tuner_post_tx');
     expect(rev3(p2.tuner as Block)).toEqual(s1);
     const lines = channelLines(p2.tuner as Block).map(([t]) => t);
-    expect(lines).toContain(`  RX on antenna -: return to ant_rx pending since ${s1.since!.slice(11, 19)}Z`);
+    expect(lines).toContain(sheetT('tuner.ch.pending', { port: '-', role: '', since: s1.since!.slice(11, 19) + 'Z' }));
   });
 
   it('1 under a channel whose ant_rx is 2: done, and said to be an override', async () => {
     const r = await fresh();
     await r.coreCall('tuner_channel', { freq_hz: LOWER_BOUND_HZ, ant_rx: 2, ant_tx: 2 });
     await doAntenna(r.api, { training: r.core.training }, 1, r.say, r.seen);
-    expect(r.notes.at(-1)).toBe("antenna 1: done; it isn't this channel's ant_rx (2), so the next channel change puts ant_rx back");
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.antenna.override', { what: sheetT('tuner.what.antenna', { port: 1 }), rx: 2 }));
     expect(rev3(r.block)?.portBy).toBe('operator');
-    expect(channelLines(r.block).map(([t]) => t)).toContain('  an override: the next channel change puts ant_rx (2) back');
+    expect(channelLines(r.block).map(([t]) => t)).toContain(sheetT('tuner.ch.override', { words: sheetT('tuner.override.override', { rx: 2 }) }));
   });
 
   it('s off the channel\'s ant_tx: the question names ant_tx; the tuner refuses it (refused-antenna)', async () => {
@@ -302,21 +309,21 @@ describe.each<Mode>(['stub', 'sim'])('TUNER per-channel antennas (contract_rev 3
     await r.coreCall('tuner_channel', { freq_hz: LOWER_BOUND_HZ, ant_rx: 1, ant_tx: 2 });
     askStore(r.ask, r.api, r.seen);
     await r.asked();
-    expect(r.c.open!.lines.at(-1)).toBe("Memories are per antenna port: a store goes on this channel's ant_tx (2), and the daemon refuses it on any other port.");
+    expect(r.c.open!.lines.at(-1)).toBe(sheetT('tuner.store.line4', { tx: 2 }));
     await r.c.yes(r.c.open!);
-    expect(r.notes.at(-1)).toMatch(/^store refused: refused-antenna: store goes on the channel's ant_tx \(2\), and the tuner is on antenna 1/);
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.store.refused-why', { why: "refused-antenna: store goes on the channel's ant_tx (2), and the tuner is on antenna 1: send tuner_pre_tx with RF off first" }));
     expect(r.changed()).toEqual([{ cmd: 'tuner_store' }]);
   });
 
   it('forward power 40 W (--sim fwd_w=40): relays refused-keyed; a tune refused-power after the y', async () => {
     const r = await rig(mode, FWD40);
     await doBypass(r.api, { training: r.core.training }, r.say, r.seen);
-    expect(r.notes.at(-1)).toBe('bypass refused: refused-keyed: the tuner reads forward power (40.00 W): RF is on; bypass refused');
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.what-refused', { what: sheetT('tuner.what.bypass'), why: 'refused-keyed: the tuner reads forward power (40.00 W): RF is on; bypass refused' }));
     askTune(r.ask, r.api, 'memory', r.seen);
     await r.asked();
     expect(r.c.open!.spec.gate).toBe('traffic');
     await r.c.yes(r.c.open!);
-    expect(r.notes.at(-1)).toBe('memory tune refused: refused-power: the tuner reads 40.00 W forward: a tune runs at 25 W or less (FT-897D roll-back unconfirmed); tune refused');
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.tune.kind-refused', { kind: sheetT('tuner.kind.memory'), why: 'refused-power: the tuner reads 40.00 W forward: a tune runs at 25 W or less (FT-897D roll-back unconfirmed); tune refused' }));
   });
 });
 
@@ -327,7 +334,7 @@ describe('TUNER, stub only', () => {
     await r.asked();
     r.core.tuner.txUnlocked = false;
     await r.c.yes(r.c.open!);
-    expect(r.notes.at(-1)).toMatch(/^tune refused: refused-tx-locked: /);
+    expect(r.notes.at(-1)).toBe(sheetT('tuner.tune.refused-why', { why: sheetT('tuner.blocked.tx-locked', { why: 'TX is locked: transmit is pinned to gale-tx/WAV, and a tune is a transmit' }) }));
     expect(r.changed()).toEqual([]);
   });
 

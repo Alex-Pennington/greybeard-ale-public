@@ -95,7 +95,7 @@ test('MSG-ACTIVITY on the real core: an arrival shows on IN/OUT within a poll; A
   await expect(page.getByTestId('activity-pane')).toHaveText('nothing yet');
 });
 
-test('MSG-REPORTS on the real core: station log, COMTRAFSTAT, COMTRAFSUM as a draft that sends nothing; e exports the report (report_export)', async ({ page }) => {
+test('MSG-REPORTS on the real core: station log, COMTRAFSTAT, COMTRAFICSUM as a draft that sends nothing; e exports the report (report_export)', async ({ page }) => {
   const today = new Date().toISOString().slice(0, 10);
   const before = (await line(API, { cmd: 'list', dir: 'out', limit: '1000' })).messages as unknown[];
   await station(page, 'r', 'MSG-REPORTS');
@@ -110,9 +110,9 @@ test('MSG-REPORTS on the real core: station log, COMTRAFSTAT, COMTRAFSUM as a dr
   await expect(page.getByTestId('help-line')).toContainText(`report exported: comtrafstat-${today}-${today}.txt`);
   await page.getByTestId('action-3').click();
   await expect(page.getByTestId('screen-id')).toHaveText('MSG-COMPOSE');
-  await expect(page.getByTestId('f-subject')).toHaveValue(`COMTRAFSUM ${today} TO ${today}`);
+  await expect(page.getByTestId('f-subject')).toHaveValue(`COMTRAFICSUM ${today} TO ${today}`);
   await expect(page.getByTestId('f-text')).toHaveValue(/^RECEIVED {2}Z \d+ .*\nPENDING ACTION NOW \d+\n$/s);
-  await expect(page.getByTestId('help-line')).toContainText('COMTRAFSUM: a draft');
+  await expect(page.getByTestId('help-line')).toContainText('COMTRAFICSUM: a draft');
   const after = (await line(API, { cmd: 'list', dir: 'out', limit: '1000' })).messages as unknown[];
   expect(after.length).toBe(before.length);
 });

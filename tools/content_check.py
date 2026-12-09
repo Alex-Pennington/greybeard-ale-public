@@ -9,6 +9,8 @@ verdict:
 
   tools/gale_rx.py        the FT-897D's recordings (gale-rx's decoder)
   tools/modem_verdict.py  the RSP2's captures (ale-engine's capture hook)
+  tools/live_110a.py      each burst the live decoder delivers, over the burst's own audio, as it
+                          ends (gale-rx writes its verdict to the RX event log)
 
   run_content_check(conf, x, a0, end, offset_hz)  the check over x[a0, end) s, parsed
   content_check(conf, x, rec, payload, a0, end)   the content verdict on one message
@@ -94,7 +96,20 @@ def block_bytes(mode):
     return int(int(rate) * (4.8 if il == "L" else 0.6) / 8)
 
 
-def run_content_check(conf, x, a0, end, offset_hz, sr=8000):
+def _lower_priority(n):
+    """A preexec_fn that lowers the child's priority by n (os.nice), or None for n 0."""
+    if not n:
+        return None
+
+    def lower():
+        try:
+            os.nice(n)
+        except OSError:
+            pass
+    return lower
+
+
+def run_content_check(conf, x, a0, end, offset_hz, sr=8000, nice=0, work_dir=None):
     """The modem's re-encode check (test/rx/reencode_check.py) over x[a0, end) s, the very copy
     gale-rx's m110a_rx decoded, at its offset. m110a_rx ends a message without EOM where the signal
     drops, against a level it sets from the audio before the preamble, so a copy that starts
@@ -103,20 +118,22 @@ def run_content_check(conf, x, a0, end, offset_hz, sr=8000):
     failed is why the run as a whole failed (it crashed, timed out or could not start) or None; each
     message {start_s in the recording's seconds, mode, bytes, sha (12 hex or None), skipped (the
     check said "not checked"), blocks [(probe, data)], garbled (its lines do not add up)}. A crash
-    leaves the messages printed before it whole: the check prints a message only once it is done."""
+    leaves the messages printed before it whole: the check prints a message only once it is done.
+    nice: how much lower than the caller the check runs (the live decoder's, so the stream it feeds
+    the modem never waits on a check). work_dir: where its files go (default: tempfile's directory)."""
     rc, tx, rx = (bin_path(conf, n) for n in ("reencode_check.py", "modem_tx_wav", "m110a_rx"))
     if not (os.path.isfile(rc) and os.access(tx, os.X_OK) and os.access(rx, os.X_OK)):
         return None
     from scipy.io import wavfile
     import tempfile
-    work = tempfile.mkdtemp(prefix="gale-rx-rc-")  # in the work dir (decode() points tempfile there)
+    work = tempfile.mkdtemp(prefix="gale-rx-rc-", dir=work_dir)  # in the work dir (decode() points tempfile there)
     code, failed, stdout = None, None, ""
     try:
         cut = os.path.join(work, "cut.wav")
         wavfile.write(cut, sr, x[int(a0 * sr):int(end * sr)])  # decode_cut's own slice
         p = subprocess.run([sys.executable, "-I", rc, cut, "--rx", rx, "--tx", tx,
                             "--offset-hz", str(offset_hz), "--work", work],
-                           capture_output=True, text=True, timeout=CONTENT_TIMEOUT_S)
+                           capture_output=True, text=True, timeout=CONTENT_TIMEOUT_S, preexec_fn=_lower_priority(nice))
         code, stdout = p.returncode, p.stdout
         if code != 0:
             failed = f"the check exited {code}"
@@ -200,9 +217,13 @@ def run_content_check(conf, x, a0, end, offset_hz, sr=8000):
     return code, failed, msgs
 
 
-def content_check(conf, x, rec, payload, a0, end, cache=None, sr=8000):
+def content_check(conf, x, rec, payload, a0, end, cache=None, sr=8000, nice=0, work_dir=None):
     """The content verdict on one gale-rx message: its payload bytes, decoded from the copy
-    [a0, end) s. The check runs once per copy and offset (cache). Verdicts:
+    [a0, end) s. The check runs once per copy and offset (cache). rec["start_s"] picks the
+    check's message by its start; a live burst (tools/live_110a.py) has no start of the check's
+    decoder to give, so with start_s None the check's message is the one whose bytes are these
+    (or a prefix of them), in rec's mode, else the first it decoded (whose other bytes then say
+    so). Verdicts:
       "content ok": the check decoded the same bytes, every byte lies in a whole block, and every
         block passes (its window verdict is real; from a check with no window lines, its data
         agreement is within CONTENT_FIT of the probe agreement, or above);
@@ -227,7 +248,7 @@ def content_check(conf, x, rec, payload, a0, end, cache=None, sr=8000):
     lengths and hashes are kept."""
     key = (a0, end, rec.get("offset_hz", 0.0))
     if cache is None or key not in cache:
-        r = run_content_check(conf, x, a0, end, rec.get("offset_hz", 0.0), sr)
+        r = run_content_check(conf, x, a0, end, rec.get("offset_hz", 0.0), sr, nice, work_dir)
         if cache is not None:
             cache[key] = r
     else:
@@ -236,13 +257,21 @@ def content_check(conf, x, rec, payload, a0, end, cache=None, sr=8000):
         return {"verdict": "not checked", "why": "re-encode check not installed"}
     code, failed, msgs = r
     out = {"exit": code, "cut_s": [round(a0, 3), round(end, 3)], "blocks": []}
-    near = [m for m in msgs if abs(m["start_s"] - rec["start_s"]) <= CONTENT_MATCH_S]
+    if rec.get("start_s") is None:
+        def ours(m):
+            n = m["bytes"]
+            return (m["mode"] == rec.get("mode") and bool(m["sha"]) and 0 < n <= len(payload)
+                    and hashlib.sha256(payload[:n]).hexdigest().startswith(m["sha"]))
+        near = sorted((m for m in msgs if ours(m)), key=lambda m: -m["bytes"]) or msgs[:1]
+        missing = "the check found no message in the burst's audio"
+    else:
+        near = [m for m in msgs if abs(m["start_s"] - rec["start_s"]) <= CONTENT_MATCH_S]
+        missing = "the check found no message at gale-rx's start"
     if not near:
         # A run that failed may have stopped before this message: that is no evidence of no message.
-        out.update(verdict="not checked", why=f"{CHECK_FAILED}: {failed}" if failed else
-                   "the check found no message at gale-rx's start")
+        out.update(verdict="not checked", why=f"{CHECK_FAILED}: {failed}" if failed else missing)
         return out
-    m = min(near, key=lambda m: abs(m["start_s"] - rec["start_s"]))
+    m = near[0] if rec.get("start_s") is None else min(near, key=lambda m: abs(m["start_s"] - rec["start_s"]))
     if m["garbled"]:
         out.update(verdict="not checked", why=f"{CHECK_FAILED}: its output for this message does not add up"
                    + (f" ({failed})" if failed else ""))

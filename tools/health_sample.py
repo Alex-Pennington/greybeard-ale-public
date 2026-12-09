@@ -31,6 +31,7 @@ import argparse
 import datetime
 import glob
 import gzip
+import hashlib
 import json
 import os
 import re
@@ -162,23 +163,42 @@ def cpufreq(r):
 
 # ---- processes ---------------------------------------------------------------------------------
 
-def proc_name(r, pid, comm):
-    """The program's name: an interpreter's script name where there is one (python3:gale_rx.py)."""
+# Exact code passed by fresh_station.py to python3 -I -c. The sampler is
+# installed as a standalone script. The fixture test checks this fingerprint
+# against the real BOOT constant so a bootstrap edit cannot silently drift.
+FRESH_BOOT_SHA256 = "754b7994d58e1ece5ae4da84013ac5db6280b8f46799dfcb597bf1362f581d71"
+FRESH_BOOT_PROCESS = "python3:fresh-station-bootstrap"
+DEPLOY_BOOT_SHA256 = "cbf8120c0ccde8c81c9155e05afafb06fd36ca0075c8a942dd4e8e1083c797db"
+DEPLOY_BOOT_PROCESS = "python3:station-deploy-bootstrap"
+
+
+def proc_identity(r, pid, comm):
+    """Return a display name and whether argv identifies a deployment bootstrap."""
     raw = read(os.path.join(r.proc, pid, "cmdline"))
     if not raw:
-        return comm
+        return comm, False
     argv = [a for a in raw.split("\0") if a]
     if not argv:
-        return comm
+        return comm, False
     prog = os.path.basename(argv[0].split()[0])
+    if prog == "python3" and len(argv) >= 4 and argv[1:3] == ["-I", "-c"]:
+        boot = hashlib.sha256(argv[3].encode()).hexdigest()
+        if boot == FRESH_BOOT_SHA256 and len(argv) == 4:
+            return FRESH_BOOT_PROCESS, True
+        if boot == DEPLOY_BOOT_SHA256 and argv[4:6] == ["deploy", "--map-b64"] and "--runtime-stdin" in argv[6:]:
+            return DEPLOY_BOOT_PROCESS, True
     if re.match(r"(python[\d.]*|perl|node|bash|sh)$", prog):
         for a in argv[1:]:
             if a.startswith("-"):
                 continue
-            return f"{prog}:{os.path.basename(a)}"[:64]
-        return prog
-    return prog[:64] or comm
+            return f"{prog}:{os.path.basename(a)}"[:64], False
+        return prog, False
+    return prog[:64] or comm, False
 
+
+
+def proc_name(r, pid, comm):
+    return proc_identity(r, pid, comm)[0]
 
 def proc_cgroup(r, pid):
     for ln in (read(os.path.join(r.proc, pid, "cgroup")) or "").splitlines():
@@ -187,8 +207,8 @@ def proc_cgroup(r, pid):
     return ""
 
 
-def procs(r):
-    """{pid: (starttime, ticks, rss_pages, comm)} for every process readable now."""
+def procs(r, *, with_parents=False):
+    """Process snapshots, with parent PIDs for callers that need ancestry."""
     out = {}
     for pid in os.listdir(r.proc):
         if not pid.isdigit():
@@ -203,10 +223,56 @@ def procs(r):
         f = s[rp + 2:].split()
         try:
             # fields after ')' start at field 3 (state); utime 14, stime 15, starttime 22, rss 24
-            out[pid] = (int(f[19]), int(f[11]) + int(f[12]), int(f[21]), comm)
+            stats = (int(f[19]), int(f[11]) + int(f[12]), int(f[21]), comm)
+            # with parents: also the parent PID and cutime+cstime, the CPU of children it has reaped
+            out[pid] = (*stats, f[1], int(f[13]) + int(f[14])) if with_parents else stats
         except (IndexError, ValueError):
             continue
     return out
+
+
+def deployment_process(pid, ps, identity):
+    """Follow sampled ancestry to an identified deploy root, checking PID age."""
+    seen = set()
+    while pid in ps and pid not in seen:
+        seen.add(pid)
+        if identity(pid)[1]:
+            return True
+        parent = ps[pid][4]
+        if parent not in ps or ps[parent][0] > ps[pid][0]:
+            break
+        pid = parent
+    return False
+
+
+def deployment_ticks(ps, pprev, prev_tree, tree):
+    """CPU ticks the deployment trees used in the interval, including children that ended in it.
+
+    A process's own ticks plus its cutime and cstime hold its own CPU and that of every child it
+    has reaped, so their sum over a tree's running processes is all the tree's CPU so far. A child
+    that ended since the last sample moves from its own count into its reaper's, so its earlier
+    count comes off once. Time a tree loses to a reaper outside it (the deploy's own exit, an
+    orphan) is not counted, so the deduction can fall short and never runs over."""
+    used = 0
+    for pid in tree:
+        start, ticks, cticks = ps[pid][0], ps[pid][1], ps[pid][5]
+        old = pprev.get(pid)
+        if old and old[0] == start:
+            used += ticks - old[1] + (cticks - old[2] if len(old) > 3 else 0)
+        else:
+            used += ticks + cticks
+    for pid in prev_tree:
+        old = pprev.get(pid)
+        if not old or len(old) <= 3 or (pid in ps and ps[pid][0] == old[0]):
+            continue  # still running, in a tree or orphaned: its count has not moved
+        # It ended. Its count moved to the first running process up its earlier parents.
+        parent, seen = old[3], {pid}
+        while parent in pprev and parent not in seen and not (parent in ps and ps[parent][0] == pprev[parent][0]):
+            seen.add(parent)
+            parent = pprev[parent][3] if len(pprev[parent]) > 3 else None
+        if parent in tree:
+            used -= old[1] + old[2]
+    return max(0, used)
 
 
 # ---- cgroups -----------------------------------------------------------------------------------
@@ -260,11 +326,25 @@ def take(r, prev, now, clk_tck=None, page=None):
     clk_tck = clk_tck or os.sysconf("SC_CLK_TCK")
     page = page or os.sysconf("SC_PAGE_SIZE")
     busy, total = cpu_ticks(r)
-    ps = procs(r)
+    ps = procs(r, with_parents=True)
     units = unit_cgroups(r)
     n = ncpu(r)
+    identities, in_tree = {}, {}
+
+    def identity(pid):
+        if pid not in identities:
+            identities[pid] = proc_identity(r, pid, ps[pid][3])
+        return identities[pid]
+
+    def deployment(pid):
+        if pid not in in_tree:
+            in_tree[pid] = deployment_process(pid, ps, identity)
+        return in_tree[pid]
+
+    tree = {pid for pid in ps if deployment(pid)}
     state = {"format": FORMAT, "t": now, "busy": busy, "total": total,
-             "procs": {pid: [v[0], v[1]] for pid, v in ps.items()}, "units": units}
+             "procs": {pid: [v[0], v[1], v[5], v[4]] for pid, v in ps.items()}, "units": units,
+             "deployment": sorted(tree)}
     rec = {"t": datetime.datetime.fromtimestamp(now, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
            "ncpu": n, "load": loadavg(r), "mem": meminfo(r), "temps": temps(r), "fans": fans(r),
            "cpufreq": cpufreq(r)}
@@ -278,8 +358,11 @@ def take(r, prev, now, clk_tck=None, page=None):
         rec["cpu"] = round((busy - prev["busy"]) / (total - prev["total"]) * n, 3)
 
     pprev = prev.get("procs", {})
+    prev_tree = prev.get("deployment", [])
+    if tree or prev_tree:
+        rec["deployment_cpu_s"] = round(deployment_ticks(ps, pprev, prev_tree, tree) / clk_tck, 2)
     used = {}
-    for pid, (start, ticks, rss, comm) in ps.items():
+    for pid, (start, ticks, rss, comm, ppid, cticks) in ps.items():
         old = pprev.get(pid)
         d = ticks - old[1] if old and old[0] == start else ticks  # a new process: all its time is new
         if d > 0:
@@ -309,12 +392,15 @@ def take(r, prev, now, clk_tck=None, page=None):
     keep |= set(sorted(ps, key=lambda p: -ps[p][2])[:TOP_RSS])
     rec["procs"] = []
     for pid in sorted(keep, key=lambda p: (-used.get(p, 0.0), -ps[p][2])):
-        start, ticks, rss, comm = ps[pid]
+        rss = ps[pid][2]
         if pid not in cg_of:
             cg_of[pid] = owning_unit(proc_cgroup(r, pid), units)
-        rec["procs"].append({"pid": int(pid), "name": proc_name(r, pid, comm),
+        name, _ = identity(pid)
+        rec["procs"].append({"pid": int(pid), "name": name,
                              "unit": unit_label(cg_of[pid]) if cg_of[pid] else "",
                              "cpu_s": round(used.get(pid, 0.0), 2), "rss_mib": rss * page // (1024 * 1024)})
+        if deployment(pid):
+            rec["procs"][-1]["deployment"] = True
     return rec, state
 
 
@@ -403,6 +489,10 @@ def notice_settings(path):
             raise ValueError(f"invalid idle CPU setting: {key}")
     if config["quiet_cpu_pct"] + config["excess_cpu_pct"] > 100:
         raise ValueError("idle CPU threshold exceeds total machine capacity")
+    for key, upper in (("baseline_follow_s", 7 * 86400), ("baseline_max_pct", 100)):
+        value = config.get(key, upper)  # optional: follow_baseline has a default
+        if type(value) not in (int, float) or not 0 < value <= upper:
+            raise ValueError(f"invalid idle CPU setting: {key}")
     for key in ("expected_units", "expected_names"):
         values = config.get(key, [] if key == "expected_names" else None)
         if not isinstance(values, list) or any(not isinstance(v, str) or not v.strip() for v in values):
@@ -426,16 +516,22 @@ def idle_cpu_notice(rec, previous, config, activities, *, mover_cpu_s=0, mover_p
         return state
 
     by_process, unexpected = {}, {}
+    deployment_cpu_s = 0
     for proc in rec["procs"]:
         name, unit, seconds = proc["name"], proc["unit"], proc["cpu_s"]
         if proc.get("pid") in mover_pids:
+            continue
+        if proc.get("deployment") or proc.get("fresh_boot"):
+            deployment_cpu_s += seconds
             continue
         key = (name, unit)
         by_process[key] = by_process.get(key, 0) + seconds
         if unit not in config["expected_units"] and name not in config.get("expected_names", ()):
             unexpected[key] = unexpected.get(key, 0) + seconds
-    # CPU is in busy cores. Subtract only the controller's measured mover delta.
-    cores = max(0, rec["cpu"] - mover_cpu_s / elapsed)
+    # The sampler measures the whole deployment tree, children that ended in the interval included.
+    deployment_cpu_s = rec.get("deployment_cpu_s", deployment_cpu_s)
+    # CPU is in busy cores. Deduct only measured mover and deployment process CPU.
+    cores = max(0, rec["cpu"] - (mover_cpu_s + deployment_cpu_s) / elapsed)
     adjusted_pct = 100 * cores / rec["ncpu"]
     key = max(unexpected, key=unexpected.get, default=None)
     unexpected_high = key is not None and 100 * sum(unexpected.values()) / elapsed >= config["process_cpu_pct"]
@@ -443,6 +539,9 @@ def idle_cpu_notice(rec, previous, config, activities, *, mover_cpu_s=0, mover_p
     if not unexpected_high:
         key = max(by_process, key=by_process.get, default=None) if total_high else None
     high = key is not None and by_process[key] > 0
+    # What follow_baseline reads: the machine load this interval judged, and whether load outside the
+    # expected roles reached its floor.
+    state["load_pct"], state["unexpected"] = round(adjusted_pct, 2), unexpected_high
 
     state["process"] = previous.get("process")
     if high:
@@ -457,6 +556,45 @@ def idle_cpu_notice(rec, previous, config, activities, *, mover_cpu_s=0, mover_p
         if state["low_s"] >= config["clear_s"]:
             state["process"] = None
     return state
+
+
+# The baseline follows a sustained step in expected load (docs/idle-cpu-notice.md, "Baseline"). The station
+# policy may set both; these are the defaults.
+BASELINE_FOLLOW_S = 1800  # seconds of counted intervals outside the baseline's band before a new one is taken
+BASELINE_MAX_PCT = 50     # the highest quiet baseline the sampler takes on its own, in % of all CPUs
+
+
+def follow_baseline(notice, elapsed, config, previous):
+    """(state, change): the quiet baseline in force after one interval, and {'from', 'to', 'held_s'} when it moved.
+
+    Only an interval the notice counted, with load outside the expected roles under its floor, adds to the run.
+    Activity, a gap or unexpected load pauses the run and neither adds to it nor resets it. A counted interval
+    inside the band (the baseline plus or minus the headroom), or past it on the other side, restarts it. When
+    the run covers baseline_follow_s, its lower decile becomes the baseline, up to baseline_max_pct. So
+    the station's own services settle at a new steady level, and anything outside them still raises."""
+    base = previous.get("pct", config["quiet_cpu_pct"])
+    state = {"pct": base, "dir": previous.get("dir", 0), "run": list(previous.get("run", []))}
+    load = notice.get("load_pct")
+    if load is None or notice.get("unexpected"):
+        return state, None
+    excess = config["excess_cpu_pct"]
+    side = 1 if load >= base + excess else -1 if load <= base - excess else 0
+    if side != state["dir"]:
+        state["dir"], state["run"] = side, []
+    if not side:
+        return state, None
+    state["run"].append([elapsed, load])
+    follow_s = config.get("baseline_follow_s", BASELINE_FOLLOW_S)
+    while sum(s for s, _ in state["run"][1:]) >= follow_s:
+        state["run"].pop(0)  # the run slides: the latest follow_s of it decides
+    held_s = sum(s for s, _ in state["run"])
+    if held_s < follow_s:
+        return state, None
+    loads = sorted(p for _, p in state["run"])
+    new = round(loads[(len(loads) - 1) // 10], 1)
+    if new > min(config.get("baseline_max_pct", BASELINE_MAX_PCT), 100 - excess):
+        return state, None  # past the ceiling: the notice stays up and names the process
+    return {"pct": new, "dir": 0, "run": []}, {"from": base, "to": new, "held_s": round(held_s)}
 
 
 # ---- files -------------------------------------------------------------------------------------
@@ -511,10 +649,20 @@ def do_sample(r, d, keep_days, now=None, *, config=None, activity=None):
                 mover_pids = set(before["mover_pids"]) | set(after["mover_pids"])
                 if mover_cpu_s < -1e-6:
                     activities = None
-        notice = idle_cpu_notice(rec, last.get("idle_cpu_notice", {}), config, activities,
+        # A policy the deploy writes anew resets the followed baseline with the rest (last = {} above).
+        baseline = last.get("idle_cpu_baseline", {})
+        in_force = dict(config, quiet_cpu_pct=baseline.get("pct", config["quiet_cpu_pct"]))
+        notice = idle_cpu_notice(rec, last.get("idle_cpu_notice", {}), in_force, activities,
                                  mover_cpu_s=max(0, mover_cpu_s), mover_pids=mover_pids)
-        state.update(notice_config=config, cpu_activity=activity, idle_cpu_notice=notice)
+        baseline, change = follow_baseline(notice, rec.get("interval_s", 0), config, baseline)
+        state.update(notice_config=config, cpu_activity=activity, idle_cpu_notice=notice,
+                     idle_cpu_baseline=baseline)
         rec["idle_cpu_process"] = notice["process"]
+        rec["idle_cpu_quiet_pct"] = in_force["quiet_cpu_pct"]
+        if change:
+            rec["idle_cpu_baseline_change"] = change
+            print(f"idle CPU quiet baseline followed a steady change in expected load: {change['from']}% -> "
+                  f"{change['to']}% of all CPUs, held {change['held_s']} s", file=sys.stderr)
     with open(day_file(d, now), "a") as f:
         f.write(json.dumps(rec, separators=(",", ":")) + "\n")
     with open(sp + ".part", "w") as f:

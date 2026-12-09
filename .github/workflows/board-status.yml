@@ -5,15 +5,16 @@
 # Needs the repo secret MARS_BOARD_TOKEN: a classic personal access token
 # with the "project" scope, owned by Alex-Pennington.
 #
-# pull_request_target is used so the secret is available on PRs from forks.
-# This workflow never checks out or runs PR code; it reads only the event's
-# action, merged flag and node id.
+# PR events use pull_request (pull_request_target hit startup_failure in
+# these repos). A PR from a fork cannot read repo secrets under
+# pull_request, so fork PRs are skipped and do not reach the board.
+# This workflow never checks out or runs PR code.
 name: Board status
 
 on:
   issues:
     types: [opened, assigned, closed, reopened]
-  pull_request_target:
+  pull_request:
     types: [opened, ready_for_review, closed, reopened]
 
 permissions: {}
@@ -24,6 +25,8 @@ concurrency:
 
 jobs:
   status:
+    # Skip PRs from forks: they cannot read MARS_BOARD_TOKEN.
+    if: github.event_name == 'issues' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - name: Set Status on the board
@@ -47,10 +50,10 @@ jobs:
             issues/assigned)                       STATUS="In Progress" ;;
             issues/closed)                         STATUS="Done" ;;
             issues/reopened)                       STATUS="Todo" ;;
-            pull_request_target/opened)            STATUS="In Progress" ;;
-            pull_request_target/ready_for_review)  STATUS="In Review" ;;
-            pull_request_target/closed)            STATUS="Done" ;;  # merged or not
-            pull_request_target/reopened)          STATUS="Todo" ;;
+            pull_request/opened)            STATUS="In Progress" ;;
+            pull_request/ready_for_review)  STATUS="In Review" ;;
+            pull_request/closed)            STATUS="Done" ;;  # merged or not
+            pull_request/reopened)          STATUS="Todo" ;;
             *) echo "No rule for ${EVENT}/${ACTION}"; exit 0 ;;
           esac
           echo "${EVENT}/${ACTION} (merged=${MERGED:-n/a}) -> ${STATUS}"

@@ -41,7 +41,7 @@ import { askBookImport, askBookPut, askBookRemove, askSet, type Entry } from './
 import { RecordPanel, SETTINGS_POLL_MS, useSettingsList, type FieldDef } from './parts';
 import { availability, canonKey, lockedWhy, otherChoice, settingsOf, valueText } from './rows';
 import { itemService, sendable, serviceKey, serviceName, stationServices, type ServiceRow } from '../../core/services';
-import { aleAddress, aleView, answerLine, callLine, clockText, liveCall, type AleCall } from '../../core/ale';
+import { aleAddress, aleView, answerLine, callLine, clockText, followOnWords, liveCall, type AleCall, type FollowOnChoice, type FollowOnRole } from '../../core/ale';
 import type { Api } from '../../core/api';
 import type { ConfirmSpec } from '../../confirm/controller';
 
@@ -138,7 +138,7 @@ export function entryOf(v: Record<string, string>, services: readonly ServiceRow
  * BOOK l: the question that places an ALE call to an entry (the Confirmer prepares it with the core,
  * then ale_call_confirm after the keyboard y), or why the entry cannot be called.
  */
-export function aleCallSpec(e: Entry, name: (service: string) => string, done: () => void, channel = ''): ConfirmSpec | string {
+export function aleCallSpec(e: Entry, name: (service: string) => string, done: () => void, channel = '', followOn?: FollowOnRole): ConfirmSpec | string {
   const a = aleAddress(e);
   if ('why' in a) return t('book-ale-call.refused-why', { why: a.why });
   if (!e.service) return t('book-ale-call.no-service', { to: a.to, name: e.name });
@@ -147,7 +147,7 @@ export function aleCallSpec(e: Entry, name: (service: string) => string, done: (
     lines: [t('book-ale-call.line', { name: e.name, to: a.to, service: name(e.service), channel: channel ? t('book-ale-call.on-channel', { channel }) : '' })],
     question: t('book-ale-call.ask', { to: a.to }),
     refused: t('book-ale-call.not-placed', { to: a.to }),
-    ale: { to: a.to, service: e.service, ...(channel ? { channel } : {}), done },
+    ale: { to: a.to, service: e.service, ...(channel ? { channel } : {}), ...(followOn ? { followOn } : {}), done },
   };
 }
 
@@ -155,8 +155,11 @@ export function aleCallSpec(e: Entry, name: (service: string) => string, done: (
 export const pickDefault = () => t('book-ale-pick.default');
 
 /** BOOK l's pick: the default row, then the labels of the service's channels channels_list gives, in order. */
-export function pickRows(r: { ok: boolean; channels?: unknown } | null, service: string): { id: string; channel: string; text: string }[] {
-  const out = [{ id: '', channel: '', text: pickDefault() }];
+interface CallPick { id: string; channel: string; text: string; followOn?: FollowOnRole }
+
+export function pickRows(r: { ok: boolean; channels?: unknown } | null, service: string,
+  choices: FollowOnChoice[] = []): CallPick[] {
+  const out: CallPick[] = [{ id: '', channel: '', text: pickDefault() }];
   if (!r?.ok || !Array.isArray(r.channels)) return out;
   for (const x of r.channels) {
     if (!x || typeof x !== 'object') continue;
@@ -164,6 +167,14 @@ export function pickRows(r: { ok: boolean; channels?: unknown } | null, service:
     if (itemService(o) !== service) continue;
     const label = safeText(o.label) || safeText(o.name);
     if (label && !freqLike(label) && !out.some((p) => p.channel === label)) out.push({ id: label, channel: label, text: label });
+  }
+  for (const choice of choices) {
+    if (choice.service !== service || !out.some((row) => row.channel === choice.channel)) continue;
+    const id = JSON.stringify([choice.channel, choice.role]);
+    if (!out.some((row) => row.id === id)) out.push({
+      id, channel: choice.channel, followOn: choice.role,
+      text: t('book-ale-pick.follow-on', { channel: choice.channel, role: followOnWords(choice.role) }),
+    });
   }
   return out;
 }
@@ -224,11 +235,11 @@ export function Book() {
     const spec = aleCallSpec(cur, (k) => serviceName(sv, k), () => void aleRead.load());
     if (typeof spec === 'string') return say(spec, true);
     const r = await api.channels_list();
-    setPick({ rows: pickRows(r, cur.service), sel: 0 });
+    setPick({ rows: pickRows(r, cur.service, ale.followOn), sel: 0 });
   };
   const pickAsk = () => {
     if (!pick || !cur) return setPick(null);
-    const spec = aleCallSpec(cur, (k) => serviceName(sv, k), () => void aleRead.load(), pick.rows[pick.sel]?.channel ?? '');
+    const spec = aleCallSpec(cur, (k) => serviceName(sv, k), () => void aleRead.load(), pick.rows[pick.sel]?.channel ?? '', pick.rows[pick.sel]?.followOn);
     setPick(null);
     if (typeof spec === 'string') return say(spec, true);
     ask(spec);

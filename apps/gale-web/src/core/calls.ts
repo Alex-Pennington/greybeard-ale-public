@@ -121,7 +121,7 @@ export const W2_READS = {
   search: 'MSG-SEARCH: reads the in-box rows that match; the core parses expr into its own tree and nothing is written (api_inbox.cpp search)',
   log: 'MSG-ACTIVITY: reads the log after a line number, by stream; nothing is written (api_inbox.cpp log_stream)',
   activity_counters: 'MSG-ACTIVITY: counts rows and events since the core started; nothing is written',
-  report: 'MSG-REPORTS: builds the report text (and the COMTRAFSUM draft) from the store; nothing is written and nothing is sent',
+  report: 'MSG-REPORTS: builds the report text (and the COMTRAFICSUM draft) from the store; nothing is written and nothing is sent',
   parts_queue: 'RESENDS: reads the resend queue. It first takes requests that came in into the queue, once each (api_server.cpp sync_asks): bookkeeping that queues, keys and sends nothing, and a second read changes nothing more',
 } as const satisfies Partial<Record<CoreCall, string>>;
 

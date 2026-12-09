@@ -13,6 +13,9 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import standing_leg as sl  # noqa: E402
+import gale_sheet  # noqa: E402
+
+W = gale_sheet.words   # the stand-in kiosk draws the default profile's words, as a kiosk does
 
 SVC = "amateur"
 
@@ -83,11 +86,18 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(sl.table_refusal({"services": []}, SVC), "no service amateur in its services_list")
 
     def test_the_grants_line_must_name_each_mode_in_its_service(self):
-        text = "x\nStanding grants (each turned on with its own y): machine mode (amateur), auto-QSL (amateur)\ny"
+        """The standing grants line is read from its element (bbs-standing), after its entry's words; the modes it
+        names are the sheet's keying.grant words for each, in one profile."""
+        import agent_walk as aw
+        line = standing_line({"machine", "auto_qsl"})
+        text = "x\n" + line + "\ny\n" + aw.tags_text([{"tid": "bbs-standing", "id": "bbs-standing", "text": line}])
         self.assertTrue(sl.wants_line(sl.grants_line(text), SVC))
-        self.assertFalse(sl.wants_line("machine mode (amateur)", SVC))
-        self.assertFalse(sl.wants_line("machine mode (mars), auto-QSL (mars)", SVC))
-        self.assertIsNone(sl.grants_line("no such line"))
+        self.assertFalse(sl.wants_line(W("keying.grant", {"mode": W("mode.machine"), "service": SVC}), SVC))
+        self.assertFalse(sl.wants_line(sl.grants_line(text.replace(f"({SVC})", "(mars)")), SVC))
+        self.assertIsNone(sl.grants_line("no such line\n" + aw.tags_text([])))
+        self.assertTrue(sl.none_line(sl.grants_line(aw.tags_text([{"tid": "bbs-standing", "text": standing_line(set())}]))))
+        # The line as it would read had the words been typed here, not drawn on the screen: not read.
+        self.assertIsNone(sl.grants_line(line))
 
     def test_restore_problems_name_each_thing_not_back(self):
         before = {"machine_mode": False, "ack": "auto"}
@@ -108,11 +118,11 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(sl.report(bad, 1, "log", "gangleri", "har", lines.append), 1)
         self.assertIn("FAIL gangleri to har: s1: e", lines)
 
-    def test_the_acknowledge_off_word_is_the_sheet_s(self):
-        """The Acknowledge row's off choice is read as the kiosk draws it (bbs-field.ack.off, screens/bbs/fields.ts
-        choices): the default profile's words, which Task 1.8 made OFF in new; classic still draws off."""
+    def test_the_acknowledge_off_choice_is_read_by_its_entry(self):
+        """The Acknowledge row's off choice is read by the entry its value cell names (bbs-field.ack.off,
+        screens/bbs/fields.ts valueTag), whatever words a profile draws for it: OFF in new, off in classic."""
         import gale_sheet
-        self.assertEqual(sl.ACK_OFF, gale_sheet.words("bbs-field.ack.off"))
+        self.assertEqual((sl.ACK_AUTO, sl.ACK_OFF), ("bbs-field.ack.auto", "bbs-field.ack.off"))
         self.assertEqual(gale_sheet.words("bbs-field.ack.off", profile="new"), "OFF")
         self.assertEqual(gale_sheet.words("bbs-field.ack.off", profile="classic"), "off")
 
@@ -457,8 +467,7 @@ class Kiosk:
     or moves Acknowledge on; s asks one question, or puts the confirmer's refusal on the help line; y saves. A
     standing grant asked while gale-key keys is refused "busy: keyed" (tools/gale_key.py one()): `backlog` is how
     many such refusals a machine mode grant brings (the held receipts it releases, keyed one after another)."""
-    ROWS = (("machine_mode", sl.ROW_MACHINE), ("accept", "Accept from"), ("ack", "Acknowledge"))
-    ACK = {"auto": "auto QSL", "off": sl.ACK_OFF}   # the off choice as the sheet draws it (Task 1.8)
+    ROWS = ("machine_mode", "accept", "ack")   # each row's key: bbs-row-<key>, its label bbs-field.<key>
     BUSY = "gale-key did not prepare the standing grant: the controller refused: busy: keyed"
 
     def __init__(self, core, backlog=0, refuse=None):
@@ -477,12 +486,13 @@ class Kiosk:
         return {"text": self.text()}
 
     def refusal(self, refused, standing):
+        """The confirmer's refusal on the help line (confirm.refused, its {refused} the act's entry)."""
         if self.refuse:
-            self.note = f"{refused}: {self.refuse}"
+            self.note = (W("confirm.refused", {"refused": W(refused), "why": self.refuse}), "confirm.refused")
         elif standing and self.busy:
             self.busy -= 1
             self.busy_refused += 1
-            self.note = f"{refused}: {self.BUSY}"
+            self.note = (W("confirm.refused", {"refused": W(refused), "why": self.BUSY}), "confirm.refused")
         else:
             return False
         return True
@@ -508,7 +518,7 @@ class Kiosk:
         elif k == "ArrowDown":
             self.sel = min((self.sel or 0) + 1, len(self.ROWS) - 1)
         elif k == "Enter":
-            key = self.ROWS[self.sel][0]
+            key = self.ROWS[self.sel]
             if key == "machine_mode" and self.core.machine:
                 self.core.machine = False
                 self.core.on.discard("machine")
@@ -520,12 +530,12 @@ class Kiosk:
         elif k == "s":
             ch = {x: v for x, v in self.draft.items() if v != self.held()[x]}
             if not ch:
-                self.note = "nothing changed: Enter changes the field you are on"
+                self.note = (W("bbs-acts.nothing-changed"), "bbs-acts.nothing-changed")
             elif ch.get("machine_mode") is True:
-                if not self.refusal(sl.MACHINE_REFUSED, True):
-                    self.question = (sl.MACHINE_ASKS, ch)
-            elif not self.refusal("not saved", ch.get("ack") == "auto"):
-                self.question = ("Save them?", ch)
+                if not self.refusal("bbs-acts.mm-refused", True):
+                    self.question = ("bbs-acts.mm-question", ch)
+            elif not self.refusal("bbs-acts.save-refused", ch.get("ack") == "auto"):
+                self.question = ("bbs-acts.save-question", ch)
 
     def save(self, ch):
         if ch.get("machine_mode") is True:
@@ -538,21 +548,51 @@ class Kiosk:
                 self.core.on.add("auto_qsl")
         self.draft = self.held()
 
+    def value(self, key):
+        """The value cell's entry (fields.ts valueTag), or None for a row whose value names none."""
+        v = self.draft[key]
+        if key == "machine_mode":
+            return "bbs-value.on" if v else "bbs-value.off"
+        return {"auto": "bbs-field.ack.auto", "off": "bbs-field.ack.off"}.get(v) if key == "ack" else None
+
     def text(self):
+        """The screen drawn from the sheet, with its tags (BbsSetup.tsx, ConfirmPanel.tsx, frame/parts.tsx)."""
+        import agent_walk as aw
+        layer = "layer.operate" if self.layer == "Operate" else "layer.station"
+        els = [{"tid": "screen-id", "text": self.screen}, {"tid": "layer", "id": layer, "text": W(layer)}]
+        body = [self.screen, W(layer)]
         if self.screen == "MAIN":
-            body = ["MAIN", "Send a message", self.layer]
+            body.append("Send a message")
         else:
-            words = {"machine": "machine mode", "auto_qsl": "auto-QSL"}
-            on = ", ".join(f"{words[m]} ({SVC})" for m in ("machine", "auto_qsl") if m in self.core.on) or "none"
-            rows = [f"{label}\t\t{('ON' if self.draft[key] else 'OFF') if key == 'machine_mode' else self.ACK.get(self.draft[key], self.draft[key])}"
-                    for key, label in self.ROWS]
-            body = ["BBS-SETUP", self.layer, "Answer by itself (MACHINE MODE)",
-                    f"Standing grants (each turned on with its own y): {on}", *rows]
+            line = standing_line(self.core.on)
+            body += [W("bbs-title"), line]
+            els.append({"tid": "bbs-standing", "id": "bbs-standing", "text": line})
+            for n, key in enumerate(self.ROWS):
+                tag = self.value(key)
+                shown = W(tag) if tag else str(self.draft[key])
+                label = W(f"bbs-field.{key}") if key != "accept" else "Accept from"
+                body.append(f"{label}\t\t{shown}")
+                row = f"bbs-row-{key}"
+                els += [{"tid": row, "row": row, "sel": self.sel == n, "text": body[-1]},
+                        {"tid": "bbs-field-label", "in": row, "row": row, "sel": self.sel == n, "text": label},
+                        {"tid": f"bbs-val-{key}", "id": tag or "", "in": row, "row": row, "sel": self.sel == n, "text": shown}]
             if self.question:
-                body += [self.question[0], "Y Yes", "N No (default)"]
+                q = W(self.question[0])
+                body += [q, "Y Yes", "N No (default)"]
+                els += [{"tid": "confirm-question", "id": self.question[0], "in": "confirm", "text": q},
+                        {"tid": "confirm-no", "in": "confirm", "text": "N No (default)"}]
             if self.sel is not None:
-                body += ["[selected]", "  " + rows[self.sel].replace("\t\t", " ")]
-        return "\n".join(body + ([self.note] if self.note else []))
+                body += ["[selected]", "  " + body[4 + self.sel].replace("\t\t", " ")]
+        if self.note and not self.question:
+            body.append(self.note[0])
+            els.append({"tid": "help-line", "id": self.note[1], "text": self.note[0]})
+        return "\n".join(body) + "\n" + aw.tags_text(els)
+
+
+def standing_line(on):
+    """BBS-SETUP's standing grants line (bbs-standing: its words, then standingByServiceText's)."""
+    names = ", ".join(W("keying.grant", {"mode": W(f"mode.{m}"), "service": SVC}) for m in ("machine", "auto_qsl") if m in on)
+    return W("bbs-standing") + (names or W("keying.none"))
 
 
 class GrantWalk(unittest.TestCase):
@@ -590,8 +630,8 @@ class GrantWalk(unittest.TestCase):
         kiosk = Kiosk(core, refuse=why)
         with self.assertRaises(self.aw.DriverError) as e:
             sl.bbs_grant_walk(core, kiosk, SVC)
-        self.assertEqual(str(e.exception), f'har: s asked no "{sl.MACHINE_ASKS}": the screen says: '
-                                           f'{sl.MACHINE_REFUSED}: {why}')
+        self.assertEqual(str(e.exception), f'har: s asked no "{W("bbs-acts.mm-question")}": the screen says: '
+                                           f'{W("bbs-acts.mm-refused")}: {why}')
         self.assertEqual(kiosk.keys.count("s"), 1, "asked once")
         self.assertEqual(core.on, set())
 

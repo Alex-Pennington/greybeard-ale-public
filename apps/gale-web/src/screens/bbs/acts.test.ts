@@ -3,6 +3,7 @@
 // in training, asked again after the y, bbs_get read again); bbs_set sends only what changed,
 // and refuses when bbs_get can't be read or a changed field moved; purge and the re-run read
 // their dry run first.
+import { t as expectedSheetText } from '../../sheet';
 import { describe, expect, it } from 'vitest';
 import { t } from '../../sheet';
 import { makeApi } from '../../core/api';
@@ -41,7 +42,7 @@ describe('BBS-SETUP s: save', () => {
     askBbsSave(r.ask, r.api, held, draft, noop, r.say);
     await r.asked();
     expect(r.c.open!.spec.gate).toBeUndefined();
-    expect(r.c.open!.lines).toEqual([sheetT('bbs-acts.save-head'), `  ZEE: allow multi-message: ${t('bbs-value.yes')}`, '  Purge processed/discarded after days: 45']);
+    expect(r.c.open!.lines).toEqual([sheetT('bbs-acts.save-head'), t('bbs-acts.change-line', { label: t('bbs-field.zee_multi'), value: t('bbs-value.yes') }), t('bbs-acts.change-line', { label: t('bbs-field.purge_days'), value: 45 })]);
     expect(sets(r)).toEqual([]);
     await r.c.yes(r.c.open!);
     expect(sets(r)).toEqual([{ zee_multi: 'Y', purge_days: 45 }]);
@@ -54,7 +55,7 @@ describe('BBS-SETUP s: save', () => {
     askBbsSave(r.ask, r.api, held, { ...held }, noop, r.say);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toMatch(/^nothing changed/);
+    expect(r.notes.at(-1)).toBe(t('bbs-acts.nothing-changed'));
   });
   it('reads bbs_get again after the yes: a failed read saves nothing', async () => {
     const r = rig();
@@ -66,7 +67,7 @@ describe('BBS-SETUP s: save', () => {
     r.t.muteMs = 5;
     await r.c.yes(r.c.open!);
     expect(sets(r)).toEqual([]);
-    expect(r.notes.at(-1)).toMatch(/^not saved: the settings can't be read now/);
+    expect(r.notes.at(-1)).toBe(t('bbs-acts.save-unread', { why: 'no reply from the core' }));
   });
   it('refuses when a changed field was changed elsewhere since the screen read it', async () => {
     const r = rig();
@@ -76,7 +77,7 @@ describe('BBS-SETUP s: save', () => {
     r.core.bbs.max_errors = 9;
     await r.c.yes(r.c.open!);
     expect(sets(r)).toEqual([]);
-    expect(r.notes.at(-1)).toMatch(/^not saved: changed elsewhere since this screen read them \(Ignore a message with more errors than\)/);
+    expect(r.notes.at(-1)).toBe(t('bbs-acts.save-moved', { fields: t('bbs-field.max_errors') }));
   });
   it('a refusal from the core is shown in its words', async () => {
     const r = rig();
@@ -85,7 +86,7 @@ describe('BBS-SETUP s: save', () => {
     askBbsSave(r.ask, r.api, held, { ...held, ack_delay_ms: 5 }, noop, r.say);
     await r.asked();
     await r.c.yes(r.c.open!);
-    expect(r.notes.at(-1)).toBe('not saved: ack_delay_ms must be 0 to 600000');
+    expect(r.notes.at(-1)).toBe(t('bbs-acts.not-saved', { why: 'ack_delay_ms must be 0 to 600000' }));
   });
   it('a save never carries machine mode or routing; machine mode OFF in the draft is left to the direct lane', async () => {
     const r = rig();
@@ -94,10 +95,10 @@ describe('BBS-SETUP s: save', () => {
     askBbsSave(r.ask, r.api, held, { ...held, machine_mode: false }, noop, r.say);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toMatch(/^nothing changed/);
+    expect(r.notes.at(-1)).toBe(t('bbs-acts.nothing-changed'));
     askBbsSave(r.ask, r.api, held, { ...held, machine_mode: false, purge_days: 50 }, noop, r.say);
     await r.asked();
-    expect(r.c.open!.lines).toEqual([sheetT('bbs-acts.save-head'), '  Purge processed/discarded after days: 50']);
+    expect(r.c.open!.lines).toEqual([sheetT('bbs-acts.save-head'), t('bbs-acts.change-line', { label: t('bbs-field.purge_days'), value: 50 })]);
     await r.c.yes(r.c.open!);
     expect(sets(r)).toEqual([{ purge_days: 50 }]);
     expect(r.core.bbs.machine_mode).toBe(true);
@@ -116,15 +117,15 @@ describe('BBS-SETUP: machine mode ON is protected', () => {
     expect(r.c.open!.spec.gate).toBe('traffic');
     expect(r.c.open!.spec.question).toBe(sheetT('bbs-acts.mm-question'));
     // v1.9: the standing grant first (Alex: "Standing y per mode"), then what machine mode means.
-    expect(r.c.open!.lines[0]).toMatch(/^STANDING PERMISSION: .* in MARS \(machine mode\)/);
-    expect(r.c.open!.lines[1]).toBe('Other stations can pull traffic from you and your radio will answer them by itself.');
-    expect(r.c.open!.lines.join('\n')).toMatch(/They stay on the pinned route: greybeard-ale 110a 600S via gale-tx\./);
+    expect(r.c.open!.lines[0]).toBe(t('services.standing-line', { names: 'MARS', mode: t('bbs-acts.mm-standing') }));
+    expect(r.c.open!.lines[1]).toBe(sheetT('bbs-machine-on'));
+    expect(r.c.open!.lines.join('\n')).toContain(t('bbs-acts.mm-route', { modem: 'greybeard-ale 110a 600S via gale-tx' }));
     expect(sets(r)).toEqual([]);
     await r.c.yes(r.c.open!);
     expect(sets(r)).toEqual([{ purge_days: 40, machine_mode: 'Y' }]);
     expect(r.core.bbs.machine_mode).toBe(true);
     // The y also grants machine mode's standing grant in gale-key (standing_prepare, then key_confirm).
-    expect(r.notes.at(-1)).toBe(`${sheetT('bbs-acts.mm-done', { practice: '' })}; standing grant for machine: granted`);
+    expect(r.notes.at(-1)).toBe(`${sheetT('bbs-acts.mm-done', { practice: '' })}; ${t('confirm.granted', { what: t('confirm.standing-grant-for', { mode: 'machine' }) })}`);
   });
   it('is refused in training, before any question', async () => {
     const r = rig();
@@ -138,7 +139,7 @@ describe('BBS-SETUP: machine mode ON is protected', () => {
     r.core.modem = 'STANAG 5066 node';
     await on(r);
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)?.startsWith(`${sheetT('bbs-acts.mm-refused')}: the core's route is not gale-tx WAV files`)).toBe(true);
+    expect(r.notes.at(-1)).toBe(t('confirm.refused', { refused: t('bbs-acts.mm-refused'), why: t('gate.route-not-wav', { route: 'STANAG 5066 node' }) }));
   });
   it('is refused after the y when training came on or the route changed', async () => {
     for (const change of [(c: StubCore) => { c.training = true; }, (c: StubCore) => { c.modem = 'loopback'; }]) {
@@ -148,7 +149,7 @@ describe('BBS-SETUP: machine mode ON is protected', () => {
       await r.c.yes(r.c.open!);
       expect(sets(r)).toEqual([]);
       expect(r.core.bbs.machine_mode).toBe(false);
-      expect(r.notes.at(-1)?.startsWith(`${sheetT('bbs-acts.mm-refused')}: `)).toBe(true);
+      expect(r.notes.at(-1)).toContain(t('bbs-acts.mm-refused'));
     }
   });
   it('reads bbs_get again after the y: ON elsewhere meanwhile refuses', async () => {
@@ -172,7 +173,7 @@ describe('BBS-ROUTES o: routing ON', () => {
     await r.c.yes(r.c.open!);
     expect(r.calls('bbs_get').length).toBe(before + 1);
     expect(sets(r)).toEqual([{ routing: 'Y' }]);
-    expect(r.notes.at(-1)).toBe('routing ON; standing grant for routing: granted');
+    expect(r.notes.at(-1)).toBe([t('bbs-acts.ron-done', { practice: '' }), t('confirm.granted', { what: t('confirm.standing-grant-for', { mode: 'routing' }) })].join('; '));
   });
   it('ON is refused in training, and after the y when training came on', async () => {
     const r = rig();
@@ -180,7 +181,7 @@ describe('BBS-ROUTES o: routing ON', () => {
     askRoutingOn(r.ask, r.api, noop);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe(`routing not turned on: ${trainingRefused()}`);
+    expect(r.notes.at(-1)).toBe(`${t('bbs-acts.ron-refused')}: ${trainingRefused()}`);
     r.core.training = false;
     askRoutingOn(r.ask, r.api, noop);
     await r.asked();
@@ -197,7 +198,7 @@ describe('BBS-ROUTES o: routing ON', () => {
     r.t.muteMs = 5;
     await r.c.yes(r.c.open!);
     expect(sets(r)).toEqual([]);
-    expect(r.notes.at(-1)).toMatch(/^routing not turned on: the settings can't be read now/);
+    expect(r.notes.at(-1)).toBe(t('bbs-acts.ron-unread', { why: 'no reply from the core' }));
   });
   it('B sets the broadcast RI, asked, no gate', async () => {
     const r = rig();
@@ -216,9 +217,9 @@ describe('BBS-ROUTES: the rules', () => {
     askRouteSet(r.ask, r.api, rule, noop);
     await r.asked();
     expect(r.c.open!.lines.join('\n')).toMatch(/New rule: AAM49\* to PRACTICE, calling AAM493, AAM494\./);
-    expect(r.c.open!.lines.join('\n')).toMatch(/nothing is called now/);
+    expect(r.c.open!.lines.join('\n')).toContain(expectedSheetText('bbs-acts.rule-ale'));
     // The rule's service is named in the question, and it goes with the rule (the core's docs/api.md, "Services").
-    expect(r.c.open!.lines).toContain('Service: mars. The rule routes only traffic of that service.');
+    expect(r.c.open!.lines).toContain(t('bbs-acts.rule-service', { service: 'mars' }));
     await r.c.yes(r.c.open!);
     askRouteSet(r.ask, r.api, { ...rule, match: 'AAM5*', route: 'P2', ale: ['AAM495'] }, noop);
     await r.asked();
@@ -256,14 +257,14 @@ describe('BBS-ROUTES: the rules', () => {
     askRouteSet(r.ask, r.api, { ...rule, service: '' }, noop);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe('not saved: a routing rule needs its service');
+    expect(r.notes.at(-1)).toBe(sheetT('bbs-acts.rule-no-service'));
     expect(r.calls('route_set')).toHaveLength(0);
   });
   it('the question names the service as the screen shows it', async () => {
     const r = rig();
     askRouteSet(r.ask, r.api, { ...rule, service: 'amateur' }, noop, 'Amateur (picked: none of its ALE addresses is in the address book)');
     await r.asked();
-    expect(r.c.open!.lines).toContain('Service: Amateur (picked: none of its ALE addresses is in the address book). The rule routes only traffic of that service.');
+    expect(r.c.open!.lines).toContain(t('bbs-acts.rule-service', { service: 'Amateur (picked: none of its ALE addresses is in the address book)' }));
     await r.c.yes(r.c.open!);
     expect(r.core.rules.at(-1)).toMatchObject({ service: 'amateur', match: 'AAM49*' });
   });
@@ -280,17 +281,17 @@ describe('BBS-ROUTES R: re-run', () => {
     await r.asked();
     expect(r.calls('route_rerun').map((x) => x.dry_run)).toEqual(['true']);
     expect(r.c.open!.spec.gate).toBe('traffic');
-    expect(r.c.open!.lines[0]).toBe('The rules match 3 held message(s) not routed yet (a dry run).');
+    expect(r.c.open!.lines[0]).toBe(sheetT('bbs-acts.rerun-match', { count: "3" }));
     await r.c.yes(r.c.open!);
     expect(r.calls('route_rerun').map((x) => x.dry_run)).toEqual(['true', 'false']);
-    expect(r.notes.at(-1)).toMatch(/^re-run: 3 routed/);
+    expect(r.notes.at(-1)).toBe(t('bbs-acts.rerun-done', { count: 3, auto: t('bbs-acts.rerun-done-auto', { why: 'machine mode is off' }) }));
   });
   it('nothing matched: nothing is asked', async () => {
     const r = rig();
     askRerun(r.ask, r.api, noop);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toMatch(/^nothing to route: the rules match no held message/);
+    expect(r.notes.at(-1)).toBe(t('bbs-acts.rerun-nothing', { auto: t('bbs-acts.rerun-auto-now', { why: 'machine mode is off' }) }));
     expect(r.calls('route_rerun').map((x) => x.dry_run)).toEqual(['true']);
   });
   it('is refused in training and off the pinned route, before the dry run is asked of the core twice', async () => {
@@ -300,7 +301,7 @@ describe('BBS-ROUTES R: re-run', () => {
     askRerun(r.ask, r.api, noop);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe(`not re-run: ${trainingRefused()}`);
+    expect(r.notes.at(-1)).toBe(`${t('bbs-acts.rerun-refused')}: ${trainingRefused()}`);
     expect(r.calls('route_rerun').map((x) => x.dry_run)).toEqual(['true']);
   });
   it('a lost reply says unknown, check the outbox', async () => {
@@ -312,7 +313,7 @@ describe('BBS-ROUTES R: re-run', () => {
     r.t.muteCmds = ['route_rerun'];
     r.t.muteMs = 5;
     await r.c.yes(r.c.open!);
-    expect(r.notes.at(-1)).toMatch(/^unknown: check Waiting to send \(OUTBOX\) and What happened \(ACTIVITY\)/);
+    expect(r.notes.at(-1)).toBe(t('bbs-acts.rerun-lost', { unknown: t('confirm.unknown-send'), why: 'no reply from the core' }));
   });
 });
 
@@ -328,13 +329,13 @@ describe('BBS-SETUP P: purge', () => {
     await r.asked();
     expect(r.calls('purge').map((x) => x.dry_run)).toEqual(['Y']);
     expect(r.c.open!.spec.check).toBeDefined();
-    expect(r.c.open!.lines[0]).toBe('Delete 2 message(s) processed or discarded more than 30 days ago: 2 in, 0 out. Their event lines stay.');
-    expect(r.c.open!.lines.join('\n')).toMatch(/Kept back: pending 1\./);
+    expect(r.c.open!.lines[0]).toBe(t('bbs-acts.purge-delete', { count: 2, days: 30, in: 2, out: 0 }));
+    expect(r.c.open!.lines.join('\n')).toContain(t('bbs-acts.purge-kept', { kept: 'pending 1' }));
     expect(r.core.inbox).toHaveLength(3);
     await r.c.yes(r.c.open!);
     expect(r.calls('purge').map((x) => x.dry_run)).toEqual(['Y', 'Y', 'N']);
     expect(r.core.inbox).toHaveLength(1);
-    expect(r.notes.at(-1)).toBe('purged 2 message(s)');
+    expect(r.notes.at(-1)).toBe(t('bbs-acts.purged', { purged: 2, from: '' }));
   });
   it('in training the question says it purges the practice store only; it is not refused', async () => {
     const r = rig();
@@ -344,7 +345,7 @@ describe('BBS-SETUP P: purge', () => {
     await r.asked();
     expect(r.c.open!.lines[0]).toBe(sheetT('bbs-acts.purge-training'));
     await r.c.yes(r.c.open!);
-    expect(r.notes.at(-1)).toBe('purged 2 message(s) from the practice store');
+    expect(r.notes.at(-1)).toBe(t('bbs-acts.purged', { purged: 2, from: t('bbs-acts.purged-practice') }));
   });
   it('out of training the question says nothing about the practice store', async () => {
     const r = rig();
@@ -370,7 +371,7 @@ describe('BBS-SETUP P: purge', () => {
     await r.c.yes(r.c.open!);
     expect(r.calls('purge').map((x) => x.dry_run)).toEqual(['Y', 'Y']);
     expect(r.core.inbox).toHaveLength(3);
-    expect(r.notes.at(-1)).toBe('not purged: 3 would go now, not the 2 asked about: P asks again');
+    expect(r.notes.at(-1)).toBe(sheetT('bbs-acts.purge-count', { now: "3", count: "2" }));
   });
   it('W3 N3: with no days typed, the second dry run and the purge use the days the question showed, not the setting read again', async () => {
     const r = rig();
@@ -382,7 +383,7 @@ describe('BBS-SETUP P: purge', () => {
     r.core.bbs.purge_days = 7;
     await r.c.yes(r.c.open!);
     expect(r.calls('purge').map((x) => [x.dry_run, x.days])).toEqual([['Y', undefined], ['Y', 30], ['N', 30]]);
-    expect(r.notes.at(-1)).toBe('purged 2 message(s)');
+    expect(r.notes.at(-1)).toBe(t('bbs-acts.purged', { purged: 2, from: '' }));
   });
   it('W3 N3: a dry run that names no age refuses before the question', async () => {
     const r = rig();
@@ -396,7 +397,7 @@ describe('BBS-SETUP P: purge', () => {
     askPurge(r.ask, r.api, undefined, noop);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe("no purge: the core didn't say which age it counted");
+    expect(r.notes.at(-1)).toBe(t('bbs-acts.purge-no-age'));
   });
   it('W3 N4: the same count but other messages refuses: nothing is deleted', async () => {
     const r = rig();
@@ -409,7 +410,7 @@ describe('BBS-SETUP P: purge', () => {
     await r.c.yes(r.c.open!);
     expect(r.calls('purge').map((x) => x.dry_run)).toEqual(['Y', 'Y']);
     expect(r.core.inbox).toHaveLength(3);
-    expect(r.notes.at(-1)).toBe('not purged: other messages would go now than the ones asked about: P asks again');
+    expect(r.notes.at(-1)).toBe(sheetT('bbs-acts.purge-ids'));
   });
   for (const [was, now] of [[false, true], [true, false]] as const) {
     it(`W3 N4: training turned ${now ? 'on' : 'off'} after the question refuses the purge`, async () => {
@@ -422,7 +423,7 @@ describe('BBS-SETUP P: purge', () => {
       r.core.training = now;
       await r.c.yes(r.c.open!);
       expect(r.calls('purge').filter((x) => x.dry_run === 'N')).toEqual([]);
-      expect(r.notes.at(-1)).toBe(sheetT(now ? 'confirm.training-flipped-on' : 'confirm.training-flipped-off', { refused: 'not purged', store: sheetT(was ? 'store.practice' : 'store.own') }));
+      expect(r.notes.at(-1)).toBe(sheetT(now ? 'confirm.training-flipped-on' : 'confirm.training-flipped-off', { refused: t('bbs-acts.purge-refused'), store: sheetT(was ? 'store.practice' : 'store.own') }));
     });
   }
   it('nothing to purge: nothing is asked', async () => {
@@ -430,7 +431,7 @@ describe('BBS-SETUP P: purge', () => {
     askPurge(r.ask, r.api, undefined, noop);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe('nothing to purge (kept back: pending 3)');
+    expect(r.notes.at(-1)).toBe(t('bbs-acts.purge-nothing', { kept: 'pending 3' }));
   });
   it('No deletes nothing', async () => {
     const r = rig();
@@ -447,7 +448,7 @@ describe('BBS-GUARD', () => {
     const r = rig();
     askGuardSet(r.ask, r.api, ['AAM491'], ['AAM491', 'AAM493'], 'Add AAM493', noop);
     await r.asked();
-    expect(r.c.open!.lines).toEqual(['Add AAM493.', 'The guard list becomes: AAM491, AAM493.']);
+    expect(r.c.open!.lines).toEqual([t('bbs-acts.guard-what', { what: 'Add AAM493' }), t('bbs-acts.guard-becomes', { list: 'AAM491, AAM493' })]);
     await r.c.yes(r.c.open!);
     expect(r.calls('guard_set').map((x) => x.items)).toEqual(['AAM491,AAM493']);
     askGuardSet(r.ask, r.api, ['AAM491', 'AAM493'], ['AAM491'], 'Take AAM493 off', noop);
@@ -455,7 +456,7 @@ describe('BBS-GUARD', () => {
     r.core.guard = ['AAM491', 'AAM493', 'AAM494'];
     await r.c.yes(r.c.open!);
     expect(r.calls('guard_set')).toHaveLength(1);
-    expect(r.notes.at(-1)).toMatch(/^not saved: the guard list changed since this screen read it/);
+    expect(r.notes.at(-1)).toBe(t('bbs-acts.guard-changed'));
   });
   it('aliases: set and remove, each asked', async () => {
     const r = rig();
@@ -482,20 +483,20 @@ describe('W3 review N7: in training a BBS result line says it changed the practi
     for (const training of [false, true]) {
       const r = rig();
       if (training) await r.api.training({ on: true });
-      const tail = training ? ' (practice store)' : '';
+      const tail = training ? t('bbs-practice') : '';
       const was = ((await r.api.guard_list()).items as string[]).map(String);
       askGuardSet(r.ask, r.api, was, [...was, 'AAM493'], 'Add AAM493', noop);
       await r.asked();
       await r.c.yes(r.c.open!);
-      expect(r.notes.at(-1)).toBe(`guard list saved${tail}`);
+      expect(r.notes.at(-1)).toBe(t('bbs-acts.guard-done', { practice: tail }));
       askAliasSet(r.ask, r.api, 'PRACRI', ['AAM493', 'AAM494'], noop);
       await r.asked();
       await r.c.yes(r.c.open!);
-      expect(r.notes.at(-1)).toBe(`PRACRI set${tail}`);
+      expect(r.notes.at(-1)).toBe(t('bbs-acts.alias-done', { ri: 'PRACRI', practice: tail }));
       askBroadcast(r.ask, r.api, 'PRACALL', noop);
       await r.asked();
       await r.c.yes(r.c.open!);
-      expect(r.notes.at(-1)).toBe(`broadcast RI PRACALL${tail}`);
+      expect(r.notes.at(-1)).toBe(t('bbs-acts.bc-done', { ri: 'PRACALL', practice: tail }));
       const held = await r.held();
       askBbsSave(r.ask, r.api, held, { ...held, purge_days: 40 }, noop, r.say);
       await r.asked();
@@ -513,7 +514,7 @@ describe('W3 review N7: in training a BBS result line says it changed the practi
     r.core.practice!.bbs.routing = true;
     const said: string[] = [];
     await doRoutingOff(r.api, { training: r.core.training }, (t) => said.push(t), noop);
-    expect(said.at(-1)).toBe('routing OFF: received traffic is no longer sent on by the rules; the rules are kept (practice store)');
+    expect(said.at(-1)).toBe(t('bbs-direct.routing-off', { practice: t('bbs-practice') }));
     expect(r.core.practice!.bbs.routing).toBe(false);
   });
 });
@@ -530,7 +531,7 @@ describe('W4 review B1: a question about one store never changes the other', () 
       // Another client (or gale-term) flips training while the question is open.
       r.core.handle({ cmd: 'training', on: now ? 'Y' : 'N' });
       await r.c.yes(r.c.open!);
-      expect(r.notes.at(-1)).toBe(sheetT(now ? 'confirm.training-flipped-on' : 'confirm.training-flipped-off', { refused: 'not saved', store: sheetT(was ? 'store.practice' : 'store.own') }));
+      expect(r.notes.at(-1)).toBe(sheetT(now ? 'confirm.training-flipped-on' : 'confirm.training-flipped-off', { refused: t('bbs-acts.save-refused'), store: sheetT(was ? 'store.practice' : 'store.own') }));
       expect(sets(r)).toEqual([]);
       expect(r.core.bbs.purge_days).toBe(30);
       expect(r.core.practice?.bbs.purge_days ?? 30).toBe(30);
@@ -562,7 +563,7 @@ describe('W4 review B1: a question about one store never changes the other', () 
     const real = r.core.handle.bind(r.core);
     r.core.handle = (req) => (req.cmd === 'status' ? { ok: false, error: 'busy' } : real(req));
     await r.c.yes(r.c.open!);
-    expect(r.notes.at(-1)).toBe("not set: the core's status can't be read now (busy), so it is not known which store would change");
+    expect(r.notes.at(-1)).toBe(t('confirm.refused-status-unread-now', { refused: t('bbs-acts.bc-refused'), error: 'busy' }));
     expect(sets(r)).toEqual([]);
   });
   it('review N2: the second dry run must count the same store; above 200 the question says ids are checked for the first 200 only', async () => {
@@ -574,14 +575,14 @@ describe('W4 review B1: a question about one store never changes the other', () 
     const real = r.core.handle.bind(r.core);
     r.core.handle = (req) => (req.cmd === 'purge' ? { ...real(req), training: true } : real(req));
     await r.c.yes(r.c.open!);
-    expect(r.notes.at(-1)).toBe('not purged: the second dry run counted the practice store, not the one asked about: P asks again');
+    expect(r.notes.at(-1)).toBe(t('bbs-acts.purge-store', { counted: t('bbs-acts.store-practice') }));
     expect(r.calls('purge').filter((x) => x.dry_run === 'N')).toEqual([]);
     // Above 200: say so.
     const r2 = rig();
     for (let i = 0; i < 205; i++) r2.core.inbox.push({ ...r2.core.inbox[0], id: `AAM493-${100 + i}`, processed: true });
     askPurge(r2.ask, r2.api, undefined, noop);
     await r2.asked();
-    expect(r2.c.open!.lines).toContain('After the y the count is checked again, and the ids for the first 200 only.');
+    expect(r2.c.open!.lines).toContain(sheetT('bbs-acts.purge-again', { limit: "200" }));
   });
 });
 
@@ -597,7 +598,7 @@ describe('review N2: above 200, the first 200 ids are still compared', () => {
     r.core.inbox.find((m) => m.id === 'AAM493-100')!.processed = false;
     r.core.inbox[1].processed = true;
     await r.c.yes(r.c.open!);
-    expect(r.notes.at(-1)).toBe('not purged: other messages would go now than the ones asked about: P asks again');
+    expect(r.notes.at(-1)).toBe(sheetT('bbs-acts.purge-ids'));
     expect(r.calls('purge').filter((x) => x.dry_run === 'N')).toEqual([]);
   });
 });

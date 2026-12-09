@@ -78,6 +78,7 @@
 //                      length is taken as not keyed (default 30000)
 //   -v                 log every word decoded
 
+#include <charconv>
 #include "ale_link.h"
 #include "ale_receiver.h"
 #include "Codec/ale_decoder.h"
@@ -141,13 +142,24 @@ void logf(const char* fmt, ...) {
     std::exit(2);
 }
 
+std::optional<unsigned> aqc_resource(std::string_view text) {
+    if (text.empty() || text.size() > 2) return std::nullopt;
+    unsigned value = 0;
+    for (char digit : text) {
+        if (digit < '0' || digit > '9') return std::nullopt;
+        value = 10 * value + unsigned(digit - '0');
+    }
+    if (!al::aqc::valid_resource(value)) return std::nullopt;
+    return value;
+}
+
 void usage() {
     std::fprintf(stderr,
                  "usage: ale-link --self ADDR [--control IPv4:PORT] [--rate 8000|48000] [--amplitude N]\n"
                  "                [--offsets LIST] [--soft] [--max-fec N] [--twr-ms MS] [--tt-ms MS] [--twt-ms MS]\n"
                  "                [--twa-ms MS] [--tries N] [--retry-jitter-ms MS] [--busy-max-ms MS]\n"
                  "                [--busy-db DB] [--out-latency-ms MS] [--no-lqa]\n"
-                 "                [--no-phase] [--tx-dir DIR [--tx-wait-ms MS]] [-v]\n"
+                 "                [--aqc-resource N]... [--no-phase] [--tx-dir DIR [--tx-wait-ms MS]] [-v]\n"
                  "2G ALE link controller on raw s16le audio: receive on stdin, transmit on stdout\n"
                  "(docs/ale-link.md).\n");
 }
@@ -222,7 +234,13 @@ int main(int argc, char** argv) {
         else if (a == "--out-latency-ms") out_latency_ms = num(i, 0, 10000);
         else if (a == "--tx-dir" && i + 1 < argc) tx_dir = argv[++i];
         else if (a == "--tx-wait-ms") tx_wait_ms = num(i, 1000, 600000);
-        else if (a == "--no-lqa") cfg.lqa = false;
+        else if (a == "--aqc-resource") {
+            const auto resource = i + 1 < argc ? aqc_resource(argv[++i]) : std::nullopt;
+            if (!resource) die("--aqc-resource requires a defined Appendix A resource code");
+            if (!cfg.aqc_enabled) cfg.aqc_resources = 0;
+            cfg.aqc_enabled = true;
+            cfg.aqc_resources |= 1u << *resource;
+        } else if (a == "--no-lqa") cfg.lqa = false;
         else if (a == "--no-phase") cfg.phase = false;
         else if (a == "-v") verbose = true;
         else if (a == "-h" || a == "--help") {
@@ -234,6 +252,8 @@ int main(int argc, char** argv) {
         }
     }
     if (!al::valid_address(cfg.self)) die("--self: 1 to 15 characters, A-Z 0-9 ? (A.5.2.4.4)");
+    if (cfg.aqc_enabled && !al::aqc::make_address(al::aqc::Type::tis, cfg.self, 0, 0))
+        die("--self must be a valid 1 to 6 character address for AQC");
     if (rate != 8000 && rate != 48000) die("--rate: 8000 or 48000");
 
     // Control socket.
@@ -280,10 +300,10 @@ int main(int argc, char** argv) {
         ++words_rx;
         if (verbose)
             logf("word %s %s%s fec %u votes %u sinad %.1f offset %.0f", ale::WordParser::word_type_name(w.type),
-                 al::payload_chars(w.payload).c_str(), w.valid ? "" : " (not valid)", w.fec, w.unanimous, w.sinad_db,
+                 (w.aqc ? std::string("[AQC]") : al::payload_chars(w.payload)).c_str(), w.valid ? "" : " (not valid)", w.fec, w.unanimous, w.sinad_db,
                  w.offset_hz);
         ctl.on_word(w, w.t_end);
-    });
+    }, cfg.aqc_enabled);
     al::Level level(busy_db);
 
     logf("self %s, control %s, audio %u Hz, peak %.0f; Twr %.1f ms, Twt %.0f ms, Twa %.0f ms, %u tries, LQA %s, "
@@ -345,14 +365,21 @@ int main(int argc, char** argv) {
                              r.fec ? ", the demodulator's lag on a corrected word" : "",
                              r.first_lost ? ", and the response's first word was not decoded (late by Trw a word)" : "");
                     }
+                    if (lk != ctl.links().end() && lk->second.aqc)
+                        reply += " aqc_resource=" + std::to_string(lk->second.aqc_resource);
                     logf("LINKED %s %s rx=%s tx=%s%s", e.peer.c_str(), e.text.c_str(), lqa_text(e.rx).c_str(),
                          lqa_text(e.tx).c_str(), reply.c_str());
                     broadcast("LINKED " + e.peer + " " + e.text + " rx=" + lqa_text(e.rx) + " tx=" + lqa_text(e.tx) + reply);
                     break;
                 }
+                case al::Event::CHANNEL_OFFER:
+                    logf("CHANNEL_OFFER %s", e.peer.c_str());
+                    broadcast("CHANNEL_OFFER " + e.peer + " " + e.text);
+                    break;
                 case al::Event::FAILED:
                 case al::Event::UNLINKED:
                 case al::Event::AMD:
+                case al::Event::CHANNEL_RESULT:
                     logf("%s %s %s", al::kind_name(e.kind), e.peer.c_str(), e.text.c_str());
                     broadcast(std::string(al::kind_name(e.kind)) + " " + e.peer + " " + e.text);
                     break;
@@ -487,12 +514,51 @@ int main(int argc, char** argv) {
                 is >> rest;
                 for (auto& ch : rest) ch = char(std::toupper(ch));
             }
+            std::optional<unsigned> resource;
             if (rest == "AMD") {
                 std::getline(is, amd);
                 if (!amd.empty() && amd[0] == ' ') amd.erase(0, 1);
+            } else if (rest == "AQC") {
+                std::string number, extra;
+                is >> number;
+                resource = aqc_resource(number);
+                if (!cfg.aqc_enabled || !resource || (is >> extra)) {
+                    c.out += "ERROR AQC requires an enabled resource and no trailing arguments\n";
+                    return;
+                }
+            } else if (!rest.empty()) {
+                c.out += "ERROR LINK expects SCAN, AMD or AQC\n";
+                return;
             }
             logf("command LINK %s%s%s", addr.c_str(), scan_ms > 0 ? " (scanning call)" : "", amd.empty() ? "" : " (with AMD)");
-            ctl.link(addr, now, amd, scan_ms);
+            ctl.link(addr, now, amd, scan_ms, resource.has_value(), resource.value_or(al::aqc::undeclared_resource));
+        } else if (verb == "CHANNEL") {
+            std::string receive, transmit, rx_mode, tx_mode, extra;
+            al::aqc::MeetMe channel{};
+            const auto units = [](std::string_view text, std::uint32_t& value) {
+                const auto end = text.data() + text.size();
+                const auto result = std::from_chars(text.data(), end, value);
+                return result.ec == std::errc{} && result.ptr == end &&
+                       value != 0 && value <= al::aqc::frequency_mask;
+            };
+            if (!(is >> receive >> transmit >> rx_mode >> tx_mode) || (is >> extra) ||
+                !units(receive, channel.receive_units) || !units(transmit, channel.transmit_units) ||
+                (rx_mode != "USB" && rx_mode != "LSB") || (tx_mode != "USB" && tx_mode != "LSB")) {
+                c.out += "ERROR CHANNEL expects PEER RX_UNITS TX_UNITS RX_MODE TX_MODE\n";
+                return;
+            }
+            channel.receive_lsb = rx_mode == "LSB";
+            channel.transmit_lsb = tx_mode == "LSB";
+            if (!ctl.offer_channel(addr, channel, now))
+                c.out += "ERROR CHANNEL requires an idle caller on an AQC link\n";
+        } else if (verb == "CHANNEL-REPLY") {
+            std::string result, extra;
+            if (!(is >> result) || (is >> extra) || (result != "ACK" && result != "NAK")) {
+                c.out += "ERROR CHANNEL-REPLY expects PEER ACK or NAK\n";
+                return;
+            }
+            if (!ctl.reply_channel(addr, result == "ACK", now))
+                c.out += "ERROR CHANNEL-REPLY has no pending offer from that peer\n";
         } else if (verb == "RELEASE") {
             logf("command RELEASE %s", addr.c_str());
             ctl.release(addr, now);
@@ -635,7 +701,8 @@ int main(int argc, char** argv) {
                 std::string ws;
                 for (uint32_t x : *w)
                     ws += std::string(ws.empty() ? "" : " ") + ale::WordParser::word_type_name(al::PreambleType(x >> 21)) +
-                          ":" + (x >> 21 == 6 && ((x >> 14) & 0x7F) == 'a' ? std::string("LQA") : al::payload_chars(x));
+                          ":" + (al::aqc::address_word(x) ? std::string("[AQC]") :
+                                 (x >> 21 == 6 && ((x >> 14) & 0x7F) == 'a' ? std::string("LQA") : al::payload_chars(x)));
                 logf("tx start: %zu words, %.0f ms: %s", w->size(), audio.size() * 1000.0 / rate, ws.c_str());
             }
         }

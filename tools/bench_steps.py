@@ -17,7 +17,7 @@ key time).
 
 bench, in order:
   1. The station's files: the radio table's transmitting row keyed by gale-key (a radio head keys itself,
-     and the bench step does not apply there), and the service's table (step0_keyed.SERVICE; it
+     and the bench step does not apply there), and the service's table (the opted-in Step 0 service; it
      transmits). No SDR of the station's own is needed: nothing is measured.
   2. The preconditions, exit 2 at the first that fails: DUMMY LOAD confirmed in the core's steps;
      gale-key ok, not keyed, PTT port held, lines low, EMCON off, its dummy-load interlock holding;
@@ -94,7 +94,7 @@ def bench(io, facts, out=print):
         except (OSError, ValueError) as e:
             raise s0.Driver(f"the core's step_prepare did not answer ({type(e).__name__})") from None
         try:
-            walk.open_tx_gate(prep, io.steps(), TONE_S)
+            walk.open_tx_gate(prep, io.steps(), TONE_S, service=facts["service"])
         except walk.GateRefused as e:
             raise s0.Refused(str(e)) from None
         out(f"PASS pre bench prepare: the bench step, {facts['service']}, {walk.TONE_HZ} Hz for {TONE_S:g} s")

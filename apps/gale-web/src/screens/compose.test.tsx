@@ -3,14 +3,18 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
-import { t } from '../sheet';
+import { setProfile, t } from '../sheet';
 import { StubCore, StubTransport } from '../core/stub';
 import type { FrameState } from '../state/frame';
 import { askedFields, buildRequest, issueText, memberMap, offeredProcedures, templateChoices, type FormField } from './Compose';
+import { openMore } from './compose/test-more';
 import { addressService, bookAddrs, servicesOf } from './compose/service';
 import { t as sheetT } from '../sheet';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  setProfile(null);
+});
 
 const core = new StubCore();
 const GENADMIN = core.formFields() as FormField[];
@@ -24,7 +28,7 @@ describe('memberMap and buildRequest', () => {
     expect(req).toMatchObject({ template: 'GENADMIN_SIMPLE', routing: 'AAM492', to: 'AAM492', subj: 'NET CHECK-IN', remarks: 'ALL WELL HERE', prec: 'R', originator: 'AAM491', to_station: '' });
   });
 
-  it('FREE_FORM has no subject field: the subject leads the text (gale-term COMTRAFSUM lesson)', () => {
+  it('FREE_FORM has no subject field: the subject leads the text (gale-term COMTRAFICSUM lesson)', () => {
     expect(memberMap(FREE)).toEqual({ to: ['routing', 'to'], subject: null, text: 'text' });
     expect(buildRequest('FREE_FORM', FREE, VALS).text).toBe('NET CHECK-IN\nALL WELL HERE');
   });
@@ -41,7 +45,7 @@ describe('memberMap and buildRequest', () => {
   it("an issue about a field To fills is named in the member's words", () => {
     const map = memberMap(GENADMIN);
     expect(issueText({ field: 'routing', level: 'error', text: 'Addressees (heading line) is empty.', fix: 'The call signs.' }, GENADMIN, map))
-      .toBe('To (call sign) is empty. The call signs.');
+      .toBe(t('compose-to-label') + ' is empty. The call signs.');
     expect(issueText({ field: 'wrap', level: 'error', text: 'Break lines is odd.', fix: 'Y or N.' }, GENADMIN, map)).toBe('Break lines is odd. Y or N.');
   });
 });
@@ -57,8 +61,8 @@ describe('MSG-COMPOSE on screen', () => {
     await screen.findByTestId('shown-routing');
     fireEvent.change(screen.getByTestId('f-to_station'), { target: { value: 'aam492' } });
     expect((screen.getByTestId('f-to_station') as HTMLInputElement).value).toBe('AAM492');
-    expect(screen.getByTestId('shown-routing').textContent).toBe('Addressees (heading line)AAM492 (from To)');
-    expect(screen.getByTestId('shown-to').textContent).toContain('AAM492 (from To)');
+    expect(screen.getByTestId('shown-routing').textContent).toBe('Addressees (heading line)' + sheetT('shown-derived-value', { to: 'AAM492' }));
+    expect(screen.getByTestId('shown-to').textContent).toContain(sheetT('shown-derived-value', { to: 'AAM492' }));
     expect(screen.getByTestId('shown-originator').textContent).toContain('AAM491');
     expect(screen.queryByTestId('shown-subj')).toBeNull();
     expect(screen.queryByTestId('shown-remarks')).toBeNull();
@@ -69,7 +73,7 @@ describe('MSG-COMPOSE on screen', () => {
     await screen.findByTestId('shown-routing');
     fireEvent.change(screen.getByTestId('f-subject'), { target: { value: 'NET CHECK-IN' } });
     fireEvent.blur(screen.getByTestId('f-subject'));
-    expect((await screen.findByTestId('issue-to_station')).textContent).toMatch(/^To \(call sign\) is empty\./);
+    expect((await screen.findByTestId('issue-to_station')).textContent).toContain(t('compose-to-label') + ' is empty.');
     expect((await screen.findByTestId('issue-text')).textContent).toMatch(/^Text is empty\./);
     expect(screen.queryByTestId('issue-subject')).toBeNull();
     expect(c.calls.filter((x) => x.cmd === 'compose_check').at(-1)).toMatchObject({ routing: '', to: '', subj: 'NET CHECK-IN' });
@@ -93,7 +97,7 @@ describe('MSG-COMPOSE on screen', () => {
     fireEvent.change(screen.getByTestId('f-text'), { target: { value: 'ALL WELL HERE' } });
     fireEvent.keyDown(screen.getByTestId('f-text'), { key: 'Enter', ctrlKey: true });
     const q = await screen.findByTestId('confirm');
-    expect(q.textContent).toContain("Queue on the station's outbox as audio (WAV); the radio is not keyed.");
+    expect(q.textContent).toContain(t('gate.wav-queued'));
     // The To line, by its entry's words in the profile in force, up to the form's slot.
     const toLine = t('compose-ask-to-line', { to: 'AAM492', urgency: 'Routine (PRECEDENCE R)', form: '\u0000', procedure: '' }).split('\u0000')[0];
     expect(q.textContent).toContain(toLine);
@@ -114,16 +118,16 @@ describe('MSG-COMPOSE on screen', () => {
     fireEvent.change(screen.getByTestId('f-subject'), { target: { value: 'NET CHECK-IN' } });
     fireEvent.change(screen.getByTestId('f-text'), { target: { value: 'ALL WELL HERE' } });
     fireEvent.keyDown(screen.getByTestId('f-text'), { key: 'Enter', ctrlKey: true });
-    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toBe('not sent: the form is still loading; nothing was sent. Press Ctrl+Enter again in a moment'));
+    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toBe(sheetT('compose-say-form-loading')));
     expect(screen.queryByTestId('confirm')).toBeNull();
     expect(c.calls.filter((x) => x.cmd === 'compose_send' || x.cmd === 'compose_check')).toEqual([]);
     expect(screen.queryByTestId('shown-routing')).toBeNull();
   });
 
-  it('a draft (COMTRAFSUM, W2) opens on its template with its words', async () => {
-    setup({ draft: { template: 'FREE_FORM', subject: 'COMTRAFSUM', text: 'PRACTICE SUMMARY', prec: 'P' } });
+  it('a draft (COMTRAFICSUM, W2) opens on its template with its words', async () => {
+    setup({ draft: { template: 'FREE_FORM', subject: 'COMTRAFICSUM', text: 'PRACTICE SUMMARY', prec: 'P' } });
     await screen.findByTestId('shown-routing');
-    expect((screen.getByTestId('f-subject') as HTMLInputElement).value).toBe('COMTRAFSUM');
+    expect((screen.getByTestId('f-subject') as HTMLInputElement).value).toBe('COMTRAFICSUM');
     expect((screen.getByTestId('f-text') as HTMLTextAreaElement).value).toBe('PRACTICE SUMMARY');
     expect(screen.getByTestId('shown-prec').textContent).toContain('Priority (PRECEDENCE P)');
     expect(screen.getByTestId('shown').textContent).toContain('Free form');
@@ -135,7 +139,8 @@ describe('MSG-COMPOSE on screen', () => {
     fireEvent.change(screen.getByTestId('f-subject'), { target: { value: 'NET CHECK-IN' } });
     fireEvent.keyDown(screen.getByTestId('f-subject'), { key: 'Escape' });
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.getByTestId('compose-leave').textContent).toMatch(/Leave and drop what is typed\?Typed here: Subject\./);
+    expect(screen.getByTestId('compose-leave-title').textContent).toBe(sheetT('compose-leave-title'));
+    expect(screen.getByTestId('compose-leave-typed').textContent).toBe(sheetT('compose-leave-typed', { typed: sheetT('compose-subject-label') }));
     expect(screen.getByTestId('screen-id').textContent).toBe('MSG-COMPOSE');
     fireEvent.keyDown(window, { key: 'n' });
     expect(screen.queryByTestId('compose-leave')).toBeNull();
@@ -158,11 +163,11 @@ describe('MSG-COMPOSE on screen', () => {
   it('F2 after a reply opens a new message, not the reply again', async () => {
     setup({ draft: { to: 'AAM494', replyTo: 'AAM494-2' }, screen: 'MSG-COMPOSE' });
     await screen.findByTestId('shown-routing');
-    expect(screen.getByRole('heading').textContent).toBe('Reply to AAM494-2 (COMPOSE)');
+    expect(screen.getByRole('heading').textContent).toBe(sheetT('compose-title-reply', { replyTo: "AAM494-2" }));
     fireEvent.keyDown(screen.getByTestId('f-subject'), { key: 'Escape' });
     fireEvent.keyDown(window, { key: 'Escape' });
     fireEvent.keyDown(window, { key: 'F2' });
-    await waitFor(() => expect(screen.getByRole('heading').textContent).toBe('New message (COMPOSE)'));
+    await waitFor(() => expect(screen.getByRole('heading').textContent).toBe(sheetT('compose-title')));
     expect((screen.getByTestId('f-to_station') as HTMLInputElement).value).toBe('');
   });
 });
@@ -211,6 +216,7 @@ describe('MSG-COMPOSE: the service comes from the address typed', () => {
 
   it("an address the book holds takes its entry's service: shown, not asked, and sent as `service`; every form goes in it (core ee0b898)", async () => {
     const c = station('amateur');
+    await openMore();
     await screen.findByTestId('shown-service');
     type('f-to_station', 'PRAC-HAM');
     await waitFor(() => expect(screen.getByTestId('shown-service').textContent).toBe(sheetT('shown-service-label') + sheetT('compose-service-book', { name: 'Amateur' })));
@@ -230,7 +236,7 @@ describe('MSG-COMPOSE: the service comes from the address typed', () => {
 
   it('a MARS address on a station that works both services: MARS, and the form stays', async () => {
     const c = station('both');
-    await screen.findByTestId('shown-routing');
+    await openMore();
     type('f-to_station', 'PRAC-TWO');
     await waitFor(() => expect(screen.getByTestId('shown-service').textContent).toBe(sheetT('shown-service-label') + sheetT('compose-service-book', { name: 'MARS' })));
     type('f-subject', 'NET CHECK-IN');
@@ -243,13 +249,13 @@ describe('MSG-COMPOSE: the service comes from the address typed', () => {
 
   it('an address the book does not hold, with two services worked: the operator picks, and nothing is sent before the pick', async () => {
     const c = station('both');
-    await screen.findByTestId('shown-routing');
+    await openMore();
     type('f-to_station', 'AAM492');
     type('f-subject', 'NET CHECK-IN');
     type('f-text', 'ALL WELL HERE');
     await waitFor(() => expect(screen.getByTestId('shown-service').textContent).toBe(sheetT('shown-service-label') + sheetT('compose-service-unknown', { why: sheetT('compose-not-held', { to: 'AAM492' }) })));
     const pick = (await screen.findByTestId('f-service')) as HTMLSelectElement;
-    expect([...pick.options].map((o) => o.textContent)).toEqual(['pick the service', 'MARS', 'Amateur']);
+    expect([...pick.options].map((o) => o.textContent)).toEqual([sheetT('f-service-pick'), 'MARS', 'Amateur']);
     sendIt();
     await waitFor(() => expect(screen.getByTestId('help-line').textContent).toBe(sheetT('compose-say-pick-service', { why: sheetT('compose-not-held', { to: 'AAM492' }) })));
     expect(screen.queryByTestId('confirm')).toBeNull();
@@ -268,7 +274,7 @@ describe('MSG-COMPOSE: the service comes from the address typed', () => {
     t.muteCmds = ['book_list', 'services_list'];
     t.muteMs = 60_000;
     render(<App transport={t} initial={{ screen: 'MSG-COMPOSE' }} />);
-    await screen.findByTestId('shown-routing');
+    await openMore();
     type('f-to_station', 'AAM492');
     type('f-subject', 'NET CHECK-IN');
     type('f-text', 'ALL WELL HERE');
@@ -290,7 +296,7 @@ describe('MSG-COMPOSE: the service comes from the address typed', () => {
     t.muteCmds = ['book_list'];
     t.muteMs = 60_000;
     render(<App transport={t} initial={{ screen: 'MSG-COMPOSE', draft: { to: 'PRAC-TWO', subject: 'RE', replyTo: 'HAM-1', service: 'amateur' } }} />);
-    await screen.findByTestId('shown-routing');
+    await openMore();
     await waitFor(() => expect((screen.getByTestId('f-template') as HTMLSelectElement).options.length).toBeGreaterThan(1));
     await waitFor(() => expect(c.calls.some((x) => x.cmd === 'services_list')).toBe(true));
     await new Promise((r) => setTimeout(r, 50));
@@ -301,7 +307,7 @@ describe('MSG-COMPOSE: the service comes from the address typed', () => {
 
   it('a pick is for the address it was made for: another address in To is asked afresh', async () => {
     station('both');
-    await screen.findByTestId('shown-routing');
+    await openMore();
     type('f-to_station', 'AAM492');
     fireEvent.change(await screen.findByTestId('f-service'), { target: { value: 'amateur' } });
     expect(screen.getByTestId('shown-service').textContent).toBe(sheetT('shown-service-label') + sheetT('compose-service-picked', { name: 'Amateur', why: sheetT('compose-not-held', { to: 'AAM492' }) }));
@@ -312,7 +318,7 @@ describe('MSG-COMPOSE: the service comes from the address typed', () => {
 
   it('an address the book does not hold, with one service worked: that service, shown, with no pick asked', async () => {
     const c = station('mars');
-    await screen.findByTestId('shown-routing');
+    await openMore();
     type('f-to_station', 'AAM492');
     await waitFor(() => expect(screen.getByTestId('shown-service').textContent).toBe(sheetT('shown-service-label') + sheetT('compose-service-only', { name: 'MARS', why: sheetT('compose-not-held', { to: 'AAM492' }) })));
     expect(screen.queryByTestId('f-service')).toBeNull();
@@ -323,15 +329,65 @@ describe('MSG-COMPOSE: the service comes from the address typed', () => {
     expect(sends(c)[0]).toMatchObject({ service: 'mars' });
   });
 
+  // A station speaks in a service with that service's own address (the core's docs/api.md,
+  // compose_form `service`, "Each service's address on a send"). The form's defaults go in the
+  // request as given, so the form must be the message's service's: fetched for no service, the
+  // originator's lines carried the station's call into a MARS message, and the receipt went to the
+  // call. Here the core's form answers as the real core's does: the service's address (QQ*, made
+  // up) for a named service, the station's call for none.
+  it("the originator is the message's service's own address: the form follows the service To gives it, and a message with no To still composes", async () => {
+    const c = new StubCore();
+    c.radio.worked = new Set(['mars', 'amateur']);
+    c.settings.book.push({ ...HAM, members: [] });
+    const handle = c.handle.bind(c);
+    const own: Record<string, string> = { mars: 'QQM491', amateur: 'QQA491' };
+    c.handle = (req) => {
+      const r = handle(req);
+      const sv = String(req.service ?? '');
+      if (req.cmd !== 'compose_form' || !r.ok || !own[sv]) return r;
+      const fields = (r.fields as FormField[]).map((f) => ({ ...f, default: String(f.default ?? '').replace(/AAM491/g, own[sv]) }));
+      return { ...r, fields };
+    };
+    setup({}, c);
+    await openMore();
+    // No To yet: the form for no service, and it composes.
+    expect(c.calls.filter((x) => x.cmd === 'compose_form').every((x) => !('service' in x))).toBe(true);
+    expect(screen.getByTestId('shown-originator').textContent).toContain('AAM491');
+    type('f-subject', 'NET CHECK-IN');
+    fireEvent.blur(screen.getByTestId('f-subject'));
+    await waitFor(() => expect(c.calls.filter((x) => x.cmd === 'compose_check').at(-1)).toMatchObject({ subj: 'NET CHECK-IN', originator: 'AAM491' }));
+    // To changes the service, and the form follows it: each service's own address.
+    type('f-to_station', 'PRAC-HAM');
+    await waitFor(() => expect(screen.getByTestId('shown-originator').textContent).toContain('QQA491'));
+    expect(c.calls.filter((x) => x.cmd === 'compose_form').at(-1)).toMatchObject({ service: 'amateur' });
+    type('f-to_station', 'PRAC-TWO');
+    await waitFor(() => expect(screen.getByTestId('shown-originator').textContent).toContain('QQM491'));
+    // Another service alone keeps what is typed.
+    expect((screen.getByTestId('f-subject') as HTMLInputElement).value).toBe('NET CHECK-IN');
+    // Sent at once after To moves it to another service, before that service's form is on screen:
+    // the send still goes with the form of its own service, its address in every originator line.
+    type('f-to_station', 'PRAC-HAM');
+    await waitFor(() => expect(screen.getByTestId('shown-originator').textContent).toContain('QQA491'));
+    type('f-to_station', 'PRAC-TWO');
+    type('f-text', 'ALL WELL HERE');
+    sendIt();
+    await screen.findByTestId('confirm');
+    expect(sends(c)).toHaveLength(1);
+    expect(sends(c)[0]).toMatchObject({ service: 'mars', routing: 'PRAC-TWO', originator: 'QQM491' });
+    expect(String(sends(c)[0].from)).toContain('QQM491');
+    expect(String(sends(c)[0].msgid_from)).toContain('QQM491');
+    expect(JSON.stringify(sends(c)[0])).not.toContain('AAM491');
+  });
+
   it('addresses of two services are refused before any question: one send is one service', async () => {
     const c = station('both');
-    await screen.findByTestId('shown-routing');
+    await openMore();
     type('f-to_station', 'PRAC-TWO PRAC-HAM');
     type('f-subject', 'S');
     type('f-text', 'T');
-    await waitFor(() => expect(screen.getByTestId('shown-service').textContent).toMatch(/^Servicetwo services \(amateur, mars\)/));
+    await waitFor(() => expect(screen.getByTestId('shown-service').textContent).toBe(sheetT('shown-service-label') + sheetT('compose-service-mixed', { services: 'amateur, mars' })));
     sendIt();
-    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toBe('not sent: To names stations of two services (amateur, mars): send each service its own message'));
+    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toBe(sheetT('compose-say-mixed', { services: "amateur, mars" })));
     expect(screen.queryByTestId('confirm')).toBeNull();
     expect(sends(c)).toEqual([]);
   });
@@ -359,7 +415,7 @@ describe('MSG-COMPOSE: the procedure', () => {
 
   it('Free form, by keys: Alt+T, Free form, Alt+R, ACP 127 plaindress; the form, the check and the send go in it', async () => {
     const c = setup();
-    await screen.findByTestId('shown-routing');
+    await openMore();
     type('f-to_station', 'AAM492');
     type('f-subject', 'NET CHECK-IN');
     type('f-text', 'ALL WELL HERE');
@@ -367,7 +423,7 @@ describe('MSG-COMPOSE: the procedure', () => {
     expect(document.activeElement?.getAttribute('data-testid')).toBe('f-template');
     type('f-template', 'FREE_FORM');
     await waitFor(() => expect(last(c, 'compose_form')).toMatchObject({ template: 'FREE_FORM' }));
-    await waitFor(() => expect(options()).toEqual(['16L station to station, full (16L_P2P_FULL), the usual one', 'ACP 127 plaindress (ACP127_PLAINDRESS)']));
+    await waitFor(() => expect(options()).toEqual([t('compose-proc-name', { title: '16L station to station, full', id: '16L_P2P_FULL' }) + t('f-procedure-usual'), t('compose-proc-name', { title: 'ACP 127 plaindress', id: 'ACP127_PLAINDRESS' })]));
     expect(procValue()).toBe('16L_P2P_FULL');
     key('r', { altKey: true });
     expect(document.activeElement?.getAttribute('data-testid')).toBe('f-procedure');
@@ -385,7 +441,7 @@ describe('MSG-COMPOSE: the procedure', () => {
 
   it("the default stays the template's usual one: no procedure is sent until one is picked, and a new template goes back to its own", async () => {
     const c = setup({ draft: { template: 'FREE_FORM' } });
-    await screen.findByTestId('shown-routing');
+    await openMore();
     await waitFor(() => expect(options()).toHaveLength(2));
     expect(procValue()).toBe('16L_P2P_FULL');
     type('f-to_station', 'AAM492');
@@ -397,14 +453,15 @@ describe('MSG-COMPOSE: the procedure', () => {
     type('f-procedure', 'ACP127_PLAINDRESS');
     await waitFor(() => expect(last(c, 'compose_form')).toMatchObject({ procedure: 'ACP127_PLAINDRESS' }));
     type('f-template', 'GENADMIN_SIMPLE');
-    await waitFor(() => expect(last(c, 'compose_form')).toEqual({ cmd: 'compose_form', template: 'GENADMIN_SIMPLE' }));
-    expect(options()).toEqual(['16L station to station, full (16L_P2P_FULL), the usual one']);
+    // To is typed, so the form is for the message's service (its own address's defaults).
+    await waitFor(() => expect(last(c, 'compose_form')).toEqual({ cmd: 'compose_form', template: 'GENADMIN_SIMPLE', service: 'mars' }));
+    expect(options()).toEqual([t('compose-proc-name', { title: '16L station to station, full', id: '16L_P2P_FULL' }) + t('f-procedure-usual')]);
     // Picking the usual one again is no pick.
     type('f-template', 'FREE_FORM');
     await waitFor(() => expect(options()).toHaveLength(2));
     type('f-procedure', 'ACP127_PLAINDRESS');
     type('f-procedure', '16L_P2P_FULL');
-    await waitFor(() => expect(last(c, 'compose_form')).toEqual({ cmd: 'compose_form', template: 'FREE_FORM' }));
+    await waitFor(() => expect(last(c, 'compose_form')).toEqual({ cmd: 'compose_form', template: 'FREE_FORM', service: 'mars' }));
   });
 
   it("only the procedures the service's formats allow; a pick the service leaves out goes back, and is never sent", async () => {
@@ -412,7 +469,7 @@ describe('MSG-COMPOSE: the procedure', () => {
     const base = c.services.bind(c);
     c.services = () => base().map((x) => (x.service === 'mars' ? { ...x, formats: ['16L_P2P_FULL'] } : x));
     setup({ draft: { template: 'FREE_FORM' } }, c);
-    await screen.findByTestId('shown-routing');
+    await openMore();
     await waitFor(() => expect(options()).toHaveLength(2));
     // No service settled yet: the template's whole list, and the core's check is the guard.
     type('f-procedure', 'ACP127_PLAINDRESS');
@@ -420,8 +477,12 @@ describe('MSG-COMPOSE: the procedure', () => {
     type('f-to_station', 'PRAC-TWO');
     await waitFor(() => expect(screen.getByTestId('shown-service').textContent).toBe(sheetT('shown-service-label') + sheetT('compose-service-book', { name: 'MARS' })));
     await waitFor(() => expect(procValue()).toBe('16L_P2P_FULL'));
-    expect(options()).toEqual(['16L station to station, full (16L_P2P_FULL), the usual one']);
-    expect(screen.getByTestId('help-line').textContent).toBe('Procedure is now 16L station to station, full (16L_P2P_FULL): the MARS service does not take ACP 127 plaindress (ACP127_PLAINDRESS)');
+    expect(options()).toEqual([t('compose-proc-name', { title: '16L station to station, full', id: '16L_P2P_FULL' }) + t('f-procedure-usual')]);
+    expect(screen.getByTestId('help-line').textContent).toBe(sheetT('compose-say-procedure-follows', {
+      name: sheetT('compose-proc-name', { title: '16L station to station, full', id: '16L_P2P_FULL' }),
+      service: 'MARS',
+      was: sheetT('compose-proc-name', { title: 'ACP 127 plaindress', id: 'ACP127_PLAINDRESS' }),
+    }));
     type('f-text', 'ALL WELL HERE');
     key('Enter', { ctrlKey: true });
     await screen.findByTestId('confirm');
@@ -430,7 +491,7 @@ describe('MSG-COMPOSE: the procedure', () => {
 
   it('no procedure change while a question is open (N12)', async () => {
     setup({ draft: { template: 'FREE_FORM' } });
-    await screen.findByTestId('shown-routing');
+    await openMore();
     type('f-to_station', 'AAM492');
     type('f-text', 'T');
     key('Enter', { ctrlKey: true });
@@ -478,11 +539,12 @@ describe('MSG-COMPOSE: a required field with no default is asked', () => {
     expect(screen.getByTestId('help-line').textContent).toBe('Area: Where: your region or area. Example: PRACTICE AREA');
     // Every other field stays shown, filled in; the area is not in that table.
     expect(screen.queryByTestId('shown-area')).toBeNull();
+    await openMore(); // Country is not one the standards set: the new profile folds it
     expect(screen.getByTestId('shown-country').textContent).toContain('US');
     type('f-to_station', 'AAM492');
     type('f-text', 'PRAC-A AT 1201Z');
     fireEvent.keyDown(screen.getByTestId('f-text'), { key: 'Enter', ctrlKey: true });
-    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toMatch(/^not sent: Area is empty\./));
+    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toBe(t('compose-say-not-sent', { why: 'Area is empty. Where: your region or area.' })));
     expect(document.activeElement).toBe(area);
     expect(screen.getByTestId('issue-more-area').textContent).toMatch(/^Area is empty\./);
     expect(sends(c)).toEqual([]);
@@ -498,9 +560,70 @@ describe('MSG-COMPOSE: a required field with no default is asked', () => {
     expect((await screen.findByText(/The form can.t be read: General admin message isn't sent as ACP 127 plaindress/)).textContent).toBeTruthy();
     expect(screen.getByTestId('blind-note')).toBeTruthy();
     fireEvent.change(screen.getByTestId('f-template'), { target: { value: 'FREE_FORM' } });
-    await screen.findByTestId('shown-routing');
+    await openMore();
     expect(screen.queryByText(/The form can.t be read/)).toBeNull();
     expect(screen.queryByTestId('blind-note')).toBeNull();
     expect((screen.getByTestId('f-text') as HTMLTextAreaElement).className).not.toMatch(/secret/);
+  });
+});
+
+describe('MSG-COMPOSE: the rows the standards set stay in view, the rest fold (E15)', () => {
+  // AM 6 Net Plan Annex J, J.1.3, Table J-1, format line 5; ACP 127(G) para 150: the nine shown rows.
+  const STANDARD = ['routing', 'to', 'prec', 'originator', 'from', 'msgid_from', 'class', 'dtg', 'serial'];
+  const FOLDED = ['info', 'channel', 'to_station', 'wrap', 'exer', 'route', 'service', 'key'];
+  const seen = (k: string) => screen.queryByTestId(`shown-${k}`) !== null;
+  const shownKey = () => (screen.getByTestId('shown-more-value')).textContent;
+  const alt = (k: string) => fireEvent.keyDown(window, { key: k, altKey: true });
+
+  it('the new profile shows the 9 standard rows and one line for the 8 more; Alt+M opens them, Alt+M closes them', async () => {
+    setProfile('new');
+    setup({ screen: 'MSG-COMPOSE' });
+    await screen.findByTestId('shown-routing');
+    for (const k of STANDARD) expect(seen(k), k).toBe(true);
+    for (const k of FOLDED) expect(seen(k), k).toBe(false);
+    expect(screen.getByTestId('shown-more-label').textContent).toBe(t('shown-more-label', { n: 8 }));
+    expect(shownKey()).toBe(t('shown-more-opens', { key: 'Alt+M' }));
+    alt('m');
+    for (const k of [...STANDARD, ...FOLDED]) expect(seen(k), k).toBe(true);
+    expect(shownKey()).toBe(t('shown-more-closes', { key: 'Alt+M' }));
+    alt('m');
+    for (const k of FOLDED) expect(seen(k), k).toBe(false);
+    expect(shownKey()).toBe(t('shown-more-opens', { key: 'Alt+M' }));
+  });
+
+  it('the standard rows fill in as the member types: precedence follows its choice, To fills the addressee rows', async () => {
+    setProfile('new');
+    setup({ screen: 'MSG-COMPOSE' });
+    await screen.findByTestId('shown-routing');
+    fireEvent.change(screen.getByTestId('f-to_station'), { target: { value: 'aam492' } });
+    fireEvent.change(screen.getByTestId('f-prec'), { target: { value: 'P' } });
+    expect(screen.getByTestId('shown-to').textContent).toContain(t('shown-derived-value', { to: 'AAM492' }));
+    expect(screen.getByTestId('shown-prec').textContent).toContain('Priority (PRECEDENCE P)');
+  });
+
+  it('a folded row is not asked and the send is unchanged: the folded values still go in the request', async () => {
+    setProfile('new');
+    const c = setup({ screen: 'MSG-COMPOSE' });
+    await screen.findByTestId('shown-routing');
+    fireEvent.change(screen.getByTestId('f-to_station'), { target: { value: 'AAM492' } });
+    fireEvent.change(screen.getByTestId('f-subject'), { target: { value: 'NET CHECK-IN' } });
+    fireEvent.change(screen.getByTestId('f-text'), { target: { value: 'ALL WELL HERE' } });
+    fireEvent.keyDown(screen.getByTestId('f-text'), { key: 'Enter', ctrlKey: true });
+    await screen.findByTestId('confirm');
+    fireEvent.keyDown(window, { key: 'y' });
+    await waitFor(() => expect(c.calls.filter((x) => x.cmd === 'compose_send')).toHaveLength(1));
+    expect(c.calls.find((x) => x.cmd === 'compose_send')).toMatchObject({ routing: 'AAM492', to: 'AAM492', wrap: 'N', exer: '' });
+  });
+
+  it('classic is unchanged: every row shown, no fold line, Alt+M does nothing', async () => {
+    setProfile('classic');
+    const c = new StubCore();
+    c.settings.op.op['screen-profile'] = 'classic:en';
+    setup({ screen: 'MSG-COMPOSE' }, c);
+    await screen.findByTestId('shown-routing');
+    for (const k of [...STANDARD, ...FOLDED]) expect(seen(k), k).toBe(true);
+    expect(seen('more')).toBe(false);
+    alt('m');
+    for (const k of [...STANDARD, ...FOLDED]) expect(seen(k), k).toBe(true);
   });
 });

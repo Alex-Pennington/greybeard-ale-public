@@ -2,6 +2,7 @@
 // one shows its sentence with each path replaced by "(path not shown)", on the radio screens and on
 // FORMS, FORM-EDIT and KEYS; (2) N10's typed check: an unknown-origin form's question takes its ID,
 // typed on the keyboard, then Enter, before a keyboard y counts.
+import { t } from '../../sheet';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../../App';
@@ -44,11 +45,14 @@ describe('no path the core sends reaches the page', () => {
     await waitFor(() => expect(body()).toContain(`no word log at ${pathNotShown()}`));
     expect(body()).not.toMatch(/\/var\/lib|words\.jsonl/);
     for (const id of ['HEARD', 'HEALTH', 'DETAILS', 'MAIN', 'SETTINGS', 'CAPTURES', 'RADIO']) {
-      fireEvent.click(screen.getByTestId(id === 'MAIN' ? 'rail-MAIN' : `rail-${id}`));
+      // The rail is on MAIN only: go to MAIN by the bar's q Start, then to the screen by its rail entry.
+      if (screen.queryByTestId('action-q')) fireEvent.click(screen.getByTestId('action-q'));
+      if (id !== 'MAIN') fireEvent.click(screen.getByTestId(`rail-${id}`));
       await screen.findByTestId(`screen-${id}`);
       await new Promise((r) => setTimeout(r, 50));
       expect(body(), id).not.toMatch(/\/var\/lib|words\.jsonl/);
     }
+    fireEvent.click(screen.getByTestId('action-q'));
     fireEvent.click(screen.getByTestId('rail-DETAILS'));
     await waitFor(() => expect(screen.getByTestId('details-calls').textContent).toContain(`no word log at ${pathNotShown()}`));
   });
@@ -63,11 +67,13 @@ describe('no path the core sends reaches the page', () => {
     await waitFor(() => expect(body()).toContain(`the form can't be read: can't read ${pathNotShown()}`));
     cleanup();
     setup({ screen: 'KEYS' }, core);
-    await waitFor(() => expect(body()).toContain(`the keymaster list can't be read: can't read ${pathNotShown()}`));
+    await waitFor(() => expect(body()).toContain(t('keys-error', { why: `can't read ${pathNotShown()}` })));
     expect(body()).not.toMatch(/\/srv\/db/);
     // A card's source and a result's path, too.
-    expect(keyRows(null, { cards: [{ station: 'AAM493', fingerprint: 'X', checked: false, source: '/media/stick/CARD.TXT' }] })[0].note).toBe(`NOT CHECKED, from ${pathNotShown()}`);
-    expect(resultLines({ ok: true, result: { written: '/media/stick/CARD.TXT' } })).toEqual([`written: ${pathNotShown()}`]);
+    expect(keyRows(null, { cards: [{ station: 'AAM493', fingerprint: 'X', checked: false, source: '/media/stick/CARD.TXT' }] })[0].note).toBe(t('keys.card-note', {
+      checked: t('keys.not-checked'), keymaster: '', from: t('keys.from', { source: pathNotShown() }),
+    }));
+    expect(resultLines({ ok: true, result: { written: '/media/stick/CARD.TXT' } })).toEqual([t('form-edit.result-line', { k: 'written', v: pathNotShown() })]);
   });
 });
 
@@ -88,7 +94,7 @@ describe('N10: the typed check of an unknown-origin form', () => {
     const got = await api.form_get({ form: 'WX_NET' });
     const asked: ConfirmSpec[] = [];
     askSubmit((s) => void asked.push(s), api, { form: 'WX_NET', title: 'Weather', origin: 'edited here', fields: got.fields as FormField[], values: { name: 'X' }, fixed: {}, actions: got.actions as FormAction[], service: 'mars', refuse: () => {}, after: () => {} });
-    expect(asked[0]).toMatchObject({ gate: 'traffic', typed: 'WX_NET', question: 'Type WX_NET, Enter, then y to run it.' });
+    expect(asked[0]).toMatchObject({ gate: 'traffic', typed: 'WX_NET', question: t('forms-gates.type-question', { form: 'WX_NET' }) });
     const built: ConfirmSpec[] = [];
     askSubmit((s) => void built.push(s), api, { form: 'BOOK', title: 'Book', origin: 'built in', fields: [], values: {}, fixed: {}, actions: [{ cmd: 'book_put' }], refuse: () => {}, after: () => {} });
     expect(built[0].typed).toBeUndefined();

@@ -15,6 +15,9 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import emcon_leg as el  # noqa: E402
+import gale_sheet  # noqa: E402
+
+W = gale_sheet.words   # a stand-in kiosk draws the default profile's words, as a kiosk does
 
 SVC = "amateur"
 
@@ -163,18 +166,140 @@ class Reads(unittest.TestCase):
 
 
 class ScreenWords(unittest.TestCase):
-    def test_the_settings_lines_read_both_profiles_words(self):
-        """SETTINGS' radio silence and ALE answers lines match the ON and OFF words each profile's sheet draws (Task
-        1.8: OFF in new, off in classic), and each reads back as "ON" or "off"."""
+    def test_the_settings_lines_read_by_the_entry_their_word_draws(self):
+        """SETTINGS' radio silence and ALE answers lines are read by the entry their state word names (settings-emcon,
+        settings-ale: .on or .off), whatever words each profile draws (Task 1.8: OFF in new, off in classic), and each
+        reads back as "ON" or "off"; one line's word is never read as the other's."""
+        import agent_walk as aw
         import gale_sheet
-        for p in ("classic", "new"):
-            for line_rx, on_words, tag in ((el.EMCON_LINE, el.EMCON_ON, "settings-emcon"), (el.ALE_LINE, el.ALE_ON, "settings-ale")):
+        for p in gale_sheet.profiles():
+            for read, tag, other in ((el.emcon_line, "settings-emcon", aw.ale_line), (aw.ale_line, "settings-ale", el.emcon_line)):
                 for state, want in (("on", "ON"), ("off", "off")):
                     word = gale_sheet.words(f"{tag}.{state}", profile=p)
                     line = gale_sheet.words(f"{tag}.before", profile=p) + word + gale_sheet.words(f"{tag}.after.on", profile=p)
-                    m = line_rx.search("SETTINGS\n" + line + "\n")
-                    self.assertIsNotNone(m, (p, line))
-                    self.assertEqual(el.state_word(m, on_words), want, (p, line))
+                    text = "SETTINGS\n" + line + "\n" + aw.tags_text(
+                        [{"tid": tag, "text": line}, {"id": f"{tag}.{state}", "in": tag, "text": word}])
+                    self.assertEqual(read(text), want, (p, line))
+                    self.assertIsNone(other(text), (p, line))
+                    self.assertIsNone(read("SETTINGS\n" + line + "\n" + aw.tags_text([])), "words with no tag: not read")
+
+    def test_the_routing_value_reads_by_its_entry(self):
+        """BBS-ROUTES' routing value (routes-routing) reads by the entry it names: bbs-value.on or .off; unknown
+        (bbs-routes.unknown) or no such element reads None."""
+        import agent_walk as aw
+        import gale_sheet
+        for p in gale_sheet.profiles():
+            for tag, want in (("bbs-value.on", "ON"), ("bbs-value.off", "OFF"), ("bbs-routes.unknown", None)):
+                text = aw.tags_text([{"tid": "routes-routing", "id": tag, "in": "routes-top-routing",
+                                      "text": gale_sheet.words(tag, profile=p)}])
+                self.assertEqual(el.routing_shown(text), want, (p, tag))
+        self.assertIsNone(el.routing_shown(aw.tags_text([])))
+
+
+class SettingsKiosk:
+    """SETTINGS, BBS-ROUTES and BBS-SETUP on a kiosk, drawn from the sheet with their tags, as the leg's walks drive
+    them (parity/Settings.tsx, BbsRoutes.tsx, BbsSetup.tsx, confirm/ConfirmPanel.tsx): e asks radio silence's
+    question, o on BBS-ROUTES asks routing's (or turns it OFF at once while ON), y answers it. Its core's status holds
+    the standing modes."""
+
+    def __init__(self, emcon=False, routing=False, grants=()):
+        self.station, self.emcon, self.routing, self.grants = "gangleri", emcon, routing, list(grants)
+        self.screen, self.layer, self.question, self.pressed = "MAIN", "Operate", None, []
+
+    # its io: the walk runs on it, and the core reads its grants
+    def walk(self, fn):
+        return fn(self)
+
+    def api(self, req):
+        assert req["cmd"] == "status", req
+        return {"ok": True, "keying": {"standing": list(self.grants)}}
+
+    def do(self, req):
+        if req["op"] != "keys":
+            return {"text": self.text()}
+        k = req["keys"][0]
+        self.pressed.append(k)
+        if self.question:
+            q, self.question = self.question, None
+            if k == "y":
+                q[1]()
+        elif k == "F8":
+            self.layer = "Operate" if self.layer == "Station setup" else "Station setup"
+        elif k == "F10":
+            self.screen = "MAIN"
+        elif self.screen == "MAIN" and self.layer == "Station setup" and k in ("x", "u", "b"):
+            self.screen = {"x": "SETTINGS", "u": "BBS-ROUTES", "b": "BBS-SETUP"}[k]
+        elif self.screen == "SETTINGS" and k == "e":
+            self.question = ("act.emcon.off.ask" if self.emcon else "act.emcon.on.ask",
+                             lambda: setattr(self, "emcon", not self.emcon))
+        elif self.screen == "BBS-ROUTES" and k == "o":
+            if self.routing:
+                self.routing = False
+            else:
+                self.question = ("bbs-acts.ron-question", self.route)
+        else:
+            raise AssertionError(f"the walk pressed {k} on {self.screen}")
+        return {}
+
+    def route(self):
+        self.routing = True
+        self.grants.append("routing")
+
+    def text(self):
+        import agent_walk as aw
+        layer = "layer.operate" if self.layer == "Operate" else "layer.station"
+        els = [{"tid": "screen-id", "text": self.screen}, {"tid": "layer", "id": layer, "text": W(layer)}]
+        if self.screen == "SETTINGS":
+            for tag, on in (("settings-emcon", self.emcon), ("settings-ale", False)):
+                word = f"{tag}.on" if on else f"{tag}.off"
+                line = W(f"{tag}.before") + W(word) + W(f"{tag}.after.off" if on else f"{tag}.after.on")
+                els += [{"tid": tag, "text": line}, {"id": word, "in": tag, "text": W(word)}]
+        if self.screen == "BBS-ROUTES":
+            tag = "bbs-value.on" if self.routing else "bbs-value.off"
+            els.append({"tid": "routes-routing", "id": tag, "in": "routes-top-routing", "text": W(tag)})
+        if self.screen == "BBS-SETUP":
+            names = ", ".join(W("keying.grant", {"mode": W(f"mode.{m}"), "service": "amateur"}) for m in self.grants)
+            els.append({"tid": "bbs-standing", "id": "bbs-standing", "text": W("bbs-standing") + (names or W("keying.none"))})
+        if self.question:
+            els += [{"tid": "confirm-question", "id": self.question[0], "in": "confirm", "text": W(self.question[0])},
+                    {"tid": "confirm-no", "in": "confirm", "text": "N No (default)"}]
+        return "\n".join(e["text"] for e in els) + "\n" + aw.tags_text(els)
+
+
+class KioskWalk(unittest.TestCase):
+    """KioskWalks on a stand-in kiosk: what each act presses, and what it reads back, by tag."""
+
+    def setUp(self):
+        import agent_walk as aw
+        for name, value in (("ARM_S", 0), ("ALE_LINE_S", 0)):
+            self.addCleanup(setattr, aw, name, getattr(aw, name))
+            setattr(aw, name, value)
+
+    def test_emcon_on_then_off_and_the_screen_read(self):
+        k = SettingsKiosk()
+        w = el.KioskWalks(k, "amateur")
+        self.assertEqual(w.screen(1), {"emcon": "off", "ale": "off", "grants": "none"})
+        self.assertEqual(w.emcon(True), "SETTINGS e, y to act.emcon.on.ask: radio silence ON (pressed F8 F10 x e y F10 F8)")
+        self.assertTrue(k.emcon)
+        self.assertEqual(w.screen(1)["emcon"], "ON")
+        w.emcon(False)
+        self.assertFalse(k.emcon)
+        k.grants = ["machine"]
+        self.assertEqual(w.screen(1)["grants"], W("keying.grant", {"mode": W("mode.machine"), "service": "amateur"}))
+
+    def test_emcon_already_as_wanted_is_a_driver_error_and_the_kiosk_is_left_home(self):
+        import agent_walk as aw
+        k = SettingsKiosk(emcon=True)
+        with self.assertRaises(aw.DriverError):
+            el.KioskWalks(k, "amateur").emcon(True)
+        self.assertEqual((k.screen, k.layer), ("MAIN", "Operate"))
+
+    def test_routing_on_with_no_grant_is_turned_off_then_granted(self):
+        k = SettingsKiosk(routing=True)
+        said = el.KioskWalks(k, "amateur").grant_routing()
+        self.assertEqual(said, "BBS-ROUTES: routing was ON with no grant: turned OFF first; routing ON (y) "
+                               "(pressed F8 F10 u o o y F10 F8)")
+        self.assertEqual((k.routing, k.grants), (True, ["routing"]))
 
 
 class StationCheck(unittest.TestCase):

@@ -20,11 +20,12 @@ import { StubAle } from './stub-ale';
 import { StubRoundtrip } from './stub-roundtrip';
 import { bookKey } from './records';
 import { CANCEL_FROM, HOLD_FROM, RELEASE_FROM, REQUEUE_FROM } from './outbox-states';
-import { STATION_LOG, TABLES, tableOf } from './stub-tables';
+import { firstTable, STATION_LOG, TABLES, tableOf } from './stub-tables';
 
 export const STUB_STATION = 'AAM491';
 /** As the real core names its gale-tx route: `greybeard-ale 110a <mode> via <tx program>`. */
 export const STUB_ROUTE = 'greybeard-ale 110a 600S via gale-tx';
+const AIR_SERVICE = firstTable((table) => table.transmit && table.automatic_modes.includes('ale')).service;
 
 /**
  * An in-box or out-box row as the real core's `list` gives it (checked against appliance-core
@@ -147,6 +148,16 @@ function pickProc(template: string, asked: unknown): { proc: string } | { error:
   return { proc };
 }
 
+/** How many bytes a decode's escaped body stands for (the core's api_inbox.cpp heard.bytes). */
+function escapedBytes(body: string): number {
+  let n = 0;
+  for (let i = 0; i < body.length; i++, n++) {
+    if (body[i] !== '\\' || i + 1 >= body.length) continue;
+    i += body[i + 1] === 'x' ? 3 : 1;
+  }
+  return n;
+}
+
 /** The fields `list` and `pending` send for a row (the row without what only `get` carries). */
 const LIST_KEYS = ['record', 'id', 'direction', 'dtg', 'prec', 'from', 'to', 'serial', 'type', 'state', 'core_state', 'mine', 'read',
   'processed', 'discarded', 'delivered', 'format_error', 'enciphered', 'tag', 'corrected', 'created_at', 'qsl'] as const;
@@ -154,6 +165,9 @@ const LIST_KEYS = ['record', 'id', 'direction', 'dtg', 'prec', 'from', 'to', 'se
 export function listRow(r: Row): Record<string, unknown> {
   const row: Record<string, unknown> = Object.fromEntries(LIST_KEYS.map((k) => [k, Array.isArray(r[k]) ? [...(r[k] as string[])] : r[k]]));
   row.unverified = !!r.unverified;
+  // A modem decode says how it was heard and what it holds (docs/api.md, heard): the reception's
+  // waveform, mode, channel label and radio, the burst's size (each escape is one byte), text or not.
+  if (r.unverified) row.heard = { waveform: '110A', mode: '600S', channel: 'PRAC-A', radio: 'ft897d', bytes: escapedBytes(r.body), text: !/\\x/.test(r.body) };
   row.delivery_state = deliveryState(r);
   row.state = dispositionLabel(r) ?? r.state;
   // 7a715fc's in-box fields: the receipt K queued, whether it takes one, and the frame's own acknowledgement.
@@ -362,6 +376,7 @@ export class StubCore {
   });
   /** The operator's ALE call (the core's docs/api.md, "ALE calls"): stub-ale.ts. */
   ale = new StubAle({
+    service: AIR_SERVICE,
     now: () => this.now(), conn: () => this.conn, emcon: () => this.emcon, training: () => this.training,
     sendChannel: (svc) => (TABLES.some((t) => t.service === svc) ? this.sendChannel[svc] ?? '' : null),
     channelOf: (svc, ch) => {
@@ -423,9 +438,19 @@ export class StubCore {
    */
   writes = true;
   writeTickMs = 100;
+  /**
+   * The turnaround gap (core tx_gap): while the air is not clear a queued message is not written,
+   * and its row says so with held_for_gap_s (docs/api.md, queue). Tests set the end (ms since epoch).
+   */
+  gapHeldUntil = 0;
+  private gapLeftS(m: Row): number {
+    const left = this.gapHeldUntil - Date.now();
+    return m.direction === 'out' && m.core_state === 'queued' && left > 0 ? Math.ceil(left / 1000) : 0;
+  }
   private writeTick(id: string): void {
     setTimeout(() => {
       const m = this.outbox.find((r) => r.id === id);
+      if (m && this.gapLeftS(m) > 0) return this.writeTick(id);
       if (this.writes && m && m.core_state === 'queued') m.core_state = 'written';
     }, this.writeTickMs);
   }
@@ -508,7 +533,7 @@ export class StubCore {
    * dev server's /__stub_air (vite.config.ts stubAir), for the round-trip suite (ROADMAP 2026-11-30
    * 08:59Z, rule 2). A message sent goes to its addressee; one received there is a K-able in-box
    * row; its receipt, sent, comes back and the first station's out row is receipted. airOwn is this
-   * station's address, "" off; the peer is in the book, in the amateur service.
+   * station's address, "" off; the peer starts in the book under the practice air service.
    */
   airOwn = '';
   private airLast = 0;
@@ -517,7 +542,7 @@ export class StubCore {
   startAir(own: string, peer: string): void {
     this.airOwn = own;
     if (peer && !this.settings.book.some((b) => b.call === peer)) {
-      this.settings.book.push({ name: 'PEER STATION', kind: 'station', call: peer, ri: '', ale: peer, members: [], note: '', source: 'local', service: 'amateur' });
+      this.settings.book.push({ name: 'PEER STATION', kind: 'station', call: peer, ri: '', ale: peer, members: [], note: '', source: 'local', service: AIR_SERVICE });
     }
     setInterval(() => void this.airPull(), 1000);
   }
@@ -529,7 +554,7 @@ export class StubCore {
   /** A message of ours went: onto the air, to its addressee. */
   async airSend(m: Row): Promise<void> {
     const frame = { to: m.to, from: this.airOwn, kind: m.airReceiptFor ? 'receipt' : 'msg', out_id: m.id,
-      receipt_for: m.airReceiptFor ?? '', service: m.service ?? 'amateur', body: m.body };
+      receipt_for: m.airReceiptFor ?? '', service: m.service ?? AIR_SERVICE, body: m.body };
     await airPost(frame);
   }
 
@@ -931,7 +956,7 @@ export class StubCore {
     return { ok: true, stream, events, last };
   }
 
-  /** report as the real core: UTC days, both included; lines of 69 or fewer; COMTRAFSUM has a draft. */
+  /** report as the real core: UTC days, both included; lines of 69 or fewer; COMTRAFICSUM has a draft. */
   private report(req: CoreRequest): CoreReply {
     const kind = String(req.kind ?? '');
     if (!['station_log', 'comtrafstat', 'comtrafsum'].includes(kind)) return { ok: false, error: 'kind is station_log, comtrafstat or comtrafsum' };
@@ -961,11 +986,11 @@ export class StubCore {
       // 4477ef6: SENT counts a message that went on the air (sent, acknowledged, or unacked: a send is recorded);
       // one written and not keyed yet, queued or held is not sent.
       const wentOut = this.outbox.filter((r) => ['sent', 'acked', 'unacked'].includes(r.core_state)).length;
-      lines = [`COMTRAFSUM ${this.station} ${from} TO ${to}`, `RECEIVED  Z 0    O 0    P 1    R ${n - 1}    TOTAL ${n}`,
+      lines = [`COMTRAFICSUM ${this.station} ${from} TO ${to}`, `RECEIVED  Z 0    O 0    P 1    R ${n - 1}    TOTAL ${n}`,
         `SENT      Z 0    O 0    P 0    R ${wentOut}    TOTAL ${wentOut}`, `LINK ACKNOWLEDGED ${this.outbox.filter((r) => r.core_state === 'acked').length}  FAILED OR EXPIRED ${this.outbox.filter((r) => ['failed', 'expired'].includes(r.core_state)).length}`,
         `OVERHEARD 0  FORMATTING ERRORS ${this.errorRows.length}`, `PROCESSED ${this.inbox.filter((r) => r.processed).length}  DISCARDED 0`, `PENDING ACTION NOW ${pend}`];
       // As the real core 76390b1: the draft's text is the report without its heading line.
-      draft = { template: 'FREE_FORM', prec: 'R', subject: `COMTRAFSUM ${from} TO ${to}`, text: lines.slice(1).map((l) => `${l}\n`).join('') };
+      draft = { template: 'FREE_FORM', prec: 'R', subject: `COMTRAFICSUM ${from} TO ${to}`, text: lines.slice(1).map((l) => `${l}\n`).join('') };
     }
     // As the real core: every line of the text and of each page ends with a newline.
     const pages: string[] = [];
@@ -1167,6 +1192,7 @@ export class StubCore {
             id: m.id, direction: 'out', from: m.from, to: m.to, prec: m.prec, precedence: PREC_WORD[m.prec] ?? m.prec,
             state: m.core_state, attempts: m.attempts, sends: 0, created_at: m.created_at, updated_at: m.created_at,
             delivery_state: deliveryState(m), receipted: !!m.receipted, receipt: m.receipt ? { ...m.receipt } : null,
+            ...(this.gapLeftS(m) ? { held_for_gap_s: this.gapLeftS(m) } : {}),
           })).reverse(),
         };
       case 'get': {
@@ -1183,6 +1209,7 @@ export class StubCore {
             state: m.core_state, attempts: m.attempts, sends: 0, created_at: m.created_at, updated_at: m.created_at, body: m.body,
             service: m.service ?? STATION_LOG.service, world: m.service ?? STATION_LOG.service,
             ...(m.direction === 'out' ? { delivery_state: deliveryState(m), receipted: !!m.receipted, receipt: m.receipt ? { ...m.receipt } : null } : {}),
+            ...(this.gapLeftS(m) ? { held_for_gap_s: this.gapLeftS(m) } : {}),
             ...(m.direction === 'in' ? { receipt_for: m.receipt_for ?? '' } : {}),
           }],
           inbox: [listRow(m)],
@@ -1532,7 +1559,7 @@ export class StubCore {
       }
       case 'standing_prepare': {
         const mode = s('mode');
-        if (!['machine', 'routing', 'auto_qsl', 'ale'].includes(mode)) return { ok: false, error: 'mode: machine, routing, auto_qsl or ale' };
+        if (!['machine', 'routing', 'auto_qsl', 'ale', 'ale_follow_on'].includes(mode)) return { ok: false, error: 'mode: machine, routing, auto_qsl or ale' };
         if (this.emcon) return { ok: false, error: 'EMCON is on: no standing grant' };
         // The mode's service is named; none is never read as any default (api_key.cpp).
         if (!s('service')) return { ok: false, error: 'give the service the mode is for (service)' };
@@ -1549,7 +1576,7 @@ export class StubCore {
       case 'standing_off': {
         // The core turns the mode off at once and revokes it (the core's api_key.cpp, standing_off).
         const mode = s('mode');
-        if (!['machine', 'routing', 'auto_qsl', 'ale', 'all'].includes(mode)) return { ok: false, error: 'mode: machine, routing, auto_qsl, ale or all' };
+        if (!['machine', 'routing', 'auto_qsl', 'ale', 'ale_follow_on', 'all'].includes(mode)) return { ok: false, error: 'mode: machine, routing, auto_qsl, ale or all' };
         if (mode === 'all') this.standing.clear();
         else this.standing.delete(mode);
         const gk = { reached: true, answered: true, ok: true, accepted: true, exit: 0, reason: '' };

@@ -3,7 +3,12 @@ PAGE GW-CHANNELS
 TITLE Channels
 KIND screen
 SCREENS GW-CHANNELS CHANNELS
-HELP ? guide
+HELP a add  Enter edit  Del remove  r reload  g read again
+KEY a Adds a channel label.
+KEY Enter Edits the selected channel.
+KEY Del Asks to remove the selected channel when allowed.
+KEY r Asks to reload the controller's channel table.
+KEY g Reads the channel list again.
 SEE GW-SCHEDULE RADIO TUNER
 BEGIN_TEXT
 The channels this station uses, each by its plan label (a designator),

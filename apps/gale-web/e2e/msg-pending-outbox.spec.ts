@@ -37,7 +37,7 @@ test('MSG-OUTBOX by keyboard and mouse: hold, release, cancel, requeue', async (
   await page.evaluate(() => {
     (window as unknown as { __galeStub: { core: { writes: boolean } } }).__galeStub.core.writes = true;
   });
-  await page.keyboard.press('l');
+  await page.keyboard.press('r');
   await yes(page, { id: 'gate.wav-queued' });
   // The y's act runs on to gale-key's confirm (no sooner than 0.6 s after its prepare): one question at a time.
   await expect(page.getByTestId('help-line')).toHaveText(pattern('confirm.asked-of-gale-key'));
@@ -46,7 +46,7 @@ test('MSG-OUTBOX by keyboard and mouse: hold, release, cancel, requeue', async (
   await page.getByTestId('action-x').click();
   await yes(page, { id: 'ask-cancel.title', slots: { id: 'AAM491-17' } });
   await expect(page.getByTestId('outbox-row-0')).toContainText(outState('cancelled'));
-  await page.getByTestId('action-R').click();
+  await page.getByTestId('action-a').click();
   await yes(page, { id: 'ask-requeue.title', slots: { id: 'AAM491-17' } });
   await expect(page.getByTestId('outbox-row-0')).toContainText(waitingOrWritten());
   for (const c of ['hold', 'release', 'cancel', 'requeue']) expect(await stubCalls(page, c), c).toBe(1);
@@ -71,22 +71,22 @@ test('MSG-OUTBOX: release and requeue are refused off the pinned route and in tr
   await expect(page.getByTestId('help-line')).toHaveText(pattern('do-hold.refused')); // N2
   // l and R are offered on a held message only (#28 item 4: the core releases a held one and
   // requeues no queued one).
-  await expect(page.getByTestId('action-l')).toHaveCount(0);
-  await expect(page.getByTestId('action-R')).toHaveCount(0);
+  await expect(page.getByTestId('action-r')).toHaveCount(0);
+  await expect(page.getByTestId('action-a')).toHaveCount(0);
   await page.evaluate(() => {
     const s = (window as unknown as { __galeStub: { core: { outbox: { core_state: string }[] } } }).__galeStub;
     s.core.outbox[0].core_state = 'held';
   });
   await expect(page.getByTestId('outbox-row-0')).toContainText(outState('held'));
   await expect(page.getByTestId('action-h')).toHaveCount(0);
-  await page.keyboard.press('l');
+  await page.keyboard.press('r');
   await expect(page.getByTestId('help-line')).toContainText(upTo(words('gate.route-not-wav', { route: '' }), ' ('));
   await page.evaluate(() => {
     const s = (window as unknown as { __galeStub: { core: { modem: string; training: boolean } } }).__galeStub;
     s.core.modem = 'loopback';
     s.core.training = true;
   });
-  await page.keyboard.press('R');
+  await page.keyboard.press('a');
   await expectHolds(page.getByTestId('help-line'), 'ask-requeue.refused');
   await expect(page.getByTestId('help-line')).toContainText(upTo(words('gate.training-refused'), ':'));
   await expect(page.getByTestId('confirm')).toHaveCount(0);

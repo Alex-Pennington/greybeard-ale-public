@@ -27,9 +27,41 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import agent_walk as aw  # noqa: E402
+import gale_sheet  # noqa: E402
 
 MID = "ab" * 32
+W = gale_sheet.words   # a stand-in screen draws the default profile's words, as a kiosk does
+LAYER_TAG = {"Operate": "layer.operate", "Station setup": "layer.station"}
+
+
+def frame_screen(sid, layer, els=(), lines=()):
+    """A stand-in kiosk screen as TEXT_JS reads one: its lines, then [tags] with the frame's screen-id and layer badge
+    (the entry layer draws), then els."""
+    tag = LAYER_TAG.get(layer)
+    words = W(tag) if tag else layer
+    text = f"{sid}\n{words}\n" + "".join(f"{x}\n" for x in lines)
+    return text + aw.tags_text([{"tid": "screen-id", "text": sid}, {"tid": "layer", "id": tag or "", "text": words}]
+                               + list(els))
+
+
+def question_els(question, lines=(), question_id=""):
+    """A question's elements (confirm/ConfirmPanel.tsx): its lines, its question, and its No."""
+    return ([{"tid": "confirm-line", "in": "confirm", "text": x} for x in lines]
+            + [{"tid": "confirm-question", "id": question_id, "in": "confirm", "text": question},
+               {"tid": "confirm-no", "in": "confirm", "text": "N No (default)"}])   # the walker reads it by its testid
 NAMES = {"gangleri": "QQ9GANG", "har": "QQ9HARR"}
+
+
+class T0CheckList(unittest.TestCase):
+    def test_runs_ale_leg_tests(self):
+        self.assertIn(([sys.executable, "-I", "tests/test_ale_leg.py"], aw.REPO),
+                      [(argv, cwd) for _, argv, cwd in aw.T0_CHECKS])
+
+    def test_runs_deploy_station_tests(self):
+        """The station maps' file lists are checked against git ls-files by tests/test_deploy_station.py;
+        without it in T0 a spec added to e2e-roundtrip/ drifts out of gangleri.map unseen."""
+        self.assertIn(([sys.executable, "-I", "tests/test_deploy_station.py"], aw.REPO),
+                      [(argv, cwd) for _, argv, cwd in aw.T0_CHECKS])
 
 
 class FakeIO:
@@ -281,9 +313,9 @@ class Pair(unittest.TestCase):
         # Neither answers the dummy load's question.
         self.assertEqual(src.count("press('y')"), 2)
         pick = src[src.index("def pick_services("):src.index("def kiosk_pick(")]
-        self.assertLess(pick.index("SET_QUESTION, 15)"), pick.index("press('y')"))
-        ans = src[src.index("def _answer_y("):src.index("def ale_answers_walk(")]
-        self.assertLess(ans.index("question in t and QUESTION_OPEN"), ans.index("press('y')"))
+        self.assertLess(pick.index("question_shows(t, SET_ASKS)"), pick.index("press('y')"))
+        ans = src[src.index("def _answer_y("):src.index("def ale_line(")]
+        self.assertLess(ans.index("question_shows(t, question)"), ans.index("press('y')"))
         callers = re.findall(r"(?<!def )_answer_y\(drv, press, ([A-Za-z_]+)\)", src)
         self.assertEqual(sorted(callers), ["ALE_ANSWER_ASKS", "question", "question"])
         # What the ALE walks type is ALE ANSWER alone: never the dummy load's answer.
@@ -650,20 +682,124 @@ class Pair(unittest.TestCase):
             self.assertNotIn(NAMES["har"], f.read())
 
 
+class Reworded(unittest.TestCase):
+    """Issue #139: the walker reads gale-web's screens by tag (design point 9), so a sheet that rewords what it reads
+    leaves it recognising each screen. The entries reworded here are ones the walker once matched by their English
+    words: the layer badge, SETTINGS' ALE answers line, and MAIN's ALE link line. The stand-in kiosk draws the
+    reworded sheet's words, and writes TEXT_JS's [tags] section itself."""
+    REWORD = {"layer.operate": "Operating", "layer.station": "Station set-up", "settings-ale.before": "Answer ALE calls: ",
+              "main-ale-up.lead": "ALE link established", "main-ale-role.caller": "called from here"}
+    PEER = "TESTB1"
+
+    def setUp(self):
+        import shutil
+        self.web = tempfile.mkdtemp(dir=os.environ.get("TMPDIR") or None)
+        self.addCleanup(shutil.rmtree, self.web, True)
+        shutil.copytree(os.path.join(gale_sheet.WEB, "sheets"), os.path.join(self.web, "sheets"))
+        shutil.copytree(os.path.join(gale_sheet.WEB, "lang"), os.path.join(self.web, "lang"))
+        os.makedirs(os.path.join(self.web, "src"))
+        shutil.copy(os.path.join(gale_sheet.WEB, "src", "sheet.ts"), os.path.join(self.web, "src", "sheet.ts"))
+        done = set()
+        for path in sorted(__import__("glob").glob(os.path.join(self.web, "lang", "en", "*", "*.json"))):
+            with open(path, encoding="utf-8") as f:
+                doc = json.load(f)
+            hit = [t for t in self.REWORD if t in doc.get("text", {})]
+            for t in hit:
+                self.assertNotEqual(doc["text"][t], self.REWORD[t])
+                doc["text"][t] = self.REWORD[t]
+                done.add((os.path.basename(os.path.dirname(path)), t))
+            if hit:
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(doc, f)
+        self.assertEqual(len(done), 2 * len(self.REWORD), "each entry reworded in both profiles")
+        old = gale_sheet.WEB
+        self.addCleanup(setattr, gale_sheet, "WEB", old)
+        gale_sheet.WEB = self.web   # the walker's sheet is the one the kiosk draws: deploy packs them together
+        if hasattr(aw, "_REFUSALS"):
+            self.addCleanup(aw._REFUSALS.clear)
+            aw._REFUSALS.clear()
+        for name, value in (("ARM_S", 0), ("ALE_LINE_S", 1)):
+            self.addCleanup(setattr, aw, name, getattr(aw, name))
+            setattr(aw, name, value)
+
+    def w(self, tag, slots=None):
+        return gale_sheet.words(tag, slots, web=self.web)
+
+    class Kiosk:
+        """MAIN and SETTINGS (frame/parts.tsx, parity/Settings.tsx, screens/main/link.ts) and the core's steps."""
+
+        def __init__(self, t, screen="MAIN", layer="station"):
+            self.t, self.screen, self.layer, self.station, self.pressed = t, screen, layer, "har", []
+
+        def api(self, req):
+            assert req["cmd"] == "steps", req
+            return {"ok": True, "steps": {"ale_answer": {"ok": True, "applies": True}}}
+
+        def do(self, req):
+            if req["op"] == "keys":
+                k = req["keys"][0]
+                self.pressed.append(k)
+                if k == "F8":
+                    self.layer = "operate" if self.layer == "station" else "station"
+                elif k == "F10":
+                    self.screen = "MAIN"
+                elif k == "x" and self.screen == "MAIN" and self.layer == "station":
+                    self.screen = "SETTINGS"
+                return {}
+            return {"text": self.text()}
+
+        def text(self):
+            w, peer = self.t.w, self.t.PEER
+            layer = f"layer.{self.layer}"
+            els = [("screen-id", "", "", self.screen), ("layer", layer, "", w(layer))]
+            if self.screen == "SETTINGS":
+                line = w("settings-ale.before") + w("settings-ale.on") + w("settings-ale.after.off")
+                els += [("settings-ale", "", "", line), ("", "settings-ale.on", "settings-ale", w("settings-ale.on"))]
+            else:
+                line = w("main-ale-up", {"lead": w("main-ale-up.lead"), "peer": peer, "role": w("main-ale-role.caller"),
+                                         "where": w("main-ale-where", {"channel": "N1", "service": "svc"}),
+                                         "since": w("main-ale-up.since", {"time": "15:00:10Z"})})
+                els.append(("main-ale-up", "main-ale-up", "main-ale", line))
+            lines = [x[3] for x in els]
+            tags = ["  " + json.dumps({"t": tid, "x": tag, "in": parent, "row": "", "rid": None, "st": None, "sel": False,
+                                       "s": words}) for tid, tag, parent, words in els]
+            return "\n".join(lines + ["[tags]"] + tags) + "\n"
+
+    def test_the_layer_badge_reworded_still_brings_the_kiosk_home(self):
+        k = self.Kiosk(self, screen="SETTINGS", layer="station")
+        self.assertIn(self.REWORD["layer.station"], k.text())
+        self.assertEqual(aw.go_home(k), ["F10", "F8"])
+        self.assertEqual((k.screen, k.layer), ("MAIN", "operate"))
+
+    def test_the_ale_answers_line_reworded_still_reads_on(self):
+        k = self.Kiosk(self, layer="operate")
+        got, keys = aw.ale_answers_walk(k, k)
+        self.assertEqual(got, "ON")
+        self.assertEqual(keys, ["F8", "F10", "x", "F10", "F8"])
+
+    def test_main_s_link_line_reworded_still_reads_the_link_up(self):
+        k = self.Kiosk(self, layer="operate")
+        shown, line, keys = aw.main_link_walk(k, k, "up", self.PEER, "this station called", cap_s=1)
+        self.assertIn(self.REWORD["main-ale-up.lead"], line)
+        self.assertEqual((shown["state"], shown["peer"], shown["role"], shown["channel"], shown["service"]),
+                         ("up", self.PEER, "this station called", "N1", "svc"))
+        self.assertEqual(keys, [])
+
+
 class AleLine(unittest.TestCase):
-    def test_the_ale_answers_line_reads_both_profiles_words(self):
-        """SETTINGS' ALE answers line (parity/Settings.tsx settings-ale) matches the ON and OFF words each profile's
-        sheet draws (Task 1.8: OFF in new, off in classic), and the walk reads each as 'ON' or 'off'."""
-        import gale_sheet
-        for p in ("classic", "new"):
-            before = gale_sheet.words("settings-ale.before", profile=p)
+    def test_the_ale_answers_line_reads_by_the_entry_its_word_draws(self):
+        """SETTINGS' ALE answers line (parity/Settings.tsx settings-ale) is read by the entry its state word names
+        (settings-ale.on or .off), in either profile's words, as 'ON' or 'off'; no line reads None."""
+        for p in gale_sheet.profiles():
             for tag, want in (("settings-ale.on", "ON"), ("settings-ale.off", "off")):
                 word = gale_sheet.words(tag, profile=p)
-                line = before + word + gale_sheet.words("settings-ale.after.off", profile=p)
-                m = aw.ALE_LINE.search("SETTINGS\n" + line + "\n")
-                self.assertIsNotNone(m, (p, line))
-                self.assertEqual(m.group(1), word, p)
-                self.assertEqual("ON" if m.group(1) in aw.ALE_ON else "off", want, (p, word))
+                els = [{"tid": "settings-ale", "text": gale_sheet.words("settings-ale.before", profile=p) + word},
+                       {"tid": "", "id": tag, "in": "settings-ale", "text": word}]
+                self.assertEqual(aw.ale_line(frame_screen("SETTINGS", "Station setup", els)), want, (p, tag))
+        self.assertIsNone(aw.ale_line(frame_screen("SETTINGS", "Station setup")))
+        # The same words in the radio silence line are not the ALE answers line.
+        other = [{"tid": "", "id": "settings-emcon.on", "in": "settings-emcon", "text": W("settings-emcon.on")}]
+        self.assertIsNone(aw.ale_line(frame_screen("SETTINGS", "Station setup", other)))
 
 
 class Groups(unittest.TestCase):
@@ -699,7 +835,7 @@ class Home(unittest.TestCase):
             self.screen, self.layer, self.question, self.stuck, self.pressed = screen, layer, question, stuck, []
 
         def text(self):
-            return f"{self.screen}\n{self.layer}\n" + ("Dummy load confirmed?\nN No (default)\n" if self.question else "")
+            return frame_screen(self.screen, self.layer, question_els("Dummy load confirmed?") if self.question else ())
 
         def do(self, req):
             if req["op"] in ("peek", "text"):
@@ -742,7 +878,7 @@ class Home(unittest.TestCase):
         class Cdp:
             def eval(self, expr, **kw):
                 sent.append("Runtime.evaluate")
-                return "STEPS\nStation setup\n" if len(sent) < 3 else "MAIN\nOperate\n"
+                return frame_screen("STEPS", "Station setup") if len(sent) < 3 else frame_screen("MAIN", "Operate")
 
             def call(self, method, params=None, **kw):
                 sent.append(method)
@@ -795,19 +931,25 @@ class Editor:
             return {"ok": True, "settings": [{"key": "services", "value": " ".join(s for s, _n in self.rows if s in self.worked)}]}
         raise AssertionError(req)
 
-    # the screen
+    # the screen, drawn from the sheet with its tags (Services.tsx ServicesTable, ConfirmPanel.tsx)
     def text(self):
-        t = f"{self.screen}\n{self.layer}\n"
+        lines, els = [], []
         if self.open:
-            t += "Service\tNow\tPicked\tSends\tStation ID\n"
-            for s, n in self.rows:
-                t += f"{n}\t{'on' if s in self.worked else 'off'}\t{'[x] work' if s in self.picked else '[ ] off'}\tACP127\tyes\n"
+            heads = ("services-col.service", "services-col.now", "services-col.picked")
+            lines.append("\t".join(W(h) for h in heads))
+            els += [{"tid": "msg-list-head", "id": h, "in": "services-rows", "text": W(h)} for h in heads]
+            for n, (s, name) in enumerate(self.rows):
+                row, sel = f"services-rows-row-{n}", self.sel == n
+                pick = "service-pick.work" if s in self.picked else "service-pick.off"
+                lines.append(f"{name}\t{'on' if s in self.worked else 'off'}\t{W(pick)}")
+                els += [{"tid": row, "row": row, "rid": s, "sel": sel, "text": lines[-1]},
+                        {"tid": "msg-list-cell", "in": row, "row": row, "rid": s, "sel": sel, "text": name},
+                        {"tid": "service-pick", "id": pick, "in": "msg-list-cell", "row": row, "rid": s, "sel": sel,
+                         "text": W(pick)}]
         if self.question is not None:
-            t += "Services worked\n" + "\n".join(self.question) + "\nSet it?\nN No (default)\ny Yes: keyboard only\n"
-        if self.open and self.sel is not None:
-            s, n = self.rows[self.sel]
-            t += f"[selected]\n  {n} {'on' if s in self.worked else 'off'} {'[x] work' if s in self.picked else '[ ] off'} ACP127 yes\n"
-        return t
+            lines += [W("act.svc.title")] + self.question + [W("act.set.ask"), "N No (default)", "y Yes: keyboard only"]
+            els += question_els(W("act.set.ask"), self.question)
+        return frame_screen(self.screen, self.layer, els, lines)
 
     def do(self, req):
         if req["op"] in ("peek", "text"):
@@ -840,9 +982,9 @@ class Editor:
             on = [name[s] for s, _n in self.rows if s not in self.worked and s in self.picked]
             if self.question_lies:
                 off, on = on, off
-            self.question = ([f"Turned on: {', '.join(on)}. Its channels rejoin the scan and its sends can go again."] if on else []) + \
-                            ([f"Turned off: {', '.join(off)}. Its channels leave the scan; every send of it is refused."] if off else []) + \
-                            [f"Works: {', '.join(name[s] for s, _n in self.rows if s in self.picked)}. In force now."]
+            self.question = ([W("act.svc.turned-on", {"names": ", ".join(on)})] if on else []) + \
+                            ([W("act.svc.turned-off", {"names": ", ".join(off)})] if off else []) + \
+                            [W("act.svc.works", {"names": ", ".join(name[s] for s, _n in self.rows if s in self.picked)})]
         return {}
 
 
@@ -942,19 +1084,16 @@ class PickServices(unittest.TestCase):
         t = dict(seen)
         self.assertGreaterEqual(t["y"] - t["Ctrl+Enter"], aw.ARM_S)
 
-    def test_the_screen_words_are_gale_web_s_own(self):
-        # The words live in the screen style sheet (Phase 0.2): each profile holds the same ones.
-        for profile in ("classic", "new"):
-            path = os.path.join(aw.GALE_WEB, "sheets", profile, "settings.json")
-            with open(path, encoding="utf-8") as f:
-                text = json.load(f)["text"]
-            self.assertEqual(text["act.set.ask"], "Set it?", profile)
-            self.assertTrue(text["act.svc.turned-off"].startswith("Turned off: {names}. "), profile)
-            self.assertTrue(text["act.svc.turned-on"].startswith("Turned on: {names}. "), profile)
-            self.assertEqual(text["service-pick.work"], aw.PICKED, profile)
-            self.assertEqual(text["service-pick.off"], aw.NOT_PICKED, profile)
-            for key, head in (("services-col.service", "Service"), ("services-col.now", "Now"), ("services-col.picked", "Picked")):
-                self.assertEqual(text[key], head, profile)
+    def test_the_walk_reads_entries_every_profile_draws(self):
+        # The walk reads the editor by tag (design point 9): each entry it names is in each profile's sheet, so a
+        # kiosk in either profile draws it. The words are the sheet's own, and the walk never writes them.
+        for profile in gale_sheet.profiles():
+            table = gale_sheet.text_table(profile)
+            for tag in (aw.EDITOR_PICKED, aw.SET_ASKS[0], aw.TURNED["off"], aw.TURNED["on"], aw.PICKED, aw.NOT_PICKED,
+                        "layer.operate", "layer.station"):
+                self.assertIn(tag, table, profile)
+            for tag in aw.TURNED.values():
+                self.assertIn("{names}", table[tag], (profile, tag))
         with open(os.path.join(aw.GALE_WEB, "src", "confirm", "protected.ts"), encoding="utf-8") as f:
             arm = int(re.search(r"ARM_MS = (\d+)", f.read()).group(1))
         self.assertGreater(aw.ARM_S * 1000, arm)
@@ -1436,6 +1575,68 @@ class RunUnderIsolatedMode(unittest.TestCase):
         for tool in ("emcon_leg.py", "standing_leg.py"):
             done = self.run_help(tool)
             self.assertEqual(done.returncode, 0, f"{tool}: {done.stderr}")
+
+
+class MainStripLink(unittest.TestCase):
+    """MAIN B (docs/ui-review/PLAN.md, Phase 7): the new profile keeps the link on the strip only (st-link, from ale_calls)
+    and MAIN's Call panel shows the last call (main-last-call). The walk reads "up" from the strip and the end from the
+    last-call line once the strip no longer lists the peer; ale_calls confirms both."""
+    PEER = "QQ9AAA"
+
+    class Page:
+        def __init__(self, els):
+            self.els, self.keys = els, []
+
+        def do(self, req):
+            if req["op"] in ("peek", "text"):
+                return {"text": frame_screen("MAIN", "Operate", self.els)}
+            self.keys += req["keys"]
+            return {}
+
+    def els(self, linked=(), last=True, why="released"):
+        strip = W("strip.linked", {"stations": ", ".join(linked)}) if linked else W("strip.no-link")
+        els = [{"tid": "st-link", "id": "strip.linked" if linked else "strip.no-link", "text": strip}]
+        if last:
+            line = W("main-last-call", {"peer": self.PEER, "role": W("main-ale-role.caller"),
+                                        "where": W("main-ale-where", {"channel": "N1", "service": "svc"}),
+                                        "at": W("main-ale-end.at", {"time": "15:01:00Z"}),
+                                        "why": W("main-ale-why", {"why": why}) if why else ""})
+            els.append({"tid": "main-last-call", "id": "main-last-call", "in": "main-call", "text": line})
+        return els
+
+    class Core:
+        station = "A"
+
+        def __init__(self, linked=(), ended=None):
+            self.linked, self.ended = linked, ended
+
+        def api(self, req):
+            assert req == {"cmd": "ale_calls"}, req
+            calls = [{"to": MainStripLink.PEER, "state": self.ended, "channel": "N1", "service": "svc"}] if self.ended else []
+            return {"ok": True, "linked": [{"to": a, "role": "caller", "channel": "N1", "service": "svc"} for a in self.linked],
+                    "calls": calls, "answers": []}
+
+    def test_the_strip_answers_up_by_the_peer_alone(self):
+        page = self.Page(self.els(linked=[self.PEER]))
+        shown, line, keys = aw.main_link_walk(self.Core(), page, "up", self.PEER, "this station called", cap_s=1)
+        self.assertEqual((shown["state"], shown["peer"], shown["role"], shown["channel"], shown["service"]),
+                         ("up", self.PEER, "this station called", None, None))
+        self.assertIsNone(aw.main_link_confirmed(self.Core(linked=[self.PEER]), shown))
+        self.assertIn("ale_calls' links", aw.main_link_confirmed(self.Core(), shown))
+
+    def test_the_end_is_the_last_call_line_once_the_strip_lets_go(self):
+        page = self.Page(self.els())
+        shown, line, keys = aw.main_link_walk(self.Core(), page, "ended", self.PEER, "this station called", cap_s=1)
+        self.assertEqual((shown["state"], shown["peer"], shown["role"], shown["channel"], shown["service"], shown["why"]),
+                         ("ended", self.PEER, "this station called", "N1", "svc", "released"))
+        self.assertIsNone(aw.main_link_confirmed(self.Core(ended="ended"), shown))
+        # ale_calls says it failed where MAIN's line is read as ended: not confirmed.
+        self.assertIsNotNone(aw.main_link_confirmed(self.Core(ended="failed"), shown))
+
+    def test_a_last_call_line_with_the_strip_still_linked_is_not_an_end(self):
+        page = self.Page(self.els(linked=[self.PEER]))
+        with self.assertRaises(aw.DriverError):
+            aw.main_link_walk(self.Core(), page, "ended", self.PEER, "this station called", cap_s=0.5)
 
 
 if __name__ == "__main__":

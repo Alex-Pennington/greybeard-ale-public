@@ -1,5 +1,6 @@
 // Copy groups when the system clipboard does not work (coordinator ruling on W1, point 6): y
 // on MSG-VIEW keeps the groups in the app's own buffer, and Compose's Ctrl+Shift+V pastes them.
+import { t as expectedSheetText } from '../sheet';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
@@ -34,7 +35,9 @@ describe('copy groups without a system clipboard', () => {
   it('no clipboard at all: the groups go to the app buffer, and Ctrl+Shift+V pastes them into Text', async () => {
     Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
     await copyFromView(groupsCore());
-    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toBe('copied 2 line(s) of groups: Ctrl+Shift+V pastes them into a compose field'));
+    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toBe(expectedSheetText('view-copy.in-app', {
+      what: expectedSheetText('view-copy.what', { n: 2, kind: expectedSheetText('view-copy.groups') }),
+    })));
     expect(getClip()).toBe('ABCD 1234 WXYZ 5678\nEFGH 9012 STUV');
     key('Escape');
     await screen.findByTestId('inbox-row-0');
@@ -45,7 +48,7 @@ describe('copy groups without a system clipboard', () => {
     text.focus();
     fireEvent.keyDown(text, { key: 'V', ctrlKey: true, shiftKey: true });
     expect(text.value).toBe('ABCD 1234 WXYZ 5678\nEFGH 9012 STUV');
-    expect(screen.getByTestId('help-line').textContent).toBe('pasted 2 line(s) into Text');
+    expect(screen.getByTestId('help-line').textContent).toBe(expectedSheetText('compose-say-pasted', { lines: 2, label: 'Text' }));
   });
 
   it('a clipboard that refuses the write: still in the app buffer, said the same way', async () => {
@@ -72,13 +75,13 @@ describe('copy groups without a system clipboard', () => {
     text.focus();
     fireEvent.keyDown(text, { key: 'V', ctrlKey: true, shiftKey: true });
     expect(text.value).toBe('');
-    expect(screen.getByTestId('help-line').textContent).toBe('not pasted: Text is a hidden field');
+    expect(screen.getByTestId('help-line').textContent).toBe(expectedSheetText('compose-say-paste-hidden', { label: 'Text' }));
   });
 
   it('nothing copied yet says so', async () => {
     render(<App transport={new StubTransport(new StubCore(), 0)} initial={{ screen: 'MSG-COMPOSE' }} />);
     await screen.findByTestId('shown-routing');
     fireEvent.keyDown(screen.getByTestId('f-to_station'), { key: 'V', ctrlKey: true, shiftKey: true });
-    expect(screen.getByTestId('help-line').textContent).toBe('nothing copied yet: y on a message copies its groups');
+    expect(screen.getByTestId('help-line').textContent).toBe(expectedSheetText('compose-say-nothing-copied'));
   });
 });

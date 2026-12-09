@@ -185,16 +185,15 @@ export async function select(s: Station, screen: string, id: string, max = 60): 
  * 'ready' when its form and both lists have answered, 'loading' before, 'blind' when the form can't be read.
  * - The form: the "shown" table's caption carries the form's title only once compose_form has answered
  *   (Compose.tsx:243-244 fields and title, 297-306 set together, 675 the caption).
- * - The lists: the Service row reads "reading the address book and the services list" until book_list and
- *   services_list have both answered (Compose.tsx:347 listsRead, 355 serviceText, 694 shown-service).
+ * - The lists: the shown table's data-lists says "loading" until book_list and services_list have both answered
+ *   (Compose.tsx listsRead). The Service row says the same in words, but the new profile folds that row (E15).
  * - Blind: the form could not be read (Compose.tsx:322 blind, 588 blind-note).
  */
 export const COMPOSE_READY_EXPR = `(() => {
   if (document.querySelector(${JSON.stringify(sel('blind-note'))})) return 'blind';
   const cap = document.querySelector(${JSON.stringify(sel('shown'))})?.querySelector('caption')?.textContent ?? '';
-  const svc = document.querySelector(${JSON.stringify(sel('shown-service'))})?.textContent ?? '';
-  return cap.startsWith(${JSON.stringify(`${words('shown-caption')}: `)}) && svc !== '' && !svc.includes(${JSON.stringify(words('compose-service-loading'))})
-    ? 'ready' : 'loading';
+  const lists = document.querySelector(${JSON.stringify(sel('shown'))})?.getAttribute('data-lists') ?? '';
+  return cap.startsWith(${JSON.stringify(`${words('shown-caption')}: `)}) && lists === 'read' ? 'ready' : 'loading';
 })()`;
 
 /** The help line COMPOSE gives when Ctrl+Enter came before its form or lists: nothing was sent (Compose.tsx:429, 436). */
@@ -216,7 +215,7 @@ export const WRITE_NOT_CONFIRMED = pattern('confirm.wait-not-confirmed');
  * Ctrl+Enter goes once more when COMPOSE is ready again (T3 run 20261130T174635Z: a Ctrl+Enter before the
  * form had loaded, and no question came).
  */
-export async function composeSend(ui: StationUI, who: string, W: number): Promise<string> {
+export async function composeSend(ui: StationUI, who: string, W: number, asked?: () => Promise<void>): Promise<string> {
   const ready = async () => {
     await until(`${who}: COMPOSE has its form and both lists`, async () => {
       const st = await ui.evaluate<string>(COMPOSE_READY_EXPR);
@@ -239,8 +238,70 @@ export async function composeSend(ui: StationUI, who: string, W: number): Promis
     if (n >= 1) throw new Error(`${who}: COMPOSE still said the form was loading after a second Ctrl+Enter`);
     note = '; the first Ctrl+Enter found the form still loading (nothing sent), the second asked';
   }
+  if (asked) await asked(); // the question as it shows, read before the y
   await yes(ui, sendQuestion());
   return note;
+}
+
+/** One line of the y question as the confirm panel draws it: the sheet entry it shows (data-text-id) and its words. */
+export interface AskedLine { tag: string; text: string }
+
+/** The y question's lines (ConfirmPanel.tsx: confirm-line, each with the entry it shows). */
+export const QUESTION_LINES_EXPR = `[...document.querySelectorAll(${JSON.stringify(sel('confirm-line'))})].map((e) =>
+  ({ tag: e.getAttribute('data-text-id') ?? '', text: e.textContent ?? '' }))`;
+
+/**
+ * The slot values of a sheet entry as drawn, by slot name, or null when the words are not that entry's. Only for an
+ * entry whose slots each have words between them (confirm.keys-line: msg, service, channel).
+ */
+export function slotsOf(tag: string, shown: string): Record<string, string> | null {
+  const names: string[] = [];
+  const src = words(tag).split(/(\{\w+\})/).map((p) => {
+    const m = /^\{(\w+)\}$/.exec(p);
+    if (!m) return literal(p);
+    names.push(m[1]);
+    return '([^]*?)';
+  }).join('');
+  const m = new RegExp(`^${src}$`).exec(shown);
+  return m ? Object.fromEntries(names.map((n, i) => [n, m[i + 1]])) : null;
+}
+
+/**
+ * The y question of one send names the message's service, the channel the station controller chose and whether a
+ * station ID goes out (confirm/controller.ts summaryLines; ROADMAP stage 1: "the y question named service AMATEUR,
+ * the controller's channel and the station ID"). Read by tag and slot values, each against the core's API after the
+ * send: the service is the message's (get), the channel is a channel of that service (channels_list, a label, never
+ * a frequency), and the station ID line is the service's (services_list station_id). Throws naming what differs.
+ */
+export async function questionNames(a: Station, id: string, asked: AskedLine[]): Promise<string> {
+  const tags = asked.map((l) => l.tag || '(untagged)').join(', ');
+  const keys = asked.filter((l) => l.tag === 'confirm.keys-line');
+  if (keys.length !== 1) throw new Error(`${a.name}: the y question has ${keys.length} key lines (confirm.keys-line), not one: ${tags}`);
+  const s = slotsOf('confirm.keys-line', keys[0].text);
+  if (!s) throw new Error(`${a.name}: the y question's key line is not confirm.keys-line's words: ${keys[0].text}`);
+  if (s.msg !== id) throw new Error(`${a.name}: the y question keys ${s.msg}, and the message queued is ${id}`);
+  const msg = ((await a.api.call('get', { id })).messages as Msg[] | undefined)?.[0];
+  const service = typeof msg?.service === 'string' ? msg.service : '';
+  if (!service) throw new Error(`${a.name}: the core's get gives no service for ${id}`);
+  if (s.service !== service.toUpperCase()) {
+    throw new Error(`${a.name}: the y question names service ${s.service}, and the core has ${id} in ${service.toUpperCase()}`);
+  }
+  const chans = ((await a.api.call('channels_list')).channels as { name?: string; label?: string; service?: string | null }[] | undefined) ?? [];
+  const ch = chans.find((c) => c.label === s.channel || c.name === s.channel);
+  if (!ch) throw new Error(`${a.name}: the y question names channel ${s.channel}, which the core's channels_list does not hold`);
+  if (ch.service !== service) {
+    throw new Error(`${a.name}: the y question names channel ${s.channel}, a ${String(ch.service).toUpperCase()} channel, for a ${service.toUpperCase()} message`);
+  }
+  const row = ((await a.api.call('services_list')).services as Record<string, unknown>[] | undefined)?.find((r) => r.service === service);
+  if (!row) throw new Error(`${a.name}: the core's services_list has no ${service} row`);
+  const idWords = words(row.station_id === true ? 'confirm.id-goes' : 'confirm.id-none');
+  const idLines = asked.filter((l) => l.tag === 'confirm.station-id');
+  const idPattern = new RegExp(`^${pattern('confirm.station-id', { id: idWords }).source}$`);
+  if (idLines.length !== 1 || !idPattern.test(idLines[0].text)) {
+    throw new Error(`${a.name}: the y question's station ID line is not "${idWords}" as ${service.toUpperCase()}'s ` +
+      `station_id says: ${idLines.map((l) => l.text).join(' | ') || `none (${tags})`}`);
+  }
+  return `the y question named service ${s.service}, channel ${s.channel} and station ID ${idWords}, as the core's get, channels_list and services_list give them`;
 }
 
 /** Both stations' screens into dir, for a step that failed: A-<adapter>.* and B-<adapter>.*; the paths written. */
@@ -259,6 +320,17 @@ export async function captureBoth(a: Station, b: Station, dir: string): Promise<
   return captures;
 }
 
+/**
+ * The frame shows the station and its core up (the strip's station tag and st-core). Every walk waits for it before
+ * COMPOSE: a page still starting can take COMPOSE's focus from To (choice 6, 2026-12-07: on a freshly opened page the
+ * To field's focus never came).
+ */
+export async function frameUp(s: Station, W: number): Promise<void> {
+  await until(`${s.name}: the frame shows the station and core up`, async () =>
+    (await text(s.ui, 'station')) === s.name && (await text(s.ui, 'st-core')) === words('strip.core-up'), W,
+    async () => ({ station: await text(s.ui, 'station'), core: await text(s.ui, 'st-core') }));
+}
+
 export async function roundTrip(a: Station, b: Station, o: RoundTripOptions, calls: CallLog[] = []): Promise<RoundTripResult> {
   const steps: StepResult[] = [];
   let id: string | null = null;
@@ -267,11 +339,7 @@ export async function roundTrip(a: Station, b: Station, o: RoundTripOptions, cal
 
   const body: Record<(typeof STEPS)[number], () => Promise<string | void>> = {
     'both stations up': async () => {
-      for (const s of [a, b]) {
-        await until(`${s.name}: the frame shows the station and core up`, async () =>
-          (await text(s.ui, 'station')) === s.name && (await text(s.ui, 'st-core')) === words('strip.core-up'), W,
-          async () => ({ station: await text(s.ui, 'station'), core: await text(s.ui, 'st-core') }));
-      }
+      for (const s of [a, b]) await frameUp(s, W);
     },
     "each station in the other's book": async () => {
       if (!o.book) return 'skipped: the stations keep their own books';
@@ -365,11 +433,11 @@ export async function roundTrip(a: Station, b: Station, o: RoundTripOptions, cal
       const rx = rid ? await listRow(a, 'in', rid) : undefined;
       if (!rx || rx.receipt_for !== id) throw new Error(`${a.name}: ${id}'s receipt row ${JSON.stringify(rid)} is ${rx ? `the receipt for ${JSON.stringify(rx.receipt_for)}` : 'not in A\'s in rows'}, not for ${id}`);
       await until(`${a.name}: MSG-OUTBOX row ${id} shows the receipt`, async () => (await row(a.ui, 'MSG-OUTBOX', id!))?.receipted === 'true', W, () => row(a.ui, 'MSG-OUTBOX', id!));
-      // A's MSG-VIEW of it names who receipted it and the receipt's row (View.tsx view-receipt).
+      // A's MSG-VIEW of it names who receipted it and the receipt's row (View.tsx view-mark-receipt, under Arrived?: the default profile's block; classic's line is view-receipt).
       await select(a, 'MSG-OUTBOX', id!);
       await a.ui.key(SCREEN_KEYS['MSG-OUTBOX'].read.key);
       await until(`${a.name}: MSG-VIEW opens on ${id}`, async () => (await screenId(a.ui)) === 'MSG-VIEW', W, () => screenId(a.ui));
-      const shown = () => text(a.ui, 'view-receipt');
+      const shown = () => text(a.ui, 'view-mark-receipt');
       await until(`${a.name}: MSG-VIEW's receipt names ${b.addr} and its row ${rid}`,
         async () => { const t = await shown(); return !!t && t.includes(b.addr) && t.includes(rid); }, W, shown);
       return `receipted by ${b.addr}, receipt row ${rid} (B sent ${receiptId})`;
@@ -395,11 +463,57 @@ export async function roundTrip(a: Station, b: Station, o: RoundTripOptions, cal
  * A message from A to B from MSG-COMPOSE as an operator sends it: To, Subject, Remarks, then Ctrl+Enter and y
  * (composeSend). Its id, as the help line names it, and composeSend's note.
  */
+/** The sheet entry the help line shows (its data-text-id), or null. */
+export const HELP_TAG_EXPR = `document.querySelector(${JSON.stringify(sel('help-line'))})?.getAttribute('data-text-id') ?? null`;
+
+/** How long the walk watches, after the refusal, for a question or a written message that must not come. */
+export const CROSSING_HOLD_MS = 3_000;
+
+/**
+ * A send that would cross services is refused on the kiosk, before any y question and before anything is queued
+ * (compose/service.ts addressService: "One send is one service: addresses of two services are refused here, before
+ * any question"; Alex, 2026-11-29: there is no crossing between services). From a fresh COMPOSE, To names `to`, a
+ * list of the book's addresses of two services; Ctrl+Enter must draw compose-say-mixed on the help line (read by its
+ * tag), no question may show, then or for CROSSING_HOLD_MS after, and the core's out rows must be the same before and
+ * after (list dir out). Throws naming what differs. Leaves COMPOSE for the outbox, so the To line goes with it.
+ */
+export async function crossingRefused(a: Station, to: string, W: number): Promise<string> {
+  const outIds = async () => new Set(((await a.api.call('list', { dir: 'out', include_processed: 'Y', limit: '200' })).messages as Msg[] | undefined ?? []).map((m) => String(m.id)));
+  const before = await outIds();
+  await frameUp(a, W);
+  if ((await screenId(a.ui)) === 'MSG-COMPOSE') await goTo(a.ui, 'MSG-OUTBOX');
+  await goTo(a.ui, 'MSG-COMPOSE');
+  await until(`${a.name}: COMPOSE's To field has the focus`, () => a.ui.evaluate<boolean>(`document.activeElement === document.querySelector(${JSON.stringify(sel('f-to_station'))})`), W);
+  await a.ui.type(to);
+  await a.ui.key('Tab');
+  await a.ui.type('CROSSING');
+  await a.ui.key('Tab');
+  await a.ui.type('One To line naming two services');
+  await until(`${a.name}: COMPOSE has its form and both lists`, async () => (await a.ui.evaluate<string>(COMPOSE_READY_EXPR)) === 'ready', W,
+    () => a.ui.evaluate<string>(COMPOSE_READY_EXPR));
+  await a.ui.key(SCREEN_KEYS['MSG-COMPOSE'].send.key);
+  const asked = async () => {
+    const q = await text(a.ui, 'confirm');
+    if (q) throw new Error(`${a.name}: a send to two services' addresses drew a question: ${q}`);
+  };
+  await until(`${a.name}: the help line refuses the send to two services (compose-say-mixed)`, async () => {
+    await asked();
+    return (await a.ui.evaluate<string | null>(HELP_TAG_EXPR)) === 'compose-say-mixed';
+  }, W, async () => `${await a.ui.evaluate<string | null>(HELP_TAG_EXPR)}: ${await text(a.ui, 'help-line')}`);
+  const said = (await text(a.ui, 'help-line')) ?? '';
+  for (const end = Date.now() + CROSSING_HOLD_MS; Date.now() < end; await new Promise((r) => setTimeout(r, 250))) await asked();
+  const written = [...await outIds()].filter((id) => !before.has(id));
+  if (written.length) throw new Error(`${a.name}: the send to two services was refused on the screen, and the core queued ${written.join(', ')}`);
+  await goTo(a.ui, 'MSG-OUTBOX');
+  return `refused on COMPOSE before any question (compose-say-mixed: ${said}); no question within ${CROSSING_HOLD_MS} ms; the core's out rows unchanged`;
+}
+
 export async function composeTo(a: Station, b: Station, subject: string, remarks: string, W: number, transport?: 'arq' | 'non-arq'): Promise<{ id: string; note: string }> {
   // A fresh form every time. COMPOSE puts the cursor in To only when it opens (Compose.tsx, its mount effect); after a
   // send it keeps its screen, empties its fields and leaves the cursor where it was; and opening the screen it shows
   // does nothing (state/frame.ts, 'open'). So a COMPOSE left showing by an earlier send is left first (choice 6,
   // 2026-12-01: the ALE leg's second message waited 60 s for the To field's focus).
+  await frameUp(a, W);
   if ((await screenId(a.ui)) === 'MSG-COMPOSE') await goTo(a.ui, 'MSG-OUTBOX');
   await goTo(a.ui, 'MSG-COMPOSE');
   await until(`${a.name}: COMPOSE's To field has the focus`, () => a.ui.evaluate<boolean>(`document.activeElement === document.querySelector(${JSON.stringify(sel('f-to_station'))})`), W);
@@ -422,12 +536,13 @@ export async function composeTo(a: Station, b: Station, subject: string, remarks
   const queued = new RegExp(`${a.name}-\\d+`);
   // An id the help line names before the send is an earlier one, never this message's.
   const stale = (await text(a.ui, 'help-line'))?.match(queued)?.[0];
-  const note = await composeSend(a.ui, a.name, W);
+  let asked: AskedLine[] = [];
+  const note = await composeSend(a.ui, a.name, W, async () => { asked = await a.ui.evaluate<AskedLine[]>(QUESTION_LINES_EXPR); });
   const help = await until(`${a.name}: the help line names the queued message`, async () => {
     const m = (await text(a.ui, 'help-line'))?.match(queued);
     return m && m[0] !== stale ? m : null;
   }, W, () => text(a.ui, 'help-line'));
-  return { id: help[0], note };
+  return { id: help[0], note: `${note}; ${await questionNames(a, help[0], asked)}` };
 }
 
 /**
@@ -519,11 +634,7 @@ export async function arqTrip(a: Station, b: Station, o: RoundTripOptions): Prom
   const final = (who: Station) => (m: Msg | undefined) => failFast(who.name, m);
   const body: Record<(typeof ARQ_STEPS)[number], () => Promise<string | void>> = {
     'both stations up': async () => {
-      for (const s of [a, b]) {
-        await until(`${s.name}: the frame shows the station and core up`, async () =>
-          (await text(s.ui, 'station')) === s.name && (await text(s.ui, 'st-core')) === words('strip.core-up'), W,
-          async () => ({ station: await text(s.ui, 'station'), core: await text(s.ui, 'st-core') }));
-      }
+      for (const s of [a, b]) await frameUp(s, W);
     },
     'A sends to B': async () => {
       const remarks = o.remarks ?? ARQ_REMARKS;

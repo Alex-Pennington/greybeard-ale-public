@@ -3,7 +3,7 @@
 // on Yes or a script's y does nothing. Machine mode ON and routing ON are protected (the pinned
 // route, never in training); purge and the re-run read their dry run first.
 import { expect, test, type Page } from '@playwright/test';
-import { expectFrame, openStub, selected, yes } from './helpers';
+import { expectFrame, openStub, selected, yes, openByRail } from './helpers';
 import { expectEntry, expectHolds, literal, pattern, words } from './sheet';
 
 /** The stub core's pinned route, as it names it. */
@@ -56,7 +56,7 @@ test('BBS-SETUP: a change, then s saves only it after a trusted y; a click and a
 test('BBS-SETUP by mouse: machine mode ON is protected; refused in training; on the pinned route a y turns it on', async ({ page }) => {
   await openStub(page);
   await page.getByTestId('fkey-F8').click();
-  await page.getByTestId('rail-BBS-SETUP').click();
+  await openByRail(page, 'BBS-SETUP');
   await page.getByTestId('bbs-row-machine_mode').dblclick();
   await expectEntry(page.getByTestId('bbs-machine-on'), 'bbs-machine-on');
   await core(page, (c) => { c.training = true; });

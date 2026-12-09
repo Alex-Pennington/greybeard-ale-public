@@ -232,8 +232,8 @@ the cause is in phoenix_nest_mars. That repository's owner makes the change, and
   (`api_inbox.cpp:378`, `:393`).
 - **Found by:** vocabulary (standard term DTG); the coordinator's verification.
 - **Standard basis:** ACP 167(I), Date-time Group: six digits, a zone suffix "and the standardised abbreviation
-  for the month" (PDF p.89); ACP 127(G) para 113 (PDF p.14); AM 6 Net Plan Annex J (FOUO), J.1.3, format line 5,
-  precedence and DTG (PDF p.6).
+  for the month" (PDF p.89); ACP 127(G) para 113 (PDF p.14); AM 6 Net Plan Annex J (FOUO), J.1.3, format line 5
+  (PDF p.6).
 - **Fix class:** direct (value format).
 
 ### 15. COMPOSE shows 17 filled-in rows, and "Urgency" appears without its standard term
@@ -258,7 +258,7 @@ the cause is in phoenix_nest_mars. That repository's owner makes the change, and
 - **Source:** the head shows 9 label and value pairs, among them Record (`screens/msg/View.tsx:360`), and no
   precedence. Precedence is on the PROPS tab and in INBOX's column (simple case finding 8).
 - **Found by:** simple case finding 8.
-- **Standard basis:** AM 6 Net Plan Annex J (FOUO), J.1.3, format line 5, precedence and DTG (PDF p.6).
+- **Standard basis:** AM 6 Net Plan Annex J (FOUO), J.1.3, format line 5 (PDF p.6).
 - **Fix class:** layout (MSG-VIEW head).
 
 ### 17. The practice mode is named TRAINING, which a standard defines as something else
@@ -268,7 +268,7 @@ the cause is in phoenix_nest_mars. That repository's owner makes the change, and
 - **What it is:** "a practice store of made-up traffic where nothing goes on the air" (`screens.ts:45`).
 - **Found by:** naming §A (training, tier B) and §D; vocabulary (standard terms: exercise, ZEU).
 - **Standard basis:** ACP 167(I), Training: modem equalization (PDF p.202); Exercise, Communications (PDF
-  p.106); AM 6 Net Plan Annex J (FOUO), J.1.1.4 Exercise Messages (PDF p.2), and J.2, operating signal ZEU (PDF
+  p.106); AM 6 Net Plan Annex J (FOUO), J.1.1.4 Exercise Messages (PDF p.2), and J.2 (PDF
   p.9); AM 6 Net Plan Annex I (SEP 2019), the EXER set: "In MARS refer to exercises as MARS COMEX" (PDF p.3).
 - **Fix class:** a decision for Alex (`PLAN.md`, Decisions for Alex).
 
@@ -317,8 +317,8 @@ the cause is in phoenix_nest_mars. That repository's owner makes the change, and
   ON/OFF with Y/N (`screens/bbs/fields.ts:63`). SCHEDULE mixes "yes / no" with "by itself / by hand"
   (`screens/settings/Schedule.tsx:100`). The naming audit lists 24 value spellings (`naming.md` §C).
 - **Found by:** naming §C.
-- **Standard basis:** none for a display value. AM 6 Net Plan Annex I, Message Forms (DEC 2017, FOUO), writes a
-  form field's answer as Y or N (PDF p.21), so form fields keep Y/N.
+- **Standard basis:** none for a display value. Form fields keep Y/N; for message form fields, AM 6 Net Plan Annex I,
+  Message Forms (DEC 2017, FOUO), PDF p.21.
 - **Fix class:** direct.
 
 ### 22. Body text gives one feature several names

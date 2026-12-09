@@ -108,7 +108,7 @@ escaped in its body.
 
 The stub's W2 calls follow the real core's logic. `search` reads `%` wildcards and ORs the filters,
 and its `filter` line is the core's. `log` streams and `activity_counters` read `core.logLines`. A
-`report` has pages, and COMTRAFSUM has a draft. The `parts_queue` calls pool, keep row states, cap
+`report` has pages, and COMTRAFICSUM has a draft. The `parts_queue` calls pool, keep row states, cap
 by the hour and hold for a net slot, as `api_server.cpp` does.
 
 In dev, `window.__galeStub` is the stub link. Tests use these controls on it:
@@ -245,7 +245,7 @@ Which keys ask a question (coordinator ruling on W1):
   secret one "set, not shown"), else "none (a plain message, signed by this station)" (N9).
 - A reply (`r`) opens Compose headed "Reply to ID", with To set to the sender and the cursor in
   Subject. Compose also takes a draft with a template, precedence, subject and text, for W2's
-  COMTRAFSUM.
+  COMTRAFICSUM.
 
 ## The W2 screens
 
@@ -255,7 +255,7 @@ All four are Station screens (spec section 8): F8 first, then the letter or the 
 |---|---|---|
 | Find a message (MSG-SEARCH), `s` `F6` | `/` the fields, Ctrl+Enter (or Enter in a field) search, Enter read, `n` new search | `search` |
 | What happened (MSG-ACTIVITY), `a` `F7` | Left/Right tabs, `/` events of, `c` clear view, Up/Down/PgUp/PgDn/Home/End scroll | `log` with `stream` and `after`, `activity_counters` |
-| Reports (MSG-REPORTS), `r` | `1` station log, `2` COMTRAFSTAT, `3` COMTRAFSUM, `e` export, `/` the days, PgUp/PgDn | `report` |
+| Reports (MSG-REPORTS), `r` | `1` station log, `2` COMTRAFSTAT, `3` COMTRAFICSUM, `e` export, `/` the days, PgUp/PgDn | `report` |
 | Parts asked for again (RESENDS), `e` `F11` | Enter read, `s` send, `A` send all, `d` drop, `w` when, `g` read again | `parts_queue`, `parts_queue_send`, `parts_queue_drop`, `book_list`, `services_list` |
 
 - **Search, Activity and Reports only read.** `calls.ts` `W2_READS` gives the reason each call
@@ -282,7 +282,7 @@ All four are Station screens (spec section 8): F8 first, then the letter or the 
 
   The core takes 10 to 200 lines per page. Bad days and a first day after the last are refused
   before the core is asked.
-- **MSG-REPORTS: COMTRAFSUM** opens the core's draft (FREE_FORM, precedence, subject, text) in
+- **MSG-REPORTS: COMTRAFICSUM** opens the core's draft (FREE_FORM, precedence, subject, text) in
   MSG-COMPOSE. It is checked and sent there like any message, after its own question. Nothing is
   sent from Reports.
 - **MSG-REPORTS: `e` writes nothing, and says why** (`calls.ts` `NO_CORE_CALL`).
@@ -1038,7 +1038,7 @@ The spec is appliance-core `docs/api.md` at 4477ef6. The stub follows it (`src/c
   status strip's count, TRAINING's real line and `confirm/controller.ts` know it. The stub's
   `requeue` takes unacked, failed, cancelled and held only; `cancel` also unacked; `noAck(id)`
   turns a sent message unacked; `status.unacked` counts it; COMTRAFSTAT lists WRITTEN and
-  UNACKED among the outgoing not yet delivered; COMTRAFSUM counts unacked as sent and not delivered.
+  UNACKED among the outgoing not yet delivered; COMTRAFICSUM counts unacked as sent and not delivered.
 - **Tests.** `rxlog.test.tsx`, `radio.test.tsx`, `parity.test.tsx`, `compose-capture.test.tsx`,
   `msg/unacked.test.tsx`; e2e `rxlog`, `parity`.
 
@@ -1516,7 +1516,7 @@ W2 against the same core (`e2e-real/w2.spec.ts`, one run of the whole `npm run t
 fresh pair):
 - Search, Activity and Reports use the peer's real traffic. The core's own filter line, its
   expression errors, the IN/OUT, APP and EVENTS tails, the station log, COMTRAFSTAT and the
-  COMTRAFSUM draft are all checked. The outbox count is unchanged after the draft opens.
+  COMTRAFICSUM draft are all checked. The outbox count is unchanged after the draft opens.
 - **RESENDS rows are the real core's.** The spec gives the two stations each other's cards
   (`station_card`, `card_import text=`). AAM491 sends AAM492 a practice tape's parts, by name:
   ordinary messages carrying `PART n OF m PNA TAPE TAG` ... `END PART n OF m`. AAM492 then asks for
@@ -1529,7 +1529,7 @@ fresh pair):
   cap walk runs whatever the room.
 - Each run drops the open requests an earlier run left.
 
-Where the stub differed and now matches (W2): the COMTRAFSUM `draft.text` is the report without
+Where the stub differed and now matches (W2): the COMTRAFICSUM `draft.text` is the report without
 its heading line, which is the draft's subject. Every line of `text` and of each page ends with a
 newline.
 

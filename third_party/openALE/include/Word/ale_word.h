@@ -56,6 +56,7 @@ enum class PreambleType : uint8_t {
  * Decoded ALE word with preamble and payload
  */
 struct ALEWord {
+    bool alternate_format = false;  // Accepted by an opt-in non-baseline word validator.
     PreambleType type;       ///< Preamble type (3 bits)
     char         address[4]; ///< 3 decoded characters + null terminator
     uint32_t     raw_payload;    ///< Raw 21-bit payload

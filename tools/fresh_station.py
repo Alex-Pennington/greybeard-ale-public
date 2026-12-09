@@ -15,9 +15,10 @@ The station side is this file, sent over ssh on stdin with deploy_station.py (BO
 travel on the ssh stdin and in this process's environment only, and nothing here prints, logs or records one.
 Every line of the log goes through the mask, which names each value by its role.
 
-Exit: 0 pass; 1 a step failed or T2 failed (T2's own exit code when it is 2 or 3); 2 refused before anything
-changed (the bare files, the station, or the arguments). A records breach is a RECORDS BREACH line in the log;
-it does not set the exit, and T2 does.
+Exit: 0 pass; 1 a step failed, the station records were breached, or T2 failed (T2's own exit code when it is
+2 or 3); 2 refused before anything changed (the bare files, the station, or the arguments). A records breach is a
+RECORDS BREACH line in the log, and it fails the run: the station records are the one thing protected, so the run
+does not go on to T2 over one.
 """
 import argparse
 import calendar
@@ -364,6 +365,14 @@ def env_values(data):
     return out
 
 
+def runtime_value(value):
+    """A map key line's VALUE with a leading %t/ made the station user's runtime directory (systemd's %t, as the
+    scanner's drop-in reads it: XDG_RUNTIME_DIR, else /run/user/UID). --fresh runs as the station user."""
+    if value.startswith("%t/"):
+        return os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", value[3:])
+    return value
+
+
 def conf_keys(text):
     """A key = value file's settings as gale-rx reads them (radio_mode.read_kv): # starts a comment, keys are
     lower-cased, and the last line that sets a key wins."""
@@ -660,7 +669,7 @@ def validate(station, m, sets, blob):
         else:
             port = int(pp[0])
         causes += idle_cpu_argv_problems(m, argv, blob)
-    # every worked service's identity is the station call (rule 12: the call is the amateur address)
+    # Every worked service's identity is the station call (rule 12).
     ids, probs = identities(real)
     causes += probs
     if not any(re.fullmatch(r"services/[a-z0-9_-]+\.json", r) for r in real):
@@ -1043,6 +1052,12 @@ def tree_sums(root):
     return out
 
 
+# The scanner's own write probe, not a record: scripts/ale_scan_gangleri.sh writes .ale-scan-probe.<pid> (and its
+# hard link .l) in each store dir and first clears any .ale-scan-probe.* an earlier killed probe left. A --fresh that
+# restarts the scanner makes it clear one the snapshot had listed (2026-12-08, RECORDS BREACH gone). Only these names.
+SCAN_PROBE = re.compile(r"^\.ale-scan-probe\.\d+(\.l)?$")
+
+
 def measure_store(root, skip):
     """{path: (inode, size, mtime_ns, sha256 or None)} of every file under root, outside the paths in
     skip. A file this user cannot read is measured by stat alone."""
@@ -1051,6 +1066,8 @@ def measure_store(root, skip):
     for dp, dns, fns in os.walk(root):
         dns[:] = [d for d in dns if os.path.join(dp, d) not in skip]
         for fn in fns:
+            if SCAN_PROBE.match(fn):
+                continue
             p = os.path.join(dp, fn)
             try:
                 st = os.lstat(p)
@@ -1375,7 +1392,7 @@ class Station:
         self.keyed = []
         by_file = {}
         for k in self.m.get("keys", []):
-            by_file.setdefault(k["run"], {})[k["key"]] = k["value"]
+            by_file.setdefault(k["run"], {})[k["key"]] = runtime_value(k["value"])
         for path, keys in by_file.items():
             have = sx.read_root(path)
             if have is None:
@@ -1517,7 +1534,13 @@ class Station:
         """The changed files that are the scanner's build or launcher (SCANNER_BUILDS, SCANNER_LAUNCHERS), for an
         untouched unit; [] otherwise."""
         paths = SCANNER_BUILDS.get(u["unit"], ()) + SCANNER_LAUNCHERS.get(u["unit"], ())
-        return [f for f in files if any(f == b or f.endswith(os.sep + b) for b in paths)]
+        return [f for f in files if any(f == b or f.endswith(os.sep + b) for b in paths) or self.scanner_dropin(u, f)]
+
+    @staticmethod
+    def scanner_dropin(u, f):
+        """True when f is a file of the scanner's own drop-in directory (UNIT.d/): the deploy copied it after the
+        scanner started (the scan-lag drop-in, #10), and only a restart makes the scanner read it."""
+        return u["unit"] in SCANNER_BUILDS and os.path.basename(os.path.dirname(f)) == u["unit"] + ".d"
 
     def wwv_defer_once(self, changed):
         """The one-shot file that has the scanner's next start skip its opening WWV block, written in the checkout
@@ -1688,7 +1711,8 @@ class Station:
                 if once:
                     self.say(f"scanner {u['unit']}: this start skips its opening WWV block ({WWV_DEFER_MINS} min; "
                              f"Alex, 2026-12-01: \"Skip WWV on --fresh restart\")")
-                scanners[u["unit"]] = f"restarted: its build or launcher changed ({', '.join(build)})"
+                what = "build or launcher" if any(not self.scanner_dropin(u, f) for f in build) else "drop-in"
+                scanners[u["unit"]] = f"restarted: its {what} changed ({', '.join(build)})"
                 continue
             try:
                 self.sys.restart_unit(self.ds, u["scope"], u["unit"])
@@ -2099,6 +2123,10 @@ def station_main(stream, out=sys.stdout, ds=None, sysx=None, manifest=None):
         st.say(f"RECORDS {'held' if not br else 'BREACHED'}: the db-dir copy verified before the move, nothing "
                f"deleted, the store outside the db-dir, the scanners (but one restarted because its build or launcher "
                f"changed) and gale-key's state (but the DUMMY LOAD marker its step writes) {'unchanged' if not br else 'see above'}")
+        if br and rc == 0:   # the station records are the one protected thing: a breach fails the run
+            st.say(f"FAILED records: {len(br)} breach(es) of the station records during the run (RECORDS BREACH "
+                   f"above); nothing was undone or deleted; the backup is {getattr(st, 'bk', 'not made')}")
+            rc = 1
         try:
             with open(os.path.join(st.bk, "fresh.log"), "w") as fh:
                 fh.write("\n".join(st.lines) + "\n")

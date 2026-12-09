@@ -41,8 +41,8 @@ STUBS = ("systemctl", "useradd", "usermod", "groupadd", "getent", "apt-get", "ch
 SHELL_EXTRA = "echo \"$(basename \"$0\") $*\" >>\"$STUB_LOG\"\n"
 STUB_BODY = {
     # getent: a marscom exists with STUB_USER_EXISTS, its GECOS STUB_GECOS (unset: ours); plugdev's members are
-    # STUB_PLUGDEV_MEMBERS
-    "getent": ("if [ \"$1\" = group ]; then [ -n \"${STUB_NO_PLUGDEV:-}\" ] && exit 2\n"
+    # STUB_PLUGDEV_MEMBERS; the groups named in STUB_NO_GROUPS (space-separated) are missing
+    "getent": ("if [ \"$1\" = group ]; then case \" ${STUB_NO_GROUPS:-} \" in *\" $2 \"*) exit 2 ;; esac\n"
                "echo \"plugdev:x:46:${STUB_PLUGDEV_MEMBERS-}\"; exit 0; fi\n"
                "if [ \"$1\" = passwd ] && [ -n \"${STUB_USER_EXISTS:-}\" ]; then\n"
                "echo \"marscom:x:1001:1001:${STUB_GECOS-MARSCOM tester access}:/home/marscom:/bin/bash\"; exit 0; fi\n"
@@ -364,7 +364,9 @@ class Card(unittest.TestCase):
             "useradd --create-home --shell /bin/bash --user-group --comment MARSCOM tester access marscom",
             "usermod --lock --comment MARSCOM tester access marscom",
             "getent group plugdev",
-            "usermod --append --groups plugdev marscom",
+            "getent group dialout",
+            "getent group audio",
+            "usermod --append --groups plugdev,dialout,audio marscom",
             "chown -R marscom:marscom %s/home/marscom/.ssh" % root,
             "visudo -cf %s/etc/sudoers.d/.marscom.XXXXXX" % root,
             "apt-get update -q",
@@ -409,14 +411,40 @@ class Card(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_a_drop_in_that_fails_visudo_is_left_out_and_said(self):
+    def test_a_drop_in_that_fails_visudo_never_lands_and_the_card_goes_on(self):
         p, root, calls = run_card(self.card, STUB_VISUDO_FAIL="1")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertEqual(os.listdir(os.path.join(root, "etc/sudoers.d")), [])
+        self.assertEqual(os.listdir(os.path.join(root, "etc/sudoers.d")), [])  # neither the drop-in nor its copy
         self.assertIn("marscom-card: sudo for marscom NOT set up: its drop-in failed visudo's check, so it was left out",
                       p.stdout.splitlines())
+        self.assertTrue(os.path.exists(os.path.join(root, "etc/wireguard/marscom.conf")))  # the tunnel still comes up
+        self.assertFalse(os.path.exists(os.path.join(root, "boot/firmware/vendor-data")))  # and the key leaves the card
         self.assertEqual(p.stdout.splitlines()[-1], "marscom-card: done")
         self.assertFalse([c for c in calls if c.startswith(("usermod", "useradd")) and "sudo" in c])
+
+    def test_a_drop_in_that_fails_visudo_leaves_an_earlier_one_as_it_was(self):
+        d = pi_setup(self.card)
+        write(os.path.join(d, "root", "etc/sudoers.d/marscom"), SUDOERS_LINE, 0o440)
+        p, root, _ = run_card(self.card, d=d, STUB_VISUDO_FAIL="1")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(os.listdir(os.path.join(root, "etc/sudoers.d")), ["marscom"])
+        with open(os.path.join(root, "etc/sudoers.d/marscom")) as f:
+            self.assertEqual(f.read(), SUDOERS_LINE)
+
+    def test_a_second_run_leaves_one_drop_in_the_same(self):
+        d = pi_setup(self.card)
+        p1, root, _ = run_card(self.card, d=d)
+        self.assertEqual(p1.returncode, 0, p1.stdout + p1.stderr)
+        p2, root, calls = run_card(self.card, "cloud-init", d=d, STUB_USER_EXISTS="1")
+        self.assertEqual(p2.returncode, 0, p2.stdout + p2.stderr)
+        drop = os.path.join(root, "etc/sudoers.d/marscom")
+        self.assertEqual(os.listdir(os.path.dirname(drop)), ["marscom"])
+        with open(drop) as f:
+            self.assertEqual(f.read(), SUDOERS_LINE)
+        self.assertEqual(mode(drop), 0o440)
+        self.assertIn("visudo: drop-in already in place", calls)  # the new one was checked beside the old one
+        self.assertIn("usermod --append --groups plugdev,dialout,audio marscom", calls)
+        self.assertFalse([c for c in calls if c.startswith("groupadd")])
 
     def test_marscom_gets_only_the_given_key(self):
         _, root, _ = run_card(self.card)
@@ -550,11 +578,22 @@ class FirstBoot(unittest.TestCase):
         self.assertEqual(p.stdout.splitlines()[-1], "marscom-card: done")
 
     def test_plugdev_is_made_when_missing(self):
-        p, _, calls = run_card(self.card, STUB_NO_PLUGDEV="1")
+        p, _, calls = run_card(self.card, STUB_NO_GROUPS="plugdev")
         self.assertEqual(p.returncode, 0, p.stderr)
         i = calls.index("groupadd --system plugdev")
         self.assertEqual(calls[i - 1], "getent group plugdev")
-        self.assertEqual(calls[i + 1], "usermod --append --groups plugdev marscom")
+        self.assertEqual(calls[i + 1:i + 4], ["getent group dialout", "getent group audio",
+                                              "usermod --append --groups plugdev,dialout,audio marscom"])
+        self.assertEqual([c for c in calls if c.startswith("groupadd")], ["groupadd --system plugdev"])
+
+    def test_dialout_and_audio_are_made_when_missing(self):
+        p, _, calls = run_card(self.card, STUB_NO_GROUPS="dialout audio")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        i = calls.index("getent group plugdev")
+        self.assertEqual(calls[i:i + 6], ["getent group plugdev",
+                                          "getent group dialout", "groupadd --system dialout",
+                                          "getent group audio", "groupadd --system audio",
+                                          "usermod --append --groups plugdev,dialout,audio marscom"])
 
     def test_by_hand_it_never_reboots_and_says_to(self):
         p, root, calls = run_card(self.card)
@@ -783,7 +822,7 @@ PC_STUB_BODY = {
     "useradd": ("mkdir -p \"$TESTER_CARD_ROOT/home/marscom\"; : >\"$STUB_STATE/user\"\n"
                 "while [ $# -gt 0 ]; do [ \"$1\" = --comment ] && printf '%s' \"$2\" >\"$STUB_STATE/user\"; shift; done\n"),
     "usermod": ("while [ $# -gt 0 ]; do [ \"$1\" = --comment ] && printf '%s' \"$2\" >\"$STUB_STATE/user\"\n"
-                "[ \"$1\" = --groups ] && [ \"$2\" = plugdev ] && : >\"$STUB_STATE/in-plugdev\"; shift; done\n"),
+                "[ \"$1\" = --groups ] && case \",$2,\" in *,plugdev,*) : >\"$STUB_STATE/in-plugdev\" ;; esac; shift; done\n"),
     "apt-get": ("[ \"$1\" = update ] && [ -n \"${STUB_APT_FAIL:-}\" ] && exit 100\n"
                 "[ \"$1\" = install ] && [ -n \"${STUB_INSTALL_FAIL:-}\" ] && exit 100\n"
                 "[ \"$1\" = install ] && : >\"$STUB_STATE/openssh-installed\"\nexit 0\n"),
@@ -890,7 +929,9 @@ PC_FIRST_CALLS = [
     "useradd --create-home --shell /bin/bash --user-group --comment MARSCOM tester access marscom",
     "usermod --lock --comment MARSCOM tester access marscom",
     "getent group plugdev",
-    "usermod --append --groups plugdev marscom",
+    "getent group dialout",
+    "getent group audio",
+    "usermod --append --groups plugdev,dialout,audio marscom",
     "chown -R marscom:marscom {root}/home/marscom/.ssh",
     "visudo -cf {root}/etc/sudoers.d/.marscom.XXXXXX",
     "apt-get update -q",
@@ -1237,7 +1278,9 @@ class Pc(unittest.TestCase):
             "systemctl stop ModemManager.service",
             "usermod --lock --comment MARSCOM tester access marscom",
             "getent group plugdev",
-            "usermod --append --groups plugdev marscom",
+            "getent group dialout",
+            "getent group audio",
+            "usermod --append --groups plugdev,dialout,audio marscom",
             "chown -R marscom:marscom %s/home/marscom/.ssh" % root,
             "visudo -cf %s/etc/sudoers.d/.marscom.XXXXXX" % root,
             "apt-get update -q",

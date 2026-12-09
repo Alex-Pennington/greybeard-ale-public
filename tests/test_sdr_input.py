@@ -4,6 +4,10 @@ import contextlib
 import io
 import json
 import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -59,6 +63,56 @@ class SdrInput(unittest.TestCase):
         with open(self.path, "w") as f:
             f.write("{not json")
         self.assertEqual(self.run_main()[0], 2)
+
+
+class ImageScanner(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR"))
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.local = self.root / "local"
+        (self.local / "plans").mkdir(parents=True)
+        (self.local / "plans/scan.plan").touch()
+        (self.root / "tools").mkdir()
+        shutil.copy(Path(REPO) / "tools/sdr_input.py", self.root / "tools")
+        launcher = Path(REPO) / "image/mkosi.extra/opt/greybeard-ale/libexec/ale-scan-launch"
+        self.launcher = launcher.read_text().replace("G=/opt/greybeard-ale", f"G={shlex.quote(tmp.name)}")
+        self.launcher = self.launcher.replace("L=/var/lib/gale/local", f"L={shlex.quote(str(self.local))}")
+
+    def run_launcher(self, row):
+        table = self.root / "radios.json"
+        table.write_text(json.dumps({"radios": [row]}))
+        # Stub the image OS and scanner boundaries. The launcher and parser run as shipped.
+        shims = """
+ldd() { echo 'libsdrplay_api.so.3 => /image/lib'; }
+systemctl() { return 0; }
+systemd-notify() { return 0; }
+chown() { return 0; }
+sleep() { return 0; }
+setpriv() { printf '%s\n' "$@" > "$L/scanner.args"; return 0; }
+"""
+        return subprocess.run(["bash", "-c", shims + self.launcher],
+                              env=dict(os.environ, GREYBEARD_RADIO_TABLE=str(table)),
+                              capture_output=True, text=True, timeout=5)
+
+    def test_image_passes_only_the_configured_input(self):
+        for row, expected in ((dict(SCANNER, sdrInput="C"), ["--antenna", "C"]), (SCANNER, [])):
+            with self.subTest(expected=expected):
+                self.assertEqual(self.run_launcher(row).returncode, 0)
+                args = (self.local / "scanner.args").read_text().splitlines()
+                actual = args[args.index("--antenna"):][:2] if "--antenna" in args else []
+                self.assertEqual(actual, expected)
+
+    def test_image_refuses_invalid_input_before_scanning(self):
+        result = self.run_launcher(dict(SCANNER, sdrInput="Z"))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("the radio table's SDR input", result.stderr)
+        self.assertFalse((self.local / "scanner.args").exists())
+
+    def test_image_stages_the_shared_parser(self):
+        script = (Path(REPO) / "scripts/build_image.sh").read_text()
+        tools = script.split("for t in gale_term.py", 1)[1].split("; do", 1)[0]
+        self.assertIn("sdr_input.py", tools.split())
 
 
 if __name__ == "__main__":

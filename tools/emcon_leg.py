@@ -33,7 +33,6 @@ import argparse
 import datetime
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -51,34 +50,32 @@ IDLE_S, IDLE_PAUSE_S = 120, 1
 REVOKE_S = 30        # gale-key revokes on EMCON every 2 s; the station controller reads gale-key's grants every 5 s
 GRANT_S = 60
 RESTORE_S = 15
-# The kiosk's words (gale-web screens/parity/Settings.tsx, screens/settings/acts.ts askEmcon, BbsRoutes.tsx).
-EMCON_ON_ASKS = "Turn radio silence (EMCON) ON?"
-EMCON_OFF_ASKS = "Turn radio silence (EMCON) OFF?"
-# SETTINGS' radio silence and ALE answers lines: their ON and OFF words as each profile's sheet draws them
-# (settings-emcon.on/.off, settings-ale.on/.off; Task 1.8 made off OFF in new), read back as "ON" or "off".
-import gale_sheet as _sheet  # noqa: E402
-PROFILES = sorted(d for d in os.listdir(os.path.join(_sheet.WEB, "sheets")) if os.path.isdir(os.path.join(_sheet.WEB, "sheets", d)))
-
-
-def _words(tag):
-    return sorted({_sheet.words(tag, profile=p) for p in PROFILES})
-
-
-EMCON_ON, EMCON_OFF = _words("settings-emcon.on"), _words("settings-emcon.off")
-ALE_ON, ALE_OFF = _words("settings-ale.on"), _words("settings-ale.off")
-EMCON_LINE = re.compile(r"^Radio silence \(EMCON\): (%s) \(" % "|".join(map(re.escape, EMCON_ON + EMCON_OFF)), re.M)
-ALE_LINE = re.compile(r"^ALE answers: (%s) \(" % "|".join(map(re.escape, ALE_ON + ALE_OFF)), re.M)
-
-
-def state_word(m, on):
-    """A line's match read as "ON" or "off": ON when its word is one of the profiles' on words."""
-    return "ON" if m.group(1) in on else "off"
-
-
-ROUTES_HEAD = r"^Pass traffic on \(ROUTING\)$"
-ROUTING_SHOWN = re.compile(r"Routing (ON|OFF) \(o\)")
-ROUTING_ASKS = "Turn routing ON?"
+# The kiosk's screens, read by tag (agent_walk's screen block): SETTINGS' radio silence and ALE answers lines by the
+# entry their state word draws (parity/Settings.tsx settings-emcon, settings-ale: .on or .off), read back as "ON" or
+# "off"; EMCON's questions by their entries (screens/settings/acts.ts askEmcon); BBS-ROUTES by its screen id, its
+# routing value by the entry it names (BbsRoutes.tsx routes-routing: bbs-value.on or .off), and its question.
+EMCON_ON_ASKS = ("act.emcon.on.ask", {})
+EMCON_OFF_ASKS = ("act.emcon.off.ask", {})
+ROUTES_SCREEN = "BBS-ROUTES"
+ROUTING_ASKS = ("bbs-acts.ron-question", {})
 STEP_TITLE = "the EMCON step"
+
+
+def emcon_line(text):
+    """SETTINGS' radio silence line: "ON", "off", or None when the screen shows none."""
+    import agent_walk as aw
+    for e in aw.tagged(text, inside="settings-emcon"):
+        for tag, got in (("settings-emcon.on", "ON"), ("settings-emcon.off", "off")):
+            if e["id"] == tag:
+                return got
+    return None
+
+
+def routing_shown(text):
+    """BBS-ROUTES' routing value: "ON", "OFF", or None when it shows neither (unknown, or not drawn)."""
+    import agent_walk as aw
+    e = next(iter(aw.tagged(text, "routes-routing")), None)
+    return {"bbs-value.on": "ON", "bbs-value.off": "OFF"}.get(e["id"]) if e else None
 
 
 class Refused(Exception):
@@ -264,16 +261,16 @@ class KioskWalks:
 
         def fn(d):
             def steps(press):
-                aw._wait_screen(d, lambda t: aw.kiosk_state(t) == ("MAIN", "Operate"), 20, "the kiosk on MAIN, Operate")
-                for k, rx in (("F8", r"^Station setup$"), ("F10", r"^MAIN$"), ("u", ROUTES_HEAD)):
+                aw._wait_screen(d, aw.on_screen("MAIN", "Operate"), 20, "the kiosk on MAIN, Operate")
+                for k, ok, what in (("F8", aw.in_layer("Station setup"), "Station setup"), ("F10", aw.on_screen("MAIN"), "MAIN"),
+                                    ("u", aw.on_screen(ROUTES_SCREEN), ROUTES_SCREEN)):
                     press(k)
-                    aw._wait_rx(d, rx, 10)
-                text = aw._wait_screen(d, lambda t: ROUTING_SHOWN.search(t), 15, "BBS-ROUTES' routing line")
+                    aw._wait_screen(d, ok, 10, what)
+                text = aw._wait_screen(d, routing_shown, 15, "BBS-ROUTES' routing line")
                 said = []
-                if ROUTING_SHOWN.search(text).group(1) == "ON":   # ON with no grant: o turns it OFF at once
+                if routing_shown(text) == "ON":   # ON with no grant: o turns it OFF at once
                     press("o")
-                    aw._wait_screen(d, lambda t: (m := ROUTING_SHOWN.search(t)) and m.group(1) == "OFF", 15,
-                                    "routing to read OFF")
+                    aw._wait_screen(d, lambda t: routing_shown(t) == "OFF", 15, "routing to read OFF")
                     said.append("routing was ON with no grant: turned OFF first")
                 press("o")
                 aw._answer_y(d, press, ROUTING_ASKS)
@@ -282,8 +279,7 @@ class KioskWalks:
                     if time.time() > end:
                         raise aw.DriverError(f"{io.station}: the core to hold the routing grant: not within {GRANT_S} s")
                     time.sleep(0.5)
-                aw._wait_screen(d, lambda t: (m := ROUTING_SHOWN.search(t)) and m.group(1) == "ON", 15,
-                                "routing to read ON")
+                aw._wait_screen(d, lambda t: routing_shown(t) == "ON", 15, "routing to read ON")
                 said.append("routing ON (y)")
                 return said
             return aw._walk(d, steps)
@@ -299,40 +295,38 @@ class KioskWalks:
         def fn(d):
             def steps(press):
                 aw._to_settings(d, press)
-                text = aw._wait_screen(d, lambda t: EMCON_LINE.search(t), 15, "SETTINGS' radio silence line")
-                if state_word(EMCON_LINE.search(text), EMCON_ON) == want:
+                text = aw._wait_screen(d, emcon_line, 15, "SETTINGS' radio silence line")
+                if emcon_line(text) == want:
                     raise aw.DriverError(f"SETTINGS reads radio silence {want} before e was pressed")
                 press("e")
                 aw._answer_y(d, press, asks)
-                aw._wait_screen(d, lambda t: (m := EMCON_LINE.search(t)) and state_word(m, EMCON_ON) == want, 15,
-                                f"SETTINGS to read radio silence {want}")
-                return f"SETTINGS e, y to \"{asks}\": radio silence {want}"
+                text = aw._wait_screen(d, lambda t: emcon_line(t) == want, 15, f"SETTINGS to read radio silence {want}")
+                return f"SETTINGS e, y to {asks[0]}: radio silence {want}"
             return aw._walk(d, steps)
         said, keys = self._on(fn)
         return f"{said} (pressed {' '.join(keys)})"
 
     def screen(self, cap_s):
         """The screen's own words, read on SETTINGS and BBS-SETUP within cap_s: {"emcon": "ON"|"off", "ale":
-        "ON"|"off"|None (no line: not offered), "grants": BBS-SETUP's standing grants line}."""
+        "ON"|"off"|None (no line: not offered), "grants": BBS-SETUP's standing grants line, "none" when it names none
+        (keying.none)}."""
         import agent_walk as aw
         import standing_leg
 
         def fn(d):
             def steps(press):
                 aw._to_settings(d, press)
-                text = aw._wait_screen(d, lambda t: EMCON_LINE.search(t), 15, "SETTINGS' radio silence line")
+                text = aw._wait_screen(d, emcon_line, 15, "SETTINGS' radio silence line")
                 end = time.time() + aw.ALE_LINE_S
-                while not ALE_LINE.search(text) and time.time() < end:
+                while not aw.ale_line(text) and time.time() < end:
                     text = d.do({"op": "text", "wait": 1})["text"]
-                got = {"emcon": state_word(EMCON_LINE.search(text), EMCON_ON),
-                       "ale": (state_word(ALE_LINE.search(text), ALE_ON) if ALE_LINE.search(text) else None)}
+                got = {"emcon": emcon_line(text), "ale": aw.ale_line(text)}
                 aw.go_home(d)
-                for k, rx in (("F8", r"^Station setup$"), ("F10", r"^MAIN$"), ("b", standing_leg.BBS_HEAD)):
-                    press(k)
-                    aw._wait_rx(d, rx, 10)
+                standing_leg.to_bbs_setup(d, press)
                 text = aw._wait_screen(d, lambda t: standing_leg.grants_line(t) is not None, cap_s,
                                        "BBS-SETUP's standing grants line")
-                got["grants"] = standing_leg.grants_line(text)
+                line = standing_leg.grants_line(text)
+                got["grants"] = "none" if standing_leg.none_line(line) else line   # keying.none: no grant
                 return got
             return aw._walk(d, steps)
         got, _keys = self._on(fn)

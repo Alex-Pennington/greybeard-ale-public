@@ -96,8 +96,9 @@ flight). [--testers-root DIR] goes before the command, as --private-root does.
           station that keyed and recorded e15 on its own SDR ("e15 own leak") keeps that record as its own run, and
           needs no --leak-from.
           scan --ssh runs ale-scan on a receive-only station's RTL-SDR (receiver.kind rtl-sdr) for SCAN_SECONDS (10
-          minutes), unprivileged, as the station's ssh user: the aarch64 ale-scan tools/build_pi_scan.sh made (in
-          GALE_PI_OUT, default .t/pi-scan), plans/amateur/hfn-rtlsdr and tools/scan_summary.py go by scp to a mktemp
+          minutes), unprivileged, as the station's ssh user: uname -m selects ale-scan from GALE_PI_OUT
+          (default .t/pi-scan) or GALE_X86_OUT (default .t/x86-scan). The matching binary,
+          plans/amateur/hfn-rtlsdr and tools/scan_summary.py go by scp to a mktemp
           scratch in the station's home; ale-scan --source rtlsdr runs there under scan_summary.py, which reads its
           words through a pipe and writes only counts; that summary.json alone comes back by scp, and the scratch is
           removed with ssh whatever happened. Its results: words, frames and stations heard (stations as a count,
@@ -948,7 +949,7 @@ RX_USAGE = "rtl_sdr -h 2>&1 || true"     # usage only: rtl_sdr opens no device f
 RX_CAPTURE_TIMEOUT_S = 30
 RX_SETTLE_S = 0.25                       # the first samples after the tuner settles are dropped
 # sdr_overload: one capture at the dongle's usual full rate, at a fixed HF frequency in the 41 m broadcast band
-# beside the 40 m amateur band, where an evening's strongest signals sit. Fail when more than RX_FULL_SCALE_MAX of
+# beside the 40 m band, where an evening's strongest signals sit. Fail when more than RX_FULL_SCALE_MAX of
 # its complex samples have I or Q at the rail (u8 0 or 255). e3 fails an RSP2 on any sample at full scale: a 16-bit
 # capture at a fixed gain into the dummy load's leakage. An RTL-SDR is 8 bits on a live antenna, where a static
 # crash can touch the rail now and then; a real overload puts a whole signal there, far over 1 in 10000.
@@ -1384,25 +1385,36 @@ SCAN_ROW = "ale_scan"             # its checklist row (Alex, 2026-12-05); older 
 SCAN_SECONDS = 600
 SCAN_PLAN = "plans/amateur/hfn-rtlsdr"
 SCAN_SUMMARY = "tools/scan_summary.py"
-SCAN_BUILD = "tools/build_pi_scan.sh"
+SCAN_PI_BUILD = "tools/build_pi_scan.sh"
+SCAN_X86_BUILD = "tools/build_x86_scan.sh"
+SCAN_ARCH_PROBE = "uname -m"
 SCAN_REMOTE_MAKE = 'd=$(mktemp -d "$HOME/gale-scan.XXXXXX") && printf "%s\\n" "$d"'
 SCAN_SCRATCH_RE = re.compile(r"^/[A-Za-z0-9._/-]+/gale-scan\.[A-Za-z0-9]{6,}$")
 SCAN_RAN = {"to_the_end": "to the end", "early": "ended early", "stopped": "stopped after its time"}
 SCAN_PATH = {0: "the tuner's own (an RTL-SDR Blog V4)", 1: "direct sampling, I branch", 2: "direct sampling, Q branch"}
-ELF_AARCH64 = 183
+SCAN_TARGETS = {
+    "aarch64": (183, "AArch64", "GALE_PI_OUT", "pi-scan", SCAN_PI_BUILD),
+    "x86_64": (62, "x86-64", "GALE_X86_OUT", "x86-scan", SCAN_X86_BUILD),
+}
 
 
-def scan_binary():
-    """The aarch64 ale-scan tools/build_pi_scan.sh made (GALE_PI_OUT, default .t/pi-scan here). Refused when it is
-    not there or not an AArch64 ELF."""
-    path = os.path.join(os.environ.get("GALE_PI_OUT") or os.path.join(REPO, ".t", "pi-scan"), "ale-scan")
+def scan_binary(host):
+    """Choose the matching scanner using only a read-only SSH probe."""
+    rc, said = rx_ssh(host)["ssh"](SCAN_ARCH_PROBE, "architecture", capture=True)
+    if rc != 0:
+        raise Refused(f"the station cannot be reached over ssh (exit {rc}); nothing was recorded")
+    target = SCAN_TARGETS.get(said.strip())
+    if target is None:
+        raise Refused("unsupported station architecture; nothing was recorded")
+    machine, title, output, directory, build = target
+    path = os.path.join(os.environ.get(output) or os.path.join(REPO, ".t", directory), "ale-scan")
     try:
         with open(path, "rb") as f:
             head = f.read(20)
     except OSError:
-        raise Refused(f"no aarch64 ale-scan at {path}: build it with {SCAN_BUILD}; nothing was recorded")
-    if head[:4] != b"\x7fELF" or head[4] != 2 or head[5] != 1 or int.from_bytes(head[18:20], "little") != ELF_AARCH64:
-        raise Refused(f"{path} is not an AArch64 ELF: build it with {SCAN_BUILD}; nothing was recorded")
+        raise Refused(f"no {title} ale-scan at {path}: build it with {build}; nothing was recorded") from None
+    if len(head) != 20 or head[:6] != b"\x7fELF\x02\x01" or int.from_bytes(head[18:20], "little") != machine:
+        raise Refused(f"{path} is not an {title} ELF: build it with {build}; nothing was recorded")
     return path
 
 
@@ -1543,9 +1555,9 @@ def cmd_record_scan(root, label, out=print, now=None, commit=None, seconds=SCAN_
     if host == UNKNOWN:
         raise Refused(f"{label}'s access.ssh_host is unknown: record the station's ssh alias with "
                       f"set {label} access.ssh_host NAME; nothing was recorded")
-    binary = scan_binary()
+    binary = scan_binary(host)
     now = now or datetime.datetime.now(datetime.timezone.utc)
-    commit = commit or repo_commit(("src", SCAN_PLAN, SCAN_SUMMARY, SCAN_BUILD, "tools/station_char.py"))
+    commit = commit or repo_commit(("src", SCAN_PLAN, SCAN_SUMMARY, SCAN_PI_BUILD, SCAN_X86_BUILD, "tools/station_char.py"))
     scratch = tempfile.mkdtemp(prefix="record-scan-", dir=d)
     try:
         os.chmod(scratch, 0o700)

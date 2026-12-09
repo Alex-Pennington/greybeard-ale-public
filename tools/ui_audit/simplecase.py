@@ -95,8 +95,8 @@ STD = {
                       "REF, POC and AKNLDG optional",
     "am6_i_plaindress": "AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019), p. I-2: full 16-line "
                         "plaindress 'no longer necessary or desirable in the modern environment'",
-    "am6_j_lines": "AM 6 Net Plan Annex J, Message Procedures (MAR 2016), Table J-1, p. J-5: FL5 precedence and DTG, "
-                   "FL6 FROM, FL7 TO, FL12 message text; and J.1.3, p. J-3: format lines that do not apply are omitted",
+    "am6_j_lines": "AM 6 Net Plan Annex J, Message Procedures (MAR 2016, FOUO), Table J-1, Contrast of ACP-125, ACP-126 "
+                   "and ACP-127 Schematic Diagrams, p. J-5; J.1.3 The ACP Schematic, p. J-3",
     "spec8": "core spec gale-web-screens.md section 8 (phoenix_nest_mars saga/feat/appliance-core): a member "
              "sends by filling only To, Subject and Text; the rest is filled in and shown, not asked",
     "none": "none found",
@@ -223,7 +223,7 @@ STRIP_ALWAYS = [
     ("st-queued", "waiting 0", "waiting count; opens OUTBOX"),
     ("st-onair", "on air -", "what is on the air now"),
     ("st-failed", "FAILED 0", "failed sends"),
-    ("st-link", "no link", "stations linked now, from status.link (ale-scan's socket)"),
+    ("st-link", "no link", "stations linked now: the new profile reads ale_calls (the station controller's view), classic reads status.link (ale-scan's socket)"),
     ("st-emcon", "EMCON off", "radio silence state, from status.emcon"),
     ("st-cap", "auto room 6 of 6 this hour", "automatic-send room this hour"),
     ("st-counts", "in 3  acked 0  no frame ACK 0", "traffic counts"),
@@ -364,7 +364,10 @@ def stub_counts(src: Source) -> dict:
     opt = src.lines("core/stub-optable.ts")
     settings = sum(1 for x in opt if re.match(r"^\s+(op|num|pick|locked)\(", x))
     svc_path = SRC / "core" / "stub-services.json"
-    services = len(json.loads(svc_path.read_text())["services"]) if svc_path.exists() else 0
+    tables = json.loads(svc_path.read_text())["services"] if svc_path.exists() else []
+    services = len(tables)
+    # The services the stub works at start: the first table it can turn on (core/stub-radio.ts, `worked`).
+    worked = [t.get("display_name") or t["service"] for t in tables if t.get("can_turn_on")][:1]
     src.read.add("core/stub-services.json")
     src.files.setdefault("core/stub-services.json", svc_path.read_text().splitlines() if svc_path.exists() else [])
     return {
@@ -373,6 +376,7 @@ def stub_counts(src: Source) -> dict:
         "settings_rows": settings,
         "settings_basis": src.cite("core/stub-optable.ts", "op('calling'"),
         "services": services,
+        "worked_names": worked,
         "services_basis": "apps/gale-web/src/core/stub-services.json",
     }
 
@@ -409,7 +413,8 @@ def main_screen(src: Source, layer: str, screens: list[dict], need: set[str]) ->
         el(src, R, 'data-testid="main-title"', "heading", "row", 1,
            heading, False,
            "MAIN's heading; the title bar's badge names the layer", STD["none"]),
-        el(src, R, 'data-testid="main-services">Services:', "services line", "field", 1, "Services: MARS", False,
+        el(src, R, 'data-testid="main-services"', "services line", "field", 1,
+           "Services: " + ", ".join(sc["worked_names"]), False,
            "the services this station works (services_list); no task here acts on it", STD["none"]),
     ]
     if layer == "operate":
@@ -1215,11 +1220,17 @@ def render_md(d: dict) -> str:
     return "\n".join(L)
 
 
+# The per-element detail: simplecase.json keeps each task without its steps, and the findings; the steps go to
+# local/ui-audit/simplecase.full.json. --stdout prints the whole.
+DETAIL = {"tasks": lambda ts: [{k: v for k, v in t.items() if k != "steps"} for t in ts]}
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--stdout", action="store_true", help="print the JSON; write nothing")
     ap.add_argument("--check", action="store_true", help="exit 1 when docs/ui-review differs from a fresh run")
     ap.add_argument("--out-dir", type=Path, default=OUT)
+    ap.add_argument("--full-out", default=None, help="where simplecase.full.json (every step and element, untracked) goes")
     a = ap.parse_args(argv)
     a.out_dir = a.out_dir.resolve()
     names = sheetmod.profiles(str(SRC))
@@ -1228,9 +1239,10 @@ def main(argv: list[str]) -> int:
         d, _ = build(p)
         results[p] = (render_md(d) + "\n", d)
     md, data = sheetmod.combine(names, results, insert_after=1)
-    js = json.dumps(data, indent=1, sort_keys=False, ensure_ascii=False) + "\n"
+    tracked, full = sheetmod.split_full(data, DETAIL)
+    js = json.dumps(tracked, indent=1, sort_keys=False, ensure_ascii=False) + "\n"
     if a.stdout:
-        sys.stdout.write(js)
+        sys.stdout.write(json.dumps(data, indent=1, sort_keys=False, ensure_ascii=False) + "\n")
         return 0
     jp, mp = a.out_dir / "simplecase.json", a.out_dir / "simplecase.md"
     if a.check:
@@ -1240,6 +1252,7 @@ def main(argv: list[str]) -> int:
     a.out_dir.mkdir(parents=True, exist_ok=True)
     jp.write_text(js, encoding="utf-8")
     mp.write_text(md, encoding="utf-8")
+    sheetmod.write_full(sheetmod.full_dir(a.full_out, a.out_dir, OUT), "simplecase", full, indent=1, sort_keys=False)
     print(f"wrote {jp} and {mp}; stale anchors: {len(data['stale_anchors'])}")
     return 0
 

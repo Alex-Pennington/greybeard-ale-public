@@ -321,7 +321,9 @@ export function makeApi(t: Transport) {
     // encryption, automatic_modes, listen_only, station_id}]}: the services this core has a table for.
     services_list: () => call('services_list'),
     compose_templates: () => call('compose_templates'),
-    compose_form: (f: { template: string; procedure?: string }) => call('compose_form', f),
+    // `service`: the message's own service, when COMPOSE knows it. The form's defaults are that
+    // service's (its own address for the originator); left off, the station's call.
+    compose_form: (f: { template: string; procedure?: string; service?: string }) => call('compose_form', f),
     // `service`: the message's own service (the address's book entry, else the operator's pick at
     // compose). The core refuses a crossing; there is no station-wide transmit switch.
     compose_check: (f: Fields & { template: string; service?: string }) => call('compose_check', f),
@@ -495,7 +497,7 @@ export function makeApi(t: Transport) {
     ale_calls: () => call('ale_calls', undefined, ALE_READ_TIMEOUT_MS),
     // channel: the operator's pick of one of the service's channels (BOOK picks the channel; Alex, 2026-12-01;
     // MIL-STD-188-141B A.5.5.2.3); left out, the controller's send channel.
-    ale_call_prepare: (f: { service: string; to: string; channel?: string }) => call('ale_call_prepare', f, ALE_READ_TIMEOUT_MS),
+    ale_call_prepare: (f: { service: string; to: string; channel?: string; follow_on?: 'data' | 'voice' }) => call('ale_call_prepare', f, ALE_READ_TIMEOUT_MS),
     ale_call_confirm: (f: { prepare_id: string; confirm: 'Y' }) => call('ale_call_confirm', f, ALE_ACT_TIMEOUT_MS),
     ale_call_cancel: (prepareId: string) => call('ale_call_cancel', { prepare_id: prepareId }),
     ale_call_release: (claim: string) => call('ale_call_release', { claim }, ALE_ACT_TIMEOUT_MS),

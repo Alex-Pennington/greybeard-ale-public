@@ -1,7 +1,8 @@
 // The `unacked` state (appliance-core 4477ef6, "States"): the operator's own message went out with no
 // ack, and stays unacked until the operator requeues it. Every screen that shows message states knows
 // it: OUTBOX (label, help, R), MSG-VIEW, the status counts, TRAINING's real line, and the stub serves
-// it (requeue, cancel, status, COMTRAFSTAT's WRITTEN and UNACKED lines, COMTRAFSUM's SENT).
+// it (requeue, cancel, status, COMTRAFSTAT's WRITTEN and UNACKED lines, COMTRAFICSUM's SENT).
+import { t as sheetText } from '../../sheet';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../../App';
@@ -39,17 +40,24 @@ function unackedCore(): { core: StubCore; id: string } {
   return { core, id };
 }
 
+const unackedState = () => sheetText('out-state', {
+  word: sheetText('out-state-unacked'), state: 'UNACKED',
+});
+const unackedHelp = () => sheetText('out-state-help-unacked');
+
 describe('unacked: the words', () => {
   it('has a label, a help line and an amber tone, and R takes it', () => {
     const m = { id: 'X-1', core_state: 'unacked' };
-    expect(outStateText(m)).toBe('No frame ACK (UNACKED)');
-    expect(outStateHelp(m)).toMatch(/no frame ACK came back.*send it again \(R\)/);
+    expect(outStateText(m)).toBe(unackedState());
+    expect(outStateHelp(m)).toBe(unackedHelp());
     expect(stateTone({ ...m, direction: 'out' })).toBe('held');
     expect(REQUEUE_STATES).toContain('unacked');
-    expect(outboxCounts({ queued: 0, unacked: 2 })).toMatch(/No frame ACK 2 \(R sends them again\)/);
+    expect(outboxCounts({ queued: 0, unacked: 2 })).toContain(sheetText('outbox-counts.unacked', { n: 2 }));
     expect(outboxCounts({ queued: 1 })).not.toMatch(/No frame ACK \d/);
-    expect(countsText({ unacked: 1 })).toMatch(/no frame ACK 1/);
-    expect(realText({ ok: true, real: { received: 0, queued: 0, unacked: 2 } })).toMatch(/2 no frame ACK \(R in Waiting to send sends them again\)/);
+    expect(countsText({ unacked: 1 })).toContain(sheetText('strip.counts-no-ack', { n: 1 }));
+    expect(realText({ ok: true, real: { received: 0, queued: 0, unacked: 2 } })).toBe(sheetText('training-real.counts', {
+      received: 0, waiting: 0, key: '', unacked: 2, again: sheetText('training-real.again'), emcon: '',
+    }) + sheetText('training-real.leaves'));
   });
 });
 
@@ -58,18 +66,31 @@ describe('unacked: OUTBOX', () => {
     const { core, id } = unackedCore();
     setup({ screen: 'MSG-OUTBOX' }, core);
     await screen.findByTestId('outbox-row-0');
-    expect(screen.getByTestId('outbox-row-0').textContent).toMatch(/No frame ACK \(UNACKED\)/);
-    await waitFor(() => expect(screen.getByTestId('outbox-counts').textContent).toMatch(/No frame ACK 1/));
+    expect(screen.getByTestId('outbox-row-0').textContent).toContain(unackedState());
+    await waitFor(() => expect(screen.getByTestId('outbox-counts').textContent).toContain(sheetText('outbox-counts.unacked', { n: 1 })));
     key('ArrowDown');
-    expect(screen.getByTestId('outbox-state-help').textContent).toMatch(new RegExp(`^${id}: went out and no frame ACK came back`));
-    key('R');
-    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toMatch(/Send AAM491-\d+ again \(REQUEUE\)/));
-    expect(screen.getByTestId('confirm').textContent).toMatch(/went out and no frame ACK came back/);
+    expect(screen.getByTestId('outbox-state-help').textContent).toBe(sheetText('outbox-state-help', { id, help: unackedHelp() }));
+    key('a');
+    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(sheetText('ask-requeue.title', { id })));
+    expect(screen.getByTestId('confirm').textContent).toContain(sheetText('ask-requeue.unacked', { id }));
+  });
+  it('a message left written with no question: the key asks the y for it, and writes nothing (#127)', async () => {
+    const core = new StubCore();
+    const id = send(core, 'AAM492');
+    core.outbox.find((m) => m.id === id)!.core_state = 'written';
+    setup({ screen: 'MSG-OUTBOX' }, core);
+    await screen.findByTestId('outbox-row-0');
+    key('ArrowDown');
+    key('a');
+    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(sheetText('ask-keywritten.title', { id })));
+    await waitFor(() => expect(core.calls.some((c) => c.cmd === 'key_prepare' && c.msg_id === id)).toBe(true));
+    expect(core.calls.some((c) => c.cmd === 'requeue')).toBe(false);
+    expect(core.outbox.find((m) => m.id === id)!.core_state).toBe('written');
   });
   it('MSG-VIEW shows the state with its help', async () => {
     const { core, id } = unackedCore();
     setup({ screen: 'MSG-VIEW', msg: id }, core);
-    await waitFor(() => expect(screen.getByTestId('view-state').textContent).toMatch(/^No frame ACK \(UNACKED\) - went out and no frame ACK came back/));
+    await waitFor(() => expect(screen.getByTestId('view-state').textContent).toBe(unackedState() + sheetText('view-state.help', { help: unackedHelp() })));
   });
 });
 
@@ -107,7 +128,7 @@ describe('unacked: the stub as the core serves it', () => {
     expect(text).not.toMatch(new RegExp(`ACKED ${aid}\n`.replace(/^/, '(?<!UN)')));
     expect(text).not.toMatch(new RegExp(`CANCELLED ${cid}`));
   });
-  it('COMTRAFSUM counts unacked traffic as sent, with separate link and failure totals', () => {
+  it('COMTRAFICSUM counts unacked traffic as sent, with separate link and failure totals', () => {
     const { core } = unackedCore();
     const text = String(core.handle({ cmd: 'report', kind: 'comtrafsum' }).text);
     expect(text).toMatch(/^SENT +Z 0 +O 0 +P 0 +R 1 +TOTAL 1$/m);

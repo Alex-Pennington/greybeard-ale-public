@@ -2,6 +2,7 @@
 // screens that once drew at full strength: STATION, COMPOSE, SETUP, HELP, the guide, NO-DATA and
 // DEV-CONFIRM.
 
+import { t as expectedSheetText } from '../sheet';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
@@ -75,7 +76,7 @@ describe('stage 3 polish: help says what is true', () => {
 describe('#9: CAPTURES help', () => {
   it('says playback is there, not that there is none', () => {
     const help = DEFS.find((d) => d.id === 'CAPTURES')!.help;
-    expect(help).toMatch(/plays the picked recording in the browser/);
+    expect(help).toContain(expectedSheetText('screen-CAPTURES.help'));
     expect(help).not.toMatch(/no playback/i);
   });
 });

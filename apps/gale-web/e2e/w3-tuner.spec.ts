@@ -4,10 +4,11 @@
 // protected transmit, refused while TX is locked and in training; a click or a script's y never
 // says yes.
 import { expect, test, type Page } from '@playwright/test';
-import { expectFrame, openStub, yes } from './helpers';
+import { expectFrame, openStub, yes, openByRail } from './helpers';
 import { TunerSim, type SimOptions } from './tuner-sim';
 import { expectEntry, expectHolds, key, pattern, words } from './sheet';
 import { TX_LOCKED_WHY } from '../src/core/stub-tuner';
+import { layoutOf } from '../src/sheet';
 
 /** The training refusal the tuner screen gives (tuner.training), up to its bracket. */
 const TRAINING = () => words('tuner.training').split(' (')[0];
@@ -67,7 +68,7 @@ test('TUNER by mouse, TX gate open in the simulator\'s configuration: the tune i
   await page.exposeFunction('__tunerForward', s.request);
   await openStub(page, '&tuner=sim');
   await page.getByTestId('fkey-F8').click();
-  await page.getByTestId('rail-TUNER').click();
+  await openByRail(page, 'TUNER');
   await expect(page.getByTestId('tuner-body')).toContainText(words('tuner.line.not-blocked').trim());
   await page.getByTestId('action-t').click();
   await page.getByTestId('action-m').click();
@@ -118,5 +119,7 @@ test('TUNER on a core without the tuner calls: tuner not available from this cor
   await page.keyboard.press('l');
   await expectEntry(page.getByTestId('tuner-not-served'), 'tuner.not-available');
   const bar = (name: string) => { const k = key('radio-TUNER', name); return `${k.show ?? k.key} ${k.label}`; };
-  await expect(page.getByTestId('action-bar')).toHaveText(bar('ask-again') + bar('back'));
+  // The new profile ends every bar off MAIN with q Start (sheet layout bar-end).
+  const end = layoutOf('bar-end').includes('main') ? `${key('bar-end', 'main').key} ${key('bar-end', 'main').label}` : '';
+  await expect(page.getByTestId('action-bar')).toHaveText(bar('ask-again') + bar('back') + end);
 });

@@ -829,6 +829,83 @@ class VoiceLegVerdict(unittest.TestCase):
     def rec(self, mode, profile):
         return {"mode": mode, "voice": {"profile": profile, "boot": "b", "seq": 1, "seconds": 1.0}}
 
+    @staticmethod
+    def decode_text(data):
+        """core.cpp decode_text, as the far core keeps a modem decode's bytes in its in-box body."""
+        out = []
+        for c in data:
+            out.append("\\\\" if c == 0x5C else "\n" if c == 10 else "\\t" if c == 9 else "\\r" if c == 13
+                       else chr(c) if 0x20 <= c < 0x7F else f"\\x{c:02X}")
+        return "".join(out)
+
+    def test_undecode_text_gives_back_every_byte(self):
+        data = bytes(range(256)) * 2
+        self.assertEqual(voice_leg.undecode_text(self.decode_text(data)), data)
+
+    def far_core(self, clip, clip_id, pcm):
+        """A far core holding one clip under clip_id: get gives its body and a controller reception of melpe-2400,
+        voice_audio its speech whole."""
+        import base64
+
+        def ask(req):
+            if req.get("id") != clip_id:
+                return {"ok": False, "error": "no message with that id"}
+            if req["cmd"] == "get":
+                return {"ok": True, "messages": [{"id": clip_id, "direction": "in", "body": self.decode_text(clip)}],
+                        "reception": dict(self.rec("2400S", "melpe-2400"), report="controller")}
+            return {"ok": True, "rate": 8000, "channels": 1, "pcm": base64.b64encode(pcm).decode(),
+                    "next_sample": len(pcm) // 2, "done": True}
+        return ask
+
+    def test_a_clip_with_a_two_byte_error_passes_by_its_send_and_reports_both_bytes(self):
+        """#164: on the air two adjacent bytes of the first block changed. The old leg looked the clip up by the
+        hash of the clip sent and never found it; the leg now takes the clip the walk found by its send, reports the
+        two bytes, and passes on its decoded speech."""
+        sent = bytes([0x4D, 0x45, 0x4C, 0x50, 0x09, 0x60]) + bytes((i * 37) & 0xFF for i in range(1687))
+        got = bytearray(sent)
+        got[200] ^= 0x41
+        got[201] ^= 0x10
+        got = bytes(got)
+        received = voice_leg.decoded_id(got)
+        self.assertNotEqual(received, voice_leg.decoded_id(sent))
+        far_pcm = self.PCM[::-1]          # the decoded speech of the clip with the error: not the direct decode
+        ask = self.far_core(got, received, far_pcm)
+        case = {"profile": "melpe-2400"}
+        # the old leg: by the hash of the clip sent, which the far core does not hold
+        ok, bad, _ = voice_leg.judge_far(ask, case, sent, self.PCM)
+        self.assertFalse(ok)
+        self.assertIn("the far core gives no reception for the decoded clip", bad)
+        # the new leg: by the id the walk found the clip of the send under
+        ok, bad, notes = voice_leg.judge_far(ask, dict(case, received=received), sent, self.PCM)
+        self.assertEqual((ok, bad), (True, []))
+        self.assertEqual(notes, ["the far clip differs from the clip sent in 2 bytes: offset 200: sent 0x%02X, got "
+                                 "0x%02X, offset 201: sent 0x%02X, got 0x%02X" % (sent[200], got[200], sent[201], got[201])])
+        # the report: MEASURED for the bytes, PASS on the decode, exit 0
+        cases, _ = voice_leg.plan_cases({"gangleri": ["melpe-2400"], "har": ["melpe-2400"]})
+        result = {"cases": [{"direction": d, "profile": "melpe-2400", "ok": True, "ready_ms": 9000, "received": received,
+                             "steps": []} for d in (0, 1)]}
+        lines = []
+        rc = voice_leg.report(cases, result, lambda c: voice_leg.judge_far(ask, c, sent, self.PCM), lines.append)
+        self.assertEqual(rc, 0, lines)
+        self.assertTrue(any(ln.startswith("MEASURED gangleri to har: MELPe 2400: the far clip differs from the clip "
+                                          "sent in 2 bytes: offset 200") for ln in lines), lines)
+        self.assertTrue(any(ln.startswith(f"PASS gangleri to har: MELPe 2400: the clip arrived as {received}")
+                            for ln in lines), lines)
+
+    def test_on_the_air_the_same_bytes_still_need_the_direct_decode_and_no_speech_fails(self):
+        clip = bytes(range(60))
+        cid = voice_leg.decoded_id(clip)
+        ok, bad, notes = voice_leg.judge_far(self.far_core(clip, cid, self.PCM), {"profile": "melpe-2400", "received": cid},
+                                             clip, self.PCM)
+        self.assertEqual((ok, bad, notes), (True, [], ["the far clip is the clip sent, byte for byte"]))
+        ok, bad, _ = voice_leg.judge_far(self.far_core(clip, cid, self.PCM[:-2]), {"profile": "melpe-2400", "received": cid},
+                                         clip, self.PCM)
+        self.assertFalse(ok)
+        self.assertIn("399 samples against 400", bad[0])
+        ok, bad, _ = voice_leg.judge_far(self.far_core(clip, cid, b""), {"profile": "melpe-2400", "received": cid},
+                                         clip, self.PCM)
+        self.assertIn("the far core decoded no speech from the clip it got", bad)
+
     def test_pass_for_each_profile(self):
         for profile, heard in (("codec2-700c", "1200S"), ("melpe-600", "600S"), ("melpe-1200", "1200S"),
                                ("melpe-2400", "2400S")):

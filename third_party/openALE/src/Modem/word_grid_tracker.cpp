@@ -24,6 +24,9 @@ void WordGridTracker::reset()
 {
     grid_locked_   = false;
     grid_anchor_   = 0;
+    anchor_aqc_part2_ = false;
+    anchor_aqc_command_intro_ = false;
+    aqc_command_words_left_ = 0;
     anchor_weak_   = false;
     uncorr_anchor_ = 0;
     ref_.reset();
@@ -50,8 +53,7 @@ void WordGridTracker::process_candidate(const DecodedCandidate& c, uint32_t writ
     // so the grid also drops on the same channel once tx stops.
     if (grid_locked_ && !ref_.active
         && (write_pos - grid_anchor_) > GRID_TIMEOUT_SAMPLES) {
-        op_.restore_base();
-        grid_locked_ = false;
+        on_silence_gap();
     }
 
     if (c.decoded_ok && gate_word_(c, write_pos))
@@ -70,6 +72,8 @@ void WordGridTracker::on_silence_gap()
     if (ref_.active) commit_refined_word_();
     if (grid_locked_) op_.restore_base();
     grid_locked_ = false;
+    anchor_aqc_command_intro_ = false;
+    aqc_command_words_left_ = 0;
 }
 
 bool WordGridTracker::gate_word_(const DecodedCandidate& c, uint32_t write_pos) const
@@ -82,6 +86,19 @@ bool WordGridTracker::gate_word_(const DecodedCandidate& c, uint32_t write_pos) 
 
     const bool clean_decode = (c.fec.flag == Golay::DECODE_OK);
 
+    // Packed AQC command and payload words have no ASCII redundancy.
+    // Accept them only in an established slot after an address anchor.
+    if (c.word.alternate_format && (c.word.type == PreambleType::DATA ||
+        c.word.type == PreambleType::REP || c.word.type == PreambleType::CMD)) {
+        if (!grid_locked_ || aqc_command_words_left_ == 0) return false;
+        const auto distance = write_pos - grid_anchor_;
+        const auto on_slot = [distance](uint32_t slot) {
+            return distance + SAMPLES_PER_SYMBOL >= slot && distance <= slot + SAMPLES_PER_SYMBOL;
+        };
+        return on_slot(WORD_SAMPLES) ||
+               (anchor_aqc_part2_ && on_slot(WORD_SAMPLES + 7 * SAMPLES_PER_SYMBOL));
+    }
+
     // Initial acquisition: only address-opening preambles cold-lock the grid.
     // DATA/REP are extension words (a DATA cold-lock would offset the grid by
     // one Trw); CMD has no char-set gate, unreliable anchor under noise;
@@ -93,7 +110,11 @@ bool WordGridTracker::gate_word_(const DecodedCandidate& c, uint32_t write_pos) 
         if (c.word.type == PreambleType::TO || c.word.type == PreambleType::TIS
             || c.word.type == PreambleType::TWAS || c.word.type == PreambleType::FROM)
             return true;
-        return (c.word.type == PreambleType::DATA || c.word.type == PreambleType::REP
+        // Unlike baseline THRU, a bare AQC INLINK can start a response
+        // (141B Appendix A A.5.8.2.7.4). Its address pair is checked above the demodulator.
+        const bool aqc_inlink = c.word.alternate_format && c.word.type == PreambleType::THRU &&
+                               (c.word.raw_payload & 15u) == 0;
+        return (aqc_inlink || c.word.type == PreambleType::DATA || c.word.type == PreambleType::REP
                 || c.word.type == PreambleType::CMD)
             && clean_decode && c.word.fec_errors == 0 && c.unanimous_votes >= MIDCALL_MIN_VOTES;
     }
@@ -118,6 +139,13 @@ bool WordGridTracker::gate_word_(const DecodedCandidate& c, uint32_t write_pos) 
     // FEC-corrected decode: accept only on-grid (within 1 symbol of an
     // expected boundary — A.5.2.6.3 criterion 9).
     const uint32_t phase = samples_since % WORD_SAMPLES;
+    // Appendix A A.5.8.1.6.1 puts a seven-symbol PSK segment only
+    // after AQC PART2 (baseline FROM's preamble value). Each accepted
+    // word reanchors the grid, so the displaced slot does not persist.
+    constexpr uint32_t psk = 7 * SAMPLES_PER_SYMBOL;
+    if (anchor_aqc_part2_ && c.word.alternate_format &&
+        phase >= psk - SAMPLES_PER_SYMBOL && phase <= psk + SAMPLES_PER_SYMBOL)
+        return true;
     return (phase <= SAMPLES_PER_SYMBOL) ||
            (phase >= WORD_SAMPLES - SAMPLES_PER_SYMBOL);
 }
@@ -176,6 +204,19 @@ void WordGridTracker::commit_refined_word_()
     anchor_weak_ = !grid_locked_ && ref_.best_word.fec_errors > 0;
     grid_locked_ = true;
     grid_anchor_ = ref_.best_pos;
+    const auto& word = ref_.best_word;
+    anchor_aqc_part2_ = word.alternate_format && word.type == PreambleType::FROM;
+    // DE(8)=9 and DE(9)=14 introduce a single directed AQC control
+    // command that requests acknowledgment (141B Table A-XLIV).
+    if (anchor_aqc_command_intro_ && anchor_aqc_part2_ && (word.raw_payload & 15u) == 14)
+        aqc_command_words_left_ = 4;
+    else if (aqc_command_words_left_ &&
+             (word.type == PreambleType::CMD || word.type == PreambleType::DATA || word.type == PreambleType::REP))
+        --aqc_command_words_left_;
+    else
+        aqc_command_words_left_ = 0;
+    anchor_aqc_command_intro_ = word.alternate_format && word.type == PreambleType::THRU &&
+                                (word.raw_payload & 15u) == 9;
     ref_.active  = false;
 
     // A.5.2.6.3 "DO": fold committed word's quality into adaptive estimate,

@@ -1,7 +1,7 @@
 // W2 walk against the stub core: MSG-SEARCH and MSG-ACTIVITY in the Station layer, by keyboard
 // and by mouse. Both only read: no change-making call reaches the core.
 import { expect, test, type Page } from '@playwright/test';
-import { expectFrame, openStub, selected } from './helpers';
+import { expectFrame, openStub, selected, openByRail } from './helpers';
 import { CHANGING } from '../src/core/calls';
 import { expectEntry, expectEntryLike, pattern } from './sheet';
 
@@ -38,7 +38,7 @@ test('MSG-SEARCH by keyboard: F8, s, /, type, Enter; read one; Esc back keeps it
 test('MSG-SEARCH by mouse: a filter box, the Search button, a bad expression, a double click', async ({ page }) => {
   await openStub(page);
   await page.getByTestId('fkey-F8').click();
-  await page.getByTestId('rail-MSG-SEARCH').click();
+  await openByRail(page, 'MSG-SEARCH');
   await page.getByTestId('s-f-processed').click();
   await page.getByTestId('action-Ctrl+Enter').click();
   await expectEntry(page.getByTestId('search-empty'), 'search-nothing-found');

@@ -16,7 +16,50 @@ issue", it means this file.
 **Change the roadmap by editing this file on main.** Do not add comments to issue #18; it only
 points here. Do not keep a copy of this file elsewhere.
 
-## Where things stand, 2026-12-06
+## Landing order (Alex, 2026-12-07)
+
+Alex ruled the landing order for all remaining work on 2026-12-07. Codex is out for good. Tyr lands everything; nothing
+is deferred. Develop on private greybeard-ale only, and snapshot to public. Choice 6 runs after each landing.
+
+1. Choice 6 trust: #164, #161, #158, #162. Close #159, #146 and public #2 (a copy of #154). Check #43 and #124, and
+   close them if done.
+   Then the service-address fixes (a station sends, receipts and acknowledges from the service's own address), after
+   #164, #158, #161 and #162, with the two-service T1 stand moved to AMARS, AFMARS and ARS before landing, and choice 6
+   after (Alex, 2026-12-07).
+   Done 2026-12-08 (choice 6 green on 919b5608).
+2. #134, Gangleri's private data folder permissions. Done 2026-12-08 (16e8d853; choice 6 green).
+3. The older test faults: #10, #15, #29-#42, #60, #61. Done 2026-12-08 (all closed; with #175; choice 6 green on 0eb4d8f4).
+4. UI review phases 2-4, with #166 languages: one core screen-profile row picks the profile and the language.
+   Done 2026-12-08 (choice 6 green on c387d925, core b325135). #166 stays open for its second language, #165 at item 6.
+5. Member bugs: #127, #121, #163, #118, #126. Done 2026-12-08 (choice 6 green on d735812d, core c4e9837).
+6. UI phase 7, then #165: STE as a second language sheet beside standard English. Done 2026-12-09 (choice 6 green on f34ab31b, core 235ec9b).
+7. #154, the follow-on channel, then #155, AQC-ALE. Done 2026-12-09 (choice 6 green on 6a7da7b8, core c2021a0).
+8. #151, 110D two-way interop.
+9. Also before stage 8:
+   - #88, #23, #99, #103, #125, #116, #147, #122/#123, #111, #129.
+   - #115, the receive split to munin: turn it on and prove it.
+   - The WWV clock: the work exists; find it and wire it into the whole appliance.
+   - On-air MARS: its on-air step waits for a frequency allocation.
+   - Mercury send and receive.
+   - #167, agent help in the GUIDE screen: question and answer only for now, with the details settled near the final
+     language and tutorial work. It supersedes D18's "AI-guided operator out" for help only, not for operating.
+10. Stage 8:
+    - only the current radios (the FT-897D and FT-857 families), with more as testers provide them (#160);
+    - #169, the Icom IC-746PRO: "It will land after the radio is available and the preliminary testing and
+      characterization are complete" (Alex, 2026-12-07);
+    - the full spool, with a stated minimum RAM;
+    - #150, the inventory;
+    - the image, first boot, install, and a rollback rehearsal.
+11. Radio and timing faults: #131, #130, #97, #98, #114, #120.
+12. Stage 9: the tutorials, against the final screens and both languages.
+
+After the roadmap: #132, #133, #149 VoIP, and public #8, the AA-30 (engineering kiosk).
+
+All services are templates with different values. Tests that need several services use AMARS, AFMARS and ARS.
+
+Alex's kiosk walk and the Har M4 check run in parallel.
+
+## Where things stand, 2026-12-07
 
 The plan below holds every ruling made so far. **A session works from the plan alone; the record is
 history, and a session reads it only to trace why.** When a ruling is made, the Owner writes it into
@@ -39,14 +82,15 @@ the plan in the same change that adds it to the record.
   main ead22d13, core 8213c1c), closed by Alex in the question dialog.
 - **Stage 7, voice: MELPe and Codec2:** done 2026-12-04, its done-when met on air both ways with every profile (choice 6
   exit 0, main ead22d13, core 8213c1c), closed by Alex in the question dialog.
-- **Beside the stages, 2026-12-06:**
-  - *The operator screens review:* Phase 1 merged (main c07428eb), with choice 6 green on main after it. Phases 2 to 7
-    remain. Issue #139: the station walker (`tools/agent_walk.py`) still matches screen words, against the plan's
-    design point 9. Alex, 2026-12-06: "the walker was the reason the work was commissioned this way, with tags".
-    Filed, and held until Alex picks it up ("file the issue and stay on your task").
+- **Beside the stages, 2026-12-07:**
+  - *The operator screens review:* phases 0, 1 and 5 merged; phase 6 (the tester round) dropped; phases 2, 3, 4 and 7
+    open. Phases 2 to 4 go with #166 at item 4 of the landing order, and phase 7 at item 6. Issue #139, the station
+    walker reading screens by tag (design point 9): done, landed on main 7434e39b (2026-12-07).
   - *The idle-CPU notice:* built. Its check is choice 10 on the test menu, out of choice 6 (Alex, 2026-12-06: "Idle CPU
-    check on its own"). Har's threshold is retuned for its scanner. Gangleri's quiet baseline is still to be measured
-    again. Its done-when is not met yet.
+    check on its own"). Har's threshold is retuned for its scanner. Gangleri's quiet baseline is 28% plus six points,
+    measured on 2026-12-07; choice 10 green on both stations. #158 (a --fresh deploy raises a false notice) and #162
+    (the baseline does not follow a change in the station's steady load) are in work, in item 1. Its done-when is not
+    met yet.
   - *The second station:* both stations' characterization exports are in `results/station-characterization/`
     (2026-12-05 and 2026-12-06): the transmit passband passes on both, and drive level fails on both (#137: the e10
     onset rule misses a flat top). Har's M4 check is still incomplete (WWV and noise). phoenix_nest_mars
@@ -56,7 +100,23 @@ the plan in the same change that adds it to the record.
   - *Guide:* the gale-web draft guide pages and their tutorial copies are deleted (Alex, 2026-12-06: "Delete them",
     "Delete the 13 copies"); the dev stub serves the core's guide. The keys the core's pages lack are phoenix_nest_mars
     #39, and COMTRAFICSUM (AM 6 Net Plan Annex I) is phoenix_nest_mars #40.
-  - *Main:* the Codex batch of 2026-12-06 landed, and choice 6 was green on 8e0d0529.
+  - *Main:* Group A landed on 2a23f25d (2026-12-07): the closed-issue and feature test gaps, #159, #146, and the
+    m110b-appc re-encode test. Choice 6 on it failed twice at one step, MELPe 2400 Har to Gangleri, where the voice step
+    needs a bit-exact clip on air (#164, in item 1). Before that, main 98fd2b5c had choice 6 green on every leg on both
+    stations. Since 76b485c4: Codex's Group 3 (core #32,
+    #39, #40 on `feat/appliance-core` 6b54977; #28, #33 and #9 verified already fixed), Group 4 (#43's step 0 opt-in
+    and service guard), #153 items 2-4, #156, and m110b-appc brought in from greybeard-ale-public (public #3 and #4;
+    Alex, 2026-12-07: "Bring public's changes in"). #153 is closed; its item 1 goes with #151.
+  - *The 110B recordings:* m110b-appc decoded the 37 RapidM recordings (public #3): 23 of 30 labelled recordings decode
+    clean with EOM on their first burst, and 23 of 37 are clean whole files (third_party/m110b-appc/docs/RESULTS.md).
+  - *Now:* the landing order above, from item 1.
+  - *Languages:* #166, operator words in more than one language, where one core screen-profile row picks the profile
+    and the language (item 4); #165, STE (ASD-STE100) as a second language sheet beside standard English (item 6).
+  - *Feature requests, now in the landing order:* #154, the follow-on channel, then #155, AQC-ALE (item 7); #151, 110D
+    two-way interop (item 8); #147, LQA polling and channel choice by LQA, and #167, agent help in the GUIDE (item 9).
+  - *Codex:* out for good (Alex, 2026-12-07). Tyr lands everything.
+  - *Repositories:* development happens on private greybeard-ale only, and greybeard-ale-public is a snapshot of it.
+    Public issues are copies titled "[#N]", with the private issue's number.
 - **Pacing, to ration tokens (Alex, 2026-12-06):** "we need to plan pauses into the dev work so we can ration our token
   usage". He chose "Batch, then pause" in the question dialog. The option read: "Collect ready work, land it together
   once, run one choice 6, report, then stop until you say go. Fewer runs and turns."
@@ -65,9 +125,10 @@ the plan in the same change that adds it to the record.
 - **The second station:** Har is set up as an alpha dev host and uses the 857Draws unit as its radio.
   Its live RTP receive path, live 110A and the authorised channel check are built and run on boot.
   D17's open points are closed as built (section 6). The receivers are swapped (Alex, 2026-12-05: "the sdrs are
-  swapped, go ahead"): Gangleri has the SDRplay RSPdx-R2, on input A, and Har the RSP2.
+  swapped, go ahead"): Gangleri has the SDRplay RSPdx-R2, on input A, and Har the RSP2. Both bring-ups are done
+  (#124, closed 2026-12-07).
 - **Gear:** the RF gear of both stations is listed in `~/msc-handoff/rf-gear-inventory.md` on saga.
-- **Rulings of 2026-11-30 (Alex):** single-channel 3G ALE is a stated goal (stage 6); MELPe and Codec2 voice are included (stage 7); the AI-guided operator is out, and the operator tutorials come last (stage 9). Section 6.
+- **Rulings of 2026-11-30 (Alex):** single-channel 3G ALE is a stated goal (stage 6); MELPe and Codec2 voice are included (stage 7); the AI-guided operator is out, and the operator tutorials come last (stage 9). Section 6. For help only, not for operating, #167 supersedes that (Alex, 2026-12-07).
 - **From the capability check of 2026-11-30 (v2.20):** the operator work the core already serves but no
   screen or stage uses (nets, duty, the monthly report, MSC stations, real radio families) as a block beside
   the stages, done before stage 8; and three more checks in stage 8's done-when.
@@ -500,7 +561,7 @@ test of the appliance follows these. They replace how the round trip was run bef
 | D15 | The briefs for the adviser and leadership | The leadership briefing and the proofs page; the coordinator updates them. The Claude Docs roadmap document is retired: this issue is the only roadmap. There is no relay between services; a member composes a fresh message. |
 | D16 | Radio drivers | Protocol families in the station controller's own code and one data file per radio. radio.dll is not the core; an adapter may come later. The FT-897D keeps gale-rx's code as the first family. |
 | D17 | How Har, the second station's host, reaches a radio | Har uses the 857Draws unit as its radio (Alex, 2026-11-29: "the 857Draws unit is the nomenclature we need to use"). Open points closed as built (2026-11-29 18:46Z): keying on the DRAWS hardware line; the controller orders and the radio head writes CAT; the Yaesu 5-byte family runs on the Pi as radio-table driver `draws-unit`; Har's root-owned channel table is the table of record and the Pi's authorised list is made from it; live receive to Har over RTP. STANAG 4203 is unread (no copy). |
-| D18 | The AI-guided operator | **Out** (Alex, 2026-11-30). In its place: *"we developed github.com/Alex-Pennington/gale-web-tutorials to support the operators work these will be the last thing we do after the station is ready to deploy."* Stage 9. |
+| D18 | The AI-guided operator | **Out** (Alex, 2026-11-30). In its place: *"we developed github.com/Alex-Pennington/gale-web-tutorials to support the operators work these will be the last thing we do after the station is ready to deploy."* Stage 9. For help only, not for operating, #167 (agent help in the GUIDE screen, question and answer) supersedes this (Alex, 2026-12-07). |
 | D19 | Voice | **In** (Alex, 2026-11-30): *"melpe and Codec2 should be included."* MELPe (STANAG 4591) and Codec2 (David Rowe, LGPL 2.1, kept with its licence). Stage 7. |
 | D20 | Which STANAG 5066 client the core keeps | Settled in v2.20 (Alex landed it, 2026-11-30), for the Owner with *Core*: the station controller's lean SIS link (local socket per service, SAP 13 and 14, D11) is the one link. The older direct client (`link = s5066`: TCP port 5066, SAP 3, HMTP; core `src/s5066_client.h`, `docs/stanag-5066-client.md`) retires in stage 4, or is written down as a departure with its reason. |
 | D12 | The radio's mode and sideband | Mode is part of each channel's setup, set by CAT. All digital traffic is upper sideband; the DIG sideband is the operator's panel setting. No confirmation step. |
@@ -834,7 +895,8 @@ set to plain).
 
 **Parked: on-air MARS.** After the frequency allocation. Then Alex sends a MARS message on air from compose and y.
 **Parked:** a real SHARES or CFARS table (D8, asked in stage 8); Mercury receive; the big-brain compute server (it may take recorded decode for nets and debug, stage 4).
-**Out:** the AI-guided operator (D18, Alex 2026-11-30). The operator tutorials take its place, last (stage 9).
+**Out:** the AI-guided operator (D18, Alex 2026-11-30). The operator tutorials take its place, last (stage 9). For
+help only, not for operating, #167 (agent help in the GUIDE screen) supersedes this (Alex, 2026-12-07).
 
 **After the roadmap: WWV clock (engineering, debug, user feature).** Alex, 2026-12-01: *"The wwv needs to be disabled
 while we proof the rest of the system. It is just for engineering, development, debug and as a feature for the user
@@ -1024,6 +1086,8 @@ Found during stage 3 and not fixed. No stage is named for them.
    explained. Corrected 22:39Z: the burst's start_s gives 17:49:55.5Z, about 0.5 s before the key, within the
    recording's ±3.3 s sample-to-wall-time uncertainty.
 10. **The 110A content check reads Gangleri's and Har's decoded bursts "content not verifiable"** (window check).
+    Fixed 2026-12-08 (#15, 3b464cce): the check equalizes on the known probe symbols, so a decode through a radio's
+    SSB passband gets an honest verdict.
 11. **Har's rx-sched install still ships the modem set from tree 9f7330916c27**; Gangleri's engine moved to
     c36083754684 (#26).
 12. **`repair_captures.tests_ok` has no baseline row** in `tests/baseline.json` until `tests/run_all.sh --record` runs.

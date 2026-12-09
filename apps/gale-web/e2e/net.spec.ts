@@ -25,6 +25,8 @@ async function openNetScreen(page: Page, initial: Stage = 'empty') {
   await page.routeWebSocket('ws://127.0.0.1:4101/ws', (socket) => {
     socket.onMessage((message) => {
       const { rid, expect_store, ...request } = JSON.parse(String(message));
+      // The screen-profile row is read by the app, not by this recording: the core has none to give (#166).
+      if (request.cmd === 'settings_list') return void socket.send(JSON.stringify({ ok: false, error: 'not in this recording', rid }));
       calls.push(request);
       const { list, status } = snapshots[stage];
       const index = request.cmd === 'net_list' ? list : request.cmd === 'net_status' && request.net === 'NET-1' ? status : 0;

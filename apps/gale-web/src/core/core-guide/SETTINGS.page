@@ -1,0 +1,26 @@
+PAGE SETTINGS
+TITLE Settings
+KIND screen
+SCREENS SETTINGS
+HELP / find  Enter change  r reset  e radio silence  ? guide
+KEY / Finds a setting by its label.
+KEY Enter Changes the picked setting (asks first).
+SEE EMCON KEYS GW-SCHEDULE GW-CHANNELS GW-BOOK GW-STEPS START
+BEGIN_TEXT
+Radio silence and ALE answers come first, because they are the two
+you may need in a hurry. e turns radio silence (EMCON) on or off; a
+turns ALE answers on or off. Each asks first.
+
+Then the services the box works, and one table of the settings, in the
+order the core lists them. To find one, press / and type part of its
+label; Enter or Esc leaves the box and keeps what you typed, and
+clearing the box shows them all again.
+
+Every setting is yours to change: some take effect at once, some at the
+next start. The picked row says which. A row marked locked is one this
+box refuses; Enter says why. r drops your value, and the default stands
+again.
+
+What this box runs with, the read-only table of what comes with the
+unit, is on DETAILS.
+END

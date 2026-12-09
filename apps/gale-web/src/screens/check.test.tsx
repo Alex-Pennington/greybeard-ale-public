@@ -1,6 +1,7 @@
 // Alex, 2026-11-26: "unverified in this context is ambuguious and it takes up a lot of screen space".
 // No list row anywhere says UNVERIFIED; a list shows ✓ or ✗ only when a content check exists, and
 // the reason for no check lives in the detail view. The wording is check.ts's alone.
+import { t as expectedSheetText } from '../sheet';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
@@ -27,19 +28,26 @@ describe('the wording map', () => {
   it('marks are one character; ✓ says its limit; no check names its reason', () => {
     expect(CHECK_MARK.whole).toHaveLength(1);
     expect(CHECK_MARK.wrong).toHaveLength(1);
-    expect(resultMark('real')).toBe('✓');
-    expect(resultMark('content wrong')).toBe('✗');
+    expect(resultMark('real')).toBe(expectedSheetText('check.mark-whole'));
+    expect(resultMark('content wrong')).toBe(expectedSheetText('check.mark-wrong'));
     expect(resultMark('UNVERIFIED')).toBe('');
     expect(resultMark('no decode')).toBe('');
-    for (const r of ['real', 'UNVERIFIED', 'content wrong']) expect(resultWord(r)).toBe('decoded');
+    for (const r of ['real', 'UNVERIFIED', 'content wrong']) expect(resultWord(r)).toBe(expectedSheetText('check.decoded'));
     expect(resultWord('no decode')).toBe('no decode');
-    expect(checkDetail('real', '')).toBe(`✓ ${CHECK_WORDS.whole}; ${CHECK_WORDS.wholeLimit}`);
-    expect(checkDetail('real', '')).toMatch(/re-encode check passed; rules out about 8\+ wrong bits per block; not proof against a few wrong bytes/);
-    expect(checkDetail('content wrong', '')).toBe('✗ re-encode check failed: content wrong');
-    expect(checkDetail('UNVERIFIED', NO_CHECK_WHY.snr)).toBe('no content check: not verifiable at this SNR');
-    expect(noCheckLine('')).toBe('no content check: the log gives no reason');
-    expect(NO_CHECK_WHY.build).toBe('this modem build writes no check');
-    expect(NO_CHECK_WHY.mode).toBe('no check for this mode');
+    expect(checkDetail('real', '')).toBe(expectedSheetText('check.detail-whole', {
+      mark: expectedSheetText('check.mark-whole'), words: CHECK_WORDS.whole, limit: CHECK_WORDS.wholeLimit,
+    }));
+    expect(checkDetail('content wrong', '')).toBe(expectedSheetText('check.mark-words', {
+      mark: expectedSheetText('check.mark-wrong'), words: CHECK_WORDS.wrong,
+    }));
+    expect(checkDetail('UNVERIFIED', NO_CHECK_WHY.snr)).toBe(expectedSheetText('check.no-check-line', {
+      prefix: CHECK_WORDS.none, why: NO_CHECK_WHY.snr,
+    }));
+    expect(noCheckLine('')).toBe(expectedSheetText('check.no-check-line', {
+      prefix: CHECK_WORDS.none, why: NO_CHECK_WHY.none,
+    }));
+    expect(NO_CHECK_WHY.build).toBe(expectedSheetText('check.why-build'));
+    expect(NO_CHECK_WHY.mode).toBe(expectedSheetText('check.why-mode'));
     expect(checkLegend()).toHaveLength(3);
     expect(checkLegend().join('\n')).not.toMatch(/unverified/i);
   });
@@ -49,7 +57,7 @@ describe('the wording map', () => {
     expect(listWhy(r)).toBe('');
     expect(burstWhy({ src: 'live', event: 'checked', result: 'real', why: 'full decoded payload matches the confirmed local transmission' }))
       .toBe('full decoded payload matches the confirmed local transmission');
-    expect(burstWhy(r)).toBe('no content check: 0 of 3 blocks whole');
+    expect(burstWhy(r)).toBe(expectedSheetText('check.no-check-line', { prefix: CHECK_WORDS.none, why: r.why ?? '' }));
     expect(listWhy({ ...r, result: 'no decode', why: 'no preamble lock' })).toBe('no preamble lock');
   });
 });
@@ -71,7 +79,7 @@ describe('no list row says UNVERIFIED', () => {
     expect(screen.getByTestId('status-strip').textContent).not.toMatch(/unverified/i);
     fireEvent.keyDown(window, { key: 'q' });
     await screen.findByTestId('main-received');
-    await waitFor(() => expect(screen.getByTestId('main-received').textContent).toMatch(/MODEM/));
+    await waitFor(() => expect(screen.getByTestId('main-received').textContent).toMatch(/110A.*no content check/));
     expect(document.body.textContent).not.toMatch(/unverified/i);
     cleanup();
     forgetRemembered();
@@ -88,7 +96,7 @@ describe('no list row says UNVERIFIED', () => {
 describe('a decode with no header: a dim mark in a list, never UNKNOWN; the detail says why', () => {
   it('the wording', () => {
     expect(NO_HEADER.mark).toBe('—');
-    expect(NO_HEADER.detail).toBe('no message header in this decode');
+    expect(NO_HEADER.detail).toBe(expectedSheetText('check.header-detail'));
     expect(noHeader({ unverified: true }, 'UNKNOWN')).toBe(true);
     expect(noHeader({ unverified: true }, 'AAM493')).toBe(false);
     expect(noHeader({ core_state: 'received' }, 'UNKNOWN')).toBe(false);
@@ -103,20 +111,20 @@ describe('a decode with no header: a dim mark in a list, never UNKNOWN; the deta
     const marks = within(row).getAllByTestId('no-header');
     expect(marks.map((m) => m.textContent)).toEqual(['—', '—']);
     expect(marks[0].className).toMatch(/dim/);
-    // A decode stays told apart in the list: a compact dim MODEM tag beside its id.
-    expect(within(row).getByTestId('decode-tag').textContent).toBe('MODEM · no content check');
+    // A decode stays told apart in the list: a compact dim tag beside its id, with the waveform, channel label and size.
+    expect(within(row).getByTestId('decode-tag').textContent).toBe(expectedSheetText('msg-list.decode-heard', { waveform: '110A', channel: 'PRAC-A', size: expectedSheetText('decode-size.other', { n: 50 }) }));
     expect(within(row).getByTestId('decode-tag').className).toMatch(/dim/);
     cleanup();
     forgetRemembered();
     setup({ screen: 'MSG-VIEW', msg: 'DEC-0a1b2c3d4e5f' }, core);
-    await waitFor(() => expect(screen.getByTestId('view-from').textContent).toBe('— (no message header in this decode)'));
-    expect(screen.getByTestId('view-to').textContent).toBe('— (no message header in this decode)');
+    await waitFor(() => expect(screen.getByTestId('view-from').textContent).toBe(expectedSheetText('view-party.no-header', { mark: expectedSheetText('check.header-mark'), detail: expectedSheetText('check.header-detail') })));
+    expect(screen.getByTestId('view-to').textContent).toBe(expectedSheetText('view-party.no-header', { mark: expectedSheetText('check.header-mark'), detail: expectedSheetText('check.header-detail') }));
     expect(screen.getByTestId('screen-MSG-VIEW').textContent).not.toMatch(/UNKNOWN/);
     cleanup();
     forgetRemembered();
     setup({}, core);
-    await waitFor(() => expect(screen.getByTestId('main-received').textContent).toMatch(/MODEM/));
+    await waitFor(() => expect(screen.getByTestId('main-received').textContent).toMatch(/110A/));
+    // The new profile's line names the decode, so it carries no sender mark and never UNKNOWN.
     expect(screen.getByTestId('main-received').textContent).not.toMatch(/UNKNOWN/);
-    expect(within(screen.getByTestId('main-received')).getAllByTestId('no-header')[0].textContent).toBe('—');
   });
 });

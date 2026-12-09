@@ -57,7 +57,7 @@ const err = (r: CoreReply) => hidePaths(r.error ?? t('bbs.no-reply'));
 const lost = (r: CoreReply, what: string) => (r.delivery === 'unknown' ? t('keys-acts.lost', { what: t(what), why: err(r) }) : null);
 
 /** a: accept `station` as keymaster, with the fingerprint typed and how it was checked. */
-export function askAccept(ask: Ask, api: Api, station: string, fingerprint: string, how: 'by voice' | 'in person', after: () => void): void {
+export function askAccept(ask: Ask, api: Api, station: string, fingerprint: string, how: 'by voice' | 'in person', after: (ok: boolean) => void): void {
   ask({
     title: t('keys-acts.title-keymaster', { station }),
     lines: () => [
@@ -70,7 +70,7 @@ export function askAccept(ask: Ask, api: Api, station: string, fingerprint: stri
     refused: t('keys-acts.not-accepted'),
     act: async () => {
       const r = await api.keymaster_accept({ station, fingerprint, how });
-      after();
+      after(r.ok);
       if (r.ok) return { text: t('keys-acts.accepted', { station, handouts: Array.isArray(r.handouts) && r.handouts.length ? t('keys-acts.handouts-loaded', { n: r.handouts.length }) : '' }) };
       return { text: lost(r, 'keys-acts.did-accept') ?? t('keys-acts.accept-failed', { why: err(r) }), error: true };
     },
@@ -94,7 +94,7 @@ export function askRefuse(ask: Ask, api: Api, station: string, after: () => void
 }
 
 /** c: mark `station`'s card checked by the fingerprint read by voice (never an acceptance). */
-export function askCardCheck(ask: Ask, api: Api, station: string, fingerprint: string, after: () => void): void {
+export function askCardCheck(ask: Ask, api: Api, station: string, fingerprint: string, after: (ok: boolean) => void): void {
   ask({
     title: t('keys-acts.title-card', { station }),
     lines: () => [
@@ -106,7 +106,7 @@ export function askCardCheck(ask: Ask, api: Api, station: string, fingerprint: s
     refused: t('keys-acts.not-checked'),
     act: async () => {
       const r = await api.card_check({ station, fingerprint });
-      after();
+      after(r.ok);
       if (r.ok) return { text: t('keys-acts.checked', { station }) };
       return { text: lost(r, 'keys-acts.did-check') ?? t('keys-acts.check-failed', { why: err(r) }), error: true };
     },

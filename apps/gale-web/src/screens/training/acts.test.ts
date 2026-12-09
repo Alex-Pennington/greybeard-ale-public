@@ -1,11 +1,18 @@
 // TRAINING acts (W4) on a real Confirmer and the stub core: one question each, the change only
 // after the yes, training_status read in the check and again after the y.
+import { t as expectedSheetText } from '../../sheet';
 import { describe, expect, it } from 'vitest';
 import { makeApi } from '../../core/api';
 import { StubCore, StubTransport } from '../../core/stub';
 import { Confirmer, type ConfirmSpec } from '../../confirm/controller';
 import { askReload, askTraining, notServed, realText, type Ask } from './acts';
 import { t as sheetT } from '../../sheet';
+
+const ownCounts = (received: number, waiting: number, written?: number) =>
+  sheetT('training-real.counts', {
+    received, waiting, unacked: 0, again: '', emcon: '',
+    key: written ? sheetT('training-real.key', { n: written }) : '',
+  }) + sheetT(written === undefined ? 'training-real.leaves' : 'training-real.leaves-decodes');
 
 function rig(core = new StubCore()) {
   const t = new StubTransport(core, 0);
@@ -29,7 +36,7 @@ describe('TRAINING t: on and off', () => {
     expect(r.c.open!.spec.question).toBe(sheetT('training-ask.on.ask'));
     expect(r.c.open!.spec.gate).toBeUndefined();
     expect(r.c.open!.lines.join('\n')).toMatch(/practice store of made-up traffic/);
-    expect(r.c.open!.lines.join('\n')).toMatch(/Nothing is sent and nothing keys/);
+    expect(r.c.open!.lines.join('\n')).toContain(expectedSheetText('training-ask.on.l2'));
     expect(r.changes()).toEqual([]);
     expect(r.core.training).toBe(false);
     await r.c.yes(r.c.open!);
@@ -43,7 +50,7 @@ describe('TRAINING t: on and off', () => {
     askTraining(r.ask, r.api, false, noop);
     await r.asked();
     expect(r.c.open!.spec.question).toBe(sheetT('training-ask.off.ask'));
-    expect(r.c.open!.lines.at(-1)).toBe("Waiting in the station's own store: 3 received, 0 waiting to send, 0 no frame ACK; modem decodes and messages waiting for the key are not counted.");
+    expect(r.c.open!.lines.at(-1)).toBe(sheetT('training-ask.off.l3', { real: ownCounts(3, 0) }));
     r.c.no();
     expect(r.core.training).toBe(true);
     askTraining(r.ask, r.api, false, noop);
@@ -105,11 +112,11 @@ describe('TRAINING t: on and off', () => {
 describe('walk defect 10: the real store line says what the core leaves out', () => {
   it('counts a written message under waiting to send when the core gives written', () => {
     expect(realText({ ok: true, real: { received: 0, queued: 0, written: 1, unacked: 0 } }))
-      .toBe('0 received, 1 waiting to send (1 waiting for the key), 0 no frame ACK; modem decodes are not counted');
+      .toBe(ownCounts(0, 1, 1));
   });
   it('says written messages are in no count when the core gives none', () => {
     expect(realText({ ok: true, real: { received: 0, queued: 0, unacked: 0 } }))
-      .toBe('0 received, 0 waiting to send, 0 no frame ACK; modem decodes and messages waiting for the key are not counted');
+      .toBe(ownCounts(0, 0));
   });
 });
 
@@ -126,7 +133,7 @@ describe('TRAINING R: start the practice over (reload)', () => {
     await r.c.yes(r.c.open!);
     expect(r.changes().at(-1)).toEqual({ cmd: 'training', reload: 'Y' });
     expect(((await r.api.list({ dir: 'in' })).messages as unknown[])).toHaveLength(3);
-    expect(r.notes.at(-1)).toBe('practice started over: 3 sample messages in the practice store; nothing is sent');
+    expect(r.notes.at(-1)).toBe(sheetT('training-reload.done', { n: 3, on: '' }));
   });
   it('with training off: the question says it turns training on, and it does', async () => {
     const r = rig();
@@ -144,7 +151,7 @@ describe('TRAINING R: start the practice over (reload)', () => {
     await r.asked();
     r.core.failReload = true;
     await r.c.yes(r.c.open!);
-    expect(r.notes.at(-1)).toBe(sheetT('training-reload.failed', { refused: 'practice not started over', why: "training didn't reload: the practice store couldn't be filled", where: sheetT('training-reload.where-off') }));
+    expect(r.notes.at(-1)).toBe(sheetT('training-reload.failed', { refused: sheetT('training-reload.refused'), why: "training didn't reload: the practice store couldn't be filled", where: sheetT('training-reload.where-off') }));
     expect(r.core.training).toBe(false);
   });
   it('training flipped between the question and the y: nothing is done', async () => {
@@ -154,7 +161,7 @@ describe('TRAINING R: start the practice over (reload)', () => {
     r.core.handle({ cmd: 'training', on: 'Y' });
     await r.c.yes(r.c.open!);
     expect(r.changes().filter((x) => x.reload)).toEqual([]);
-    expect(r.notes.at(-1)).toBe(sheetT('confirm.training-flipped-on', { refused: 'practice not started over', store: sheetT('store.own') }));
+    expect(r.notes.at(-1)).toBe(sheetT('confirm.training-flipped-on', { refused: sheetT('training-reload.refused'), store: sheetT('store.own') }));
   });
 });
 

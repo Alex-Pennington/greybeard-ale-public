@@ -1,7 +1,12 @@
 // RX LOG, MAIN's receiver strip, RADIO's receiver rows and CAPTURES' source column (station design
 // v0.2, phase 1, items 4 and 5) in the App against the stub core (core/stub-rx.ts: rx_log and
 // receivers_status, core asks 18 and 19, not in the core yet). Nothing here changes anything.
+import { screenDef } from '../../screens';
+import { t as expectedSheetText } from '../../sheet';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { fmt, sheet, t as sheetText } from '../../sheet';
+import { refStart } from '../../core/stub-rx';
+import { agoText, dayTimeText, spanText } from '../radio/common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../App';
 import { StubCore, StubTransport } from '../../core/stub';
@@ -18,6 +23,8 @@ import { radiosView, utcSeconds } from '../radio/radios';
 import type { CoreReply } from '../../core/types';
 import { noChannelWhy } from '../tuner/direct';
 import { tunerNoChannel } from '../tuner/common';
+
+const rxLogUnavailable = () => sheetText('rxlog.avail.no-call', { call: 'rx_log', ask: 18 });
 
 afterEach(() => {
   cleanup();
@@ -54,8 +61,8 @@ describe('rx.ts: the words and the colours', () => {
     expect(modeText({ waveform: '110A', mode: '600L' })).toBe('110A 600L');
     expect(modeText({ waveform: '110D' })).toBe('110D');
     expect(modeText({})).toBe('-');
-    expect(qualityText(17.25)).toBe('17.3 dB');
-    expect(qualityText(12)).toBe('12 dB');
+    expect(qualityText(17.25)).toBe(fmt('rxlog-quality', { n: 17.3 }));
+    expect(qualityText(12)).toBe(fmt('rxlog-quality', { n: 12 }));
     expect(qualityText(undefined)).toBe('-');
   });
   it('the frozen result words, never PASS or FAIL', () => {
@@ -75,7 +82,7 @@ describe('rx.ts: the words and the colours', () => {
   it('no frequency is ever drawn, and no path', () => {
     for (const v of ['7.074 MHz', 'on 14100 kHz', '3596.000', '600Hz tone']) expect(safeText(v), v).toBe(freqNotShown());
     expect(safeText('lost sync in block 2')).toBe('lost sync in block 2');
-    expect(safeText('no file at /srv/store/modem-rx')).toBe('no file at (path not shown)');
+    expect(safeText('no file at /srv/store/modem-rx')).toBe('no file at ' + sheetText('core.path-not-shown'));
   });
   it('a line without its time, stream or event is dropped; the rest is kept as sent', () => {
     expect(rxRow({ stream: 'rsp2:scan:1', event: 'heard' }, 'a')).toBeNull();
@@ -109,16 +116,16 @@ describe('rx.ts: the words and the colours', () => {
     expect(newestPerHead(rxRows({ ok: true, lines: [{ t: '2026-11-23T01:00:00.000Z', stream: 'draws:PRAC-NET', event: 'heard' }] })).draws?.event).toBe('heard');
   });
   it('a missing call, a missing file and a failed read each say "not available" and why', () => {
-    expect(availability({ ok: false, error: 'unknown cmd rx_log' }, 'rx_log').why).toBe('not available: this core has no rx_log call yet (core ask 18)');
-    expect(availability({ ok: true, available: false, why: 'no modem-rx folder' }, 'rx_log').why).toBe('not available: no modem-rx folder');
-    expect(availability({ ok: false, error: 'core down: not connected' }, 'receivers_status').why).toBe('not available: core down: not connected');
+    expect(availability({ ok: false, error: 'unknown cmd rx_log' }, 'rx_log').why).toBe(rxLogUnavailable());
+    expect(availability({ ok: true, available: false, why: 'no modem-rx folder' }, 'rx_log').why).toBe(sheetText('radio.not-available', { why: 'no modem-rx folder' }));
+    expect(availability({ ok: false, error: 'core down: not connected' }, 'receivers_status').why).toBe(sheetText('radio.not-available', { why: 'core down: not connected' }));
     expect(availability({ ok: true, lines: [] }, 'rx_log').ok).toBe(true);
   });
   it('receiver rows (the older receivers[]): one for each receiver the reply names, from a list or an object, none expected', () => {
     expect(receiverRows({ ok: true, receivers: { ft897: { state: 'parked', label: 'PRAC-B:2', why: 'parked by the operator' } } }).map((r) => [r.radio, r.available, r.state, r.why]))
       .toEqual([['ft897', true, 'parked', 'parked by the operator']]);
     expect(receiverRows({ ok: true, receivers: [{ receiver: 'draws', available: false, why: 'no status yet' }] }).map((r) => [r.radio, r.available, r.why]))
-      .toEqual([['draws', false, 'not available: no status yet']]);
+      .toEqual([['draws', false, sheetText('radio.not-available', { why: 'no status yet' })]]);
     expect(receiverRows({ ok: true, receivers: [] })).toEqual([]);
     expect(receiverRows({ ok: false, error: 'unknown cmd receivers_status' })).toEqual([]);
     expect(receiverRows({ ok: true, receivers: [{ receiver: 'rsp2', state: 'scanning', label: '14.100 MHz', why: 'x' }] })[0].label).toBe(freqNotShown());
@@ -134,23 +141,26 @@ describe('RX LOG', () => {
     setup();
     key('y');
     expect(id()).toBe('MAIN');
-    expect(help()).toMatch(/under Station setup: press F8 first/);
+    expect(help()).toBe(sheetText('note.station-only', { what: screenDef('RX-LOG').label }));
     key('F8');
     key('y');
     expect(id()).toBe('RX-LOG');
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Modem receive log (RX LOG)');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(sheetText('rxlog-title'));
   });
   it('lists every stream newest first, with time, stream, event, waveform/mode, quality, result and why', async () => {
     const { core } = setup({ layer: 'station', screen: 'RX-LOG' });
     await waitFor(() => expect(rowCount()).toBe(11));
     const heads = within(screen.getByTestId('rxlog-list')).getAllByRole('columnheader').map((h) => h.textContent);
-    expect(heads).toEqual(['Time', 'Stream', 'Event', 'Waveform/mode', 'Quality', 'Result', '', 'Why']);
+    expect(heads).toEqual([
+      ...['time', 'stream', 'event', 'waveform-mode', 'quality', 'result'].map((tag) => sheetText(`rxlog-list.head.${tag}`)),
+      '', sheetText('rxlog-list.head.why'),
+    ]);
     const cells = (n: number) => within(row(n)).getAllByRole('cell').map((c) => c.textContent);
     expect(cells(0)).toEqual([shortTime(isoMs(NOW - 5)), 'rsp2:scan:1', 'failed', '110A 300L', '3.1 dB', 'no decode', '', 'preamble found; lost sync in block 2']);
     expect(cells(0)[0]).toMatch(/^\d{2}-\d{4}Z$/);
-    expect(cells(2)).toEqual([expect.any(String), 'rsp2:scan:1', 'checked', '110A 600L', '17.2 dB', 'decoded', '✓', 'content check verified every byte']);
+    expect(cells(2)).toEqual([expect.any(String), 'rsp2:scan:1', 'checked', '110A 600L', '17.2 dB', sheetText('check.decoded'), sheetText('check.mark-whole'), 'content check verified every byte']);
     expect(cells(10)).toEqual([expect.any(String), 'ft897d:PRAC-NET', 'cue', '-', '-', 'not checked', '', 'the scanner heard traffic on the net channel']);
-    expect(screen.getByTestId('rxlog-count').textContent).toBe('11 of 11 line(s)');
+    expect(screen.getByTestId('rxlog-count').textContent).toBe(sheetText('rxlog-count', { shown: "11", all: "11" }));
     expect(document.body.textContent).not.toMatch(/PASS|FAIL\b/);
     expect(changes(core)).toEqual([]);
   });
@@ -166,32 +176,36 @@ describe('RX LOG', () => {
     setup({ layer: 'station', screen: 'RX-LOG' });
     await waitFor(() => expect(rowCount()).toBe(11));
     key('s');
-    expect(screen.getByTestId('rxlog-stream').textContent).toBe('Stream: ft897d (s)');
+    expect(screen.getByTestId('rxlog-stream').textContent).toBe(sheetText('rxlog-stream', { stream: 'ft897d' }));
     expect(rowCount()).toBe(6);
     key('s');
-    expect(screen.getByTestId('rxlog-stream').textContent).toBe('Stream: rsp2 (s)');
+    expect(screen.getByTestId('rxlog-stream').textContent).toBe(sheetText('rxlog-stream', { stream: 'rsp2' }));
     expect(rowCount()).toBe(5);
     key('s');
-    expect(screen.getByTestId('rxlog-stream').textContent).toBe('Stream: ft897d:PRAC-NET (s)');
+    expect(screen.getByTestId('rxlog-stream').textContent).toBe(sheetText('rxlog-stream', { stream: 'ft897d:PRAC-NET' }));
     key('s');
     key('s');
-    expect(screen.getByTestId('rxlog-stream').textContent).toBe('Stream: all streams (s)');
+    expect(screen.getByTestId('rxlog-stream').textContent).toBe(sheetText('rxlog-stream', { stream: sheetText('rxlog.stream-all') }));
     key('r');
-    expect(screen.getByTestId('rxlog-result').textContent).toBe('Result: ✓ re-encode check passed (r)');
+    expect(screen.getByTestId('rxlog-result').textContent).toBe(sheetText('rxlog-result', {
+      result: sheetText('check.mark-words', { mark: sheetText('check.mark-whole'), words: sheetText('check.words-whole') }),
+    }));
     expect(rowCount()).toBe(1);
     key('r');
     expect(rowCount()).toBe(3);
     key('r');
-    expect(screen.getByTestId('rxlog-result').textContent).toBe('Result: ✗ re-encode check failed: content wrong (r)');
+    expect(screen.getByTestId('rxlog-result').textContent).toBe(sheetText('rxlog-result', {
+      result: sheetText('check.mark-words', { mark: sheetText('check.mark-wrong'), words: sheetText('check.words-wrong') }),
+    }));
     expect(within(row(0)).getAllByRole('cell')[1].textContent).toBe('ft897d:PRAC-NET');
     key('s');
     expect(rowCount()).toBe(1);
     key('s');
     expect(rowCount()).toBe(0);
-    expect(screen.getByTestId('rxlog-list-empty').textContent).toBe('no line matches the filters');
+    expect(screen.getByTestId('rxlog-list-empty').textContent).toBe(sheetText('rxlog-list.empty.filtered'));
     key('c');
     expect(rowCount()).toBe(11);
-    expect(screen.getByTestId('rxlog-count').textContent).toBe('11 of 11 line(s)');
+    expect(screen.getByTestId('rxlog-count').textContent).toBe(sheetText('rxlog-count', { shown: "11", all: "11" }));
   });
   it('tails the log by its cursor: a new line comes in at the top, and the pick stays on its line', async () => {
     const { core } = setup({ layer: 'station', screen: 'RX-LOG' });
@@ -244,16 +258,30 @@ describe('RX LOG', () => {
     key('ArrowDown');
     key('Enter');
     await waitFor(() => expect(screen.getAllByTestId(/^rxlog-burst-line-\d+$/)).toHaveLength(3));
-    expect(screen.getByTestId('rxlog-burst-title').textContent).toMatch(/^Burst \d{8}T\d{6}Z#110A\.1 on rsp2:scan:1$/);
+    const ref = refStart(NOW - 25) + '#110A.1';
+    expect(screen.getByTestId('rxlog-burst-title').textContent).toBe(sheetText('rxlog-burst-title', { ref, stream: 'rsp2:scan:1' }));
     const line = (n: number) => within(screen.getByTestId(`rxlog-burst-line-${n}`)).getAllByRole('cell').map((c) => c.textContent);
     expect(line(0)).toEqual([fullTime(isoMs(NOW - 25 + 0.123)), 'heard', '-', '-', '-', '', 'capture opened on a data burst']);
     expect(line(0)[0]).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.123Z$/);
-    expect(line(2)).toEqual([expect.any(String), 'checked', '110A 600L', '17.2 dB', 'decoded', '✓',
-      '✓ re-encode check passed; rules out about 8+ wrong bits per block; not proof against a few wrong bytes; content check verified every byte']);
+    expect(line(2)).toEqual([expect.any(String), 'checked', '110A 600L', '17.2 dB', sheetText('check.decoded'), sheetText('check.mark-whole'),
+      sheetText('check.detail-whole', {
+        mark: sheetText('check.mark-whole'), words: sheetText('check.words-whole'), limit: sheetText('check.words-whole-limit'),
+      }) + '; content check verified every byte']);
     expect(screen.getByTestId('rxlog-burst-line-2').className).toMatch(/real/);
-    expect(screen.getByTestId('rxlog-burst-detail').textContent).toMatch(/45 bytes, sha256 fedcba9876543210…, decoder m110a_rx@1a2b3c4, from a capture/);
-    await waitFor(() => expect(screen.getByTestId('rxlog-burst-capture').textContent).toMatch(/^rsp2 recording of \d{4}-\d{2}-\d{2} \d{2}:\d{2}Z, 30 s, on PRAC-A; the burst is at 8 s to 9 s$/));
-    expect(screen.getByTestId('rxlog-burst-play').textContent).toMatch(/^A plays it on this box's speakers/);
+    expect(screen.getByTestId('rxlog-burst-detail').textContent).toContain([
+      sheetText('rxlog-burst-detail.bytes', { n: 45 }),
+      sheetText('rxlog-burst-detail.sha', { sha: 'fedcba9876543210' }),
+      sheetText('rxlog-burst-detail.decoder', { decoder: 'm110a_rx@1a2b3c4' }),
+      sheetText('rxlog-burst-detail.src', { src: 'capture' }),
+    ].join(', '));
+    await waitFor(() => expect(screen.getByTestId('rxlog-burst-capture').textContent).toBe(sheetText('rxlog-burst-capture', {
+      who: 'rsp2',
+      when: dayTimeText(NOW - 25),
+      span: sheetText('rxlog-burst-capture.span', { span: spanText(30) }),
+      channel: sheetText('rxlog-burst-capture.channel', { channel: 'PRAC-A' }),
+      burst: sheetText('rxlog-burst-capture.burst-to', { start: fmt('rxlog-sec', { n: 8 }), end: fmt('rxlog-sec', { n: 9 }) }),
+    })));
+    expect(screen.getByTestId('rxlog-burst-play').textContent).toBe(sheetText('rxlog-burst-play'));
     expect(core.calls.find((c) => c.ref !== undefined)).toEqual({ cmd: 'rx_log', ref: expect.stringMatching(/#110A\.1$/) });
     // The recording's file name and id are never in the page.
     expect(document.body.innerHTML).not.toMatch(/_PRACTICE|cap1/);
@@ -263,14 +291,22 @@ describe('RX LOG', () => {
     expect(changes(core)).toEqual([]);
   });
   it('a line that names no burst opens alone, with nothing to play', async () => {
-    setup({ layer: 'station', screen: 'RX-LOG' });
-    await waitFor(() => expect(rowCount()).toBe(11));
-    key('End');
-    key('Enter');
-    await screen.findByTestId('rxlog-burst');
-    expect(screen.getByTestId('rxlog-burst-title').textContent).toBe('One line (it names no burst) on ft897d:PRAC-NET');
-    expect(screen.getAllByTestId(/^rxlog-burst-line-\d+$/)).toHaveLength(1);
-    expect(screen.getByTestId('rxlog-burst-capture').textContent).toBe('none: this line is not about one burst');
+    const text = sheet().text;
+    const tag = 'rxlog-burst-title.none';
+    const before = text[tag];
+    text[tag] = 'Reception from {stream}';
+    try {
+      setup({ layer: 'station', screen: 'RX-LOG' });
+      await waitFor(() => expect(rowCount()).toBe(11));
+      key('End');
+      key('Enter');
+      await screen.findByTestId('rxlog-burst');
+      expect(screen.getByTestId('rxlog-burst-title').textContent).toBe(sheetText(tag, { stream: 'ft897d:PRAC-NET' }));
+      expect(screen.getAllByTestId(/^rxlog-burst-line-\d+$/)).toHaveLength(1);
+      expect(screen.getByTestId('rxlog-burst-capture').textContent).toBe(sheetText('rxlog-burst-capture.none'));
+    } finally {
+      text[tag] = before;
+    }
   });
   it('playback not served yet: the burst says so, and A says so without asking for sound', async () => {
     const core = stub();
@@ -290,13 +326,13 @@ describe('RX LOG', () => {
     const core = stub();
     core.rx.served = false;
     setup({ layer: 'station', screen: 'RX-LOG' }, core);
-    await waitFor(() => expect(screen.getByTestId('rxlog-absent').textContent).toBe('not available: this core has no rx_log call yet (core ask 18)'));
+    await waitFor(() => expect(screen.getByTestId('rxlog-absent').textContent).toBe(rxLogUnavailable()));
     expect(rowCount()).toBe(0);
     cleanup();
     const c2 = stub();
     c2.rx.files = false;
     setup({ layer: 'station', screen: 'RX-LOG' }, c2);
-    await waitFor(() => expect(screen.getByTestId('rxlog-absent').textContent).toBe('not available: no modem-rx folder on the store yet'));
+    await waitFor(() => expect(screen.getByTestId('rxlog-absent').textContent).toBe(sheetText('radio.not-available', { why: 'no modem-rx folder on the store yet' })));
   });
   async function closeQuestionThenMain() {
     await screen.findByTestId('radio-state');
@@ -307,8 +343,8 @@ describe('RX LOG', () => {
     const q = await screen.findByTestId('confirm');
     fireEvent.keyDown(q, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByTestId('confirm')).toBeNull());
-    // Back to MAIN by the rail (a click, not a key), as an act that ends on MAIN would leave it.
-    fireEvent.click(screen.getByTestId('rail-MAIN'));
+    // Back to MAIN by the bar's q Start (a click, not a key), as an act that ends on MAIN would leave it.
+    fireEvent.click(screen.getByTestId('action-q'));
     expect(id()).toBe('MAIN');
   }
   it('a double-tapped y just after a question closes does not open RX LOG; the next y does', async () => {
@@ -337,7 +373,7 @@ describe('RX LOG', () => {
   it('F1 opens the guide: the core has no RX-LOG page, so it gives its MAIN page and says so', async () => {
     setup({ layer: 'station', screen: 'RX-LOG' });
     key('F1');
-    await waitFor(() => expect(screen.getByTestId('guide-not-found').textContent).toBe('(no guide page for RX-LOG yet: the core gives its MAIN page)'));
+    await waitFor(() => expect(screen.getByTestId('guide-not-found').textContent).toBe(sheetText('guide-not-found.screen', { core: "RX-LOG", page: "MAIN" })));
   });
 });
 
@@ -352,7 +388,7 @@ describe('MAIN: the receiver strip', () => {
     const core = stub();
     core.rx.served = false;
     setup({ layer: 'station' }, core);
-    await waitFor(() => expect(screen.getByTestId('main-rx-none').textContent).toBe('RX not available: this core has no rx_log call yet (core ask 18)'));
+    await waitFor(() => expect(screen.getByTestId('main-rx-none').textContent).toBe(sheetText('main-rx-none.unavailable', { why: rxLogUnavailable() })));
   });
   it('walk defect 17: a core without rx_log is not asked again on each return to MAIN or RX LOG', async () => {
     const core = stub();
@@ -395,7 +431,7 @@ describe('MAIN: the receiver strip', () => {
     const core = stub();
     core.rx.lines = core.rx.lines.filter((l) => !l.line.stream.startsWith('ft897'));
     setup({}, core);
-    await waitFor(() => expect(screen.getByTestId('main-rx-ft897d').textContent).toBe('FT897D no decoder writes receive lines for this receiver'));
+    await waitFor(() => expect(screen.getByTestId('main-rx-ft897d').textContent).toBe('FT897D ' + sheetText('main-rx-none.no-decoder')));
     expect(screen.getByTestId('main-rx-rsp2').textContent).toMatch(/^RSP2 \d{2}-\d{4}Z rsp2:scan:1/);
   });
   it('Har: radios by their own names, a log with no line yet: each says the core\'s why, by no name known here', async () => {
@@ -425,7 +461,11 @@ describe('MAIN: the receiver strip', () => {
     core.rx.lines = core.rx.lines.filter((l) => !l.line.stream.startsWith('ft897'));
     core.rx.emit({ t: isoMs(NOW - 30 * 3600), stream: 'ft897:park', src: 'recording', event: 'failed', waveform: '110B-AppC', mode: '4800VL', result: 'no decode', why: 'not clean: signal_lost' });
     setup({}, core);
-    await waitFor(() => expect(screen.getByTestId('main-rx-ft897d').textContent).toMatch(/^FT897D nothing for 30 h; last \d{2}-\d{4}Z ft897d:park failed 110B-AppC 4800VL no decode - not clean: signal_lost$/));
+    await waitFor(() => expect(screen.getByTestId('main-rx-ft897d').textContent).toBe(
+      'FT897D ' + sheetText('main-rx-old', { ago: agoText(30 * 3600).replace(/ ago$/, '') }) +
+      shortTime(isoMs(NOW - 30 * 3600)) + ' ft897d:park failed 110B-AppC 4800VL no decode' +
+      sheetText('main-rx-why', { why: 'not clean: signal_lost' }),
+    ));
     expect(screen.getByTestId('main-rx-ft897d').className).not.toMatch(/bad/);
     act(() => {
       core.rx.emit({ t: isoMs(NOW - 60), stream: 'ft897:park', src: 'recording', event: 'failed', waveform: '110B-AppC', mode: '4800VL', result: 'no decode', why: 'not clean: signal_lost' });
@@ -448,7 +488,7 @@ describe('RADIO: the scanner part and the older receivers[] rows', () => {
     core.rx.radiosServed = false;
     core.rx.receivers[0] = { ...core.rx.receivers[0], state: 'parked', why: 'parked by the operator' };
     setup({ layer: 'station', screen: 'RADIO' }, core);
-    await waitFor(() => expect(screen.getByTestId('radio-receiver-rsp2-state').textContent).toBe('PARKED: holding one channel'));
+    await waitFor(() => expect(screen.getByTestId('radio-receiver-rsp2-state').textContent).toBe(sheetText('rxlog.state.parked')));
     expect(screen.getByTestId('radio-receiver-rsp2-label').textContent).toBe('scan:1');
     expect(screen.getByTestId('radio-receiver-rsp2-why').textContent).toBe('parked by the operator');
     expect(screen.getByTestId('radio-receiver-ft897d').textContent).toMatch(/^FT897D/);
@@ -457,7 +497,7 @@ describe('RADIO: the scanner part and the older receivers[] rows', () => {
     const core = stub();
     core.rx.served = false;
     setup({ layer: 'station', screen: 'RADIO' }, core);
-    await waitFor(() => expect(screen.getByTestId('radio-radios-why').textContent).toBe('this core has no receivers_status call yet'));
+    await waitFor(() => expect(screen.getByTestId('radio-radios-why').textContent).toBe(sheetText('radio.view.no-call')));
     expect(screen.queryByTestId('radio-receivers')).toBeNull();
   });
 });
@@ -470,12 +510,12 @@ describe('RADIO: one row per radios[] entry (appliance-core receivers_status)', 
     await waitFor(() => expect(cell('ft897d', 'channel')).toBe('PRAC-NET:2'));
     expect(cell('ft897d', 'service')).toBe('mars');
     expect(cell('ft897d', 'mode')).toBe('DIG');
-    expect(cell('ft897d', 'state')).toBe('NET: on the scheduled net');
+    expect(cell('ft897d', 'state')).toBe(sheetText('radio.state.net'));
     expect(cell('ft897d', 'since')).toMatch(/ago$/);
     expect(cell('ft897d', 'claim')).toBe('none');
-    expect(cell('ft897d', 'keyed')).toBe('not keyed');
+    expect(cell('ft897d', 'keyed')).toBe(sheetText('radio.keyed.no'));
     expect(cell('rsp2', 'channel')).toBe('-');
-    expect(cell('rsp2', 'state')).toBe('PARKED: holding one channel');
+    expect(cell('rsp2', 'state')).toBe(sheetText('radio.state.parked'));
     const rows = within(screen.getByTestId('radio-radios')).getAllByTestId(/^radio-radio-[a-z0-9]+$/);
     expect(rows.map((r) => r.getAttribute('data-testid'))).toEqual(['radio-radio-ft897d', 'radio-radio-rsp2']);
     expect(screen.getByTestId('radio-radio-ft897d').textContent).toMatch(/^FT897D \(transmit and receive; keyed by gale-key\)/);
@@ -509,7 +549,7 @@ describe('RADIO: one row per radios[] entry (appliance-core receivers_status)', 
     const core = stub();
     core.rx.radios[0] = { ...core.rx.radios[0], mode: null, mode_why: null };
     setup({ layer: 'station', screen: 'RADIO' }, core);
-    await waitFor(() => expect(cell('ft897d', 'mode')).toBe('no mode: the station controller gave none'));
+    await waitFor(() => expect(cell('ft897d', 'mode')).toBe(sheetText('radio.mode.none')));
   });
 
   it('a claim shows its owner, kind and priority, and keyed', async () => {
@@ -519,7 +559,7 @@ describe('RADIO: one row per radios[] entry (appliance-core receivers_status)', 
       claim: { claim: 'c1', owner: 'gale-key', service: 'mars', kind: 'transmit', priority: 7, since: isoMs(Date.now() / 1000 - 30).slice(0, 19) + 'Z', keyed: true },
     };
     setup({ layer: 'station', screen: 'RADIO' }, core);
-    await waitFor(() => expect(cell('ft897d', 'state')).toBe('CLAIMED: held for a job'));
+    await waitFor(() => expect(cell('ft897d', 'state')).toBe(sheetText('radio.state.claimed')));
     expect(cell('ft897d', 'claim')).toMatch(/^gale-key, transmit, priority 7, mars, since \d+ s ago$/);
     expect(cell('ft897d', 'keyed')).toBe('KEYED');
   });
@@ -530,7 +570,7 @@ describe('RADIO: one row per radios[] entry (appliance-core receivers_status)', 
     core.rx.statusAgeS = 120;
     core.rx.radios[0] = { ...core.rx.radios[0], why: 'last status before the socket closed' };
     setup({ layer: 'station', screen: 'RADIO' }, core);
-    await waitFor(() => expect(screen.getByTestId('radio-radios-why').textContent).toMatch(/^the station controller is not answering \(last read 2 min ago\): the last rows are shown, greyed\./));
+    await waitFor(() => expect(screen.getByTestId('radio-radios-why').textContent).toBe(sheetText('radio.rows.stale.age', { ago: agoText(120), why: sheetText('radio.view.not-answering') })));
     expect(screen.getByTestId('radio-radio-ft897d').getAttribute('data-stale')).toBe('true');
     expect(cell('ft897d', 'channel')).toBe('PRAC-NET:2');
     expect(cell('ft897d', 'why')).toBe('last status before the socket closed');
@@ -561,16 +601,16 @@ describe('radiosView and utcSeconds', () => {
     expect(utcSeconds(null)).toBeNull();
   });
   it('an older core (no radios) and a failed reply say why', () => {
-    expect(radiosView({ ok: true, receivers: [] }).why).toMatch(/does not list its radios/);
-    expect(radiosView({ ok: false, error: 'unknown cmd receivers_status' }).why).toBe('this core has no receivers_status call yet');
-    expect(radiosView(null).why).toBe('reading…');
+    expect(radiosView({ ok: true, receivers: [] }).why).toContain(expectedSheetText('radio.view.no-radios'));
+    expect(radiosView({ ok: false, error: 'unknown cmd receivers_status' }).why).toBe(sheetText('radio.view.no-call'));
+    expect(radiosView(null).why).toBe(sheetText('radio.reading'));
   });
 });
 
 describe('TUNER r: the 897 label in place of tunerNoChannel()', () => {
   it('names the label when receivers_status gives one, else tunerNoChannel()', () => {
-    expect(noChannelWhy({ radio: 'ft897d', label: 'PRAC-NET:2', state: 'net' })).toBe("ft897d is on PRAC-NET:2 (net), by its label: gale-web never holds the channel's value, so nothing recalled");
-    expect(noChannelWhy({ radio: '', label: 'PRAC-NET:2', state: 'net' })).toMatch(/^the transmit radio is on PRAC-NET:2/);
+    expect(noChannelWhy({ radio: 'ft897d', label: 'PRAC-NET:2', state: 'net' })).toBe(sheetText('tuner.no-channel.label.state', { radio: 'ft897d', label: 'PRAC-NET:2', state: 'net' }));
+    expect(noChannelWhy({ radio: '', label: 'PRAC-NET:2', state: 'net' })).toBe(sheetText('tuner.no-channel.label.state', { radio: sheetText('tuner.transmit-radio'), label: 'PRAC-NET:2', state: 'net' }));
     expect(noChannelWhy(null)).toBe(tunerNoChannel());
   });
 });

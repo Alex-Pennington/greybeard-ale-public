@@ -12,6 +12,9 @@ import { expectEntry, expectHolds, pattern, words } from './sheet';
 
 /** COMPOSE's service row: its label and the service the address book gives the address. */
 async function shownService(page: Page, name: string) {
+  // The new profile folds this row under "N more, filled in" (E15); Alt+M opens it, once.
+  await expect(page.getByTestId('shown-routing')).toBeVisible();
+  if ((await page.getByTestId('shown-more').count()) > 0 && (await page.getByTestId('shown-service').count()) === 0) await page.keyboard.press('Alt+m');
   await expectEntry(page.getByTestId('shown-service-label'), 'shown-service-label');
   await expectEntry(page.getByTestId('shown-service-value'), 'compose-service-book', { name });
 }

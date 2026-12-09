@@ -24,6 +24,7 @@ Every input is checked or made first. When any cannot be made, resolve raises In
 naming every one and why (a tool not on PATH, or a -dev package cmake did not find, by its apt
 package), and nothing runs. agent_walk exits 2 on it.
 """
+import glob
 import hashlib
 import inspect
 import os
@@ -41,10 +42,11 @@ PW_DEFAULT = os.path.join(REPO, '.t', 'pw')
 # The modem programs, ale-link (ALE link control under the stand's controllers), and the 5066 node and its simulated
 # channel (the stand's ARQ air), from this tree.
 MODEM_SOURCES = ('third_party/m110-modem', 'tools/m110a_tx/m110a_tx_file.cpp', 'third_party/openALE', 'src/ale_link.cpp',
-                 'src/ale_link.h', 'src/ale_receiver.h', 'src/s5066_node.cpp', 'src/s5066_channel.cpp',
+                 'src/ale_link.h', 'src/ale_aqc.h', 'src/ale_receiver.h', 'src/s5066_node.cpp', 'src/s5066_channel.cpp',
                  'src/s5066_dts.h', 'src/s5066_arq.h', 'src/s5066_appa.h', 'src/s5066_cas.h', 'src/s5066_sis.h',
                  'CMakeLists.txt')
 MODEM_PROGRAMS = ('m110_lan', 'm110a_tx_file', 'ale-link', 's5066-node', 's5066-channel')
+BUILT_MODEM_PROGRAMS = MODEM_PROGRAMS + ('ale3g-gen', 'ale3g-decode')
 CORE_NAME = 'appliance-core'
 BROWSER = 'chromium-headless-shell'           # what Playwright's headless Chromium launches
 BROWSER_EXE = 'chrome-headless-shell'         # BROWSER's program, inside its install directory
@@ -121,10 +123,10 @@ def browser_exe(dirs):
     return ''
 
 
-def modem_dir(d):
-    """The directory of the modem programs (MODEM_PROGRAMS), given DIR or DIR/bin; else None."""
+def modem_dir(d, programs=MODEM_PROGRAMS):
+    """The directory of the requested modem programs, given DIR or DIR/bin; else None."""
     for c in (d, os.path.join(d, 'bin')):
-        if all(_executable(os.path.join(c, n)) for n in MODEM_PROGRAMS):
+        if all(_executable(os.path.join(c, n)) for n in programs):
             return c
     return None
 
@@ -195,11 +197,12 @@ class Ops:
     def modem_key(self):
         """A hash of the modem sources as this tree holds them and of rt_stand's build recipe."""
         h = hashlib.sha256()
-        r = subprocess.run(['git', '-C', REPO, 'rev-parse'] + [f'HEAD:{p}' for p in MODEM_SOURCES],
+        sources = MODEM_SOURCES + tuple(sorted(glob.glob('src/ale3g*', root_dir=REPO)))
+        r = subprocess.run(['git', '-C', REPO, 'rev-parse'] + [f'HEAD:{p}' for p in sources],
                            capture_output=True)
         h.update(r.stdout)
         if r.returncode:              # not a git tree: hash the files themselves
-            for p in MODEM_SOURCES:
+            for p in sources:
                 full = os.path.join(REPO, p)
                 files = [full] if os.path.isfile(full) else sorted(
                     os.path.join(dp, f) for dp, _, fs in os.walk(full) for f in fs)
@@ -207,7 +210,7 @@ class Ops:
                     h.update(f.encode())
                     h.update(_read(f).encode())
         else:                         # and what is not committed of them
-            h.update(subprocess.run(['git', '-C', REPO, 'diff', 'HEAD', '--'] + list(MODEM_SOURCES),
+            h.update(subprocess.run(['git', '-C', REPO, 'diff', 'HEAD', '--'] + list(sources),
                                     capture_output=True).stdout)
         _tests_on_path()
         import rt_stand
@@ -417,7 +420,7 @@ def _resolve_modem(modem_bin, env, ops, cache, missing, got, step, no_tools):
     key = ops.modem_key()
     root = os.path.join(cache, 'modem')
     d = os.path.join(root, key)
-    kept = modem_dir(d)
+    kept = modem_dir(d, BUILT_MODEM_PROGRAMS)
     if kept:
         got['modem_bin'] = kept
         step(N_MODEM, f'kept: modem key {key}', t0)
@@ -429,10 +432,11 @@ def _resolve_modem(modem_bin, env, ops, cache, missing, got, step, no_tools):
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
     binp, why = ops.build_modem(d)
-    if why or not modem_dir(binp or d):
-        missing.append((N_MODEM, why or f'the build made no {" and ".join(MODEM_PROGRAMS)} in {d}'))
+    built = modem_dir(binp or d, BUILT_MODEM_PROGRAMS)
+    if why or not built:
+        missing.append((N_MODEM, why or f'the build made no {" and ".join(BUILT_MODEM_PROGRAMS)} in {d}'))
         return
-    got['modem_bin'] = modem_dir(binp)
+    got['modem_bin'] = built
     step(N_MODEM, f'made: built from this tree, modem key {key}', t0)
     _keep_only(root, key)
 

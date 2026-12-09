@@ -8,7 +8,7 @@
 #
 # It sets up six things, the same as the Pi card without the Pi's boot steps:
 #   - ModemManager masked (its port probe can key a radio through RTS/DTR);
-#   - a user marscom with no password, reached only by saga's ssh key, in group plugdev;
+#   - a user marscom with no password, reached only by saga's ssh key, in groups plugdev, dialout and audio;
 #   - sudo for marscom with no password, by the drop-in /etc/sudoers.d/marscom, checked by visudo first;
 #   - openssh-server, with marscom by key only, by the drop-in /etc/ssh/sshd_config.d/00-marscom.conf
 #     (sshd_config itself and every other account are left as they are). When the PC had no ssh server and this

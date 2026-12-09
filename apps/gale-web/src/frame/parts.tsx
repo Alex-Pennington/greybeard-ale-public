@@ -1,7 +1,7 @@
 // The frame on every screen (spec section 2), top to bottom: title bar; key-map rail and the
 // screen; action bar; help line; status strip; F-key bar. Nothing covers them.
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useFrame, type Action } from '../state/context';
 import { fkeyBar, inLayer, screenDef } from '../screens';
 import { trainingOn } from '../state/frame';
@@ -13,6 +13,8 @@ import { serviceStrip, stationServices } from '../core/services';
 import { keyingFit, notFitted, scannerFit, tunerFit } from './fit';
 import type { CoreReply } from '../core/types';
 import { fmt, layoutOf, t, textIdOf, tt } from '../sheet';
+import { aleView } from '../core/ale';
+import { useBackoffPolled } from '../screens/rxlog/poll';
 
 const STATE_CLASS: Record<StateWord, string> = {
   Incoming: css.stIncoming, Hold: css.stHold, Scanning: css.stScanning, 'No data': css.stBad, 'No radio': css.stBad, Idle: css.stIdle,
@@ -38,6 +40,9 @@ function useHelp(help: string) {
   };
 }
 
+/** A screen's label without its code in parentheses: "Received (INBOX)" is "Received". */
+export const plainName = (label: string): string => label.replace(/\s*\(.*\)$/, '');
+
 export function TitleBar() {
   const { state } = useFrame();
   const [now, setNow] = useState(() => new Date());
@@ -55,8 +60,10 @@ export function TitleBar() {
   const keysHover = useHelp(t('head-keys.help'));
   return (
     <header className={css.title} data-testid="title-bar">
-      {layoutOf('title-bar').map((n) => (n === 'screen-id' ? <span key={n} className={css.screenId} data-testid="screen-id">{def.id}</span>
-        : <span key={n} data-testid="screen-label" className={css.screenLabel}>{def.label}</span>))}
+      {layoutOf('title-bar').map((n) => (n === 'screen-id' ? <span key={n} className={layoutOf('title-bar').includes('screen-name') ? css.screenIdQuiet : css.screenId} data-testid="screen-id">{def.id}</span>
+        // screen-name: the plain name, the label without its code in parentheses, drawn bright and bold (PLAN.md, Task 5.8, choice A).
+        : n === 'screen-name' ? <span key={n} data-testid="screen-label" className={css.screenNameLead}>{plainName(def.label)}</span>
+          : <span key={n} data-testid="screen-label" className={css.screenLabel}>{def.label}</span>))}
       <span className={css.layerBadge} data-testid="layer" {...tt(state.layer === 'operate' ? 'layer.operate' : 'layer.station')} />
       <span className={css.spacer} />
       {!state.setup && rs.word && (
@@ -98,8 +105,15 @@ function RailEntry({ id }: { id: string }) {
   );
 }
 
+/** The screens that draw the rail: the sheet's rail-screens; "*" is every screen (classic). */
+export function railShownOn(screen: string): boolean {
+  const only = layoutOf('rail-screens');
+  return only.includes('*') || only.includes(screen);
+}
+
 export function KeyRail() {
   const { state, questionOpen } = useFrame();
+  if (!state.setup && !railShownOn(state.screen)) return null;
   if (state.setup) {
     return (
       <nav className={css.rail} data-testid="rail" aria-label={t('rail.aria-label')}>
@@ -295,11 +309,37 @@ function Counter({ testid, text, help, cls, screen }: { testid: string; text: st
 const STRIP_HELP = (key: string): string => t(key === 'clock' ? 'strip.clock.help' : key === 'wwvsync' ? 'strip.wwvsync.help' : key === 'gps' ? 'strip.gps.help'
   : key === 'idle-cpu' ? 'strip.idle-cpu.help' : key === 'health' ? 'strip.health.help' : key === 'overloads' ? 'strip.overloads.help' : 'strip.gaps.help');
 
+/** How often the strip reads ale_calls for the link (MAIN's own rate: a link comes up or drops within seconds). */
+export const STRIP_LINK_MS = 2000;
+
+/** True where the sheet says the strip's link is the station controller's view (ale_calls), not status.link. */
+export const linkFromAleCalls = (): boolean => layoutOf('strip-link-source').includes('ale_calls');
+
+/**
+ * The stations linked now, from ale_calls (MIL-STD-188-141B A.3.1, the linked state is the station controller's;
+ * A.5.5.3.4, it alerts the operator): the last good read stands while a read fails; null before the first good one,
+ * and where the sheet keeps status.link.
+ */
+function useAleLinked(on: boolean): string[] | null {
+  const { api, state } = useFrame();
+  const read = useCallback(async () => {
+    if (!on) return null;
+    try { return await api.ale_calls(); } catch { return null; }
+  }, [api, on]);
+  const ale = useBackoffPolled(read, STRIP_LINK_MS, state.link);
+  const v = aleView(ale.reply?.ok ? ale.reply : ale.last ?? ale.reply);
+  return on && v.ok ? v.linked.map((l) => l.to) : null;
+}
+
 export function StatusStrip() {
   const { state } = useFrame();
   const st = state.status;
   const down = state.link !== 'up';
-  const linked = (st?.link?.stations ?? []).filter((x) => x.state === 'linked').map((x) => x.station);
+  const fromAle = linkFromAleCalls();
+  const aleLinked = useAleLinked(fromAle);
+  const linked = fromAle ? aleLinked ?? [] : (st?.link?.stations ?? []).filter((x) => x.state === 'linked').map((x) => x.station);
+  // Before the first good ale_calls read the strip says it has not read the link, never "no link".
+  const linkText = fromAle && aleLinked === null ? t('strip.link-not-read') : linked.length ? t('strip.linked', { stations: linked.join(', ') }) : t('strip.no-link');
   const cap = capText(st?.cap, st?.keying?.key_cap);
   // The services worked and LISTEN ONLY, from the core's services list (core/services.ts).
   const services = serviceStrip(stationServices(state.radio.services));
@@ -318,7 +358,7 @@ export function StatusStrip() {
         cls={st?.sending ? css.onAir : undefined} help={t('strip.on-air.help')} screen="MSG-OUTBOX" />
       <Counter testid="st-failed" text={t('strip.failed', { n: st?.failed ?? 0 })} cls={st?.failed ? css.failed : undefined}
         help={t('strip.failed.help')} screen="MSG-OUTBOX" />
-      <Counter testid="st-link" text={linked.length ? t('strip.linked', { stations: linked.join(', ') }) : t('strip.no-link')} help={t('strip.link.help')} />
+      <Counter testid="st-link" text={linkText} help={t('strip.link.help')} />
       <Counter testid="st-emcon" text={t(st?.emcon ? 'strip.emcon-on' : 'strip.emcon-off')} cls={st?.emcon ? css.failed : undefined}
         help={t('strip.emcon.help')} />
       {keying && keying.state !== 'none' && viaGaleKey && <Counter testid="st-gale-key" text={keying.held ? t('strip.gale-key-held', { state: keying.state, held: keying.held }) : t('strip.gale-key', { state: keying.state })}

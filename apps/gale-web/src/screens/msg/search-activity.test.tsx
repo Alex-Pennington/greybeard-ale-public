@@ -1,5 +1,7 @@
 // MSG-SEARCH and MSG-ACTIVITY (W2) rendered against the stub core, by keys and mouse. Both are
 // Station screens (spec section 8) and only read: no change-making call reaches the core.
+import { screenDef } from '../../screens';
+import { t as expectedSheetText } from '../../sheet';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../../App';
@@ -31,7 +33,7 @@ describe('in the Station layer (spec section 8)', () => {
     setup();
     key(letter!);
     expect(screen.getByTestId('screen-id').textContent).toBe('MAIN');
-    expect(help()).toMatch(/under Station setup: press F8 first/);
+    expect(help()).toBe(expectedSheetText('note.station-only', { what: screenDef(id).label }));
     if (fkey) {
       key(fkey);
       expect(screen.getByTestId('screen-id').textContent).toBe('MAIN');
@@ -56,11 +58,13 @@ describe('MSG-SEARCH', () => {
     fireEvent.keyDown(screen.getByTestId('s-sender'), { key: 'Enter' });
     await screen.findByTestId('search-row-2');
     expect(calls(core, 'search')).toEqual([{ cmd: 'search', sender: 'aam49', filters: 'unprocessed', limit: 200 }]);
-    expect(screen.getByTestId('search-filter').textContent).toBe('filter: SENDER CONTAINS AAM49 AND (UNPROCESSED)');
+    expect(screen.getByTestId('search-filter').textContent).toBe(expectedSheetText('search-filter', { effective: 'SENDER CONTAINS AAM49 AND (UNPROCESSED)', more: '' }));
     expect(selected('search')).toBeUndefined();
-    expect(help()).toMatch(/^3 found/);
+    expect(help()).toBe(expectedSheetText('search-found', { n: 3 }));
     const heads = [...document.querySelectorAll('[data-testid="search"] th')].map((x) => x.textContent);
-    expect(heads).toEqual(['#', 'DTG', 'Urgency (PREC)', 'From', 'To', 'Message (MSG ID)', 'State']);
+    expect(heads).toEqual(
+      ['record', 'dtg', 'prec', 'from', 'to', 'id', 'state'].map((column) => expectedSheetText(`msg-col-${column}`)),
+    );
     expect(changes(core)).toEqual([]);
   });
 
@@ -72,7 +76,7 @@ describe('MSG-SEARCH', () => {
     await screen.findByTestId('search-row-0');
     fireEvent.keyDown(screen.getByTestId('s-serial'), { key: 'Escape' });
     key('Enter');
-    expect(help()).toMatch(/pick a message first/);
+    expect(help()).toBe(expectedSheetText('msg.pick-first'));
     key('ArrowDown');
     expect(selected('search')).toBe('AAM494-2');
     key('Enter');
@@ -90,8 +94,10 @@ describe('MSG-SEARCH', () => {
     fireEvent.keyDown(screen.getByTestId('s-expr'), { key: 'Enter' });
     await screen.findByTestId('search-error');
     expect(screen.getByTestId('search-error').textContent).toMatch(/^filter: .*\(at character 1\)$/);
-    expect(help()).toMatch(/^not searched: filter:/);
-    expect(screen.getByTestId('search-empty').textContent).toBe('not searched');
+    expect(help()).toBe(expectedSheetText('search-not-searched', {
+      error: screen.getByTestId('search-error').textContent ?? '',
+    }));
+    expect(screen.getByTestId('search-empty').textContent).toBe(expectedSheetText('search-empty-error'));
   });
 
   it('a double click opens a result; n empties the form', async () => {
@@ -120,12 +126,14 @@ describe('MSG-ACTIVITY', () => {
     const { core } = setup({ layer: 'station' });
     key('a');
     await waitFor(() => expect(screen.getByTestId('activity-pane').textContent).toMatch(/IN   -  AAM495-11  received ROUTINE from AAM495/));
-    expect(screen.getByTestId('activity-counters').textContent).toMatch(/^Since the core started: received 3, done 0/);
+    expect(screen.getByTestId('activity-counters').textContent).toBe(expectedSheetText('activity-counters', {
+      received: 3, done: 0, duplicates: 0, purged: 0, stored: 3, routes: 0, routing: expectedSheetText('msg.off'),
+    }));
     key('ArrowRight');
     await waitFor(() => expect(screen.getByTestId('activity-pane').textContent).toMatch(/core started \(practice\)/));
     expect(screen.getByTestId('activity-pane').textContent).not.toMatch(/AAM49/);
     key('ArrowRight');
-    expect(screen.getByTestId('activity-pane').textContent).toBe('/ searches: the events of the messages that match');
+    expect(screen.getByTestId('activity-pane').textContent).toBe(expectedSheetText('activity-idle'));
     fireEvent.click(screen.getByTestId('atab-io'));
     expect(screen.getByTestId('activity-pane').getAttribute('data-stream')).toBe('io');
     key('ArrowLeft');
@@ -157,8 +165,8 @@ describe('MSG-ACTIVITY', () => {
     expect(calls(core, 'log').at(-1)).toMatchObject({ stream: 'msg', q: 'aam494', after: 0 });
     const before = core.calls.length;
     key('c');
-    expect(screen.getByTestId('activity-pane').textContent).toBe('nothing yet');
-    expect(help()).toBe("view cleared (the core's log is untouched)");
+    expect(screen.getByTestId('activity-pane').textContent).toBe(expectedSheetText('activity-nothing'));
+    expect(help()).toBe(expectedSheetText('activity-cleared'));
     expect(core.calls.slice(before).filter((c) => c.cmd !== 'status' && c.cmd !== 'log' && c.cmd !== 'activity_counters')).toEqual([]);
   });
 

@@ -76,7 +76,8 @@ export function Forms() {
     if (!tpl) return;
     if (!tpl.text.trim()) return say(t('forms.template-empty'), true);
     askTemplatePut(ask, api, tpl.form, tpl.text, (ok) => {
-      if (ok && live.current) setTpl(null);
+      // A successful reply closes only the version the operator confirmed.
+      if (ok && live.current) setTpl((current) => current === tpl ? null : current);
       void load();
     });
   };

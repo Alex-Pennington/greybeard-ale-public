@@ -4,7 +4,8 @@
 # M4 in one command (docs/terminal-plan.md section 7): measure a terminal PC.
 #
 #   scripts/m4_measure.sh [--host HOST] [--secs 30] [--via saga] [--shape 6,5,5,5 | --plan FILE]
-#                         [--no-build] [--out DIR] [--noise-off OFF.cs16 --noise-on ON.cs16 --noise-dial-hz HZ]
+#                         [--arch aarch64] [--no-build] [--out DIR] [--noise-off OFF.cs16 --noise-on ON.cs16 --noise-dial-hz HZ]
+#   scripts/m4_measure.sh --modems-only [--modems 110a,110d] [--host HOST] [--secs 160] [--arch aarch64] [--no-build]
 #   scripts/m4_measure.sh --report-only DIR/m4-report.json --noise-off OFF.cs16 --noise-on ON.cs16 --noise-dial-hz HZ
 #   scripts/m4_measure.sh --pc [--out DIR] [--ppm-secs 600] [--max-ppm N] [--gps-status FILE] [--private DIR]
 #                         [--own-sender]
@@ -13,8 +14,15 @@
 # tools/m4_measure.py pc says what it reads; it keys nothing and opens no sound card or serial port.
 # --own-sender (the engineering take-over's e1 only): the sound card row sends the card's stream itself.
 #
+# --modems-only: the live receive modems alone, no ALE scan, on one radio's receive audio at its pace (noise
+# throughout, 110A 1200H, 2400S, 2400L, 4800S and two T5 110D recordings in it; --secs rounds up to whole
+# 76 s cycles). 110A runs the station's own live path, rtp_send.py -> live_110a.py -> m110_lan, on 127.0.0.1;
+# 110D runs m110d_rx --stream at 8 kHz, as gale-rx feeds it. Per decoder: cores, busiest thread, decoded, lag,
+# and whether it kept pace; then the thermal conditions. A modems report, not an M4 verdict (exit 1 when a
+# decoder fell behind or missed one). Needs no ALE replay; the stream file is 7.3 MB a cycle.
+#
 # Here (the build host, munin):
-#   1. builds ale-scan and ale-engine (build/), and m110a_rx, m110a_tx, m110d_rx from this repo's
+#   1. builds ale-scan and ale-engine (build/), and m110a_rx, m110a_tx, m110d_rx, m110_lan, modem_tx_wav from this repo's
 #      third_party/m110-modem (imported from pennington_m110a_demod), out of tree in
 #      local/m4/modem-build; nothing is fetched;
 #   2. fetches T5 (tools/fetch_testdata.py --sets T5, through --via HOST when given);
@@ -30,14 +38,23 @@
 #      summary, and the report: DIR/m4-report.json and DIR/m4-report.txt.
 # Exit 0 when every measured step passes (M4 PASS or INCOMPLETE), 1 on a FAIL, 2 on bad use.
 #
-# HOST needs ssh (BatchMode), python3 and glibc 2.39 or newer (the programs are built here on
-# Ubuntu 24.04). Nothing transmits: the replay is files, and the modems only receive.
+# --arch aarch64: the programs for a Raspberry Pi 5 on Raspberry Pi OS trixie (arm64), cross-built here
+# under .t/pi-m4 (GALE_PI_OUT): the Raspberry Pi 5 recipe's toolchain file, read with git show from
+# phoenix_nest_mars (GALE_PHOENIX, GALE_PHOENIX_REF, default origin/build/raspberry-pi-5; never kept here),
+# the signature-checked trixie sysroot of tools/pi_sysroot.py, and the recipe's replay-only scanner
+# (-DGALE_REPLAY_ONLY=ON: no SDR library on the station). ale-scan, ale-engine, m110a_rx and m110d_rx are
+# aarch64; m110a_tx stays native, because prepare runs it here. Each aarch64 program gets the recipe's
+# checks: readelf -h says AArch64, and the target's loader under qemu-aarch64 resolves its libraries in the
+# sysroot. The bundle is local/m4/bundle-aarch64. Without --host on a host that is not aarch64 it stops
+# after the bundle (exit 0); with --host it runs there, as below.
+# HOST needs ssh (BatchMode), rsync and python3, and for the x86 programs glibc 2.39 or newer (they are
+# built here on Ubuntu 24.04). Nothing transmits: the replay is files, and the modems only receive.
 # The report never carries a frequency. Run it at low priority inside munin's cap, e.g.
 #   systemd-run --user --scope -q -p MemoryMax=8G -- nice -n 10 scripts/m4_measure.sh
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-HOST= SECS=30 VIA= SHAPE= PLAN= BUILD=1 OUT= REPORT_ONLY=
-NOISE=() PCARGS=() PC=
+HOST= SECS=30 VIA= SHAPE= PLAN= BUILD=1 OUT= REPORT_ONLY= ARCH=
+NOISE=() PCARGS=() PC= RUNARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --host) HOST=$2; shift ;;
@@ -46,14 +63,17 @@ while [ $# -gt 0 ]; do
     --shape) SHAPE=$2; shift ;;
     --plan) PLAN=$2; shift ;;
     --no-build) BUILD= ;;
+    --arch) ARCH=$2; shift ;;
     --out) OUT=$2; shift ;;
     --report-only) REPORT_ONLY=$2; shift ;;
     --pc) PC=1 ;;
+    --modems-only) RUNARGS+=(--modems-only) ;;
+    --modems) RUNARGS+=(--modems "$2"); shift ;;
     --ppm-secs|--max-ppm|--gps-status|--private) PCARGS+=("$1" "$2"); shift ;;
     --own-sender) PCARGS+=("$1") ;;
     --noise-off|--noise-on|--noise-dial-hz|--noise-rate|--noise-center-hz|--noise-max-rise-db)
       NOISE+=("$1" "$2"); shift ;;
-    -h|--help) sed -n '3,36p' "$0"; exit 0 ;;
+    -h|--help) sed -n '3,53p' "$0"; exit 0 ;;
     *) echo "m4_measure.sh: unknown argument $1" >&2; exit 2 ;;
   esac
   shift
@@ -63,6 +83,11 @@ case "${TMPDIR:-/tmp}" in
 esac
 mkdir -p "$TMPDIR"
 say() { echo "m4_measure: $*" >&2; }
+case "$ARCH" in
+  ""|"$(uname -m)") ARCH= ;;
+  aarch64) ;;
+  *) echo "m4_measure.sh: --arch takes aarch64" >&2; exit 2 ;;
+esac
 PY=(python3 -I "$REPO/tools/m4_measure.py")
 
 if [ -n "$PC" ]; then
@@ -75,24 +100,85 @@ if [ -n "$REPORT_ONLY" ]; then
 fi
 
 M4=$REPO/local/m4
-BUNDLE=$M4/bundle
+BUNDLE=$M4/bundle${ARCH:+-$ARCH}
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 # The modem is this repo's third_party/m110-modem, built as it stands; its id is the git tree hash.
 PIN=$(git -C "$REPO" rev-parse --short=12 HEAD:third_party/m110-modem 2>/dev/null || echo unknown)
 MSRC=$REPO/third_party/m110-modem MBUILD=$M4/modem-build
 
+# aarch64: everything under PI (never /tmp).
+PI=${GALE_PI_OUT:-$REPO/.t/pi-m4}
+PHOENIX=${GALE_PHOENIX:-$HOME/phoenix_nest_mars}
+PHOENIX_REF=${GALE_PHOENIX_REF:-origin/build/raspberry-pi-5}
+SYSROOT=$PI/sysroot
+LOADER=$SYSROOT/lib/ld-linux-aarch64.so.1
+
+# The recipe's checks on one aarch64 program: readelf -h says AArch64; the target's loader under QEMU user
+# emulation lists every library from the sysroot, none missing, every NEEDED entry among them.
+check_aarch64() {
+  local bin=$1 machine libs need n
+  machine=$(readelf -h "$bin" | sed -n 's/^ *Machine: *//p')
+  say "$(basename "$bin"): readelf -h: Machine: $machine"
+  [ "$machine" = "AArch64" ] || { say "$bin is not AArch64"; return 1; }
+  if ! libs=$(qemu-aarch64 -L "$SYSROOT" "$LOADER" --list "$bin" 2>&1); then
+    echo "$libs" >&2; say "the target loader could not resolve $bin's libraries"; return 1
+  fi
+  echo "$libs" | sed "s|^|m4_measure: $(basename "$bin"): loader: |" >&2
+  if echo "$libs" | grep -q "not found"; then say "a library or symbol version is missing for $bin"; return 1; fi
+  need=$(readelf -d "$bin" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
+  for n in $need; do
+    echo "$libs" | grep -q "$n" || { say "the loader did not list $n for $bin"; return 1; }
+  done
+  say "$(basename "$bin"): ok: AArch64, $(echo $need | wc -w) libraries resolve in the trixie sysroot"
+}
+
 if [ -n "$BUILD" ]; then
   # 1. Programs.
-  say "building ale-scan, ale-engine"
-  cmake -S "$REPO" -B "$REPO/build" -DCMAKE_BUILD_TYPE=Release >/dev/null
-  cmake --build "$REPO/build" --target ale-scan ale-engine -j"${GALE_JOBS:-4}" >/dev/null
   [ -f "$MSRC/CMakeLists.txt" ] || { say "no modem source at $MSRC"; exit 2; }
   if [ -f "$MBUILD/CMakeCache.txt" ] && ! grep -qx "CMAKE_HOME_DIRECTORY:INTERNAL=$MSRC" "$MBUILD/CMakeCache.txt"; then
     say "$MBUILD was configured from another tree"; exit 2
   fi
-  say "building m110a_rx, m110a_tx, m110d_rx from third_party/m110-modem (tree $PIN)"
-  cmake -S "$MSRC" -B "$MBUILD" -DCMAKE_BUILD_TYPE=Release >/dev/null
-  cmake --build "$MBUILD" --target m110a_rx m110a_tx m110d_rx -j"${GALE_JOBS:-4}" >/dev/null
+  if [ -z "$ARCH" ]; then
+    say "building ale-scan, ale-engine"
+    cmake -S "$REPO" -B "$REPO/build" -DCMAKE_BUILD_TYPE=Release >/dev/null
+    cmake --build "$REPO/build" --target ale-scan ale-engine -j"${GALE_JOBS:-4}" >/dev/null
+    say "building m110a_rx, m110a_tx, m110d_rx, m110_lan, modem_tx_wav from third_party/m110-modem (tree $PIN)"
+    cmake -S "$MSRC" -B "$MBUILD" -DCMAKE_BUILD_TYPE=Release >/dev/null
+    cmake --build "$MBUILD" --target m110a_rx m110a_tx m110d_rx m110_lan modem_tx_wav -j"${GALE_JOBS:-4}" >/dev/null
+    SCANBUILD=$REPO/build RXBIN=$MBUILD/bin
+  else
+    case "$PI/" in
+      /tmp/*|/var/tmp/*|/dev/shm/*) say "$PI: never under /tmp, /var/tmp or /dev/shm"; exit 2 ;;
+      /*) ;;
+      *) say "GALE_PI_OUT must be an absolute path"; exit 2 ;;
+    esac
+    for t in aarch64-linux-gnu-g++ qemu-aarch64 readelf; do
+      command -v "$t" >/dev/null || { say "no $t (apt install g++-aarch64-linux-gnu qemu-user binutils)"; exit 1; }
+    done
+    mkdir -p "$PI"
+    git -C "$PHOENIX" show "$PHOENIX_REF:src/appliance-core/packaging/linux-aarch64.cmake" > "$PI/linux-aarch64.cmake" \
+      || { say "cannot read the toolchain file at $PHOENIX_REF in $PHOENIX"; exit 1; }
+    say "toolchain: $PHOENIX_REF ($(git -C "$PHOENIX" rev-parse --short "$PHOENIX_REF")):src/appliance-core/packaging/linux-aarch64.cmake"
+    if [ ! -f "$SYSROOT/manifest.json" ] || [ ! -e "$LOADER" ]; then
+      python3 -I "$REPO/tools/pi_sysroot.py" --out "$SYSROOT" --cache "$PI/debs" >&2 || { say "the sysroot was not made"; exit 1; }
+    fi
+    # The recipe's configure(): its toolchain and sysroot, Release, and its replay-only scanner.
+    XC=(-DCMAKE_TOOLCHAIN_FILE="$PI/linux-aarch64.cmake" -DCMAKE_SYSROOT="$SYSROOT" -DCMAKE_BUILD_TYPE=Release)
+    say "cross-building ale-scan, ale-engine (aarch64, GALE_REPLAY_ONLY)"
+    cmake -S "$REPO" -B "$PI/build" "${XC[@]}" -DGALE_REPLAY_ONLY=ON -DBUILD_TESTING=OFF >/dev/null
+    cmake --build "$PI/build" --target ale-scan ale-engine -j"${GALE_JOBS:-4}" >/dev/null
+    say "cross-building m110a_rx, m110d_rx, m110_lan (aarch64) from third_party/m110-modem (tree $PIN)"
+    cmake -S "$MSRC" -B "$PI/modem-build" "${XC[@]}" >/dev/null
+    cmake --build "$PI/modem-build" --target m110a_rx m110d_rx m110_lan -j"${GALE_JOBS:-4}" >/dev/null
+    say "building m110a_tx, modem_tx_wav natively (prepare runs them here)"
+    cmake -S "$MSRC" -B "$MBUILD" -DCMAKE_BUILD_TYPE=Release >/dev/null
+    cmake --build "$MBUILD" --target m110a_tx modem_tx_wav -j"${GALE_JOBS:-4}" >/dev/null
+    for b in "$PI/build/ale-scan" "$PI/build/ale-engine" "$PI/modem-build/bin/m110a_rx" "$PI/modem-build/bin/m110d_rx" \
+             "$PI/modem-build/bin/m110_lan"; do
+      check_aarch64 "$b" || exit 1
+    done
+    SCANBUILD=$PI/build RXBIN=$PI/modem-build/bin
+  fi
 
   # 2. T5.
   FETCH=(--sets T5)
@@ -100,7 +186,7 @@ if [ -n "$BUILD" ]; then
   python3 -I "$REPO/tools/fetch_testdata.py" --dest "$REPO/local/testdata" "${FETCH[@]}" >&2
 
   # 3. Bundle.
-  PREP=(--bundle "$BUNDLE" --build "$REPO/build" --modem-bin "$MBUILD/bin" --t5 "$REPO/local/testdata/T5"
+  PREP=(--bundle "$BUNDLE" --build "$SCANBUILD" --modem-bin "$RXBIN" --tx-bin "$MBUILD/bin" --t5 "$REPO/local/testdata/T5"
         --modem-commit "$PIN" --repo-commit "$(git -C "$REPO" rev-parse --short HEAD)")
   [ -n "$SHAPE" ] && PREP+=(--shape "$SHAPE")
   [ -n "$PLAN" ] && PREP+=(--plan "$PLAN" --remake)
@@ -109,16 +195,20 @@ fi
 [ -f "$BUNDLE/bundle.json" ] || { say "no bundle in $BUNDLE: run without --no-build"; exit 2; }
 
 # 4. Run, here or on HOST.
+if [ -z "$HOST" ] && [ -n "$ARCH" ]; then
+  say "bundle ready: $BUNDLE ($ARCH; this host is $(uname -m)); run it with --arch $ARCH --no-build --host HOST"
+  exit 0
+fi
 if [ -z "$HOST" ]; then
   OUT=${OUT:-$M4/reports/$(hostname)-$STAMP}
-  "${PY[@]}" run --bundle "$BUNDLE" --out "$OUT" --secs "$SECS" --cache "$M4" >&2
+  "${PY[@]}" run --bundle "$BUNDLE" --out "$OUT" --secs "$SECS" --cache "$M4" "${RUNARGS[@]}" >&2
 else
   OUT=${OUT:-$M4/reports/$HOST-$STAMP}
   SSH=(ssh -o BatchMode=yes "$HOST")
   say "copying the bundle to $HOST:m4-measure/bundle"
   "${SSH[@]}" 'mkdir -p ~/m4-measure/bundle'
   rsync -a "$BUNDLE/" "$HOST:m4-measure/bundle/"
-  "${SSH[@]}" "cd ~/m4-measure && python3 -I bundle/m4_measure.py run --bundle bundle --out reports/$STAMP --secs $SECS --cache ." >&2
+  "${SSH[@]}" "cd ~/m4-measure && python3 -I bundle/m4_measure.py run --bundle bundle --out reports/$STAMP --secs $SECS --cache . ${RUNARGS[*]}" >&2
   mkdir -p "$OUT"
   rsync -a "$HOST:m4-measure/reports/$STAMP/" "$OUT/"
 fi

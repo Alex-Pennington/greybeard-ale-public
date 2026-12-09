@@ -16,12 +16,18 @@ Phases
             lost packets to a WAV, that WAV back as ENHANCED/ENCODED DATA, command request/ack
             and abort, packets from a stranger ignored, bad CRC and wrong version ignored
 
-Usage: python3 -I -B test/lan/appa_dte.py --server BUILD/bin/m110_lan --work DIR [--phases tcp,half,udp]
+  tcp-limits delayed probe, FIFO backpressure and status cadence
+  udp-limits timestamp jitter, FIFO accounting, holdoff and rejection, forced drain and ping lockout
+  tcp-realtime sample delivery before LAST, FIFO critical values and forced-drain NACK
+
+Usage: python3 -I -B test/lan/appa_dte.py --server BUILD/bin/m110_lan --work DIR [--phases tcp,half,udp,tcp-limits,udp-limits]
 """
 import argparse
 import os
 import queue
 import random
+import select
+import signal
 import socket
 import struct
 import subprocess
@@ -296,7 +302,7 @@ def wait_tx_state(d, state, timeout=10.0):
     return None, seen
 
 
-def handshake(d, cite_checks=False, version=12):
+def handshake(d, cite_checks=False, version=12, probe_delay=0):
     """A.5.1.2.1: CONNECT both ways, CONNECT_ACK both ways, probe, then the four setup packets."""
     c = d.get(3.5)
     if cite_checks:
@@ -312,6 +318,8 @@ def handshake(d, cite_checks=False, version=12):
     if cite_checks:
         check(pr == tcp_packet(0x00, b"\x0b"), "A.5.1.2.1, Table A-II",
               f"modem sends CONNECTION_PROBE (DATA, payload 0B): {pr.hex() if pr else None}")
+    if probe_delay:
+        time.sleep(probe_delay)
     d.send(tcp_packet(0x00, b"\x0b"))
     pkts = [d.get(3.0) for _ in range(4)]
     return pkts
@@ -353,7 +361,7 @@ def free_ports(n):
 
 
 class Server:
-    def __init__(self, exe, work, tag, extra=()):
+    def __init__(self, exe, work, tag, extra=(), capture_audio=False):
         self.tcp, self.rci, self.udp = free_ports(3)
         self.work = work
         self.tag = tag
@@ -364,7 +372,8 @@ class Server:
                 os.remove(os.path.join(work, f))
         args = [exe, "--mode", "600S", "--tx-out", self.wav, "--rx-in", "-", "--port", str(self.tcp),
                 "--rci-port", str(self.rci), "--udp-port", str(self.udp), "--bind", "127.0.0.1"] + list(extra)
-        self.p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self.log)
+        audio_sink = subprocess.PIPE if capture_audio else subprocess.DEVNULL
+        self.p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=audio_sink, stderr=self.log)
         self.first_feed = True
         # ready once it logs its "ready:" line (a probe connection would take the DTE slot)
         logpath = os.path.join(work, f"{tag}.log")
@@ -641,6 +650,78 @@ def phase_tcp(a):
 
 
 # ======================================================================== half duplex
+def check_tcp_status_interval(d, state, name):
+    first, _ = wait_tx_state(d, state, 2)
+    times = [time.monotonic()] if first else []
+    for _ in range(2):
+        if not times or d.get(2, lambda p: is_cmd(5)(p) and tx_status(p)[0] == state) is None:
+            break
+        times.append(time.monotonic())
+    gaps = [round(right - left, 3) for left, right in zip(times, times[1:])]
+    check(len(gaps) == 2 and max(gaps) <= 2, "A.5.1.2.5 step 8",
+          f"TCP {name} status stays within 2 s without a DTE request ({gaps})")
+
+
+def phase_tcp_limits(a):
+    srv = Server(a.server, a.work, "tcp-rtt", ("--max-latency", "250"))
+    d = TcpDte(srv.tcp, keepalive=False)
+    try:
+        setup = handshake(d, probe_delay=0.5)
+        check(setup == [None] * 4 and d.closed.is_set(), "A.5.1.1.10",
+              "RTT above the configured maximum closes TCP before initial setup")
+    finally:
+        d.close()
+        srv.stop()
+
+    maximum = 4072  # maximum data packet, excluding the DATA header and ID
+    srv = Server(a.server, a.work, "tcp-full", ("--tx-queue", str(2 * maximum)))
+    d = TcpDte(srv.tcp, keepalive=False)
+    try:
+        if not handshake(d)[0]:
+            raise RuntimeError("TCP setup did not complete")
+        d.send(tcp_packet(0, b"\x01"))
+        wait_tx_state(d, 3, 2)
+        d.send(tcp_packet(0, b"\x02"))
+        check_tcp_status_interval(d, 4, "STARTED")
+        d.send(data_transfer(1, bytes(12), b"a" * maximum))
+        d.send(data_transfer(3, bytes(12), b"b" * (maximum - 1)))
+        full = d.get(2, lambda p: is_cmd(5)(p) and tx_status(p)[1][:2] == (1, 2 * maximum - 1))
+        check(full is not None, "A.5.1.2.5 step 10", "FIFO reports one byte free, below maximum packet data")
+        d.send(data_transfer(3, bytes(12), b"c"))  # fits, but must wait for space for a maximum packet
+        d.s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8192)
+        burst = data_transfer(3, bytes(12), b"d" * maximum) * 2048
+        sent = 0
+        end = time.monotonic() + 4
+        blocked = False
+        while sent < len(burst) and time.monotonic() < end:
+            _, writable, _ = select.select([], [d.s], [], 0.5)
+            if not writable:
+                blocked = True
+                break
+            try:
+                sent += d.s.send(memoryview(burst)[sent:], socket.MSG_DONTWAIT)
+            except BlockingIOError:
+                continue
+        status = d.get(2, is_cmd(5))
+        check(blocked and status is not None and tx_status(status)[1][:2] == (1, 2 * maximum - 1),
+              "A.5.1.2.5 step 10", "DTE socket stops accepting bytes and the one-byte insertion stays pending")
+    finally:
+        d.close()
+        srv.stop()
+
+    srv = Server(a.server, a.work, "tcp-draining")
+    os.mkfifo(srv.wav_n(1) + ".part")  # stall only the audio sink, so DRAINING remains observable
+    d = TcpDte(srv.tcp)
+    try:
+        if not handshake(d)[0]:
+            raise RuntimeError("TCP setup did not complete")
+        send_message(d, payload_bytes(96, 17), start_first=True)
+        check_tcp_status_interval(d, 5, "DRAINING")
+    finally:
+        d.close()
+        srv.stop()
+
+
 def phase_half(a):
     # receiver master: ARM during a reception -> NOT READY; START refused; READY at NO CARRIER
     srv = Server(a.server, a.work, "halfrx", ["--duplex", "half-rx"])
@@ -896,6 +977,8 @@ def phase_udp(a):
         check(cd_seen, "A.5.2.6.6 step 2, Figure A-13", "status with carrier detect 1, receiver STARTED, OTA receive 600 bit/s, blocking factor 360")
         ok_frames = all(udp_ok(b) for b in pkts)
         heads = []
+        received_us = {b: int(t * 1_000_000) for t, b in u.all if ptype(b) in (5, 6)}
+        timestamps = []
         for b in pkts:
             pl = b[4:-2]
             if ptype(b) == 6:
@@ -907,8 +990,13 @@ def phase_udp(a):
                 tid_, sq, cv, ft, nn, kk, ln, res = struct.unpack(">HHBBBBHH", pl[:12])
                 rate = bf = None
                 data = pl[16:]
+            timestamp = int.from_bytes(pl[16:20] if ptype(b) == 6 else pl[12:16], "big")
+            timestamps.append(0 < timestamp < HOUR_US and
+                              (received_us[b] - timestamp) % HOUR_US < 2_000_000)
             heads.append(dict(t=ptype(b), tid=tid_, seq=sq, cv=cv, ft=ft, n=nn, k=kk, len=ln, rate=rate, bf=bf, data=data,
                               res=None if ptype(b) == 6 else res))
+        check(bool(timestamps) and all(timestamps), "A.5.2.4.2",
+              "outgoing timestamp is UTC microseconds within the hour, close to DTE receipt")
         nsets = len(heads) // 6 if heads else 0
         first_set = heads[:6]
         check(len(heads) > 0 and len(heads) % 6 == 0 and all(h["t"] == 6 and h["cv"] & 1 and h["rate"] == 600 and h["bf"] == 360
@@ -990,16 +1078,378 @@ def phase_udp(a):
         srv.stop()
 
 
+HOUR_US = 3_600_000_000
+
+
+def send_set_packet(u, tid, seq, flags, data, types=0x11, age_ms=10):
+    timestamp = (time.time_ns() // 1000 - age_ms * 1000) % HOUR_US
+    header = struct.pack(">HHBBBBHHI", tid, seq, flags, types, 6, 2, len(data), 0, timestamp)
+    u.send(udp_packet(5, u.session, header + data))
+
+
+def udp_status(u, want=lambda f: True, timeout=2):
+    b = u.get(timeout, lambda b: ptype(b) == 4 and udp_ok(b)
+              and int.from_bytes(b[1:4], "big") == u.session and want(status_fields(b)))
+    return status_fields(b) if b else None
+
+
+def phase_udp_limits(a):
+    capacity = 8192
+    srv = Server(a.server, a.work, "udp-limits", ("--tx-queue", str(capacity), "--udp-set-timeout", "1"))
+    u = UdpDte(srv, 0x19A216)
+    try:
+        with socket.create_connection(("127.0.0.1", srv.rci), timeout=5) as rci, rci.makefile("rwb", buffering=0) as rf:
+            rf.write(f"UDP {u.u.getsockname()[1]}\n".encode())
+            if not rf.readline().startswith(b"OK UDP"):
+                raise RuntimeError("UDP setup refused")
+            rf.write(b"CONTROL\n")
+            if rf.readline().strip() != b"OK CONTROL":
+                raise RuntimeError("UDP control refused")
+
+            def requested_status():
+                # The reply orders this snapshot after preceding data on the same socket.
+                u.send(udp_packet(1, u.session))
+                if u.get(2, lambda b: b == udp_packet(2, u.session)) is None:
+                    return None
+                u.send(udp_packet(3, u.session))
+                return udp_status(u)
+
+            check(requested_status() is not None, "A.5.2.3", "status adopts the DTE's initial session ID")
+            tid = 37
+            sets = fec_sets(payload_bytes(100, 7), 6, 2, per_packet(360, 2))
+            for types in (0x21, 0x12):
+                send_set_packet(u, tid, 0, 5, sets[0][0], types=types)
+                st = requested_status()
+                check(st is not None and (st["txs"], st["fill"]) == (0, 0), "A.5.2.4.2",
+                      f"rejects type byte {types:#04x} without starting or queueing")
+
+            send_set_packet(u, tid, 0, 5, sets[0][0], age_ms=-20)
+            st = udp_status(u, lambda f: f["tid"] == tid and f["fill"] > 0)
+            check(st is not None and (st["txs"], st["fill"], st["space"]) == (1, 1200, capacity - 1200),
+                  "A.5.2.4.1, A.5.2.6.5 step 5", "one undecoded set reserves 1200 bytes")
+            send_set_packet(u, tid, 1, 5, sets[0][1], age_ms=20)
+            st = udp_status(u, lambda f: f["tid"] == tid and f["jit"] > 0)
+            check(st is not None and 12 <= st["jit"] <= 32, "A.5.2.4.1",
+                  f"timestamp offsets of approximately -20 and +20 ms report about 20 ms jitter ({st['jit'] if st else None})")
+
+            for i in range(2, 6):
+                send_set_packet(u, tid, i, 5, sets[0][i])
+            st = udp_status(u, lambda f: f["tid"] == tid and f["fill"] != 1200)
+            decoded = len(sets[0][0]) * 2
+            check(st is not None and (st["fill"], st["space"]) == (decoded, capacity - decoded),
+                  "A.5.2.4.1, A.5.2.6.5 step 5", "decoded bytes remain counted while the complete set is held")
+            check(st is not None and st["txs"] == 1 and not os.path.exists(srv.wav_n(1)),
+                  "Figure A-17, Table A-XV", "holdoff keeps a complete set in QUEUEING")
+            send_set_packet(u, tid, 6, 0, sets[1][0])
+            st = udp_status(u, lambda f: f["tid"] == tid and f["txs"] == 2)
+            check(st is not None, "A.5.2.6.5 step 3", "clearing holdoff lets the buffered transfer start")
+            st = udp_status(u, lambda f: f["tid"] == tid and f["txs"] == 3, 3)
+            check(st is not None and st["drop"] == 5 and wait_file(srv.wav_n(1), 4),
+                  "A.5.2.6.3", "an undecodable set ends the transfer in DRAINING and writes the preceding data")
+
+            if udp_status(u, lambda f: f["txs"] == 0) is None:
+                raise RuntimeError("UDP transfer did not finish draining")
+            for i, packet in enumerate(sets[0]):
+                send_set_packet(u, tid + 1, i, 5, packet)
+            if udp_status(u, lambda f: f["tid"] == tid + 1 and f["txs"] == 1) is None:
+                raise RuntimeError("old session did not queue data")
+
+            # Stop replying before a new session resets the timeout. Only this local test waits a real 30 s.
+            u.auto_reply = False
+            u.session += 1
+            start = time.monotonic()
+            st = requested_status()
+            check(st is not None and (st["txs"], st["fill"]) == (0, 0), "A.5.2.3",
+                  "status adopts the new session ID and discards the old session's queued data")
+            for i, packet in enumerate(sets[0]):
+                send_set_packet(u, tid + 2, i, 5, packet)
+            st = udp_status(u, lambda f: f["tid"] == tid + 2 and f["txs"] == 1)
+            check(st is not None, "A.5.2.6.2", "data is accepted before the PING REPLY timeout")
+            st = udp_status(u, lambda f: f["txs"] == 0, 32)
+            elapsed = time.monotonic() - start
+            check(st is not None and 29.9 <= elapsed <= 32.5, "A.5.2.6.2",
+                  f"no PING REPLY for 30 s clears the queued transfer ({elapsed:.2f} s)")
+            send_set_packet(u, tid + 3, 0, 5, sets[0][0])
+            st = requested_status()
+            check(st is not None and st["txs"] == 0 and st["tid"] != tid + 3, "A.5.2.6.2",
+                  "after timeout, new data stays locked out")
+            u.send(udp_packet(2, u.session))
+            send_set_packet(u, tid + 3, 0, 5, sets[0][0])
+            st = udp_status(u, lambda f: f["tid"] == tid + 3 and f["txs"] == 1)
+            check(st is not None, "A.5.2.6.2", "a PING REPLY releases the data lockout")
+    finally:
+        u.u.close()
+        srv.stop()
+
+
+def phase_tcp_realtime(a):
+    srv = Server(a.server, a.work, "tcp-realtime",
+                 ("--tx-out", "-", "--tx-format", "raw"), capture_audio=True)
+    d = None
+    try:
+        d = TcpDte(srv.tcp)
+        handshake(d)
+        d.send(tcp_packet(0x00, b"\x01"))
+        wait_tx_state(d, 3, 3)
+        packet_id = struct.pack(">4xQ", 1)
+        d.send(data_transfer(1, packet_id, payload_bytes(90, 7)))
+        d.send(tcp_packet(0x00, b"\x02"))
+        started, _ = wait_tx_state(d, 4, 3)
+        critical = tx_status(started)[1][2:] if started else (0, 0)
+        check(all(critical), "A.5.1.1.7, Figure A-5",
+              "STARTED reports time and bytes needed to avoid underrun")
+        audio = bytearray()
+        start = time.monotonic()
+        target = 2 * 48000 * 8 // 10
+        while len(audio) < target:
+            remaining = start + 2 - time.monotonic()
+            if remaining <= 0 or not select.select([srv.p.stdout], [], [], remaining)[0]:
+                break
+            chunk = os.read(srv.p.stdout.fileno(), target - len(audio))
+            if not chunk:
+                break
+            audio.extend(chunk)
+        elapsed = time.monotonic() - start
+        check(len(audio) == target and any(audio), "A.5.1.2.5, Figure A-9",
+              "Modulated PCM starts before the DTE sends LAST")
+        check(len(audio) == target and 0.55 <= elapsed <= 1.4, "A.5.1.2.5, Figure A-9",
+              f"Receiving 0.8 s of PCM takes {elapsed:.2f} s")
+        # Drain PCM concurrently so sink backpressure cannot cause an underrun.
+        drainer = threading.Thread(target=lambda: srv.p.stdout.read(), daemon=True)
+        drainer.start()
+        forced, _ = wait_tx_state(d, 6, 8)
+        check(forced is not None, "A.5.1.2.5, Figure A-9",
+              "Withholding new data forces the transmitter to drain")
+        if forced is not None:
+            next_id = struct.pack(">4xQ", 2)
+            d.send(data_transfer(3, next_id, b"x"))
+            nack = d.get(3, is_cmd(0x04))
+            check(nack == tcp_packet(0x00, b"\x04\x01" + next_id),
+                  "Table A-IV cause 1", "Late continuation receives TRANSMIT UNDERRUN")
+    finally:
+        if d is not None:
+            d.close()
+        srv.stop()
+        if srv.p.stdout is not None:
+            srv.p.stdout.close()
+
+
+def phase_udp_realtime(a):
+    srv = Server(a.server, a.work, "udp-realtime",
+                 ("--tx-out", "-", "--tx-format", "raw", "--tx-queue", "8192"), capture_audio=True)
+    u = UdpDte(srv, 0x19A217)
+    try:
+        with socket.create_connection(("127.0.0.1", srv.rci), timeout=5) as rci, rci.makefile("rwb", buffering=0) as rf:
+            rf.write(f"UDP {u.u.getsockname()[1]}\n".encode())
+            if not rf.readline().startswith(b"OK UDP"):
+                raise RuntimeError("UDP setup refused")
+            rf.write(b"CONTROL\n")
+            if rf.readline().strip() != b"OK CONTROL":
+                raise RuntimeError("UDP control refused")
+
+            drainer = threading.Thread(target=lambda: srv.p.stdout.read(), daemon=True)
+            drainer.start()
+            sets = fec_sets(payload_bytes(100, 17), 6, 2, per_packet(360, 2))
+            for i, packet in enumerate(sets[0]):
+                send_set_packet(u, 1, i, 0, packet)
+            started = udp_status(u, lambda f: f["tid"] == 1 and f["txs"] == 2)
+            check(started is not None, "A.5.2.6.5", "A complete set starts the transfer")
+            underrun = udp_status(u, lambda f: f["tid"] == 1 and f["err"] & 0x02, 5)
+            check(underrun is not None and underrun["err"] & 0x0f == 0x02,
+                  "Table A-XI", "Withholding the next set reports TX underrun only")
+            flushed = udp_status(u, lambda f: f["tid"] == 1 and f["txs"] == 0, 5)
+            check(flushed is not None, "Table A-XI", "Underrun returns the transmitter to FLUSHED")
+            # Hold incomplete sets so the air cannot consume them. Seven set
+            # slots exceed the configured 8192-byte transmit FIFO.
+            for i in reversed(range(7)):
+                send_set_packet(u, 2, i * 6, 5, sets[0][0])
+            overrun = udp_status(u, lambda f: f["tid"] == 2 and f["err"] & 0x01)
+            check(overrun is not None and overrun["err"] & 0x0f == 0x01
+                  and overrun["txs"] == 0 and overrun["fill"] == 0,
+                  "Table A-XI", "Overrun reports bit 0 and flushes the transmit FIFO")
+    finally:
+        u.u.close()
+        srv.stop()
+        srv.p.stdout.close()
+
+
+def phase_udp_rx_fifo(a):
+    source = Server(a.server, a.work, "rx-fifo-source")
+    try:
+        d = TcpDte(source.tcp)
+        try:
+            handshake(d)
+            send_message(d, payload_bytes(500, 43))
+            if not wait_file(source.wav_n(1), 15):
+                raise RuntimeError("no source audio")
+            with open(source.wav_n(1), "rb") as wav:
+                audio = wav.read()
+        finally:
+            d.close()
+    finally:
+        source.stop()
+
+    for bit, opts in ((8, ()), (4, ("--rx-queue", "32"))):
+        srv = Server(a.server, a.work, f"udp-rx-fifo-{bit}", opts)
+        u = UdpDte(srv, 0x19A218)
+        try:
+            with socket.create_connection(("127.0.0.1", srv.rci), timeout=5) as rci, rci.makefile("rwb", buffering=0) as rf:
+                rf.write(f"UDP {u.u.getsockname()[1]}\n".encode())
+                if not rf.readline().startswith(b"OK UDP"):
+                    raise RuntimeError("UDP setup refused")
+                u.send(udp_packet(3, u.session))
+                udp_status(u)
+                # Keep the stream open during starvation so EOF is independent
+                # of the missed deadline. The overflow case gets the whole WAV.
+                srv.p.stdin.write(audio[:44 + 5 * 48000 * 2] if bit == 8 else audio)
+                srv.p.stdin.flush()
+                if bit == 8:
+                    packet = u.get(3, lambda b: ptype(b) in (5, 6))
+                    check(packet is not None, "A.5.2.6.6", "RX sends an interleaver set before input pauses")
+                status = udp_status(u, lambda f: f["err"] & bit, 5)
+                check(status is not None and status["err"] & 0x0f == bit,
+                      "Table A-XI", f"Receive FIFO reports error 0x{bit:02x} in isolation")
+        finally:
+            u.u.close()
+            srv.stop()
+
+
+def phase_socket_modes(a):
+    for name, expected in (("synchronous", bytes([1, 0, 0, 0, 0])),
+                           ("async-standard", bytes([0, 3, 0, 1, 0]))):
+        extra = ("--socket-mode", name)
+        if name == "async-standard":
+            extra += ("--async-parity", "even")
+        srv = Server(a.server, a.work, name, extra)
+        d = TcpDte(srv.tcp)
+        try:
+            init = handshake(d)[0]
+            check(init is not None and payload(init)[13:18] == expected, "A.5.1.2.8, Figure A-8",
+                  f"Initial Setup advertises {name} with the configured framing")
+            msg = bytes([0x35, 0x61, 0x00, 0x83]) * 8
+            send_message(d, msg)
+            check(wait_tx_state(d, 1, 20)[0] is not None and wait_file(srv.wav_n(1)),
+                  "A.5.1.2.8", f"{name} writes a waveform")
+            srv.feed(1)
+            _, frames = collect_rx(d)
+            check(b"".join(payload(p)[14:] for p in frames) == msg, "A.5.1.2.8",
+                  f"{name} round trip matches byte for byte")
+        finally:
+            d.close()
+            srv.stop()
+
+
+def phase_live_socket_modes(a):
+    msg = payload_bytes(150, 29)
+    framing = ("--socket-mode", "async-standard", "--async-parity", "even")
+    tx = Server(a.server, a.work, "async-live-tx",
+                (*framing, "--tx-out", "-", "--tx-format", "raw"), capture_audio=True)
+    captured = []
+    reader = threading.Thread(target=lambda: captured.append(tx.p.stdout.read()), daemon=True)
+    reader.start()
+    dte = TcpDte(tx.tcp)
+    try:
+        handshake(dte)
+        send_message(dte, msg)
+        flushed, _ = wait_tx_state(dte, 1, 15)
+        check(flushed is not None, "A.5.1.2.5", "Live async-standard transmitter drains the burst")
+    finally:
+        dte.close()
+        tx.stop()
+        reader.join(3)
+        tx.p.stdout.close()
+
+    rx = Server(a.server, a.work, "async-live-rx", framing)
+    dte = TcpDte(rx.tcp)
+    try:
+        handshake(dte)
+        rx.p.stdin.write(captured[0])
+        rx.p.stdin.flush()
+        _, frames = collect_rx(dte)
+        check(b"".join(payload(p)[14:] for p in frames) == msg, "A.5.1.2.8.2.1",
+              "Paced 8E1 waveform round trip preserves bytes across interleaver blocks")
+    finally:
+        dte.close()
+        rx.stop()
+
+
+def phase_reconfigure(a):
+    path = os.path.join(a.work, "mode")
+    with open(path, "w") as config:
+        config.write("600S\n")
+    srv = Server(a.server, a.work, "reconfigure", ("--mode-file", path))
+    try:
+        d = TcpDte(srv.tcp)
+        try:
+            _, setup, _, _ = handshake(d)
+            check(setup == tcp_packet(0, b"\x09" + struct.pack(">II", 600, 360)),
+                  "A.5.1.2.1", "First connection advertises the initial mode")
+            with open(path, "w") as config:
+                config.write("1200S\n")
+            srv.p.send_signal(signal.SIGHUP)
+            check(d.closed.wait(3), "A.5.1.2.4", "Changing mode closes the active TCP connection")
+        finally:
+            d.close()
+        d = TcpDte(srv.tcp)
+        try:
+            _, setup, _, _ = handshake(d)
+            check(setup == tcp_packet(0, b"\x09" + struct.pack(">II", 1200, 720)),
+                  "A.5.1.2.1", "Reconnecting advertises the new rate and blocking factor")
+        finally:
+            d.s.shutdown(socket.SHUT_WR)
+            if not d.closed.wait(3):
+                raise RuntimeError("TCP session did not close")
+            d.close()
+
+        u = UdpDte(srv, 0x19A219)
+        try:
+            with socket.create_connection(("127.0.0.1", srv.rci), timeout=5) as rci, rci.makefile("rwb", buffering=0) as rf:
+                rf.write(f"UDP {u.u.getsockname()[1]}\n".encode())
+                if not rf.readline().startswith(b"OK UDP"):
+                    raise RuntimeError("UDP setup refused")
+                rf.write(b"CONTROL\n")
+                if rf.readline().strip() != b"OK CONTROL":
+                    raise RuntimeError("UDP control refused")
+                send_set_packet(u, 1, 0, 5, bytes(45))
+                queued = udp_status(u, lambda f: f["txs"] == 1)
+                check(queued is not None, "A.5.2.6.5", "UDP transfer queues under the old mode")
+                with open(path, "w") as config:
+                    config.write("600S\n")
+                srv.p.send_signal(signal.SIGHUP)
+                changed = u.get(3, lambda b: ptype(b) == 4 and udp_ok(b)
+                                and int.from_bytes(b[1:4], "big") != u.session)
+                f = status_fields(changed) if changed else None
+                check(f is not None and (f["txs"], f["fill"], f["tx_rate"], f["tx_bf"]) == (0, 0, 600, 360),
+                      "A.5.2.6.4", "UDP adopts a new session and advertises the new mode with an empty FIFO")
+                if changed:
+                    old = u.session
+                    u.session = int.from_bytes(changed[1:4], "big")
+                    send_set_packet(u, 2, 0, 5, bytes(45))
+                    queued = udp_status(u, lambda status: status["tid"] == 2 and status["txs"] == 1)
+                    check(queued is not None, "A.5.2.6.4", "The updated UDP session accepts fresh data")
+                    u.send(udp_packet(3, old))
+                    reply = u.get(0.5, lambda b: ptype(b) == 4 and int.from_bytes(b[1:4], "big") == old)
+                    check(reply is None, "A.5.2.6.4", "A delayed packet cannot restore the retired session")
+        finally:
+            u.u.close()
+    finally:
+        srv.stop()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--server", required=True)
     ap.add_argument("--work", required=True)
-    ap.add_argument("--phases", default="tcp,half,udp")
+    ap.add_argument("--phases", default="reconfigure,socket-modes,live-socket-modes,tcp,half,udp,tcp-limits,udp-limits,tcp-realtime,udp-realtime,udp-rx-fifo")
     a = ap.parse_args()
     os.makedirs(a.work, exist_ok=True)
     for ph in a.phases.split(","):
         print(f"--- {ph}", flush=True)
-        {"tcp": phase_tcp, "half": phase_half, "udp": phase_udp}[ph](a)
+        {"reconfigure": phase_reconfigure, "socket-modes": phase_socket_modes, "live-socket-modes": phase_live_socket_modes,
+         "tcp": phase_tcp, "half": phase_half, "udp": phase_udp,
+         "tcp-limits": phase_tcp_limits, "udp-limits": phase_udp_limits,
+         "tcp-realtime": phase_tcp_realtime, "udp-realtime": phase_udp_realtime,
+         "udp-rx-fifo": phase_udp_rx_fifo}[ph](a)
     print(f"\n{PASSED}/{PASSED + FAILED} Appendix A DTE checks passed")
     return 0 if FAILED == 0 else 1
 

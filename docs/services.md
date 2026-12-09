@@ -68,6 +68,7 @@ are applied at the PTT gate, which is Physical.
 | `listen_only_without_call` | `true`: with no valid call in `identity_file`, the service receives and never keys |
 | `max_key_s` | the longest key, in seconds; gale-key's own hard cap still applies on top |
 | `keys_per_hour` | this service's key cap; gale-key's own hourly cap still applies on top |
+| `step0_bench` | optional boolean. The station sets `keying.step0_bench: true` on exactly one transmitting service to enable keyed Step 0. Zero or multiple opt-ins refuse the run. The chosen channel must still pass the existing keying checks. |
 
 ### Priority (`priority`): Data link
 
@@ -229,7 +230,9 @@ Where each value comes from:
   `ale` is the name the code already gives 2G ALE: gale-rx's decode results (`tools/gale_rx.py`,
   `res["ale"]`) and the proofs' "2G ALE" stage (`tools/proofs_report.py`). The controller does
   not yet originate an ALE call: making ALE links is stage 4 (the roadmap, stage 4, "2G ALE makes and
-  releases the link"). Stage 4 sets the list compose offers.
+  releases the link"). Stage 4 sets the list compose offers. `aqc-ale` beside `ale` opts the service in
+  to AQC-ALE (MIL-STD-188-141B Appendix A, A.4.5), which the station works in addition to basic 2G
+  (`docs/ale-aqc.md`, "Service tables").
 - **`priority`**: operator sends above automatic sends, and both above the receive schedule.
 
 ## The MARS table: structure only

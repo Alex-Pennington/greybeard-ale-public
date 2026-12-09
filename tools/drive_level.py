@@ -12,9 +12,9 @@ The readings:
   stairs   stairs_reading: the stairs are found from their end, the loudest stair's fall, and each
            stair's received tone (an 80 Hz band) is the median over the middle half of the stair. A
            stair counts when it stands 10 dB over the floor.
-  SDR      sdr_onset: the received tone stops rising with the drive: a stair's compression (how far
-           it rose less than the drive, against the lowest stairs) stands COMPRESS_DB over the
-           lowest stair's, and every louder stair's does too
+  SDR      sdr_onset: the received tone stops rising as expected from the lowest stairs' slope.
+           The onset is the first step with a shortfall above COMPRESS_DB that holds through
+           the louder stairs. A stair out of line with its neighbours invalidates the run.
   meter    Meter.per_stair: the median ALC bar per stair (samples in the middle half of each stair,
            on the SDR's stair times), the lowest level whose ALC stands above the lowest stair's.
            Meter reads its io's tx_meter at 2 Hz while keyed: F7's PTT bit must read not
@@ -107,16 +107,32 @@ def stairs_reading(x, rate, start, item):
 
 
 def sdr_onset(stairs):
-    """The SDR's onset: the compression of each stair that stands MIN_SNR_DB over the floor (how much
-    less it rose than the drive, against the median of the lowest REF_STAIRS), into alc_onset with
-    COMPRESS_DB and hold. Sets "compression_db" on each counted stair. Returns the level or None."""
-    ok = [s for s in stairs if s["snr_db"] is not None and s["snr_db"] >= MIN_SNR_DB]
+    """Find the first sustained shortfall against the measured low-stair slope."""
+    def audible(stair):
+        return stair["snr_db"] is not None and stair["snr_db"] >= MIN_SNR_DB
+
+    for left, stair, right in zip(stairs, stairs[1:], stairs[2:]):
+        if not (audible(left) and audible(right)):
+            continue
+        rx = stair["rx_db"]
+        lo, hi = sorted((left["rx_db"], right["rx_db"]))
+        if rx is None or rx < lo - COMPRESS_DB or rx > hi + COMPRESS_DB:
+            raise s0.Failed(f"the {stair['level_dbfs']:g} dBFS stair is out of line with its neighbours")
+
+    ok = [s for s in stairs if audible(s)]
     if len(ok) < 2:
         raise s0.Failed(f"under two stairs stand {MIN_SNR_DB:g} dB over the floor")
-    ref = float(np.median([s["level_dbfs"] - s["rx_db"] for s in ok[:REF_STAIRS]]))
-    for s in ok:
-        s["compression_db"] = round((s["level_dbfs"] - s["rx_db"]) - ref, 2)
-    return alc_onset([(s["level_dbfs"], s["compression_db"]) for s in ok], COMPRESS_DB, hold=True)
+    low = ok[:REF_STAIRS]
+    slope = float(np.median([(b["rx_db"] - a["rx_db"]) / (b["level_dbfs"] - a["level_dbfs"])
+                             for a, b in zip(low, low[1:])]))
+    ref = float(np.median([slope * s["level_dbfs"] - s["rx_db"] for s in low]))
+    compression = [slope * s["level_dbfs"] - s["rx_db"] - ref for s in ok]
+    for s, deficit in zip(ok, compression):
+        s["compression_db"] = round(deficit, 2)
+    for i, before in enumerate(compression[:-1], 1):
+        if all(after - before > COMPRESS_DB for after in compression[i:]):
+            return ok[i]["level_dbfs"]
+    return None
 
 
 # ---- the meter's cross-check ----------------------------------------------------------------------

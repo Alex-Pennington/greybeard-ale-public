@@ -374,6 +374,12 @@ public:
     int direct_mode() const { return direct_; }
     // The gain in use, tenths of a dB (after the last tune's attenuation steps).
     int gain_tenths() const { return gain_now_; }
+    std::string gain_status() const {
+        if (direct_) return "no tuner gain control";
+        char text[32];
+        std::snprintf(text, sizeof text, "gain %.1f dB", gain_tenths() / 10.0);
+        return text;
+    }
     // Samples at full scale so far.
     unsigned overloads() const override { return overloads_.load(); }
 

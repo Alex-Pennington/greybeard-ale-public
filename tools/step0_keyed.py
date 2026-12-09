@@ -13,7 +13,7 @@ step_confirm, which hand it to the station controller and gale-key, and every ga
 dummy-load interlock, EMCON, the hourly caps, the service's table) applies to it.
 
 The preconditions (preconditions(), exit 2 before anything keys):
-  service      SERVICE only; its table on the station transmits
+  service      exactly one station service table opts in and transmits
   transmitter  the radio table's transmitting row is keyed by gale-key (a radio head is keyed by its
                unit, and its only receiver is the transmitting radio)
   own SDR      the radio table has a receive-only row driven by the scanner (ale-scan): the station's
@@ -43,15 +43,14 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import services  # noqa: E402
 import key_room  # noqa: E402
 import ldg_tune_walk as walk  # noqa: E402
 
 EXIT_OK, EXIT_FAIL, EXIT_REFUSED, EXIT_DRIVER, EXIT_PTT = 0, 1, 2, 3, 5
-SERVICE = "amateur"
 CORE_API = "127.0.0.1:4100"
 ETC = "/etc/greybeard-ale"
 RADIOS = os.path.join(ETC, "radios.json")
-SERVICES_DIR = os.path.join(ETC, "services")
 SCANNER_DRIVER = "ale-scan"
 KEYER = "gale-key"
 PTT_UNCONFIRMED = walk.PTT_UNCONFIRMED
@@ -85,13 +84,11 @@ def read_json(path, what):
         raise Refused(f"{what} cannot be read ({type(e).__name__})") from None
 
 
-def station_facts(radios=RADIOS, services_dir=SERVICES_DIR, service=SERVICE, need_sdr=True):
+def station_facts(radios=RADIOS, services_dir=None, service=None, need_sdr=True, owner_uid=0):
     """The station's transmitter row, its own SDR row and the service's table, from the station's
     files. Raises Refused when the station is not one these scripts can work. need_sdr False: a
     station with no SDR of its own is worked too (sdr None), for a step that measures nothing
     (tools/bench_steps.py)."""
-    if service != SERVICE:
-        raise Refused(f"the step 0 keyed scripts work the {SERVICE} service only")
     table = read_json(radios, "the radio table")
     rows = table.get("radios") if isinstance(table, dict) else None
     if not isinstance(rows, list):
@@ -108,9 +105,13 @@ def station_facts(radios=RADIOS, services_dir=SERVICES_DIR, service=SERVICE, nee
     if not sdr and need_sdr:
         raise Refused("the radio table has no receive-only SDR row (driver ale-scan): the station has no "
                       "receiver of its own apart from the transmitter")
-    svc = read_json(os.path.join(services_dir, service + ".json"), f"the {service} table")
-    if not isinstance(svc, dict) or svc.get("transmit") is not True:
-        raise Refused(f"the {service} table does not transmit on this station")
+    try:
+        svc = services.step0_service(services_dir, owner_uid)
+    except services.ServiceError as e:
+        raise Refused(str(e)) from e
+    if service is not None and service != svc["service"]:
+        raise Refused("the requested service is not the opted-in Step 0 service")
+    service = svc["service"]
     radio = svc.get("radio") if isinstance(svc.get("radio"), dict) else {}
     return {"transmitter": tx, "sdr": sdr[0] if sdr else None, "service": service,
             "payload_modes": [m for m in radio.get("payload_modes") or [] if isinstance(m, str)],
@@ -225,7 +226,10 @@ def preconditions(io, facts, need, out=print):
     j = key_room.judge(host, rep, need)
     if j["never"]:
         raise Refused(j["never"])
-    if j["room"] < need:
+    if j["per_hour"] is None:  # key-per-hour = off on the station: no hourly key cap (the dev stations)
+        out(f"PASS pre key room: no hourly key cap ({j['name']}), this needs {need}")
+        return
+    if not key_room.has_room(j, need):
         raise Refused(f"the key room: {max(0, j['room'])} of {j['per_hour']} this hour ({j['name']}), "
                       f"and this needs {need}")
     out(f"PASS pre key room: {j['room']} of {j['per_hour']} this hour ({j['name']}), this needs {need}")

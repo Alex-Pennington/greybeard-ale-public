@@ -433,6 +433,12 @@ gale-web's MAIN alerts the operator when an ALE link comes up and when it ends, 
 station placed and for a call to it that it answered (`apps/gale-web/src/screens/main/link.ts`, drawn
 in MAIN's Call panel). BOOK still lists every call; MAIN shows the state of the link now.
 
+The new screen profile (UI review, Phase 7, MAIN choice B) keeps the link on the status strip only: "linked
+<peer>" or "no link", read from `ale_calls`, the station controller's own view (MIL-STD-188-141B A.3.1, the
+linked state; A.5.5.3.4, the alert). MAIN's Call panel then shows each call still calling and, with none calling,
+"Last call: <peer> (<role>) on <channel> (<service>) at <time>: <why>" or "Last call: none". Classic keeps the
+lines described here and the strip's link from `status.link`.
+
 **What 141B requires.** MIL-STD-188-141B Appendix A, read from the copy in the standards library
 (`MIL-STD-188-141B.pdf`; the Sources above read 141D), A.5.5.3.4 Acknowledgment:
 

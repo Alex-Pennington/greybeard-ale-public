@@ -24,7 +24,7 @@ refuses, exit 2, and touches nothing. scripts/test-menu.sh eN STATION runs it th
   e8   TX passband, make_sweep 300-3000 Hz: tx_passband's sweep reading (edges and top-edge loss) and iq_leak
   e9   PTT timing, a 1000 Hz tone: ptt_timing's reading
   e10  drive level, make_stairs: drive_level's SDR onset, and the radio's meter over CAT where it offers one
-  e11  TX chain: each 110A payload mode the amateur table lists, built by gale_tx.py, decoded by m110a_rx from
+  e11  TX chain: each 110A payload mode the opted-in service table lists, built by gale_tx.py, decoded by m110a_rx from
        the capture; a mode passes only when the decoded payload is the payload sent. 2400V is left out:
        tools/gale_melpe.py is a stdin-to-stdout MELPe codec and writes no modem file on its own. 3G ALE is left
        out: a station sends it only in the two-station RLSU step (docs/ale3g.md).
@@ -77,6 +77,7 @@ if HERE not in sys.path:
 
 import eng_gates  # noqa: E402
 import eng_takeover  # noqa: E402
+import services  # noqa: E402
 
 EXIT_OK, EXIT_FAIL, EXIT_REFUSED, EXIT_DRIVER, EXIT_PTT = 0, 1, 2, 3, 5
 NAME = "eng-direct"
@@ -84,7 +85,6 @@ ENG_ROOT = os.path.join(REPO, "local", "eng")
 RSP2_RECORD = os.path.join(REPO, "build", "rsp2-record")
 M110A_RX = os.path.expanduser("~/.local/lib/greybeard-ale/rx-sched/bin/m110a_rx")
 STORE = "/srv/greybeard-store"
-SERVICE = "amateur"
 BEAT_S = 2.0            # the heartbeat, well inside eng_takeover.HEARTBEAT_STALE_S
 LEAD_S = 5.0            # unkeyed capture before every key (iq_leak's and the readings' noise reference)
 TAIL_S = 3.0            # after the key's audio
@@ -287,23 +287,36 @@ def read_dial(conf, row):
         raise Driver(f"the dial was not read: {e}")
 
 
+def bench_service(directory=None, owner_uid=0):
+    try:
+        return services.step0_service(directory, owner_uid)["service"]
+    except services.ServiceError as e:
+        raise Refused(str(e)) from e
+
+
 def channel_at(conf, hz):
-    """(label, dial_hz) of the amateur USB row at this dial; Refused when the dial is on none."""
+    """Find the current dial in the opted-in service's USB channels."""
+    import channels
     import gale_rx
-    label, svc, dial_hz = eng_takeover._channel_of(gale_rx, conf, hz)
-    if label is None or svc != SERVICE:
-        raise Refused(f"the radio's dial is not on a {SERVICE} USB channel of the channel table: set it to one")
-    return label, dial_hz
+    owner_uid = gale_rx.table_owner_uid()
+    svc = bench_service(conf.get("services-dir") or None, owner_uid)
+    tables = channels.load_all(conf.get("channels-dir") or None, owner_uid=owner_uid)
+    row = channels.find(tables, svc, dial_hz=hz)
+    if row is None or row.get("mode") != "USB":
+        raise Refused(f"the radio's dial is not on a {svc} USB channel of the channel table: set it to one")
+    return row["label"], row["dial_hz"]
 
 
 def label_dial(conf, label):
-    """The channel table's dial for an amateur USB label."""
+    """The channel table's dial for a USB label of the opted-in service."""
     import channels
     import gale_rx
-    row = channels.find(channels.load_all(conf.get("channels-dir") or None, owner_uid=gale_rx.table_owner_uid()),
-                        SERVICE, label=label)
+    owner_uid = gale_rx.table_owner_uid()
+    svc = bench_service(conf.get("services-dir") or None, owner_uid)
+    row = channels.find(channels.load_all(conf.get("channels-dir") or None, owner_uid=owner_uid),
+                        svc, label=label)
     if row is None or row.get("mode") != "USB":
-        raise Refused(f"channel {label} is not a {SERVICE} USB channel of the channel table")
+        raise Refused(f"channel {label} is not a {svc} USB channel of the channel table")
     return int(row["dial_hz"])
 
 
@@ -553,7 +566,7 @@ def stairs_wav(scratch, s=STAIRS):
                   gale_key.make_stairs(s["tone"], s["from_dbfs"], s["to_dbfs"], s["step"], s["stair_s"]))
 
 
-def gale_tx_wav(scratch, mode, payload, run=subprocess.run):
+def gale_tx_wav(scratch, mode, payload, service, run=subprocess.run):
     """gale_tx.py's 110A burst of payload in mode, file only, at -6 dBFS: its path (8 kHz)."""
     src = os.path.join(scratch, f"payload-{mode}.bin")
     out = os.path.join(scratch, f"burst-{mode}.wav")
@@ -567,7 +580,7 @@ def gale_tx_wav(scratch, mode, payload, run=subprocess.run):
                 env["GALE_M110A_TX_FILE"] = p
                 break
     p = run([sys.executable, "-I", os.path.join(HERE, "gale_tx.py"), "--waveform", "110a", "--mode", mode,
-             "--level-dbfs=-6", "--service", SERVICE, "--in", src, "--out", out],
+             "--level-dbfs=-6", "--service", service, "--in", src, "--out", out],
             capture_output=True, text=True, timeout=120, env=env)
     if p.returncode != 0 or not os.path.isfile(out):
         raise Driver(f"gale_tx.py did not build the {mode} burst (exit {p.returncode})")
@@ -669,16 +682,21 @@ def keyed_capture(session, scratch, conf, label, dial_hz, wav, monitor=None, rec
     return rec, info
 
 
-def make_station(session, conf=None, row=None):
+def make_station(session, conf=None):
     """eng_gates' station for this session: Gangleri on the guard's held port, Har through its unit."""
+    import gale_rx
+    import radio_identify
+    if session.station not in ("gangleri", "har"):
+        raise Refused(f"no station {session.station!r}")
+    if conf is None:
+        conf = radio_identify.station_conf()
+    tables = {"services_dir": conf.get("services-dir") or None,
+              "channels_dir": conf.get("channels-dir") or None,
+              "owner_uid": gale_rx.table_owner_uid()}
     if session.station == "gangleri":
-        return eng_gates.Gangleri(session)
-    if session.station == "har":
-        if conf is None:
-            conf, _r, _n, row = station_cat()
-        unit = draws_unit(conf)
-        return eng_gates.Har(session, unit, pi_tx_max(unit))
-    raise Refused(f"no station {session.station!r}")
+        return eng_gates.Gangleri(session, **tables)
+    unit = draws_unit(conf)
+    return eng_gates.Har(session, unit, pi_tx_max(unit), **tables)
 
 
 def pi_tx_max(unit, run=subprocess.run):
@@ -862,11 +880,11 @@ def c_e7(s, a, **kw):
         need_own_sdr(s)
         r.channel()
         mode = a.mode or E7_MODE
-        facts = s0.station_facts()
+        facts = s0.station_facts(services_dir=r.conf.get("services-dir") or None)
         if mode not in facts["payload_modes"]:
-            raise Refused(f"the {SERVICE} table lists no payload mode {mode}")
+            raise Refused(f"the {facts['service']} table lists no payload mode {mode}")
         wav = gale_tx_wav(r.scratch, mode, np.random.default_rng(tx_passband.REF_SEED).integers(
-            0, 256, tx_passband.REF_BYTES, dtype=np.uint8).tobytes())
+            0, 256, tx_passband.REF_BYTES, dtype=np.uint8).tobytes(), facts["service"])
         rate_ref, ref = s0.read_wav(wav)
         live = np.flatnonzero(np.abs(ref) > 1e-4)
         ref = ref[live[0]:live[-1] + 1]
@@ -1126,16 +1144,16 @@ def c_e11(s, a, **kw):
     def body(r):
         need_own_sdr(s)
         r.channel()
-        facts = s0.station_facts()
+        facts = s0.station_facts(services_dir=r.conf.get("services-dir") or None)
         modes = [m for m in facts["payload_modes"] if not a.mode or m in a.mode]
         if not modes:
-            raise Refused(f"the {SERVICE} table lists no payload mode to send")
+            raise Refused(f"the {facts['service']} table lists no payload mode to send")
         if not os.access(M110A_RX, os.X_OK):
             raise Refused("m110a_rx is not installed for the station user (rx-sched/bin/m110a_rx)")
         rows = []
         for mode in modes:
             payload = payload_of(mode)
-            wav = gale_tx_wav(r.scratch, mode, payload)
+            wav = gale_tx_wav(r.scratch, mode, payload, facts["service"])
             try:
                 rec, _info = r.key(wav)
             except Refused as e:
@@ -1226,9 +1244,11 @@ class DirectSession:
 
     def prepare(self, step, service):
         c = self.core
-        if step != "bench" or service != SERVICE:
-            return {"ok": False, "error": "only the bench step of the amateur service"}
+        if step != "bench":
+            return {"ok": False, "error": "only the bench step is supported"}
         try:
+            if service != bench_service(c.station.services_dir, c.station.owner_uid):
+                return {"ok": False, "error": "the requested service is not the opted-in Step 0 service"}
             c.ensure_channel()
             self.wav = tone_wav(c.scratch, TONE_HZ, c.tone_s, TONE_DBFS)
             code, why = eng_gates.check(c.station, self.wav, c.label)
@@ -1238,7 +1258,7 @@ class DirectSession:
             return {"ok": False, "error": str(e)}
         self.n += 1
         return {"ok": True, "prepare_id": f"eng-{self.n}",
-                "confirm": {"kind": "bench", "step": "bench", "service": SERVICE, "tone_hz": int(TONE_HZ),
+                "confirm": {"kind": "bench", "step": "bench", "service": service, "tone_hz": int(TONE_HZ),
                             "tone_s": c.tone_s, "phrase": "y"}}
 
     def confirm(self, prepare_id, answer):
@@ -1299,15 +1319,16 @@ def walk_session():
 E15_OWN = "e15 own leak (#133)"
 
 
-def e15_seconds(st, label):
+def e15_limits(st, label):
     """The #133 sweep's length for this keyer: SWEEP's, or less, inside the station's key time less gale_key's
     margin. Refused when no 5 s fit."""
-    table, _row = eng_gates.amateur_gate(label)
+    table, _row = eng_gates.bench_gate(label, st.services_dir, st.channels_dir, st.owner_uid)
     import gale_key
-    secs = min(SWEEP["seconds"], st.max_key_s(table) - gale_key.KEY_MARGIN_S - 1.0)
+    max_key_s = st.max_key_s(table)
+    secs = min(SWEEP["seconds"], max_key_s - gale_key.KEY_MARGIN_S - 1.0)
     if secs < 5:
         raise Refused("the maximum key time leaves no room for a sweep of 5 s")
-    return secs
+    return secs, max_key_s
 
 
 def e15_sweep(scratch, secs):
@@ -1350,7 +1371,7 @@ def c_e15(s, a, **kw):
         need_own_sdr(s)
         r.channel()
         st = make_station(s, r.conf, r.row)
-        secs = e15_seconds(st, r.label)
+        secs, _max_key_s = e15_limits(st, r.label)
         wav = e15_sweep(r.scratch, secs)
         rec, info = r.key(wav)
         side = rec.sidecar()
@@ -1400,8 +1421,8 @@ def c_e15_send(s, a, stdin=None, station=None):
         conf, _r, _n, row = station_cat()
         label, _dial = channel_at(conf, read_dial(conf, row))
         st = station or make_station(s, conf, row)
-        secs = e15_seconds(st, label)
-        tx_max_s = getattr(st, "tx_max_s", None) or st.max_key_s(eng_gates.amateur_gate(label)[0])
+        secs, max_key_s = e15_limits(st, label)
+        tx_max_s = getattr(st, "tx_max_s", None) or max_key_s
         scratch = job_scratch()
         wav = e15_sweep(scratch, secs)
         code, why = eng_gates.check(st, wav, label)

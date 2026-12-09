@@ -4,8 +4,9 @@
 // group, AllCall or AnyCall address is never called. The panel shows each call's state, the links,
 // and the calls this station did not answer and why. r ends the call that is up, after its y.
 // Against the stub core: nothing keys.
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
+import { t as sheetText } from '../../sheet';
 import { App } from '../../App';
 import { makeApi } from '../../core/api';
 import { StubCore, StubTransport } from '../../core/stub';
@@ -34,26 +35,36 @@ function rig() {
   return { core, api, c, ask, asked: () => last, notes, ops };
 }
 
+const groupNote = () => sheetText('ale.no-group-calls');
+const collectiveWhy = (name: string) => sheetText('ale.collective', { name, note: groupNote() });
+const addressWhy = (name: string, call: string) => sheetText('ale.no-ale-address', {
+  name, call, rule: sheetText('ale.rule-individual'),
+});
+
 describe('the ALE address an entry is called at', () => {
   it('its ALE address, else its call when that is an individual address; never a group', () => {
     expect(aleAddress(PEER)).toEqual({ to: 'STAB1' });
     expect(aleAddress({ ...PEER, ale: 'STAB9' })).toEqual({ to: 'STAB9' });
-    expect('why' in aleAddress({ ...PEER, kind: 'collective' }) && aleAddress({ ...PEER, kind: 'collective' })).toMatchObject({ why: expect.stringContaining('group call') });
-    for (const ale of ['@?@', '@@?', 'NET@', 'STA?']) expect(aleAddress({ ...PEER, ale })).toMatchObject({ why: expect.stringContaining('AllCall') });
-    expect(aleAddress({ ...PEER, call: 'STA-B' })).toMatchObject({ why: expect.stringContaining('give it an ALE address') });
+    expect(aleAddress({ ...PEER, kind: 'collective' })).toEqual({ why: collectiveWhy(PEER.name) });
+    for (const ale of ['@?@', '@@?', 'NET@', 'STA?']) {
+      expect(aleAddress({ ...PEER, ale })).toEqual({ why: sheetText('ale.group-address', { ale, note: groupNote() }) });
+    }
+    expect(aleAddress({ ...PEER, call: 'STA-B' })).toEqual({ why: addressWhy(PEER.name, 'STA-B') });
   });
 
   it("the y's result and the panel's lines, in words", () => {
     expect(aleResult('STAB1', { ok: false, error: 'EMCON is on: no ALE call is placed until it is off; nothing sent' }).text)
-      .toBe('ALE call to STAB1: not placed: EMCON is on: no ALE call is placed until it is off; nothing sent');
-    expect(aleResult('STAB1', { ok: true, granted: true, channel: 'PRAC-A', service: 'amateur' }).text).toMatch(/^ALE call to STAB1: placed, calling on PRAC-A \(amateur\)/);
+      .toBe(sheetText('ale.not-placed', { to: 'STAB1', why: 'EMCON is on: no ALE call is placed until it is off; nothing sent' }));
+    expect(aleResult('STAB1', { ok: true, granted: true, channel: 'PRAC-A', service: 'amateur' }).text).toBe(sheetText('ale.placed-calling', { to: 'STAB1', channel: 'PRAC-A', service: 'amateur' }));
     const v = aleView({ ok: true, ale: { radio: 'ft897d', service: 'amateur' }, calls: [
       { claim: 'C-2', to: 'STAB1', placed: '2099-12-31T15:01:00Z', service: 'amateur', channel: 'PRAC-A', state: 'failed', why: 'no response' },
       { claim: 'C-1', to: 'STAB1', placed: '2099-12-31T14:59:58Z', service: 'amateur', channel: 'PRAC-A', state: 'linked', since: '2099-12-31T15:00:00Z' }],
     linked: [], answers: [{ from: 'STAC1', service: 'amateur', result: 'refused', why: 'no standing grant for ale in service amateur' }] });
-    expect(v.calls.map(callLine)).toEqual(['ALE call to STAB1 (placed 15:01:00Z): failed: no response',
-      `ALE call to STAB1 (placed 14:59:58Z): linked on PRAC-A (amateur) since 15:00:00Z; ${noReplyStart()}`]);
-    expect(answerLine(v.answers[0])).toBe('ALE call from STAC1: not answered: no standing grant for ale in service amateur');
+    expect(v.calls.map(callLine)).toEqual([
+      sheetText('ale.call-failed', { head: placedHead('15:01:00Z'), why: 'no response', tail: '' }),
+      linkedLine(noReplyStart()),
+    ]);
+    expect(answerLine(v.answers[0])).toBe(sheetText('ale.answer-refused', { from: 'STAC1', why: 'no standing grant for ale in service amateur' }));
     expect(liveCall(v)?.claim).toBe('C-1');
     expect(aleView({ ok: true, ale: { radio: null, why: 'no ale-link is set in gale-rx.conf' } }).none).toBe('no ale-link is set in gale-rx.conf');
     // A frequency in the controller's text is never shown.
@@ -61,42 +72,58 @@ describe('the ALE address an entry is called at', () => {
   });
 });
 
+const placedHead = (at: string) => sheetText('ale.call-head-placed', { to: 'STAB1', at });
+const linkedLine = (reply: string) => sheetText('ale.call-linked', {
+  head: placedHead('14:59:58Z'),
+  where: sheetText('ale.call-where', { channel: 'PRAC-A', service: 'amateur' }),
+  since: sheetText('ale.call-since', { at: '15:00:00Z' }),
+  reply,
+});
+const replyLine = (ms: string, early: string, omitted: string[], late = '') => sheetText('ale.reply', {
+  ms, early, late, twr: sheetText('ale.ms', { ms: '1306.7' }),
+  not: sheetText('ale.not-counted', { not: omitted.map((term) => sheetText(term.includes('.') ? `ale.${term}` : `ale.term.${term}`)).join(', ') }),
+});
+const earlyFour = () => sheetText('ale.early-by', { ms: '4.0' });
+
 describe("where the called station's reply started, beside Twr (greybeard-ale docs/ale-link.md, \"The reply's start\")", () => {
   const row = { claim: 'C-1', to: 'STAB1', placed: '2099-12-31T14:59:58Z', service: 'amateur', channel: 'PRAC-A', state: 'linked', since: '2099-12-31T15:00:00Z' };
 
   it('the call line shows it in ms with Twr beside it, and the terms not counted, in words', () => {
     const v = aleView({ ok: true, ale: { radio: 'ft897d' }, calls: [{ ...row, reply_ms: 1043.46, twr_ms: 1306.6667, reply_early_ms: 4, reply_unmeasured: ['rx_path', 'tx_start'] }] });
     expect(v.calls[0]).toMatchObject({ replyMs: 1043.46, twrMs: 1306.6667, earlyMs: 4, replyNot: ['rx_path', 'tx_start'] });
-    expect(callLine(v.calls[0])).toBe('ALE call to STAB1 (placed 14:59:58Z): linked on PRAC-A (amateur) since 15:00:00Z; '
-      + "reply started 1043.5 ms after the call (Twr 1306.7 ms; reads early by at most 4.0 ms; not counted: the receive path, the call's player start-up)");
+    expect(callLine(v.calls[0])).toBe(linkedLine(replyLine('1043.5', earlyFour(), ['rx_path', 'tx_start'])));
     // The call's end was the key's: no bound on reading early, and BOOK says so.
     const tail = aleView({ ok: true, ale: { radio: 'ft897d' }, calls: [{ ...row, reply_ms: 993.1, twr_ms: 1306.7, reply_early_ms: null, reply_unmeasured: ['rx_path', 'tx_tail'] }] });
-    expect(callLine(tail.calls[0])).toContain(`reply started 993.1 ms after the call (Twr 1306.7 ms; ${earlyUnbounded()}; not counted: the receive path, the call's key tail)`);
+    expect(callLine(tail.calls[0])).toBe(linkedLine(replyLine('993.1', earlyUnbounded(), ['rx_path', 'tx_tail'])));
     // After the link ends the line keeps it.
     const ended = aleView({ ok: true, ale: { radio: 'ft897d' }, calls: [{ ...row, state: 'ended', why: 'released', reply_ms: 812, twr_ms: 1306.7, reply_early_ms: 4, reply_unmeasured: ['rx_path', 'tx_start', 'first_word_lost'] }] });
-    expect(callLine(ended.calls[0])).toBe('ALE call to STAB1 (placed 14:59:58Z): ended: released; reply started 812.0 ms after the call '
-      + "(Twr 1306.7 ms; reads early by at most 4.0 ms; not counted: the receive path, the call's player start-up, a reply whose first word was lost)");
+    expect(callLine(ended.calls[0])).toBe(sheetText('ale.call-ended-why', {
+      head: placedHead('14:59:58Z'), why: 'released',
+      tail: '; ' + replyLine('812.0', earlyFour(), ['rx_path', 'tx_start', 'first_word_lost']),
+    }));
   });
 
   it('the late terms the controller measured are shown beside the start, never taken off it', () => {
     const v = aleView({ ok: true, ale: { radio: 'ft897d' }, calls: [{ ...row, reply_ms: 1353.4, twr_ms: 1306.7, reply_early_ms: 4, reply_unmeasured: ['rx_path', 'tx_start'],
       reply_tx_start_ms: 45.2, reply_rx_path_ms: 12.34 }] });
     expect(v.calls[0]).toMatchObject({ replyMs: 1353.4, txStartMs: 45.2, rxPathMs: 12.34 });
-    expect(callLine(v.calls[0])).toBe('ALE call to STAB1 (placed 14:59:58Z): linked on PRAC-A (amateur) since 15:00:00Z; reply started 1353.4 ms after the call '
-      + "(Twr 1306.7 ms; reads early by at most 4.0 ms; measured late: the call's player start-up to its sound card's start 45.2 ms, "
-      + "the receive path from its capture to ale-link 12.3 ms; not counted: the receive path before its capture, the call's player start-up past its sound card's start)");
+    const late = sheetText('ale.measured-late', { late: [
+      sheetText('ale.measured-term', { words: sheetText('ale.measured-tx-start'), ms: '45.2' }),
+      sheetText('ale.measured-term', { words: sheetText('ale.measured-rx-path'), ms: '12.3' }),
+    ].join(', ') });
+    expect(callLine(v.calls[0])).toBe(linkedLine(replyLine('1353.4', earlyFour(), ['term-rest.rx_path', 'term-rest.tx_start'], late)));
     // One measured: only its words change. A measured term the controller does not name (the key's end) is not shown.
     const one = aleView({ ok: true, ale: { radio: 'ft897d' }, calls: [{ ...row, reply_ms: 993.1, twr_ms: 1306.7, reply_early_ms: null, reply_unmeasured: ['rx_path', 'tx_tail'],
       reply_tx_start_ms: 45.2, reply_rx_path_ms: 'x' }] });
-    expect(callLine(one.calls[0])).toContain(`(Twr 1306.7 ms; ${earlyUnbounded()}; not counted: the receive path, the call's key tail)`);
+    expect(callLine(one.calls[0])).toBe(linkedLine(replyLine('993.1', earlyUnbounded(), ['rx_path', 'tx_tail'])));
   });
 
   it('a linked call with none says so; a value that is not a number, or a term that is not a name, is not shown', () => {
     const v = aleView({ ok: true, ale: { radio: 'ft897d' }, calls: [{ ...row, reply_ms: null, twr_ms: null, reply_unmeasured: [] },
       { ...row, claim: 'C-2', reply_ms: '1043', twr_ms: 'x', reply_unmeasured: ['rx_path', '14.1045 MHz', 7] }] });
-    expect(callLine(v.calls[0])).toMatch(/; reply start: not given by the station controller$/);
+    expect(callLine(v.calls[0])).toBe(linkedLine(noReplyStart()));
     expect(v.calls[1]).toMatchObject({ replyMs: null, twrMs: null, replyNot: ['rx_path'] });
-    expect(callLine(v.calls[1])).toMatch(/; reply start: not given by the station controller$/);
+    expect(callLine(v.calls[1])).toBe(linkedLine(noReplyStart()));
   });
 
   it("the stub core gives a linked call's practice reply start, as the core gives the controller's", async () => {
@@ -111,24 +138,39 @@ describe("where the called station's reply started, beside Twr (greybeard-ale do
   });
 });
 
+const answerTail = (phases: [string, string][], sum: string, to: string, rx?: string, omitted?: string) => {
+  const parts = [
+    sheetText('ale.answer', { phases: phases.map(([name, ms]) => sheetText('ale.phase', {
+      words: sheetText(`ale.phase.${name}`), ms,
+    })).join(', ') }),
+    sheetText('ale.answer-sum', { ms: sum, to: sheetText(`ale.answer-to-${to}`) }),
+  ];
+  if (rx) parts.push(sheetText('ale.answer-rx', { ms: rx }));
+  if (omitted) parts.push(sheetText('ale.answer-not-counted', { what: sheetText(`ale.answer-not-${omitted}`) }));
+  return '; ' + parts.join('; ');
+};
+
 describe("the called station's answer, phase by phase (greybeard-ale docs/ale-link.md, \"The answer's timing\")", () => {
   const ans = { from: 'STAC1', service: 'amateur', result: 'linked', why: '', at: '2099-12-31T15:00:00Z' };
 
   it("a radio head's answer: each phase from the one before, the sum to PTT on, the receive path, and what is not counted", () => {
     const v = aleView({ ok: true, ale: { radio: 'ft857d' }, answers: [{ ...ans, answer_tx_ms: 802, answer_order_ms: 3.14, answer_gate_ms: 63, answer_send_ms: 7,
       answer_ptt_ms: 175, answer_play_ms: null, answer_sum_ms: 1050.1, answer_rx_ms: 104.9 }] });
-    expect(answerLine(v.answers[0])).toBe('ALE call from STAC1: answered, linked (amateur); the answer: '
-      + "ale-link's frame +802.0 ms, the order +3.1 ms, the DUMMY LOAD attestation read back +63.0 ms, draws-send started +7.0 ms, PTT on (the Pi's clock) +175.0 ms; "
-      + "1050.1 ms from the call's decoded end to PTT on; the call's end decoded late by the receive path, at least 104.9 ms (the sender's clock); "
-      + 'not counted: PTT on to the audio');
+    expect(answerLine(v.answers[0])).toBe(sheetText('ale.answer-linked', {
+      from: 'STAC1', service: 'amateur',
+      tail: answerTail([['txMs', '802.0'], ['orderMs', '3.1'], ['gateMs', '63.0'], ['sendMs', '7.0'], ['pttMs', '175.0']],
+        '1050.1', 'ptt', '104.9', 'ptt'),
+    }));
   });
 
   it("a radio head's answer with the Pi's play start: the sum runs to the audio's start, and nothing is left uncounted", () => {
     const v = aleView({ ok: true, ale: { radio: 'ft857d' }, answers: [{ ...ans, answer_tx_ms: 790, answer_order_ms: 1, answer_gate_ms: null, answer_send_ms: 12,
       answer_ptt_ms: 172, answer_play_ms: 112.5, answer_sum_ms: 1087.5, answer_rx_ms: 104.9 }] });
-    expect(answerLine(v.answers[0])).toBe('ALE call from STAC1: answered, linked (amateur); the answer: '
-      + "ale-link's frame +790.0 ms, the order +1.0 ms, draws-send started +12.0 ms, PTT on (the Pi's clock) +172.0 ms, the player started +112.5 ms; "
-      + "1087.5 ms from the call's decoded end to the audio's start; the call's end decoded late by the receive path, at least 104.9 ms (the sender's clock)");
+    expect(answerLine(v.answers[0])).toBe(sheetText('ale.answer-linked', {
+      from: 'STAC1', service: 'amateur',
+      tail: answerTail([['txMs', '790.0'], ['orderMs', '1.0'], ['sendMs', '12.0'], ['pttMs', '172.0'], ['playMs', '112.5']],
+        '1087.5', 'audio', '104.9'),
+    }));
   });
 
   it("a gale-key station's answer runs to its player's start; an answer with no timing shows none; a refusal none", () => {
@@ -136,11 +178,12 @@ describe("the called station's answer, phase by phase (greybeard-ale docs/ale-li
       { ...ans, result: 'failed', why: 'no acknowledgment', answer_tx_ms: 801.5, answer_order_ms: 2, answer_play_ms: 255.25, answer_sum_ms: 1058.8 },
       { ...ans, answer_tx_ms: null, answer_sum_ms: null },
       { ...ans, result: 'refused', why: 'no standing grant for ale in service amateur', answer_sum_ms: 9 }] });
-    expect(answerLine(v.answers[0])).toBe('ALE call from STAC1: answered, then failed: no acknowledgment; the answer: '
-      + "ale-link's frame +801.5 ms, the order +2.0 ms, the player started +255.3 ms; 1058.8 ms from the call's decoded end to the player's start; "
-      + "not counted: the player's start-up");
-    expect(answerLine(v.answers[1])).toBe('ALE call from STAC1: answered, linked (amateur)');
-    expect(answerLine(v.answers[2])).toBe('ALE call from STAC1: not answered: no standing grant for ale in service amateur');
+    expect(answerLine(v.answers[0])).toBe(sheetText('ale.answer-failed', {
+      from: 'STAC1', why: 'no acknowledgment',
+      tail: answerTail([['txMs', '801.5'], ['orderMs', '2.0'], ['playMs', '255.3']], '1058.8', 'player', undefined, 'player'),
+    }));
+    expect(answerLine(v.answers[1])).toBe(sheetText('ale.answer-linked', { from: 'STAC1', service: 'amateur', tail: '' }));
+    expect(answerLine(v.answers[2])).toBe(sheetText('ale.answer-refused', { from: 'STAC1', why: 'no standing grant for ale in service amateur' }));
   });
 });
 
@@ -154,13 +197,32 @@ describe('the ALE call: prepared before its question, placed only by the keyboar
     const q = r.c.open!;
     expect(r.ops()).toEqual(['ale_call_prepare']);
     expect(q.prepareIds[0]).toMatch(/^AC-/);
-    expect(q.spec.question).toBe('Place an ALE call to STAB1?');
-    expect(q.lines.join('\n')).toContain('On channel PRAC-HFL-2 (amateur), keyed by gale-key under your control (local), never under ALE answers.');
+    expect(q.spec.question).toBe(sheetText('book-ale-call.ask', { to: 'STAB1' }));
+    expect(q.lines.join('\n')).toContain(sheetText('ale.confirm-line', { channel: 'PRAC-HFL-2', service: 'amateur', control: 'local' }));
     expect(r.core.ale.sent).toEqual([]);
     await r.c.yes(q);
     expect(r.ops()).toEqual(['ale_call_prepare', 'ale_call_confirm']);
     expect(r.core.ale.sent).toEqual([{ cmd: 'claim', owner: 'core', service: 'amateur', kind: 'operator', to: 'STAB1', channel: 'PRAC-HFL-2' }]);
-    expect(r.notes.at(-1)).toMatch(/^ALE call to STAB1: placed, calling on PRAC-HFL-2 \(amateur\)/);
+    expect(r.notes.at(-1)).toBe(sheetText('ale.placed-calling', { to: 'STAB1', channel: 'PRAC-HFL-2', service: 'amateur' }));
+  });
+
+  it('cancels the dialog when the core does not echo the requested role', async () => {
+    const r = rig();
+    const handle = r.core.handle.bind(r.core);
+    r.core.handle = (request) => {
+      const reply = handle(request);
+      if (request.cmd === 'ale_call_prepare') {
+        const confirm = { ...(reply.confirm as Record<string, unknown>) };
+        delete confirm.follow_on;
+        return { ...reply, confirm };
+      }
+      return reply;
+    };
+    r.ask(aleCallSpec(PEER, () => 'Amateur', () => undefined, '', 'voice') as ConfirmSpec);
+    await r.asked();
+    expect(r.c.open).toBeNull();
+    expect(r.core.ale.sent).toEqual([]);
+    expect(r.notes.at(-1)).toContain('The core did not confirm the selected follow-on role.');
   });
 
   it('the pick (BOOK picks the channel; MIL-STD-188-141B A.5.5.2.3): a channel of the service goes in the y and the claim; another is refused', async () => {
@@ -173,7 +235,7 @@ describe('the ALE call: prepared before its question, placed only by the keyboar
     r.ask(aleCallSpec(PEER, () => 'Amateur', () => undefined, other!.channel) as ConfirmSpec);
     await r.asked();
     const q = r.c.open!;
-    expect(q.lines.join('\n')).toContain(`On channel ${other!.channel} (amateur)`);
+    expect(q.lines.join('\n')).toContain(sheetText('ale.confirm-line', { channel: other!.channel, service: 'amateur', control: 'local' }));
     await r.c.yes(q);
     expect(r.core.ale.sent).toEqual([{ cmd: 'claim', owner: 'core', service: 'amateur', kind: 'operator', to: 'STAB1', channel: other!.channel }]);
     // A channel that is not one of the service's: refused at the prepare; nothing asked, nothing placed.
@@ -198,18 +260,24 @@ describe('the ALE call: prepared before its question, placed only by the keyboar
 
   it('refused before any question: EMCON, a collective, no ALE link control; the screen says why', async () => {
     const r = rig();
-    expect(aleCallSpec({ ...PEER, kind: 'collective' }, () => 'Amateur', () => undefined)).toMatch(/^ALE call: not placed: .*group calls, AllCall and AnyCall are not placed/);
+    expect(aleCallSpec({ ...PEER, kind: 'collective' }, () => 'Amateur', () => undefined)).toBe(sheetText('book-ale-call.refused-why', { why: collectiveWhy(PEER.name) }));
     r.core.emcon = true;
     r.ask(aleCallSpec(PEER, () => 'Amateur', () => undefined) as ConfirmSpec);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe('ALE call to STAB1: not placed: EMCON is on: no ALE call is placed until it is off; nothing sent');
+    expect(r.notes.at(-1)).toBe(sheetText('confirm.refused', {
+      refused: sheetText('book-ale-call.not-placed', { to: 'STAB1' }),
+      why: 'EMCON is on: no ALE call is placed until it is off; nothing sent',
+    }));
     r.core.emcon = false;
     r.core.ale.radio = '';
     r.core.ale.none = 'no ale-link is set in gale-rx.conf';
     r.ask(aleCallSpec(PEER, () => 'Amateur', () => undefined) as ConfirmSpec);
     await r.asked();
-    expect(r.notes.at(-1)).toMatch(/not placed: no ALE link control on this station: no ale-link is set/);
+    expect(r.notes.at(-1)).toBe(sheetText('confirm.refused', {
+      refused: sheetText('book-ale-call.not-placed', { to: 'STAB1' }),
+      why: 'no ALE link control on this station: no ale-link is set in gale-rx.conf; not prepared',
+    }));
     expect(r.core.ale.sent).toEqual([]);
   });
 
@@ -221,11 +289,11 @@ describe('the ALE call: prepared before its question, placed only by the keyboar
     const c = liveCall(aleView(await r.api.ale_calls()))!;
     askAleEnd(r.ask, r.api, c, async () => undefined);
     await r.asked();
-    expect(r.c.open!.spec.question).toBe('End the ALE link to STAB1?');
+    expect(r.c.open!.spec.question).toBe(sheetText('book-ale-end.ask', { to: 'STAB1' }));
     expect(r.core.ale.sent.map((x) => x.cmd)).toEqual(['claim']);
     await r.c.yes(r.c.open!);
     expect(r.core.ale.sent.at(-1)).toEqual({ cmd: 'release', claim: c.claim });
-    expect(r.notes.at(-1)).toBe('ALE link to STAB1: ended');
+    expect(r.notes.at(-1)).toBe(sheetText('book-ale-end.ended', { to: 'STAB1' }));
   });
 });
 
@@ -235,6 +303,25 @@ describe('BOOK on the screen', () => {
     render(<App transport={new StubTransport(core, 0)} initial={{ screen: 'BOOK', layer: 'station' }} />);
   };
 
+  it('offers an advertised data follow-on and shows it before the y', async () => {
+    const core = new StubCore();
+    const api = makeApi(new StubTransport(core, 0));
+    expect((await api.channel_put({ name: 'PRAC-HFL-2', service: PEER.service })).ok).toBe(true);
+    core.ale.followOn = [{ service: PEER.service, channel: 'PRAC-HFL-2', role: 'data' }];
+    book(core);
+    await waitFor(() => expect(screen.getByTestId('book').textContent).toContain('PEER STATION'));
+    await waitFor(() => expect(screen.getByTestId('book-ale-control').textContent).toContain('ALE link control:'));
+    fireEvent.click(screen.getByText('PEER STATION'));
+    fireEvent.keyDown(window, { key: 'l' });
+    const picker = await screen.findByTestId('book-ale-pick');
+    const option = within(picker).getByText('PRAC-HFL-2 · Data follow-on');
+    fireEvent.click(option);
+    fireEvent.keyDown(window, { key: 'Enter' });
+    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain('Data follow-on'));
+    expect(core.calls.filter((x) => x.cmd === 'ale_call_prepare').at(-1)?.follow_on).toBe('data');
+    expect(core.ale.sent).toEqual([]);
+  });
+
   it('l and r are on the rail; l on the picked station opens the question; the panel follows the call', async () => {
     const core = new StubCore();
     core.ale.linkMs = 0;
@@ -242,7 +329,7 @@ describe('BOOK on the screen', () => {
     await waitFor(() => expect(screen.getByTestId('book').textContent).toContain('PEER STATION'));
     expect(screen.getByTestId('action-l')).toBeTruthy();
     expect(screen.getByTestId('action-r')).toBeTruthy();
-    await waitFor(() => expect(screen.getByTestId('book-ale-control').textContent).toBe('ALE link control: ft897d, amateur'));
+    await waitFor(() => expect(screen.getByTestId('book-ale-control').textContent).toBe(sheetText('book-ale-control', { radio: 'ft897d', service: sheetText('book-ale-control.service', { service: 'amateur' }) })));
     // Nothing picked: nothing asked.
     fireEvent.keyDown(window, { key: 'l' });
     expect(screen.queryByTestId('confirm')).toBeNull();
@@ -250,10 +337,10 @@ describe('BOOK on the screen', () => {
     fireEvent.keyDown(window, { key: 'Home' });
     fireEvent.keyDown(window, { key: 'ArrowDown' });
     fireEvent.keyDown(window, { key: 'l' });
-    await waitFor(() => expect(document.body.textContent).toContain('group calls, AllCall and AnyCall are not placed'));
+    await waitFor(() => expect(document.body.textContent).toContain(sheetText('ale.no-group-calls')));
     fireEvent.keyDown(window, { key: 'ArrowDown' });
     fireEvent.keyDown(window, { key: 'l' });
-    await waitFor(() => expect(document.body.textContent).toContain('give it an ALE address'));
+    await waitFor(() => expect(document.body.textContent).toContain(addressWhy('PRACTICE NCS', 'PRAC-NCS')));
     expect(screen.queryByTestId('confirm')).toBeNull();
     fireEvent.keyDown(window, { key: 'Home' });
     fireEvent.keyDown(window, { key: 'l' });
@@ -261,8 +348,8 @@ describe('BOOK on the screen', () => {
     await waitFor(() => expect(screen.getByTestId('book-ale-pick').textContent).toContain(pickDefault()));
     expect(screen.queryByTestId('confirm')).toBeNull();
     fireEvent.keyDown(window, { key: 'Enter' });
-    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain('Place an ALE call to STAB1?'));
-    expect(screen.getByTestId('confirm').textContent).toContain('On channel PRAC-HFL-2 (amateur)');
+    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(sheetText('book-ale-call.ask', { to: 'STAB1' })));
+    expect(screen.getByTestId('confirm').textContent).toContain(sheetText('ale.confirm-line', { channel: 'PRAC-HFL-2', service: 'amateur', control: 'local' }));
     // n: cancelled, nothing placed.
     fireEvent.keyDown(screen.getByTestId('confirm'), { key: 'n' });
     await waitFor(() => expect(screen.queryByTestId('confirm')).toBeNull());
@@ -275,7 +362,7 @@ describe('BOOK on the screen', () => {
     core.ale.answers = [{ from: 'STAC1', service: 'amateur', result: 'refused', why: 'no standing grant for ale in service amateur: the operator turns ALE answers on with a y', at: '' }];
     book(core);
     await waitFor(() => expect(screen.getByTestId('book-ale-answer').textContent)
-      .toBe('ALE call from STAC1: not answered: no standing grant for ale in service amateur: the operator turns ALE answers on with a y'));
+      .toBe(sheetText('ale.answer-refused', { from: 'STAC1', why: core.ale.answers[0].why })));
   });
 
   it('training: the panel says why, and nothing is asked of the controller', async () => {

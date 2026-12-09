@@ -7,7 +7,7 @@
 #
 #   scripts/install_scan_unit.sh [STORE OPTIONS] [--host gangleri]
 #   scripts/install_scan_unit.sh [STORE OPTIONS] --render DIR
-#   STORE OPTIONS: [--scan-log FILE] [--rsp2-trace FILE] [--wwv-dir DIR] [--lqa DIR] [--health DIR]
+#   STORE OPTIONS: [--scan-log FILE] [--rsp2-trace FILE] [--wwv-dir DIR] [--lag-file FILE] [--lqa DIR] [--health DIR]
 #                  [--terminal-dir DIR]
 #   [--no-overflow]
 #
@@ -58,6 +58,8 @@
 #   --scan-log FILE    GALE_SCAN_LOG    ale-scan.log (default local/ale-scan.log)
 #   --rsp2-trace FILE  GALE_RSP2_TRACE  the RSP2 trace (default local/rsp2_trace.log)
 #   --wwv-dir DIR      GALE_WWV_DIR     ale-scan's WWV clock directory (default local/wwv)
+#   --lag-file FILE    GALE_SCAN_LAG_FILE  the scanner's decode lag for gale-rx (ale-scan --lag-file; give
+#                                       gale-rx the same path with install_rx_sched.sh --scanner-lag-file)
 #   --lqa DIR          GALE_LQA         the LQA database lqa.sqlite (default local)
 #   --health DIR       GALE_HEALTH      health.json and health.log (default local)
 #   --no-scanner       GALE_NO_SCANNER  ale-health on a host with no scanner: it skips the front end and
@@ -74,7 +76,7 @@
 set -euo pipefail
 
 case ${1:-} in --* | "") ;; *) echo "a PLAN argument is retired: the scan set comes from the service tables" >&2; exit 2 ;; esac
-HOST=gangleri RENDER= SCAN_LOG= RSP2_TRACE= WWV_DIR= LQA= HEALTH= TERMINAL_DIR= NO_OVERFLOW= NO_SCANNER=
+HOST=gangleri RENDER= SCAN_LOG= RSP2_TRACE= WWV_DIR= LAG_FILE= LQA= HEALTH= TERMINAL_DIR= NO_OVERFLOW= NO_SCANNER=
 while [ $# -gt 0 ]; do
   case $1 in
     --host) HOST=$2; shift 2 ;;
@@ -85,6 +87,7 @@ while [ $# -gt 0 ]; do
     --scan-log) SCAN_LOG=$2; shift 2 ;;
     --rsp2-trace) RSP2_TRACE=$2; shift 2 ;;
     --wwv-dir) WWV_DIR=$2; shift 2 ;;
+    --lag-file) LAG_FILE=$2; shift 2 ;;
     --lqa) LQA=$2; shift 2 ;;
     --health) HEALTH=$2; shift 2 ;;
     --no-overflow) NO_OVERFLOW=1; shift ;;
@@ -106,6 +109,7 @@ if [ -n "$TERMINAL_DIR" ]; then env_line GALE_TERMINAL_DIR "$TERMINAL_DIR"; TERM
 [ -n "$SCAN_LOG" ] && env_line GALE_SCAN_LOG "$SCAN_LOG"
 [ -n "$RSP2_TRACE" ] && env_line GALE_RSP2_TRACE "$RSP2_TRACE"
 [ -n "$WWV_DIR" ] && env_line GALE_WWV_DIR "$WWV_DIR"
+[ -n "$LAG_FILE" ] && env_line GALE_SCAN_LAG_FILE "$LAG_FILE"
 ENV_LINES+=$TERM_ENV
 [ -n "$NO_OVERFLOW" ] && ENV_LINES+='Environment="GALE_OVERFLOW="'$'\n'
 SCAN_ENV=$ENV_LINES ENV_LINES=

@@ -2,8 +2,9 @@
 // prepared by the core before its question, asked with its own question and typed answer, confirmed
 // after the y with that answer, and cancelled on every other close. Against the stub core, both
 // station profiles. Nothing keys: the stub's steps are fields.
+import { t as expectedSheetText } from '../../sheet';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { t } from '../../sheet';
+import { keyWords, t } from '../../sheet';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../../App';
 import { makeApi } from '../../core/api';
@@ -19,6 +20,21 @@ afterEach(() => {
   cleanup();
   forgetRemembered();
 });
+
+const stepLabel = (step: StepName) => expectedSheetText(`step.label.${step}`);
+const markerPattern = (result: string, name: string) => {
+  const marker = t('step.marker-written', { name, written: '\u0000' });
+  const literal = `${result}; ${marker}`;
+  const iso = '\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z';
+  return new RegExp('^' + literal.split('\u0000').map((part) =>
+    part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(iso) + '$');
+};
+const stepName = (step: StepName, engineering = false) => engineering
+  ? expectedSheetText('step.named-engineering', { label: stepLabel(step), where: expectedSheetText('step.engineering') })
+  : stepLabel(step);
+const nextLine = (step: StepName, engineering = false, head = false) =>
+  expectedSheetText(head ? 'steps-head.next' : 'steps-next.next', { step: stepName(step, engineering) });
+const nextNotDone = () => expectedSheetText('steps-col.state-next', { state: expectedSheetText('step.state-not-done') });
 
 const SVC = 'mars'; // the stub's practice service that sends
 
@@ -57,10 +73,10 @@ describe('STEPS: one question, its typed answer, then y; the core holds the toke
     expect(q.spec.question).toBe("The radio's antenna output goes to a dummy load, now.");
     expect(q.spec.typed).toBe('DUMMY LOAD');
     expect(q.prepareIds[0]).toMatch(/^SP-/);
-    expect(q.lines.join('\n')).toContain("Answer only on Alex's word, in this session, that the radio feeds the dummy load");
+    expect(q.lines.join('\n')).toContain(expectedSheetText('step.attest.dummy_load'));
     await r.c.yes(q);
     expect(r.ops().slice(1)).toEqual([{ cmd: 'step_confirm', prepare_id: q.prepareIds[0], answer: 'DUMMY LOAD', confirm: 'Y' }]);
-    expect(r.notes.at(-1)).toMatch(/^Dummy load confirmed \(DUMMY LOAD\): done; DUMMY_LOAD_CONFIRMED written \d{4}-\d\d-\d\dT/);
+    expect(r.notes.at(-1)).toMatch(markerPattern(t('step.done', { name: stepLabel('dummy_load') }), 'DUMMY_LOAD_CONFIRMED'));
     const v = await r.steps();
     expect(v.next).toBe('bench');
     expect(v.rows.find((x) => x.step === 'dummy_load')).toMatchObject({ ok: true, attested: 'agent', left_s: null });
@@ -88,7 +104,8 @@ describe('STEPS: one question, its typed answer, then y; the core holds the toke
     // Out of order: the controller's refusal, in the core's one shape, and no question.
     let m = await make(r, 'first_on_air');
     expect(m.q).toBeNull();
-    expect(m.note).toMatch(/^First on-air key \(ON AIR\): not done: the station controller: the PTT method in use \(rts\) has not been confirmed/);
+    expect(m.note).toBe(t('steps-spec.refused', { label: stepLabel('first_on_air') }) +
+      ": the station controller: the PTT method in use (rts) has not been confirmed on the dummy-load bench (the bench step, then the PTT line step, made in the engineering kiosk: test-menu choice e12)");
     await make(r, 'dummy_load');
     expect((await r.steps()).next).toBe('bench');
     // The bench key and the PTT line, as the engineering kiosk leaves them (tools/bench_steps.py through the core).
@@ -97,24 +114,24 @@ describe('STEPS: one question, its typed answer, then y; the core holds the toke
     r.core.steps.pttAt = Date.now();
     let v = await r.steps();
     expect(v.next).toBe('first_on_air');
-    expect(v.rows.find((x) => x.step === 'bench')!.detail).toBe('keyed, 5.4 s, PTT off sent, PTT rts, PRAC-A (mars)');
+    expect(v.rows.find((x) => x.step === 'bench')!.detail).toBe(t('step.bench-detail-keyed', { result: 'keyed', ks: 5.4, unkey: 'sent', ptt: 'rts', channel: 'PRAC-A', service: SVC }));
     r.ask(stepSpec('first_on_air', SVC, () => undefined));
     await r.asked();
     const q = r.c.open!;
     expect(q.spec.typed).toBe('ON AIR');
-    expect(q.lines[0]).toBe('It keys the radio, in the mars service.');
+    expect(q.lines[0]).toBe(expectedSheetText('steps-spec.keys', { service: 'mars' }));
     expect(q.lines.join('\n')).toContain(t('step.attest.first_on_air'));
     expect(r.ops().at(-1)).toEqual({ cmd: 'step_prepare', step: 'first_on_air', service: SVC });
     expect((await r.steps()).held).toMatchObject({ step: 'first_on_air', channel: 'PRAC-A', service: SVC });
     await r.c.yes(q);
     expect(r.ops().at(-1)).toMatchObject({ cmd: 'step_confirm', answer: 'ON AIR', confirm: 'Y' });
-    expect(r.notes.at(-1)).toMatch(/^First on-air key \(ON AIR\): keyed 5.4 s on air, PTT off sent; ON_AIR_ENABLED written/);
+    expect(r.notes.at(-1)).toMatch(markerPattern(t('step.air-keyed-s', { name: stepLabel('first_on_air'), ks: 5.4, unkey: 'sent' }), 'ON_AIR_ENABLED'));
     v = await r.steps();
     expect(v.next).toBeNull();
     // Every step but ALE ANSWER, a grant this test does not give.
     expect(v.rows.filter((x) => x.step !== 'ale_answer').every((x) => x.ok)).toBe(true);
     m = await make(r, 'first_on_air');
-    expect(m.note).toBe('First on-air key (ON AIR): not done: the station controller: the first on-air key is already recorded on this station');
+    expect(m.note).toBe(t('steps-spec.refused', { label: stepLabel('first_on_air') }) + ': the station controller: the first on-air key is already recorded on this station');
     // The screen asks only its own steps: no bench or PTT line prepare went to the core.
     expect(r.ops().filter((o) => o.cmd === 'step_prepare').map((o) => (o as { step?: string }).step)).toEqual(['first_on_air', 'dummy_load', 'first_on_air', 'first_on_air']);
   });
@@ -143,7 +160,7 @@ describe('STEPS: one question, its typed answer, then y; the core holds the toke
     expect(r.ops().map((x) => x.cmd)).toEqual(['step_prepare']);
     r.core.emcon = true;
     const m = await make(r, 'first_on_air');
-    expect(m.note).toBe('First on-air key (ON AIR): not done: EMCON is on: a step that keys is not prepared');
+    expect(m.note).toBe(t('steps-spec.refused', { label: stepLabel('first_on_air') }) + ': EMCON is on: a step that keys is not prepared');
     r.core.emcon = false;
     r.core.training = true;
     expect((await r.api.steps()).error).toBe("training: the station's steps are not taken in practice");
@@ -156,23 +173,26 @@ describe('STEPS: one question, its typed answer, then y; the core holds the toke
     r.core.steps.pttAt = Date.now();
     r.core.steps.keyResult = 'cut';
     let m = await make(r, 'first_on_air');
-    expect(m.note).toBe('First on-air key (ON AIR): keyed 2.1 s, then: the station controller: keyed, then cut short: EMCON is on; PTT off sent');
+    expect(m.note).toBe(t('step.keyed-then-s', { name: stepLabel('first_on_air'), ks: 2.1, why: 'the station controller: keyed, then cut short: EMCON is on', unkey: 'sent' }));
     r.core.steps.keyResult = 'keyed';
     r.core.steps.silent = null;
     r.ask(stepSpec('first_on_air', SVC, () => undefined));
     await r.asked();
     r.core.steps.silent = 'unanswered';
     await r.c.yes(r.c.open!);
-    expect(r.notes.at(-1)).toMatch(/^First on-air key \(ON AIR\): the result is unknown \(the station controller isn't answering .*\): read the steps again \(g\) before stepping again$/);
+    expect(r.notes.at(-1)).toBe(t('step.unknown-result', {
+      name: stepLabel('first_on_air'),
+      why: "the station controller isn't answering (no reply in 160 s): the result is unknown: read steps before stepping again",
+    }));
     r.core.steps.silent = null;
     r.core.steps.held = null;
     r.ask(stepSpec('first_on_air', SVC, () => undefined));
     await r.asked();
     r.core.steps.silent = 'unreached';
     await r.c.yes(r.c.open!);
-    expect(r.notes.at(-1)).toBe("First on-air key (ON AIR): not done: the station controller isn't answering: no reply in 45 s; not sent");
+    expect(r.notes.at(-1)).toBe(t('step.not-done-why', { name: stepLabel('first_on_air'), why: "the station controller isn't answering: no reply in 45 s; not sent" }));
     m = await make(r, 'dummy_load');
-    expect(m.note).toBe("Dummy load confirmed (DUMMY LOAD): not done: the station controller isn't answering: no reply in 45 s; not prepared");
+    expect(m.note).toBe(t('steps-spec.refused', { label: stepLabel('dummy_load') }) + ": the station controller isn't answering: no reply in 45 s; not prepared");
   });
 });
 
@@ -200,7 +220,7 @@ describe('steps answers while a step that keys is pending (core dbbece9: its ste
     await key;
     expect(answered).toBeGreaterThan(polled);
     expect(answered - t0).toBeGreaterThanOrEqual(600 + 800 - 50);
-    expect(r.notes.at(-1)).toMatch(/^First on-air key \(ON AIR\): keyed 5.4 s on air, PTT off sent; ON_AIR_ENABLED written/);
+    expect(r.notes.at(-1)).toMatch(markerPattern(t('step.air-keyed-s', { name: stepLabel('first_on_air'), ks: 5.4, unkey: 'sent' }), 'ON_AIR_ENABLED'));
     const after = await r.steps();
     expect(after.held).toBeNull();
     expect(after.rows.find((x) => x.step === 'first_on_air')!.ok).toBe(true);
@@ -212,7 +232,7 @@ describe('the steps reply, read', () => {
     const top = stepsView({ ok: false, error: 'the station controller: gale-key did not answer (timed out)', reason: 'gale-key did not answer (timed out)' });
     expect(top).toMatchObject({ ok: false, why: 'the station controller: gale-key did not answer (timed out)', rows: [] });
     const nested = stepsView({ ok: true, steps: { ok: false, reason: 'gale-key did not answer (timed out)' } });
-    expect(nested).toMatchObject({ ok: false, why: 'the station controller: gale-key did not answer (timed out)', rows: [] });
+    expect(nested).toMatchObject({ ok: false, why: t('step.controller-refused', { reason: 'gale-key did not answer (timed out)' }), rows: [] });
   });
   it('no frequency or call is shown; the audio tone is', () => {
     expect(stepText('This keys the radio into the dummy load: a 1000 Hz tone for 5 s on PRAC-A (mars), PTT rts.')).toBe(
@@ -233,12 +253,13 @@ describe.each([false, true])('the STEPS screen, head profile %s', (head) => {
     await waitFor(() => expect(screen.getByTestId('action-p')).toBeTruthy());
     fireEvent.keyDown(window, { key: 'p' });
     await waitFor(() => expect(screen.getByTestId('screen-STEPS')).toBeTruthy());
-    await waitFor(() => expect(screen.getByTestId('steps').textContent).toContain('Dummy load confirmed (DUMMY LOAD)'));
+    await waitFor(() => expect(screen.getByTestId('steps').textContent).toContain(expectedSheetText('step.label.dummy_load')));
+    // The labels are listed before the first read too (each with the not-read-yet why), so wait for the read itself.
+    await waitFor(() => expect(screen.queryByTestId('steps-why')).toBeNull());
     const t = screen.getByTestId('steps').textContent ?? '';
-    const NAME: Record<StepName, string> = { dummy_load: 'DUMMY LOAD', bench: 'BENCH', ptt_line: 'IT KEYED', first_on_air: 'ON AIR', ale_answer: 'ALE ANSWER' };
-    for (const n of OPERATOR_STEPS) expect(t).toContain(NAME[n]);
+    for (const n of OPERATOR_STEPS) expect(t).toContain(stepLabel(n));
     // Alex, 2026-12-04: bench and the PTT line are the engineering kiosk's, not rows here.
-    for (const n of ENGINEERING_STEPS) expect(t).not.toContain(NAME[n]);
+    for (const n of ENGINEERING_STEPS) expect(t).not.toContain(stepLabel(n));
     expect(screen.getByTestId('steps').querySelectorAll('[data-id]').length).toBe(3);
     if (head) {
       // #30 (Har): the controller makes the dummy-load step itself; the other rows do not apply, each with its why
@@ -249,16 +270,16 @@ describe.each([false, true])('the STEPS screen, head profile %s', (head) => {
       expect(t).not.toContain(HEAD_WHY.bench);
       expect(t).not.toContain(HEAD_WHY.ptt_line);
       expect(t).toContain(HEAD_ALE_WHY);
-      expect(t.split('does not apply here').length - 1).toBe(2);
-      await waitFor(() => expect(screen.getByTestId('steps-head').textContent).toContain('the dummy-load step opens its gate (tx-enabled on the Pi) until it is cleared or the antenna setup changes'));
-      expect(screen.getByTestId('steps-head').textContent).toContain('Next: Dummy load confirmed (DUMMY LOAD).');
+      expect(t.split(expectedSheetText('step.not-here')).length - 1).toBe(2);
+      await waitFor(() => expect(screen.getByTestId('steps-head').textContent).toContain(expectedSheetText('steps-head')));
+      expect(screen.getByTestId('steps-head').textContent).toContain(nextLine('dummy_load', false, true));
       expect(screen.queryByTestId('steps-next')).toBeNull();
       expect(screen.getByTestId('action-Enter')).toBeTruthy();
       expect(screen.queryByTestId('action-v')).toBeNull();
       expect(screen.queryByTestId('steps-note')).toBeNull();
     } else {
-      expect(screen.getByTestId('steps-next').textContent).toContain('Next: Dummy load confirmed (DUMMY LOAD).');
-      expect(t).toContain('NEXT: not done');
+      expect(screen.getByTestId('steps-next').textContent).toContain(nextLine('dummy_load'));
+      expect(t).toContain(nextNotDone());
     }
     // Opening the screen asks nothing of the controller but steps.
     expect(core.calls.filter((c) => c.cmd.startsWith('step_'))).toEqual([]);
@@ -277,26 +298,26 @@ describe('the STEPS screen reads "every step is done" from the rows; on air, the
     core.steps.bench = { at: Date.now() - 60_000, result: 'keyed', service: SVC, channel: 'PRAC-A' };
     core.steps.pttAt = Date.now() - hour;
     render(<App transport={new StubTransport(core, 0)} initial={{ screen: 'STEPS', layer: 'station' }} />);
-    await waitFor(() => expect(shown()).toContain('Next: Dummy load confirmed (DUMMY LOAD).'));
+    await waitFor(() => expect(shown()).toContain(nextLine('dummy_load')));
     expect(shown()).not.toMatch(/Every step is done|On air/);
-    expect(row('dummy_load')).toContain('NEXT: not done');
+    expect(row('dummy_load')).toContain(nextNotDone());
     expect(stepsView(await makeApi(new StubTransport(core, 0)).steps()).next).toBe('dummy_load');
     core.steps.dummyAt = Date.now();
     core.steps.antennaChanged = false;
     core.steps.bench = { at: Date.now() - hour - 60_000, result: 'keyed', service: SVC, channel: 'PRAC-A' };
     fireEvent.keyDown(window, { key: 'g' });
     // The bench key is next, and is not a row here: the line says where it is made.
-    await waitFor(() => expect(shown()).toContain('Next: Bench key into the dummy load (BENCH), made in the engineering kiosk.'));
+    await waitFor(() => expect(shown()).toContain(nextLine('bench', true)));
     expect(row('bench')).toBe('');
     expect(screen.getByTestId('steps').textContent).not.toContain('NEXT:');
     core.steps.bench = { at: Date.now(), result: 'keyed', service: SVC, channel: 'PRAC-A' };
     core.steps.pttAt = null;
     fireEvent.keyDown(window, { key: 'g' });
-    await waitFor(() => expect(shown()).toContain('Next: PTT line confirmed (IT KEYED), made in the engineering kiosk.'));
+    await waitFor(() => expect(shown()).toContain(nextLine('ptt_line', true)));
     core.steps.pttAt = Date.now();
     fireEvent.keyDown(window, { key: 'g' });
-    await waitFor(() => expect(shown()).toContain('Next: First on-air key (ON AIR).'));
-    expect(row('first_on_air')).toContain('NEXT: not done');
+    await waitFor(() => expect(shown()).toContain(nextLine('first_on_air')));
+    expect(row('first_on_air')).toContain(nextNotDone());
   });
 
   it('on air: next skips the dummy-load and bench steps, which read "for bench work only", and the line says on air', async () => {
@@ -307,21 +328,23 @@ describe('the STEPS screen reads "every step is done" from the rows; on air, the
     core.steps.pttAt = Date.now() - hour;
     core.steps.onAirAt = Date.now() - hour;
     render(<App transport={new StubTransport(core, 0)} initial={{ screen: 'STEPS', layer: 'station' }} />);
-    await waitFor(() => expect(shown()).toContain('On air: the first on-air key is recorded.'));
-    expect(shown()).toContain('Every step on-air keying needs holds.');
-    expect(shown()).toContain('For bench work only: Dummy load confirmed (DUMMY LOAD), Bench key into the dummy load (BENCH), made in the engineering kiosk.');
+    await waitFor(() => expect(shown()).toContain(expectedSheetText('steps-next.air').trim()));
+    expect(shown()).toContain(expectedSheetText('steps-next.holds'));
+    expect(shown()).toContain(expectedSheetText('steps-next.bench', {
+      steps: [stepName('dummy_load'), stepName('bench', true)].join(', '),
+    }).trim());
     expect(shown()).not.toMatch(/Every step is done|Next:|Not done/);
-    expect(row('dummy_load')).toContain('for bench work only');
+    expect(row('dummy_load')).toContain(expectedSheetText('step.bench-only'));
     expect(row('bench')).toBe(''); // not a row here
-    expect(row('first_on_air')).toContain('done');
+    expect(row('first_on_air')).toContain(expectedSheetText('step.state-done'));
     expect(stepsView(await makeApi(new StubTransport(core, 0)).steps()).next).toBeNull();
     // Every row holds: then, and only then, every step is done.
     core.steps.dummyAt = Date.now();
     core.steps.antennaChanged = false;
     core.steps.bench = { at: Date.now(), result: 'keyed', service: SVC, channel: 'PRAC-A' };
     fireEvent.keyDown(window, { key: 'g' });
-    await waitFor(() => expect(shown()).toContain('Every step is done.'));
-    expect(shown()).toContain('On air: the first on-air key is recorded.');
+    await waitFor(() => expect(shown()).toContain(expectedSheetText('steps-next.all-done')));
+    expect(shown()).toContain(expectedSheetText('steps-next.air').trim());
     expect(row('dummy_load')).not.toContain('for bench work only');
   });
 });
@@ -335,9 +358,9 @@ describe('STEPS on a radio head (#30): the dummy-load step opens the unit gate; 
     const { q, note } = await make(r, 'dummy_load');
     expect(q?.spec.question).toBe("The radio's antenna output goes to a dummy load, now.");
     expect(q?.spec.typed).toBe('DUMMY LOAD');
-    expect(q?.lines.join('\n')).toContain("Answer only on Alex's word, in this session, that the radio feeds the dummy load");
+    expect(q?.lines.join('\n')).toContain(expectedSheetText('step.attest.dummy_load'));
     expect(r.ops().map((o) => o.cmd)).toEqual(['step_prepare', 'step_confirm']);
-    expect(note).toContain('DUMMY_LOAD_CONFIRMED written');
+    expect(note).toMatch(markerPattern(t('step.done', { name: stepLabel('dummy_load') }), 'DUMMY_LOAD_CONFIRMED'));
     const v = await r.steps();
     expect(v.next).toBeNull();
     const d = v.rows.find((x) => x.step === 'dummy_load')!;
@@ -348,7 +371,7 @@ describe('STEPS on a radio head (#30): the dummy-load step opens the unit gate; 
     const core = new StubCore();
     core.headProfile();
     render(<App transport={new StubTransport(core, 0)} initial={{ screen: 'STEPS', layer: 'station' }} />);
-    await waitFor(() => expect(row('first_on_air')).toContain('does not apply here'));
+    await waitFor(() => expect(row('first_on_air')).toContain(expectedSheetText('step.not-here')));
     fireEvent.click(screen.getByTestId('steps').querySelector('[data-id="first_on_air"]')!);
     fireEvent.keyDown(window, { key: 'Enter' });
     expect(screen.queryByTestId('confirm')).toBeNull();
@@ -368,18 +391,21 @@ describe('STEPS on a radio head (#30): the dummy-load step opens the unit gate; 
     core.headProfile();
     core.steps.dummyAt = Date.parse('2026-11-30T06:00:00Z');
     render(<App transport={new StubTransport(core, 0)} initial={{ screen: 'STEPS', layer: 'station' }} />);
-    await waitFor(() => expect(screen.getByTestId('steps-head').textContent).toContain('The dummy-load interlock holds until cleared, confirmed 2026-11-30 06:00Z.'));
-    expect(row('dummy_load')).toContain('holds until cleared, confirmed 2026-11-30 06:00Z');
+    await waitFor(() => expect(screen.getByTestId('steps-head').textContent).toContain(expectedSheetText('steps-head.holds', {
+      holds: expectedSheetText('step.dummy-holds-when', { when: '2026-11-30 06:00Z' }),
+    }).trim()));
+    expect(row('dummy_load')).toContain(expectedSheetText('step.dummy-holds-when', { when: '2026-11-30 06:00Z' }));
     expect(row('dummy_load')).not.toMatch(/left/);
-    core.steps.dummyAt = Date.now() - 30 * hour; // a day and more: it still holds
+    const older = Date.now() - 30 * hour;
+    core.steps.dummyAt = older; // a day and more: it still holds
     fireEvent.keyDown(window, { key: 'g' });
     await waitFor(() => expect(row('dummy_load')).not.toContain('2026-11-30 06:00Z'));
-    expect(row('dummy_load')).toContain('holds until cleared, confirmed');
+    expect(row('dummy_load')).toContain(t('step.dummy-holds-when', { when: new Date(older).toISOString().slice(0, 16).replace('T', ' ') + 'Z' }));
     core.steps.antennaChanged = true; // void
     core.steps.headDry = true;
     fireEvent.keyDown(window, { key: 'g' });
-    await waitFor(() => expect(screen.getByTestId('steps-head').textContent).toContain('Next: Dummy load confirmed (DUMMY LOAD).'));
-    expect(row('dummy_load')).toContain('NEXT: not done');
+    await waitFor(() => expect(screen.getByTestId('steps-head').textContent).toContain(nextLine('dummy_load', false, true)));
+    expect(row('dummy_load')).toContain(nextNotDone());
     expect(row('dummy_load')).toContain(ANTENNA_CHANGED);
     expect(screen.getByTestId('steps-note').textContent).toBe(HEAD_DRY_NOTE);
   });
@@ -398,13 +424,12 @@ describe('the round-trip test (Run test, r): one question, then y; the dummy loa
       act: async () => { done++; return rtNote(await r.api.roundtrip_start({ confirm: 'Y' })); } });
     await r.asked();
     const q = r.c.open!;
-    expect(q.spec.question).toBe(rtQuestion());
-    expect(q.spec.question).toBe('Start the round-trip test? It keys both radios into their dummy loads.');
+    expect(q.spec.question).toBe(expectedSheetText('rt.question'));
     expect(q.spec.typed).toBeUndefined();
     expect(rt(r)).toEqual([]);                       // nothing before the y
     await r.c.yes(q);
     expect(rt(r)).toHaveLength(1);
-    expect(r.notes.at(-1)).toBe('the round-trip test is started: its summary shows below when it ends');
+    expect(r.notes.at(-1)).toBe(expectedSheetText('rt.started'));
     expect(done).toBe(1);
     expect(r.ops()).toEqual([]);                     // no step is made: the dummy load is never asked
     expect((await r.api.roundtrip_status()).unit).toBe('activating');
@@ -439,15 +464,15 @@ describe('the round-trip test (Run test, r): one question, then y; the dummy loa
   it('on the screen: r with the dummy load not confirmed points at STEPS and asks nothing; confirmed, r asks the one question', async () => {
     const core = new StubCore();
     render(<App transport={new StubTransport(core, 0)} initial={{ screen: 'STEPS', layer: 'station' }} />);
-    await waitFor(() => expect(screen.getByTestId('rt-unit').textContent).toContain('The dummy load is not confirmed'));
-    expect(screen.getByTestId('rt-last').textContent).toContain('Last run: no run yet');
+    await waitFor(() => expect(screen.getByTestId('rt-unit').textContent).toContain(expectedSheetText('rt-unit.dummy-no')));
+    expect(screen.getByTestId('rt-last').textContent).toContain(expectedSheetText('steps-rt-when', { which: expectedSheetText('steps-rt-when.last'), what: 'no run yet' }));
     fireEvent.keyDown(window, { key: 'r' });
-    await waitFor(() => expect(document.body.textContent).toContain('Round-trip test: not started: the dummy load is not confirmed on this station: confirm it first (Dummy load confirmed, Enter)'));
+    await waitFor(() => expect(document.body.textContent).toContain(expectedSheetText('rt-say.no-dummy')));
     expect(screen.queryByTestId('confirm')).toBeNull();
     core.steps.dummyAt = Date.now();
     core.roundtrip.last = { run_id: '20261130T120000Z', tier: 'T3', result: 'pass', started: 's', ended: 'e', first_failure: null, text: 'PASS stage3-roundtrip.suite T3 run 20261130T120000Z (160 s)\n' };
     fireEvent.keyDown(window, { key: 'g' });
-    await waitFor(() => expect(screen.getByTestId('rt-unit').textContent).toContain('The dummy load is confirmed'));
+    await waitFor(() => expect(screen.getByTestId('rt-unit').textContent).toContain(expectedSheetText('rt-unit.dummy-ok')));
     expect(screen.getByTestId('rt-last-text').textContent).toContain('PASS stage3-roundtrip.suite T3 run 20261130T120000Z');
     fireEvent.keyDown(window, { key: 'r' });
     await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(rtQuestion()));
@@ -460,9 +485,9 @@ describe('the round-trip test (Run test, r): one question, then y; the dummy loa
     core.steps.dummyAt = Date.now();
     render(<App transport={new StubTransport(core, 0)} initial={{ screen: 'STEPS', layer: 'station' }} />);
     await waitFor(() => expect(core.calls.some((x) => x.cmd === 'roundtrip_status')).toBe(true));
-    await waitFor(() => expect(screen.getByTestId('steps-head').textContent).toContain('holds until cleared'));
+    await waitFor(() => expect(screen.getByTestId('steps-head').textContent).toContain(t('step.dummy-holds-when', { when: new Date(core.steps.dummyAt!).toISOString().slice(0, 16).replace('T', ' ') + 'Z' })));
     expect(screen.queryByTestId('roundtrip')).toBeNull();
-    expect(document.body.textContent).not.toContain('Run test');
+    expect(document.body.textContent).not.toContain(keyWords('steps', 'run-test').label);
     fireEvent.keyDown(window, { key: 'r' });
     expect(screen.queryByTestId('confirm')).toBeNull();
     const api = makeApi(new StubTransport(core, 0));
@@ -472,11 +497,34 @@ describe('the round-trip test (Run test, r): one question, then y; the dummy loa
     expect(core.calls.filter((x) => x.cmd === 'roundtrip_start')).toHaveLength(1);
   });
 
+  // #40: systemd reports the running unit as activating (Type=oneshot) or active; both are running.
+  it.each(['active', 'activating'] as const)('unit %s: the panel says running, r says so and asks nothing', async (unit) => {
+    const core = new StubCore();
+    core.steps.dummyAt = Date.now();
+    core.roundtrip.unit = unit;
+    render(<App transport={new StubTransport(core, 0)} initial={{ screen: 'STEPS', layer: 'station' }} />);
+    await waitFor(() => expect(screen.getByTestId('rt-unit').textContent).toContain(expectedSheetText('rt-unit.running')));
+    expect(screen.getByTestId('rt-unit').textContent).not.toContain(expectedSheetText('rt-unit.idle'));
+    fireEvent.keyDown(window, { key: 'r' });
+    await waitFor(() => expect(document.body.textContent).toContain(expectedSheetText('rt-say.running')));
+    expect(screen.queryByTestId('confirm')).toBeNull();
+    expect(core.calls.filter((x) => x.cmd === 'roundtrip_start')).toEqual([]);
+  });
+
+  it.each(['active', 'activating'] as const)('unit %s: the stub core refuses a start, as the core does', async (unit) => {
+    const r = rig();
+    r.core.steps.dummyAt = Date.now();
+    r.core.roundtrip.unit = unit;
+    const got = await withYes(() => r.api.roundtrip_start({ confirm: 'Y' }));
+    expect([got.ok, got.error]).toEqual([false, 'a round-trip test is already running']);
+    expect(r.core.roundtrip.unit).toBe(unit);
+  });
+
   it('on Gangleri the entry is offered: Run test is on the screen', async () => {
     const core = new StubCore();
     render(<App transport={new StubTransport(core, 0)} initial={{ screen: 'STEPS', layer: 'station' }} />);
     await waitFor(() => expect(screen.getByTestId('roundtrip')).toBeTruthy());
-    expect(document.body.textContent).toContain('Run test');
+    expect(document.body.textContent).toContain(keyWords('steps', 'run-test').label);
   });
 });
 
@@ -495,11 +543,11 @@ describe('STEPS: ALE ANSWER, granted as DUMMY LOAD is confirmed', () => {
     expect(r.ops()).toEqual([{ cmd: 'step_prepare', step: 'ale_answer', service: 'amateur' }]);
     expect(q.spec.question).toBe(ALE_ANSWER_QUESTION);
     expect(q.spec.typed).toBe('ALE ANSWER');
-    expect(q.lines[0]).toBe('It keys nothing now: it grants ALE answers in the amateur service.');
-    expect(q.lines.join('\n')).toContain('Never a group call, AllCall or AnyCall.');
+    expect(q.lines[0]).toBe(expectedSheetText('steps-spec.ale', { service: 'amateur' }));
+    expect(q.lines.join('\n')).toContain(expectedSheetText('step.attest.ale_answer'));
     await r.c.yes(q);
     expect(r.ops().at(-1)).toEqual({ cmd: 'step_confirm', prepare_id: q.prepareIds[0], answer: 'ALE ANSWER', confirm: 'Y' });
-    expect(r.notes.at(-1)).toBe('ALE answers granted (ALE ANSWER): done');
+    expect(r.notes.at(-1)).toBe(t('step.done', { name: stepLabel('ale_answer') }));
     expect(r.core.standing.has('ale')).toBe(true);
     const now = (await r.steps()).rows.find((x) => x.step === 'ale_answer')!;
     expect(now).toMatchObject({ ok: true, granted: ['amateur'], detail: 'granted in amateur' });
@@ -526,12 +574,12 @@ describe('STEPS: ALE ANSWER, granted as DUMMY LOAD is confirmed', () => {
     const core = new StubCore();
     if (head) core.headProfile();
     render(<App transport={new StubTransport(core, 0)} initial={{ screen: 'STEPS', layer: 'station' }} />);
-    await waitFor(() => expect(screen.getByTestId('steps').textContent).toContain('ALE answers granted (ALE ANSWER)'));
+    await waitFor(() => expect(screen.getByTestId('steps').textContent).toContain(expectedSheetText('step.label.ale_answer')));
     fireEvent.keyDown(window, { key: 'End' });
     fireEvent.keyDown(window, { key: 'Enter' });
     if (head) {
       // The row does not apply: the controller's why, and no question.
-      await waitFor(() => expect(document.body.textContent).toContain(`ALE answers granted (ALE ANSWER): does not apply here: ${HEAD_ALE_WHY}`));
+      await waitFor(() => expect(document.body.textContent).toContain(t('steps-say.no-apply', { label: stepLabel('ale_answer'), why: HEAD_ALE_WHY })));
       expect(screen.queryByTestId('confirm')).toBeNull();
       expect(core.calls.some((x) => x.cmd === 'step_prepare')).toBe(false);
     } else {

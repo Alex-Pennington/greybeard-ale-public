@@ -3,16 +3,19 @@
 // synthetic y cannot do. The trusted path is proven by judgeKey's tests and by the
 // Playwright walk, whose keyboard.press comes from the browser's input pipeline.
 
+import { t as expectedSheetText } from './sheet';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
+import { openMore } from './screens/compose/test-more';
 import { App } from './App';
 import { StubCore, StubTransport } from './core/stub';
-import { t as sheetT } from './sheet';
+import { setProfile, t as sheetT } from './sheet';
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); setProfile(null); });
 
-function setup(initialScreen = 'MAIN') {
+function setup(initialScreen = 'MAIN', row?: string) {
   const core = new StubCore();
+  if (row) core.settings.op.op['screen-profile'] = row;
   const t = new StubTransport(core, 0);
   render(<App transport={t} initial={{ screen: initialScreen }} />);
   return { core, t };
@@ -31,7 +34,7 @@ describe('the frame', () => {
     }
     render(<App transport={new StubTransport(new FullControllerCore(), 0)} />);
     await waitFor(() => expect(screen.getByTestId('st-cap').textContent)
-      .toBe('room 0 of 6 this hour, full until 01:01Z'));
+      .toBe(sheetT('strip.cap-full', { text: sheetT('strip.cap', { label: sheetT('strip.cap-label-controller'), room: 0, per_hour: 6 }), at: '01:01Z' })));
     expect(screen.getByTestId('st-cap').className).toMatch(/failed/);
   });
 
@@ -50,7 +53,7 @@ describe('the frame', () => {
     fireEvent.keyDown(window, { key: 'F8' });
     expect(screen.getByTestId('rail-BBS-SETUP')).toBeTruthy();
     expect(screen.getByTestId('fkey-F9')).toBeTruthy();
-    expect(screen.getByTestId('layer').textContent).toBe('Station setup');
+    expect(screen.getByTestId('layer').textContent).toBe(sheetT('layer.station'));
   });
 
   it('shows CORE DOWN, greys the screen and refuses a protected act while down', async () => {
@@ -87,8 +90,8 @@ describe('the frame', () => {
 });
 
 describe('the protected confirm', () => {
-  async function openMarkAll() {
-    const s = setup('DEV-CONFIRM');
+  async function openMarkAll(row?: string) {
+    const s = setup('DEV-CONFIRM', row);
     await screen.findByTestId('screen-DEV-CONFIRM');
     fireEvent.keyDown(window, { key: 'X' });
     await screen.findByTestId('confirm');
@@ -141,7 +144,7 @@ describe('the protected confirm', () => {
     await screen.findByTestId('screen-DEV-CONFIRM');
     core.modem = 'STANAG 5066 node';
     fireEvent.keyDown(window, { key: 'T' });
-    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toMatch(/not sent: the core's route is not gale-tx/));
+    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toContain(sheetT('gate.route-not-wav', { route: 'STANAG 5066 node' })));
     expect(screen.queryByTestId('confirm')).toBeNull();
     expect(calls(core, 'retransmit')).toBe(0);
   });
@@ -175,8 +178,12 @@ describe('the compose shell (spec section 8)', () => {
     expect(screen.getByTestId('shown-prec').textContent).toMatch(/Routine \(PRECEDENCE R\)/);
     expect(screen.getByTestId('shown-class').textContent).toMatch(/Unclassified \(UNCLAS\)/);
     // The real form has no DTG field: the core stamps it when it is sent.
-    expect(screen.getByTestId('shown-dtg').textContent).toMatch(/stamped by the core when it is sent \(DTG\)/);
-    for (const k of ['serial', 'route', 'key', 'from']) expect(screen.getByTestId(`shown-${k}`)).toBeTruthy();
+    expect(screen.getByTestId('shown-dtg').textContent).toContain(expectedSheetText('shown-dtg-value'));
+    for (const k of ['serial', 'from']) expect(screen.getByTestId(`shown-${k}`)).toBeTruthy();
+    // The new profile folds the rows the standards do not set (E15); classic draws them all.
+    if (screen.queryByTestId('shown-more')) for (const k of ['route', 'service', 'key', 'info']) expect(screen.queryByTestId(`shown-${k}`)).toBeNull();
+    await openMore();
+    for (const k of ['route', 'service', 'key']) expect(screen.getByTestId(`shown-${k}`)).toBeTruthy();
     expect(document.activeElement?.getAttribute('data-testid')).toBe('f-to_station');
   });
 
@@ -184,15 +191,15 @@ describe('the compose shell (spec section 8)', () => {
     const { core } = setup('MSG-COMPOSE');
     await screen.findByTestId('shown-prec');
     fireEvent.keyDown(screen.getByTestId('f-to_station'), { key: 'Enter', ctrlKey: true });
-    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toMatch(/To \(call sign\) is empty/));
+    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toContain(sheetT('compose-to-label') + ' is empty'));
     expect(screen.queryByTestId('confirm')).toBeNull();
     expect(calls(core, 'compose_send')).toBe(0);
   });
 });
 
 describe('under an open question (N6, N7, M14)', () => {
-  async function openMarkAll() {
-    const s = setup('DEV-CONFIRM');
+  async function openMarkAll(row?: string) {
+    const s = setup('DEV-CONFIRM', row);
     await screen.findByTestId('screen-DEV-CONFIRM');
     fireEvent.keyDown(window, { key: 'X' });
     await screen.findByTestId('confirm');
@@ -200,7 +207,9 @@ describe('under an open question (N6, N7, M14)', () => {
   }
 
   it('the rail, counters, F-keys and right click change nothing', async () => {
-    await openMarkAll();
+    // classic draws the rail on every screen; the new profile only on MAIN, where no question is open to ask this of.
+    setProfile('classic');
+    await openMarkAll('classic:en');
     fireEvent.click(screen.getByTestId('rail-MSG-INBOX'));
     fireEvent.click(screen.getByTestId('st-failed'));
     fireEvent.click(screen.getByTestId('fkey-F3'));
@@ -268,9 +277,10 @@ describe('N8: compose never draws a secret', () => {
       { key: 'net_flag', label: 'Net flag', kind: 'text', required: false, default: 'XYZZY-TWO', hint: '', secret: true },
     ] as ReturnType<StubCore['formFields']>;
     render(<App transport={new StubTransport(core, 0)} initial={{ screen: 'MSG-COMPOSE' }} />);
+    await openMore();
     await screen.findByTestId('shown-net_word');
-    expect(screen.getByTestId('shown-net_word').textContent).toContain('set, not shown');
-    expect(screen.getByTestId('shown-net_flag').textContent).toContain('set, not shown');
+    expect(screen.getByTestId('shown-net_word').textContent).toContain(sheetT('shown-secret'));
+    expect(screen.getByTestId('shown-net_flag').textContent).toContain(sheetT('shown-secret'));
     expect(document.body.textContent).not.toContain('XYZZY');
   });
 
@@ -323,9 +333,14 @@ describe('B1 residue in the App (Q5, Q6) and S2', () => {
     fireEvent.change(screen.getByTestId('f-to_station'), { target: { value: 'AAM492' } });
     fireEvent.change(screen.getByTestId('f-subject'), { target: { value: 'NET CHECK-IN' } });
     fireEvent.change(screen.getByTestId('f-text'), { target: { value: 'ALL WELL HERE' } });
+    // To gives the message its service, and COMPOSE fetches that service's form and checks the
+    // typed message against it: settled first, so every check after this is the question's own.
+    await waitFor(() => expect(core.calls.filter((x) => x.cmd === 'compose_form').at(-1)).toHaveProperty('service'));
+    await waitFor(() => expect(calls(core, 'compose_check')).toBe(1));
+    const checks = calls(core, 'compose_check');
     t.latencyMs = latencyMs;
     fireEvent.keyDown(screen.getByTestId('f-text'), { key: 'Enter', ctrlKey: true });
-    return { core, t };
+    return { core, t, checks };
   }
 
   it('Q5: Ctrl+Enter, Esc Esc, y (leave the typed message, walk defect 19) to MAIN, F8: the send question never opens', async () => {
@@ -353,11 +368,11 @@ describe('B1 residue in the App (Q5, Q6) and S2', () => {
   });
 
   it('a second Ctrl+Enter during the check is refused, not a second question', async () => {
-    const { core } = await composeAndSend(100);
+    const { core, checks } = await composeAndSend(100);
     fireEvent.keyDown(screen.getByTestId('f-text'), { key: 'Enter', ctrlKey: true });
-    expect(screen.getByTestId('help-line').textContent).toMatch(/one question at a time/);
+    expect(screen.getByTestId('help-line').textContent).toContain(expectedSheetText('confirm.one-at-a-time'));
     await screen.findByTestId('confirm', {}, { timeout: 2000 });
-    expect(calls(core, 'compose_check')).toBe(1);
+    expect(calls(core, 'compose_check')).toBe(checks + 1);
   });
 
   it('S2: setup mode turning on closes an open question', async () => {

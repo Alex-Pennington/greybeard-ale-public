@@ -1,4 +1,5 @@
 // What the station is fitted with (frame/fit.ts), from the core's words. Radio names here are fixtures.
+import { t as expectedSheetText } from '../sheet';
 import { describe, expect, it } from 'vitest';
 import { keyingFit, keyingWords, notFitted, noScannerWhy, radioFacts, scannerFit, tunerFit } from './fit';
 import { stripParts, radioState } from './radio-state';
@@ -50,7 +51,7 @@ describe('fit: scanner', () => {
     expect(scannerFit(two, { ok: true, scanner: { fitted: false, why: 'the core says none' } }, null)).toEqual({ fitted: false, why: 'the core says none' });
     expect(scannerFit(null, null, { ok: true, fitted: false, why: 'none here' })).toEqual({ fitted: false, why: 'none here' });
     expect(notFitted({ fitted: true })).toBeNull();
-    expect(notFitted({ fitted: false })).toBe('not fitted');
+    expect(notFitted({ fitted: false })).toBe(expectedSheetText('fit.not-fitted'));
   });
 });
 
@@ -107,11 +108,11 @@ describe('the small fixes', () => {
     expect(String(roundS(1 / 3)).length).toBeLessThanOrEqual(16);
   });
   it("the data store row says the core's why when it gives one, and never a path", () => {
-    expect(storeRow(null).value).toBe('not set');
-    expect(storeRow(null, { store_why: 'no data store is set on this station' }).value).toBe('not set: no data store is set on this station');
-    expect(storeRow({ set: false, why: 'this station keeps its records on its own disk' }).value).toBe('not set: this station keeps its records on its own disk');
-    expect(storeRow({ mounted: true }).value).toBe('set, mounted');
-    expect(storeRow({ mounted: false, why: 'drive missing' }).value).toBe('set, NOT MOUNTED: drive missing');
+    expect(storeRow(null).value).toBe(t('set.not-set'));
+    expect(storeRow(null, { store_why: 'no data store is set on this station' }).value).toBe(t('set-store.not-set.why', { why: 'no data store is set on this station' }));
+    expect(storeRow({ set: false, why: 'this station keeps its records on its own disk' }).value).toBe(t('set-store.not-set.why', { why: 'this station keeps its records on its own disk' }));
+    expect(storeRow({ mounted: true }).value).toBe(expectedSheetText('set-store.mounted'));
+    expect(storeRow({ mounted: false, why: 'drive missing' }).value).toBe(t('set-store.not-mounted.why', { why: 'drive missing' }));
     expect(storeRow(null, { store_why: 'unreadable at /srv/x/y' }).value).not.toMatch(/\/srv/);
   });
   it('a channel the table of record holds in two services is two rows with two keys', () => {

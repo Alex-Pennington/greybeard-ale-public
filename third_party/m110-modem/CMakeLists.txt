@@ -49,6 +49,10 @@ target_link_libraries(m110a_tx PRIVATE m110a_modem)
 # MIL-STD-188-110D Appendix D (3 kHz) receiver: WAV -> WID, interleaver, text
 add_executable(m110d_rx m110d_rx/main.cpp)
 
+# MIL-STD-188-110D Appendix D (3 kHz) transmitter: message -> WAV, every WID 0-13 and interleaver
+# (docs/110d-appd-tx.md; test/110d/interop.py runs it against m110d_rx)
+add_executable(m110d_tx m110d_tx/main.cpp)
+
 # MIL-STD-188-110D Appendix E channel simulator for test WAVs (test/110d/channel.py drives it)
 add_executable(m110d_chan m110d_chan/main.cpp)
 
@@ -73,7 +77,7 @@ target_link_libraries(m110_lan PRIVATE m110a_modem)
 add_executable(stream_vs_whole test/rx/stream_vs_whole.cpp)
 target_link_libraries(stream_vs_whole PRIVATE m110a_modem)
 
-set_target_properties(m110a_server hfchansim m110a_rx m110a_tx m110d_rx m110d_chan harris_score modem_tx_wav m110_lan stream_vs_whole PROPERTIES
+set_target_properties(m110a_server hfchansim m110a_rx m110a_tx m110d_rx m110d_tx m110d_chan harris_score modem_tx_wav m110_lan stream_vs_whole PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 # ---- tests ----
@@ -414,6 +418,18 @@ if(Python3_Interpreter_FOUND)
   endif()
 endif()
 
+# ---- m110d: MIL-STD-188-110D Appendix D transmitter against the receiver (docs/110d-appd-tx.md) ----
+# The interop set's quick subset both ends ours: the SHORT interleaver of every WID 0-13 and the
+# five variants, m110d_tx -> m110d_rx, exact text and EOM. The full set both ways, with the
+# recordings: test/110d/interop.py --set (docs/110d-appd-tx.md, "The two-way interop run").
+if(Python3_Interpreter_FOUND)
+  add_test(NAME appd_interop_quick
+           COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/test/110d/interop.py
+                   --tx $<TARGET_FILE:m110d_tx> --rx $<TARGET_FILE:m110d_rx> --subset quick --jobs 4
+                   --work ${CMAKE_BINARY_DIR}/appd_interop_work)
+  set_tests_properties(appd_interop_quick PROPERTIES LABELS "fast;tx;rx;110d" TIMEOUT 300)
+endif()
+
 # ---- m110_lan: MIL-STD-188-110D Appendix A (docs/110d-appa-lan.md) ----
 # Protocol layer: CRC, TCP/UDP framing, RS(GF16) erasure FEC and interleaver vs the appendix
 add_executable(test_appa_proto test/lan/test_appa_proto.cpp)
@@ -439,6 +455,12 @@ if(Python3_Interpreter_FOUND)
                    --server $<TARGET_FILE:m110_lan> --rx $<TARGET_FILE:m110a_rx>
                    --wav-rx $<TARGET_FILE:m75_wav_rx> --work ${CMAKE_BINARY_DIR}/lan_75_work)
   set_tests_properties(appa_lan_75 PROPERTIES LABELS "lan" TIMEOUT 1200 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+  # 110D Appendix D waveforms through two m110_lan: a DTE sends, the first modem writes a WAV, the
+  # second reads it and delivers the message to a second DTE (every modulation, short and long)
+  add_test(NAME appa_lan_110d
+           COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/test/lan/appa_110d.py
+                   --server $<TARGET_FILE:m110_lan> --work ${CMAKE_BINARY_DIR}/lan_110d_work)
+  set_tests_properties(appa_lan_110d PROPERTIES LABELS "lan;110d" TIMEOUT 1800 RUN_SERIAL TRUE)
 else()
   message(STATUS "python3 not found: appa_lan_dte test skipped")
 endif()

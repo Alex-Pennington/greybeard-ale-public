@@ -110,7 +110,7 @@
               "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)",
               "section": "Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams",
               "page": "J-5 (PDF 6)",
-              "why": "precedence, DTG and the end of message in the ACP-127 schematic"
+              "why": "the precedence and DTG the screens show"
             },
             {
               "doc": "ACP 127(G)",
@@ -235,7 +235,7 @@
               "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)",
               "section": "Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams",
               "page": "J-5 (PDF 6)",
-              "why": "precedence, DTG and the end of message in the ACP-127 schematic"
+              "why": "the precedence and DTG the screens show"
             },
             {
               "doc": "ACP 127(G)",
@@ -247,7 +247,7 @@
               "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)",
               "section": "Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams",
               "page": "J-5 (PDF 6)",
-              "why": "precedence, DTG and the end of message in the ACP-127 schematic"
+              "why": "the precedence and DTG the screens show"
             },
             {
               "doc": "ACP 127(G)",
@@ -355,7 +355,7 @@
               "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)",
               "section": "J.1.2.4 ACP-131; J.2 Common operating signals used in the handling of messages",
               "page": "J-3 (PDF 4); J-8 (PDF 9)",
-              "why": "operating signals come from ACP 131"
+              "why": "the operating signals the screens name"
             },
             {
               "doc": "ACP 131(F)",
@@ -390,7 +390,7 @@
               "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)",
               "section": "J.1.2.4 ACP-131; J.2 Common operating signals used in the handling of messages",
               "page": "J-3 (PDF 4); J-8 (PDF 9)",
-              "why": "operating signals come from ACP 131"
+              "why": "the operating signals the screens name"
             },
             {
               "doc": "ACP 131(F)",
@@ -684,8 +684,8 @@
           "read": [
             {
               "where": "keys-now",
-              "expected": "Keys now: PRA01",
-              "shown": "Keys now: PRA01 (PRACTICE-NET, not CNSA 2.0 compliant)."
+              "expected": "Keys now: PRAC1",
+              "shown": "Keys now: PRAC1 (PRACTICE-NET, not CNSA 2.0 compliant)."
             },
             {
               "where": "keys-tape",
@@ -754,12 +754,12 @@
             },
             {
               "where": "keys-now",
-              "expected": "Keys now: PRA01 (PRACTICE-NET, not CNSA 2.0 compliant).",
-              "shown": "Keys now: PRA01 (PRACTICE-NET, not CNSA 2.0 compliant)."
+              "expected": "Keys now: PRAC1 (PRACTICE-NET, not CNSA 2.0 compliant).",
+              "shown": "Keys now: PRAC1 (PRACTICE-NET, not CNSA 2.0 compliant)."
             }
           ],
           "key": "y",
-          "note": "the loaded key is listed as held; \"Keys now\" still names the key that was in use before"
+          "note": "the loaded key is listed as held; the key in use is still the one that was in use before"
         }
       ],
       "notes": [
@@ -768,17 +768,18 @@
       "notDeterminable": [
         "Whether a real core lists a just-loaded key in \"Keys now\". The stub's rally_status answers a fixed keys_now (src/core/stub-forms.ts:280). The core lists its keyring's keys for sending (phoenix_nest_mars src/appliance-core/src/api_server.cpp, rally_status), which depends on the tape's dates. A load on a real core with a tape current today would answer it."
       ],
-      "stoppedAt": "KEYS after the load: the loaded key PRACX01 shows under \"Keys held\", and \"Keys now\" still names PRA01. KEYS offers no key that puts a held key into use."
+      "stoppedAt": "KEYS after the load: the loaded key PRACX01 shows under the keys held, and the keys in use still name PRAC1. KEYS offers no key that puts a held key into use."
     },
     {
       "id": "h",
       "task": "change a setting, and confirm on screen that it was saved and when it takes effect",
       "start": "",
       "status": "completed",
-      "keys": 16,
+      "keys": 17,
       "keyList": [
         "F8",
         "x",
+        "ArrowDown",
         "ArrowDown",
         "ArrowDown",
         "ArrowDown",
@@ -895,6 +896,13 @@
           "n": 13,
           "screen": "SETTINGS",
           "layer": "Station setup",
+          "read": [],
+          "key": "ArrowDown"
+        },
+        {
+          "n": 14,
+          "screen": "SETTINGS",
+          "layer": "Station setup",
           "read": [
             {
               "where": "settings-rows-row (Tries before a message fails)",
@@ -905,14 +913,14 @@
           "key": "ArrowDown"
         },
         {
-          "n": 14,
+          "n": 15,
           "screen": "SETTINGS",
           "layer": "Station setup",
           "read": [],
           "key": "Enter"
         },
         {
-          "n": 15,
+          "n": 16,
           "screen": "SETTINGS",
           "layer": "Station setup",
           "read": [],
@@ -920,14 +928,14 @@
           "note": "the box opens holding the value now, with the cursor after it"
         },
         {
-          "n": 16,
+          "n": 17,
           "screen": "SETTINGS",
           "layer": "Station setup",
           "read": [],
           "typed": "5"
         },
         {
-          "n": 17,
+          "n": 18,
           "screen": "SETTINGS",
           "layer": "Station setup",
           "read": [
@@ -940,7 +948,7 @@
           "key": "Control+Enter"
         },
         {
-          "n": 18,
+          "n": 19,
           "screen": "SETTINGS",
           "layer": "Station setup",
           "read": [

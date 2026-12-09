@@ -39,11 +39,13 @@ import { availability, emptyWhy, lineText, listWhy, newestFirst, rxRows } from '
 import { newestOfSlot, noDecoder, stripSlots, useReceiverStrip } from './main/strip';
 import { toneClass } from './rxlog/RxLog';
 import { CallPrompt } from './settings/Identity';
-import { worked } from '../core/services';
+import { serviceName, worked } from '../core/services';
+import { heardSlots, namesDecode, popupLines } from './decode';
+import { whenText } from './msg/rows';
 import { askTrim, trimLine } from './radio/trim';
 import { useBackoffPolled } from './rxlog/poll';
 import { aleView } from '../core/ale';
-import { linkRows, type LinkRow, type LinkTone } from './main/link';
+import { callRows, lastCallLayout, linkRows, type LinkRow, type LinkTone } from './main/link';
 import { sheetKey, maybe } from './compose/keys';
 import { layoutOf, t, textIdOf, tt } from '../sheet';
 
@@ -111,11 +113,13 @@ const LINK_TONE: Record<LinkTone, string | undefined> = {
  */
 export function CallPanel({ link = [] }: { link?: LinkRow[] }) {
   const up = link.some((r) => r.tone === 'up');
+  // The layout that keeps the link on the strip: the route, then the calling lines or the last call (main/link.ts callRows).
+  const stripLink = lastCallLayout();
   return (
     <div className={css.panel} data-testid="main-call" data-title={t('main-call-title')}>
       <div data-testid="main-call-title" className={css.panelTitle} {...tt('main-call-title')} />
       <div><span className={css.dim} data-testid="call-inactive" aria-disabled="true" {...tt('call-inactive')} /> <span data-testid="main-call-stage" className={css.dim} {...tt('main-call-stage')} /></div>
-      {!up && <div className={css.dim} data-testid="call-none" {...tt('call-none')} />}
+      {!up && !stripLink && <div className={css.dim} data-testid="call-none" {...tt('call-none')} />}
       <div data-testid="main-ale">
         {link.map((r, i) => <div key={i} className={LINK_TONE[r.tone]} data-testid={r.testid} data-text-id={textIdOf(r.text)}>{r.text}</div>)}
       </div>
@@ -140,7 +144,9 @@ export function Main() {
   const station = useStationServices();
   const trim = trimLine(state.radio.scanner, station);
   if (trim) actions.push({ ...sheetKey('main', trim.active ? 'trim-off' : 'trim-on', { changes: true }), help: trim.help, run: () => askTrim(ask, api, !trim.active, () => undefined) });
-  useActions(actions);
+  // Received: the picked row (by id, so a row arriving above never moves the pick) and the open decode.
+  const [pickId, setPickId] = useState<string | null>(null);
+  const [popupId, setPopupId] = useState<string | null>(null);
   // The trim is offered (the line below and T), and asked only on a key press, never by itself
   // (independent review nit: a question never opens on its own).
 
@@ -158,7 +164,8 @@ export function Main() {
   const rx = useReceiverStrip(api, MAIN_RX_MS, state.link);
   // The ALE link line: a failed read keeps the last good one, as BOOK's panel reads it.
   const ale = useBackoffPolled(useCallback(() => api.ale_calls(), [api]), MAIN_ALE_MS, state.link);
-  const link = linkRows(aleView(ale.reply?.ok ? ale.reply : ale.last ?? ale.reply));
+  const aleSeen = aleView(ale.reply?.ok ? ale.reply : ale.last ?? ale.reply);
+  const link = lastCallLayout() ? callRows(aleSeen) : linkRows(aleSeen);
 
   const now = Math.floor(Date.now() / 1000);
   const fd = feed.reply?.ok ? feed.reply : feed.last;
@@ -167,6 +174,28 @@ export function Main() {
   const rs = radioState(state.radio.scanner, state.radio.health);
   const panel = incomingPanel(rs, state.radio.scanner, fd, hd, now);
   const recv = receivedRows(fd, ib, now);
+  const openRow = (r: (typeof recv)[number]) => {
+    setPickId(r.id);
+    if (r.source === decodeSource()) setPopupId(r.id);
+    else if (r.source === 'MSG') dispatch({ type: 'open', screen: 'MSG-VIEW', msg: r.id });
+  };
+  const movePick = (by: number) => {
+    if (!recv.length) return;
+    const at = recv.findIndex((r) => r.id === pickId);
+    setPickId(recv[at < 0 ? (by > 0 ? 0 : recv.length - 1) : Math.min(recv.length - 1, Math.max(0, at + by))].id);
+  };
+  const pickedRow = recv.find((r) => r.id === pickId);
+  const popupRow = recv.find((r) => r.id === popupId && r.source === decodeSource());
+  // With the details open Esc closes them and Enter opens the decode in MSG-VIEW; nothing else takes keys.
+  useActions(popupRow ? [
+    { ...sheetKey('main', 'decode-close'), closesBox: true, run: () => setPopupId(null) },
+    { ...sheetKey('main', 'decode-view'), run: () => dispatch({ type: 'open', screen: 'MSG-VIEW', msg: popupRow.id }) },
+  ] : [
+    ...actions,
+    { ...sheetKey('main', 'received-down'), bar: false, run: () => movePick(1) },
+    { ...sheetKey('main', 'received-up'), bar: false, run: () => movePick(-1) },
+    { ...sheetKey('main', 'received-open'), bar: false, run: () => { if (pickedRow) openRow(pickedRow); } },
+  ]);
   const contacts = contactRows(hd);
   const sig = signalParts(state.radio.scanner, fd, state.radio.health);
   // A failed read keeps the last line; a core without rx_log says why.
@@ -185,14 +214,36 @@ export function Main() {
       <div className={css.panel} data-testid="main-received">
         <div data-testid="main-received-title" className={css.panelTitle}>{t('main-received-title')}{recv.length ? t('main-received-title.count', { n: recv.length }) : ''}</div>
         {recv.length === 0 && <div data-testid="main-received-none" className={css.dim} {...tt('main-received-none')} />}
-        {recv.map((r) => (
-          <div key={r.id} data-testid={`recv-${r.source}`}>
-            {t('main-received-time', { time: clockText(r.t).slice(0, 5) })} {r.source === decodeSource() && r.from.toUpperCase() === 'UNKNOWN' ? <span className={css.dim} data-testid="no-header">{NO_HEADER.mark}</span> : r.from.slice(0, 12)} <b>{maybe(`main-received-source.${r.source}`) ?? r.source}</b>{' '}
-            {r.source === decodeSource()
-              ? <button data-testid="main-received-chip" type="button" className={css.chip} onClick={() => dispatch({ type: 'open', screen: 'MSG-VIEW', msg: r.id })}>{r.what}</button>
-              : r.what}
+        {recv.length > 0 && <div className={css.dim} data-testid="main-received-hint" {...tt('main-received-hint')} />}
+        {recv.map((r) => {
+          const decode = r.source === decodeSource();
+          // The new profile names a decode on its line: time, waveform, channel label, size (decode.ts).
+          const heardLine = decode && r.heard && namesDecode() ? heardSlots(r.heard, { time: clockText(r.t).slice(0, 5) }) : null;
+          return (
+            <div key={r.id} data-testid={`recv-${r.source}`} data-id={r.id} data-selected={r.id === pickId ? 'true' : 'false'} aria-selected={r.id === pickId}
+              className={r.id === pickId ? css.selRow : undefined} onClick={() => setPickId(r.id)} onDoubleClick={() => openRow(r)}>
+              {heardLine !== null ? <span data-testid="main-received-heard" {...tt('main-received-heard', heardLine)} /> : (
+                <>
+                  {t('main-received-time', { time: clockText(r.t).slice(0, 5) })} {decode && r.from.toUpperCase() === 'UNKNOWN' ? <span className={css.dim} data-testid="no-header">{NO_HEADER.mark}</span> : r.from.slice(0, 12)} <b>{maybe(`main-received-source.${r.source}`) ?? r.source}</b>{' '}
+                  {decode
+                    ? <button data-testid="main-received-chip" type="button" className={css.chip} onClick={() => dispatch({ type: 'open', screen: 'MSG-VIEW', msg: r.id })}>{r.what}</button>
+                    : r.what}
+                </>
+              )}
+            </div>
+          );
+        })}
+        {popupRow && (
+          <div role="dialog" className={css.panel} data-testid="main-decode" data-id={popupRow.id}>
+            {popupLines(popupRow.id, popupRow.heard, popupRow.service ? serviceName(station, popupRow.service) : '', whenText(popupRow.t)).map((l) => (
+              <div key={l.key} data-testid={`main-decode-${l.key}`} data-text-id={textIdOf(l.text)} className={l.key === 'title' ? css.panelTitle : undefined}>{l.text}</div>
+            ))}
+            <div data-testid="main-decode-buttons">
+              <button type="button" data-testid="main-decode-view" className={css.chip} onClick={() => dispatch({ type: 'open', screen: 'MSG-VIEW', msg: popupRow.id })}>{sheetKey('main', 'decode-view').label}</button>{' '}
+              <button type="button" data-testid="main-decode-close" className={css.chip} onClick={() => setPopupId(null)}>{sheetKey('main', 'decode-close').label}</button>
+            </div>
           </div>
-        ))}
+        )}
         <div className={css.dim} data-testid="main-log" {...tt('main-log', { line: log ? logLineText(log) : t('compose-dash') })} />
       </div>
     ),

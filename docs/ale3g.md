@@ -557,8 +557,7 @@ are now refused.
   - **Rule.** A packet decoded from one block counts only when its re-encoded block reads as no CRC-valid packet under any other block. Otherwise the transmission is ambiguous: it is left to combining, which settles it.
   - **Where it applies.** BW3 always (FTcount is not sent). BW2 for a block other than the one FTcount names, and for a one-block combination under it.
   - **Effect.** The same simulation with the rule gives 0 wrong passes, and refuses 24 of 1500 right decodes as ambiguous. Those packets need a second transmission.
-  - **Not covered.** BW0, BW1 and BW5 use tail-biting codes of rate 1/2 or lower with one decode per burst. Their CRCs start at zero too, so an all-zero PDU passes them. They are unchanged here.
-    - *Superseded 2026-11-25, kept as written:* the all-zero BW5 is now refused. BW0 and BW1 keep theirs, which are PDUs ([below](#bw0-bw1-and-bw5-the-all-zero-pdu)).
+  - **All-zero PDUs.** BW0, BW1 and BW5 use tail-biting codes of rate 1/2 or lower with one decode per burst. Their CRCs start at zero too, so an all-zero PDU passes the CRC, and this rule leaves them unchanged. The all-zero BW5 is refused; BW0 and BW1 keep theirs, which are PDUs. `tests/ale3g_gen_score.py zero` generates and decodes all three, and run_all gates it ([below](#bw0-bw1-and-bw5-the-all-zero-pdu)).
 
 ### Independent check of the two rules (2026-11-25, on saga)
 
@@ -897,16 +896,47 @@ playback. Those two are station settings. The reply window comes from
 measured at the responder. The caller's receive check includes up to two
 80 ms propagation legs, using Appendix C Table C-XLII.
 
+The threshold serves two listens. The caller listens before its call
+(§C.5.2.4.2.1: "before sending a scanning call or a sound") and does not
+call over a busy channel. The called station's traffic listen never holds
+its reply:
+
+- **The reply keys in its slot whatever the listen reads.** §C.5.2.4.2.3
+  has the responder "Listen on a traffic channel for approximately 800 ms
+  to determine occupancy, and Key its transmitter for its response, in
+  accordance with C.5.2.4.2.10.2". §C.5.2.4.2.10.2 puts the reply's start
+  at 2208 Tsym (920 ms) after the end of the call, measured at the
+  responder. In Table C-XXXII, the state AsyncTrafCheck sends the
+  LE_Handshake on FinishedListening, with no branch that withholds it.
+- **The listen decides only the reply's content.** In Table C-XXXII the
+  occupancy result feeds the choice of traffic channel: COMMENCE names
+  it, and a station with no suitable traffic channel answers CONTINUE,
+  NO_TRAF_CHAN. `ale_rlsu.py` sends Commence Traffic Setup on
+  `ale-rlsu-channel` whatever the listen reads. The CONTINUE reply is not
+  built.
+- **The listen is logged.** For each prepared reply, `ale_rlsu.py` sends
+  `RLSU_CLEAR` lines. Each line gives `until`, the time the channel reads
+  clear to (0 while it does not), the quiet run's `quiet_since` and
+  `quiet_end`, and `max_dbfs`. `max_dbfs` is the highest 40 ms block that
+  starts from the call's end to 0.9 s after it. The line also gives the
+  threshold. The controller logs `ale-rlsu-listen` on the first line and
+  each change of verdict, with times in ms after the call's end. It logs
+  `ale-rlsu-ready` at the reply's go, with `rlsu_clear: absent` when no
+  line came. A gale-key refusal of the reply ends with the same fields,
+  and so does a radio head's `ale-rlsu-go` stop.
+
 The endpoint consumes the controller's RTP stream. It writes transmit
 WAVs to the controller's outbox and reports them through the existing
 ALE link interface. The station controller makes the link claim and
 applies its existing PTT gates before it orders any playback.
-On a gale-key radio, the endpoint can have the response waveform and
-watchdog prepared while the receiver listens. Gale-key waits for fresh
-clearance for the same frame and claim, then runs its final PTT checks.
-The clearance expires with the reply window. On a radio head, the
-endpoint waits until the listen check passes before handing the WAV to
-the existing playback path.
+Every reply is prepared: the response waveform and the PTT owner's
+preparation run while the receiver listens. On a gale-key radio, gale-key
+asks the controller for the reply's go from 920 ms less its PTT lead. It
+gets the go while the frame, its claim and the ale grant hold and the
+window is open, then runs its final PTT checks. Without a go by 1,012 ms
+less the lead, it refuses the reply. On a radio head, gale-rx answers
+draws-send's go on the same terms (below). An unprepared reply is ordered
+once the listen has run, whatever it read.
 
 ### The choice 6 RLSU step
 
@@ -922,7 +952,9 @@ before anything changes, and exits 2 naming the source it could not read.
 - **Channel.** Both transmitters must be on one channel now (each
   controller's status). Its index is its place in the service's channel
   table in the bare files, and that place must match at both stations.
-- **`ale-rlsu-busy-dbfs`.** The station's receive noise, measured with
+- **`ale-rlsu-busy-dbfs`.** The threshold for the caller's listen before
+  its call and for the logged traffic listen (above). It is the station's
+  receive noise, measured with
   the same measure `ale_rlsu.py` compares against the threshold. The
   step runs the RLSU decoder (`ale3g-decode --bw0-stream 48000
   --bw0-levels`) on ale-link's live stream for 5 s and takes the 10th
@@ -945,9 +977,10 @@ before anything changes, and exits 2 naming the source it could not read.
   ordered to draws-send at once: the Pi does its copy, checks and
   conversion during the listen, then waits at draws-txwav's go? before PTT
   on. gale-rx answers go (draws-send's timed go, `DRAWS_SEND_GO_WAIT=1`)
-  once the listen clears, at 920 ms less the go's lead to the audio (the
-  Pi's PTT lead and about 30 ms), and stop when it has not cleared by
-  1,012 ms less that lead. The 252 ms bound (`ORDER_LEAD_MAX_MS` in
+  at 920 ms less the go's lead to the audio (the Pi's PTT lead and about
+  30 ms), whatever the listen reads, while the frame, its claim and the
+  ale grant hold. It answers stop when they do not by 1,012 ms less that
+  lead. The 252 ms bound (`ORDER_LEAD_MAX_MS` in
   `ale_rlsu.py`) applies only to a reply ordered after the listen, which
   no station now does.
 - **Generator and decoder.** Where the station's deploy map installs

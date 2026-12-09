@@ -1,6 +1,7 @@
 // B, Compose's template picker and precedence choice (gale_term.py:2099, 2177-2180), each checked
 // by compose_check; and CAPTURES playback (A and S, gale_term.py:1964) against the stub's
 // capture_audio, the core ask, with a stand-in for the browser's Web Audio.
+import { fmt, t as expectedSheetText } from '../../sheet';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../../App';
@@ -112,7 +113,7 @@ describe('CAPTURES playback (the core ask; stub only)', () => {
     const { core } = setup({ layer: 'station', screen: 'CAPTURES' });
     await screen.findByTestId('captures-list-row-0');
     key('A');
-    expect(help()).toBe('pick a recording first');
+    expect(help()).toBe(expectedSheetText('captures.pick'));
     key('ArrowDown');
     key('A');
     expect(help()).toMatch(/still being written/);
@@ -122,7 +123,7 @@ describe('CAPTURES playback (the core ask; stub only)', () => {
     expect(core.calls.find((c) => c.cmd === 'capture_audio')).toEqual({ cmd: 'capture_audio', id: 'cap1', from_s: 0, max_s: 30 });
     await waitFor(() => expect(FakeAudio.played).toEqual([240000]));
     expect(screen.getByTestId('captures-playing').textContent).toMatch(/on this box's speakers/);
-    key('S');
+    key('t');
     expect(screen.queryByTestId('captures-playing')).toBeNull();
     expect(core.calls.filter((c) => (CHANGING as readonly string[]).includes(c.cmd))).toEqual([]);
   });
@@ -135,7 +136,9 @@ describe('CAPTURES playback (the core ask; stub only)', () => {
     key('ArrowDown');
     key('ArrowDown');
     key('Enter');
-    await waitFor(() => expect(screen.getByTestId('rxlog-burst-capture').textContent).toMatch(/the burst is at 8 s to 9 s$/));
+    await waitFor(() => expect(screen.getByTestId('rxlog-burst-capture').textContent).toContain(expectedSheetText('rxlog-burst-capture.burst-to', {
+      start: fmt('rxlog-sec', { n: 8 }), end: fmt('rxlog-sec', { n: 9 }),
+    })));
     key('A');
     await waitFor(() => expect(core.calls.filter((c) => c.cmd === 'capture_audio')).toHaveLength(1));
     expect(core.calls.find((c) => c.cmd === 'capture_audio')).toEqual({ cmd: 'capture_audio', id: 'cap1', from_s: 8, max_s: 30 });
@@ -153,7 +156,7 @@ describe('CAPTURES playback (the core ask; stub only)', () => {
     key('ArrowDown');
     key('ArrowDown');
     key('Enter');
-    await waitFor(() => expect(screen.getByTestId('rxlog-burst-capture').textContent).toMatch(/on PRAC-A$/));
+    await waitFor(() => expect(screen.getByTestId('rxlog-burst-capture').textContent).toContain(expectedSheetText('rxlog-burst-capture.channel', { channel: 'PRAC-A' })));
     key('A');
     await waitFor(() => expect(core.calls.filter((c) => c.cmd === 'capture_audio')).toHaveLength(1));
     expect(core.calls.find((c) => c.cmd === 'capture_audio')).toMatchObject({ id: 'cap1', from_s: 0 });

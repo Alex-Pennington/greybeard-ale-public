@@ -554,6 +554,113 @@ class Feed:
             self.event(rec)
 
 
+RING_S = 120.0              # audio kept for the content check: the longest burst it checks, preamble included
+CHECK_LEAD_S = 2.0          # audio before the preamble's start in the check's cut (its decoder's noise level)
+CHECK_TAIL_S = 1.0          # audio after NO CARRIER in the check's cut: the EOM, flush and padding are in
+CHECK_WAIT_S = 5.0          # the longest the checker waits for that tail to arrive
+CHECK_QUEUE = 4             # bursts waiting for the check; past this a burst gets "not checked" and why
+CHECK_NICE = 10             # the check runs this much lower than the decoder, so the stream never waits on it
+CHECK_RATE = 8000           # the check's copy is 8 kHz, as the recorder's is
+
+
+class Ring:
+    """The last RING_S of audio fed to the modem, S16_LE, by extended RTP timestamp. A jump in the
+    timestamps (a new stream or a resync) starts it over. Written by the RTP loop, read by the checker."""
+
+    def __init__(self, seconds=RING_S):
+        self.n = int(seconds * RATE)
+        self.buf = bytearray(2 * self.n)
+        self.lo = self.hi = None
+        self.lock = threading.Lock()
+
+    def write(self, ext, b):
+        k = len(b) // 2
+        with self.lock:
+            if self.hi != ext:
+                self.lo = self.hi = ext
+            i = ext % self.n
+            first = min(k, self.n - i)
+            self.buf[2 * i:2 * (i + first)] = b[:2 * first]
+            if k > first:
+                self.buf[0:2 * (k - first)] = b[2 * first:2 * k]
+            self.hi = ext + k
+            self.lo = max(self.lo, self.hi - self.n)
+
+    def span(self):
+        with self.lock:
+            return self.lo, self.hi
+
+    def read(self, e0, e1):
+        """Samples [e0, e1) as S16_LE bytes, or None when they are not all kept."""
+        with self.lock:
+            if self.lo is None or e0 < self.lo or e1 > self.hi or e1 <= e0:
+                return None
+            i, k = e0 % self.n, e1 - e0
+            first = min(k, self.n - i)
+            return bytes(self.buf[2 * i:2 * (i + first)]) + bytes(self.buf[0:2 * (k - first)])
+
+
+class Checker:
+    """The content check of each delivered burst, as the burst ends: tools/content_check.py, the one the
+    recorder and the RSP2's captures use, over the burst's own audio from the Ring, cut from CHECK_LEAD_S
+    before its preamble to CHECK_TAIL_S after NO CARRIER and brought to CHECK_RATE. The check's tools
+    (reencode_check.py, modem_tx_wav, m110a_rx) are read beside m110_lan. A thread of its own runs it, one
+    burst at a time and CHECK_NICE lower, so the RTP loop and the feed never wait on it. The tools are read from
+    --check-bin-dir, else beside m110_lan. Its record goes to
+    gale-rx as a check message ({"check": record, "burst", "sha256"}); gale-rx writes the verdict to the RX
+    event log. A burst it cannot check gets a record that says why ("verdict": "not checked")."""
+
+    def __init__(self, ring, bin_dir, out_dir, send):
+        self.ring, self.send = ring, send
+        self.conf = {"bin-dir": bin_dir}
+        self.work = os.path.join(out_dir, "check")
+        self.q = queue.Queue(maxsize=CHECK_QUEUE)
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def put(self, job):
+        try:
+            self.q.put_nowait(job)
+        except queue.Full:
+            self.send(job, {"verdict": "not checked", "why": f"{CHECK_QUEUE} bursts were waiting for the check"})
+
+    def _run(self):
+        while True:
+            job = self.q.get()
+            try:
+                rec = self.check(job)
+            except Exception as e:  # noqa: BLE001  (the thread lives on; the burst says why)
+                rec = {"verdict": "not checked", "why": f"check failed: {type(e).__name__}"}
+            self.send(job, rec)
+
+    def check(self, job):
+        end = job["e1"] + int(CHECK_TAIL_S * RATE)
+        t_end = time.monotonic() + CHECK_WAIT_S
+        while self.ring.span()[1] is not None and self.ring.span()[1] < end and time.monotonic() < t_end:
+            time.sleep(0.05)
+        lo, hi = self.ring.span()
+        end = min(end, hi if hi is not None else end)
+        pcm = self.ring.read(job["e0"], end)
+        if pcm is None:
+            why = ("the burst is longer than the audio kept" if lo is not None and job["e0"] < lo
+                   else "the burst's audio is not kept (the stream started over)")
+            return {"verdict": "not checked", "why": why}
+        try:
+            import numpy as np
+            from scipy.signal import resample_poly
+            here = os.path.dirname(os.path.abspath(__file__))
+            if here not in sys.path:
+                sys.path.insert(0, here)
+            import content_check
+        except ImportError as e:
+            return {"verdict": "not checked", "why": f"the check cannot run here ({e.name} is missing)"}
+        os.makedirs(self.work, mode=0o700, exist_ok=True)  # the check's cut and its files: live-110a's own
+        x = resample_poly(np.frombuffer(pcm, dtype="<i2").astype(float), CHECK_RATE, RATE)
+        x = np.clip(np.round(x), -32768, 32767).astype(np.int16)
+        rec = {"start_s": None, "mode": job["mode"], "offset_hz": 0.0}
+        return content_check.content_check(self.conf, x, rec, job["data"], 0.0, len(x) / CHECK_RATE,
+                                           sr=CHECK_RATE, nice=CHECK_NICE, work_dir=self.work)
+
+
 def mode_of(rate, bf):
     """The 110A mode name and interleave from Carrier Detect's Rx rate and blocking factor (110D
     Appendix A, A.5.1.1.8). m110_lan's blocking factor is the rate times the interleaver span
@@ -575,6 +682,7 @@ class Burst:
         self.t_first = self.s_first = self.t_last = self.s_last = None
         self.last_flag = False
         self.last_packet_id = None
+        self.e_carrier = None       # the extended RTP timestamp just past the newest sample fed at CARRIER DETECTED
 
 
 def main():
@@ -591,6 +699,9 @@ def main():
     r.add_argument("--status", default="", help="status file (default OUT_DIR/status.json)")
     r.add_argument("--feed", default="", help="gale-rx's live socket (live-socket); empty: no feed")
     r.add_argument("--radio", default="", help="the radio table's name for this stream's radio (with --feed)")
+    r.add_argument("--check-bin-dir", default="",
+                   help="where the content check's tools are (reencode_check.py, modem_tx_wav, m110a_rx); "
+                        "default: beside --modem")
     c = sub.add_parser("cat", help="the stream as raw S16_LE 48 kHz mono on stdout: gale-rx's capture child")
     c.add_argument("--group", required=True)
     c.add_argument("--port", type=int, required=True, help="RTP port; RTCP on port + 1")
@@ -740,6 +851,13 @@ def run(a):
             ev.write(json.dumps(rec, sort_keys=True) + "\n")
 
     feed = Feed(a.feed, a.radio, event) if a.feed else None
+    ring = Ring()
+    checker = None
+    if feed is not None:
+        def sent_check(job, rec):
+            event({"event": "check", "burst": job["burst"], "verdict": rec.get("verdict"), "why": rec.get("why")})
+            feed.put({"check": rec, "burst": job["burst"], "sha256": job["sha256"]})
+        checker = Checker(ring, a.check_bin_dir or os.path.dirname(os.path.abspath(a.modem)), out, sent_check)
 
     rtp, rtcp = open_rtp(a.group, a.port, a.iface)
     rcvbuf = rtp.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
@@ -798,6 +916,7 @@ def run(a):
             if state == 1:
                 nburst += 1
                 burst = Burst(nburst, rate, bf, wall, sample)
+                burst.e_carrier = fed_ext
                 event({"event": "carrier", "burst": nburst, "rate": rate, "bf": bf,
                        "sample_utc": sample})
                 if feed is not None:
@@ -843,6 +962,20 @@ def run(a):
                       "data_b64": base64.b64encode(b.data).decode(),
                       "carrier_sample_utc": b.s_carrier, "last_data_sample_utc": b.s_last,
                       "no_carrier_sample_utc": sample, "no_carrier_wall": round(wall, 3)})
+            check_burst(b, mode)
+
+    def check_burst(b, mode):
+        """The burst's content check (Checker), after its feed message: gale-rx has the burst first."""
+        job = {"burst": b.n, "sha256": hashlib.sha256(b.data).hexdigest(), "data": bytes(b.data), "mode": mode}
+        why = ("the burst has no end of message: its bytes are a prefix" if not b.last_flag else
+               "no 110A mode from the carrier detect" if mode is None else
+               "no sample time for the burst's audio" if b.e_carrier is None or fed_ext is None else None)
+        if why:
+            checker.send(job, {"verdict": "not checked", "why": why})
+            return
+        job["e0"] = b.e_carrier - int((b.bf / b.rate + CHECK_LEAD_S) * RATE)
+        job["e1"] = fed_ext
+        checker.put(job)
 
     stop = []
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -884,6 +1017,7 @@ def run(a):
                         st.on_rtcp(pkt)
             for ext, b in st.take():
                 modem.feed(b)
+                ring.write(ext, b)
                 fed_ext = ext + len(b) // 2
                 fed_frames += len(b) // 2
             if dte.sock:

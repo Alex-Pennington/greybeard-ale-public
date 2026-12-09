@@ -9,7 +9,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { join } from 'node:path';
-import type { Browser, Page } from '@playwright/test';
+import { expect, type Browser, type Locator, type Page } from '@playwright/test';
 // ws, not the global: Node 20 (saga) has no global WebSocket; Node 22 does.
 import { WebSocket } from 'ws';
 import { ARM_MS } from '../src/confirm/protected';
@@ -131,6 +131,20 @@ export async function until<T>(what: string, check: () => Promise<T | false | nu
 export const screenId = (ui: StationUI) => text(ui, 'screen-id');
 
 /** Go to a screen by its F-key from screens.ts (any screen, either layer), and wait for it. */
+/**
+ * A screen's rail entry, in the layer that holds it. The new profile draws the rail on MAIN only (PLAN.md, Phase 7,
+ * Frame A), so from another screen go to MAIN first (F10); F8 changes the layer when the entry is not shown.
+ */
+export async function railEntry(page: Page, id: string): Promise<Locator> {
+  if ((await page.getByTestId('rail').count()) === 0) {
+    await page.keyboard.press('F10');
+    await expect(page.getByTestId('rail')).toBeVisible();
+  }
+  const entry = page.getByTestId(`rail-${id}`);
+  if (!(await entry.isVisible())) await page.keyboard.press('F8');
+  return entry;
+}
+
 export async function goTo(ui: StationUI, id: string): Promise<void> {
   const fkey = screenDef(id).fkey;
   if (!fkey) throw new Error(`${id} has no F-key in screens.ts`);

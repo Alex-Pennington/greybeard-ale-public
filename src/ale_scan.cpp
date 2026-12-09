@@ -407,33 +407,45 @@ std::string full_name;
 // ---- the service of each word -----------------------------------------------------------
 // Every word ale-scan prints carries "service": its channel's chan line, or the plan's one
 // service. It carries "world" with the same value for one release. Set from the plan in use
-// (at start and at a plan switch).
+// (at start and at a plan switch). It carries "label" too, its chan line's label, when that
+// line names one (docs/station-controller.md, "What a row holds": a word row names its channel
+// by label, never by dial), whichever engine decoded it.
 struct ServiceMap {
     std::string fallback;
     std::map<long long, std::string> by_hz;
+    std::map<long long, std::string> label_hz;  // dial Hz -> its chan line's label (none: "-")
 };
 std::shared_ptr<const ServiceMap> word_services = std::make_shared<ServiceMap>();
 
 void set_word_services(const Plan& p) {
     auto m = std::make_shared<ServiceMap>();
     m->fallback = p.default_service;
-    for (auto& [hz, c] : p.chan) m->by_hz[hz] = c.service;
+    for (auto& [hz, c] : p.chan) {
+        m->by_hz[hz] = c.service;
+        if (!c.label.empty()) m->label_hz[hz] = c.label;
+    }
     std::atomic_store(&word_services, std::shared_ptr<const ServiceMap>(m));
 }
 
-// The word line with "service" (and "world") put first, from its "khz" (a line that has a
-// service already is left as it is).
+// The word line with "service" (and "world") put first, and its chan line's "label" where the
+// line has none, from its "khz" (a line that has a service already is left as it is: the engine
+// that wrote it tagged it from the same plan's chan lines).
 std::string with_service(const std::string& js) {
     if (js.empty() || js[0] != '{' || js.find("\"service\":") != std::string::npos) return js;
     auto m = std::atomic_load(&word_services);
-    std::string w = m->fallback;
+    std::string w = m->fallback, label;
     auto k = js.find("\"khz\":");
     if (k != std::string::npos) {
         const long long hz = std::llround(std::atof(js.c_str() + k + 6) * 1e3);
         auto it = m->by_hz.lower_bound(hz - 1);
         if (it != m->by_hz.end() && it->first <= hz + 1) w = it->second;
+        auto lt = m->label_hz.lower_bound(hz - 1);
+        if (lt != m->label_hz.end() && lt->first <= hz + 1) label = lt->second;
     }
-    return "{\"service\":\"" + w + "\",\"world\":\"" + w + "\"," + js.substr(1);
+    // A label is a plan token (gale::ctl::valid_token at the plan's read): written into JSON as is.
+    const bool add_label = !label.empty() && js.find("\"label\":") == std::string::npos;
+    return "{\"service\":\"" + w + "\",\"world\":\"" + w + "\"," + (add_label ? "\"label\":\"" + label + "\"," : "")
+           + js.substr(1);
 }
 
 using Chans = std::vector<std::vector<std::unique_ptr<gale::Channel>>>;
@@ -1064,6 +1076,33 @@ std::atomic<bool> stop_signal{false};
 constexpr double STOP_DRAIN_S = 80;  // under systemd's default 90 s stop timeout
 
 void on_stop_signal(int) { stop_signal.store(true); }
+
+// Retune, riding through a refused retune. Seen on air at Har (2026-12-05, 2026-12-09): one
+// USB write to the RSP2's GPIO expander failed while the API service programmed the gain for a
+// new frequency (setGr: bridge_GpioExtWrite() Error, ProgramGr() Error), sdrplay_api_Update
+// gave sdrplay_api_HwError, and the stream itself ran on. A refused retune is tried again after
+// each of RETUNE_WAITS_S; false when the last try is refused as well (the radio is gone: the
+// scanner exits and its launcher restarts the radio) or when a stop arrives while waiting.
+constexpr double RETUNE_WAITS_S[] = {0.25, 0.5, 1, 2, 4};
+
+bool tune_riding(gale::IqSource& src, double center_hz, std::string& err, int lna_extra = 0) {
+    if (src.tune(center_hz, err, lna_extra)) return true;
+    for (double wait : RETUNE_WAITS_S) {
+        std::fprintf(stderr, "ale-scan: %s at %.3f MHz; trying again in %.2f s\n", err.c_str(), center_hz / 1e6,
+                     wait);
+        const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(wait);
+        while (std::chrono::steady_clock::now() < until) {
+            if (stop_signal.load()) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        err.clear();
+        if (src.tune(center_hz, err, lna_extra)) {
+            std::fprintf(stderr, "ale-scan: retune to %.3f MHz taken on the next try\n", center_hz / 1e6);
+            return true;
+        }
+    }
+    return false;
+}
 constexpr double WWV_MIN_SIDEBAND_DB = 10;  // 100 Hz sidebands over noise, per bin
 
 // Carrier-to-noise density of WWV on one band, dB-Hz, from ~2 s of the stream.
@@ -2315,8 +2354,8 @@ int main(int argc, char** argv) {
         std::vector<std::string> warn;
         std::string e2;
         gale::rtl::plan_check(plan.rate, plan.bw_khz, pw, rtl_src->direct_mode(), e2, warn);
-        std::fprintf(stderr, "ale-scan: rtlsdr: direct sampling %d, gain %.1f dB\n", rtl_src->direct_mode(),
-                     rtl_src->gain_tenths() / 10.0);
+        std::fprintf(stderr, "ale-scan: rtlsdr: direct sampling %d, %s\n", rtl_src->direct_mode(),
+                     rtl_src->gain_status().c_str());
         for (auto& w : warn) std::fprintf(stderr, "ale-scan: rtlsdr: %s\n", w.c_str());
     }
 
@@ -2731,7 +2770,11 @@ int main(int argc, char** argv) {
             }
             // What the engine had not finished is decoded here before the block, not in it.
             check_lost(0);
-            if (!src->tune(center, err)) { std::fprintf(stderr, "ale-scan: %s\n", err.c_str()); return 1; }
+            if (!tune_riding(*src, center, err)) {
+                if (stop_signal.load()) break;
+                std::fprintf(stderr, "ale-scan: %s\n", err.c_str());
+                return 1;
+            }
             double mins = wwv_blocks == 0 ? std::max(plan.wwv_mins, wwv_first_mins) : plan.wwv_mins;
             gale::WwvDecimator dec(plan.rate, WWV_RATE);
             if (!src->read(blk, BLOCK)) break;
@@ -2967,7 +3010,11 @@ int main(int argc, char** argv) {
             }
             const Window& win = plan.windows[w];
             auto& wch = chans[w];
-            if (!src->tune(win.center_hz, err, lna_extra[w])) { std::fprintf(stderr, "ale-scan: %s\n", err.c_str()); return 1; }
+            if (!tune_riding(*src, win.center_hz, err, lna_extra[w])) {
+                if (stop_signal.load()) break;
+                std::fprintf(stderr, "ale-scan: %s\n", err.c_str());
+                return 1;
+            }
             const unsigned ovl0 = src->overloads();
             if (!src->read(blk, BLOCK)) break;
             // Carried to this visit and fixed for it: by the sample counter when it has a fix.
@@ -3683,8 +3730,8 @@ int main(int argc, char** argv) {
     if (spool && !spool->flush(30)) std::fprintf(stderr, "ale-scan: spool: not all written within 30 s of the end\n");
     stop_part(spool, "the spool writer");
     if (rtl_src)
-        std::fprintf(stderr, "ale-scan: rtlsdr: %u samples at the rail, %u timeline breaks, gain %.1f dB at the end\n",
-                     rtl_src->overloads(), rtl_src->breaks(), rtl_src->gain_tenths() / 10.0);
+        std::fprintf(stderr, "ale-scan: rtlsdr: %u samples at the rail, %u timeline breaks, %s at the end\n",
+                     rtl_src->overloads(), rtl_src->breaks(), rtl_src->gain_status().c_str());
     src->close();
     local_dec->drain();  // every word decoded here is out before the exit
     local_dec->stop();

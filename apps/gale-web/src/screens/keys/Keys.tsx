@@ -102,8 +102,12 @@ export function Keys() {
     const fp = typing.fingerprint.trim().toUpperCase();
     const why = fingerprintProblem(fp);
     if (why) return say(t(typing.mode === 'accept' ? 'keys.go-not-accepted' : 'keys.go-not-checked', { why }), true);
-    if (typing.mode === 'accept') askAccept(ask, api, typing.station, fp, typing.how, after);
-    else askCardCheck(ask, api, typing.station, fp, after);
+    const afterTyping = (ok: boolean) => {
+      setTyping((current) => !ok || current === typing ? null : current);
+      void load();
+    };
+    if (typing.mode === 'accept') askAccept(ask, api, typing.station, fp, typing.how, afterTyping);
+    else askCardCheck(ask, api, typing.station, fp, afterTyping);
   };
   const refuse = () => {
     if (!cur) return say(t('keys.pick-station'), true);

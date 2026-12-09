@@ -635,8 +635,8 @@ station must check only that station; both get checked once both are fresh, befo
 `tools/fresh_station.py t2` runs T2 on both stations, read only, with the bare files' addresses. Its log
 is `local/fresh/both-<UTC>.log`, and its summary `local/fresh/both-<UTC>-t2/last.txt`. Choice 6 of
 `scripts/test-menu.sh` runs it after both `--fresh` runs and before T3. The `--fresh` exit code is the gate: 0 pass, 1 a step
-failed or T2 failed (T2's own code when it is 2 or 3), 2 refused with nothing changed. A records breach is
-logged and does not set the exit. `--dry-run` reads only and changes nothing. The log is `local/fresh/<station>-<UTC>.log` in the
+failed, the station records were breached, or T2 failed (T2's own code when it is 2 or 3), 2 refused with nothing
+changed. A records breach fails the run (`FAILED records`), and T2 is not run over it. `--dry-run` reads only and changes nothing. The log is `local/fresh/<station>-<UTC>.log` in the
 checkout it runs from, and T2's summary `local/fresh/<station>-<UTC>-t2/last.txt`. Every value is masked by its
 role.
 
@@ -782,8 +782,8 @@ moves to the same branch head the same way, with the same refusals ("The DRAWS P
     outside the db-dir is gone, replaced or shorter, or changed with its mtime unchanged (a live writer's
     append is not a breach); and the scanners' units and gale-key's state are as measured, except a scanner
     started or restarted on purpose in step 9 (with sdrplay, which its launcher cycles), and the DUMMY LOAD marker and
-    key log that step 11 writes. A breach is a `RECORDS BREACH` line in the log; it does
-    not fail the run, and T2 sets the exit. A store file that its own writer replaces by rename on a timer is not a
+    key log that step 11 writes. A breach is a `RECORDS BREACH` line in the log, and it fails the run: the station
+    side says `FAILED records` and exits 1, so T2 is not run. Nothing is undone or deleted. A store file that its own writer replaces by rename on a timer is not a
     breach but a `RECORDS note` with the reason: `health/health.json`, which ale-health rewrites every 5 minutes
     (`tools/ale_health.py`, `ale-health.timer`), so a run across a 5-minute mark sees it replaced.
 

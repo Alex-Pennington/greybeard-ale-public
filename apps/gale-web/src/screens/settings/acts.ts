@@ -444,7 +444,7 @@ export function callsOf(text: string, name = ''): string[] | string {
 }
 
 /** Set this station's calls in one service: its identity file, then reload-identity. */
-export function askIdentitySet(ask: Ask, api: Api, svc: { service: string; name: string; listenOnlyWithoutCall?: boolean }, calls: string[], after: () => void): void {
+export function askIdentitySet(ask: Ask, api: Api, svc: { service: string; name: string; listenOnlyWithoutCall?: boolean }, calls: string[], after: (written: boolean) => void): void {
   const joined = calls.join(' ');
   ask({
     title: t('act.ident.title', { name: svc.name, call: calls[0] }),
@@ -458,7 +458,7 @@ export function askIdentitySet(ask: Ask, api: Api, svc: { service: string; name:
     refused: t('act.refused.set'),
     act: async () => {
       const r = await api.identity_set(svc.service, joined);
-      after();
+      after(r.ok && r.training !== true && r.written !== false);
       if (!r.ok) return { text: failText(r, t('act.refused.set'), t('act.what.set')), error: true };
       // In training the core writes nothing (ask 39): said plainly, as a refusal.
       if (r.training === true || r.written === false) return { text: t('act.ident.training', { note: r.note ? t('act.note', { note: safeText(r.note) }) : '' }), error: true };
@@ -590,6 +590,25 @@ export function askAleAnswers(ask: Ask, api: Api, on: boolean, after: () => void
       after();
       if (!r.ok) return { text: failText(r, t('act.ale.off.not-off'), t('act.ale.off.what')), error: true };
       return { text: t('act.ale.off.done') };
+    },
+  });
+}
+
+export function askAleFollowOnReplies(ask: Ask, api: Api, on: boolean, after: () => void): void {
+  const name = t('mode.ale_follow_on');
+  ask({
+    title: name,
+    ...(!on ? { gate: 'traffic', service: { items: { auto: 'ale_follow_on' }, what: name, standing: name } } : {}),
+    lines: () => [t(on ? 'act.ale-follow-on.off.line' : 'act.ale-follow-on.on.line')],
+    question: t(on ? 'act.ale-follow-on.off.ask' : 'act.ale-follow-on.on.ask'),
+    refused: t('act.ale-follow-on.unchanged'),
+    act: async () => {
+      if (on) {
+        const result = await api.standing_off('ale_follow_on');
+        if (!result.ok) return { text: failText(result, t('act.ale-follow-on.unchanged'), name), error: true };
+      }
+      after();
+      return { text: t(on ? 'act.ale-follow-on.off.done' : 'act.ale-follow-on.on.done') };
     },
   });
 }

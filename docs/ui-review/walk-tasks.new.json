@@ -110,7 +110,7 @@
               "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)",
               "section": "Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams",
               "page": "J-5 (PDF 6)",
-              "why": "precedence, DTG and the end of message in the ACP-127 schematic"
+              "why": "the precedence and DTG the screens show"
             },
             {
               "doc": "ACP 127(G)",
@@ -217,13 +217,13 @@
               "shown": "Date-time group stamped by the core when it is sent (DTG)"
             },
             {
-              "where": "shown-service",
-              "expected": "MARS (the only service this station works",
-              "shown": "Service MARS (the only service this station works; AAM492 is not in the Station book (BOOK))"
+              "where": "shown-more",
+              "expected": "/8 more, filled in/",
+              "shown": "8 more, filled in Alt+M opens"
             }
           ],
           "typed": "ALL WELL HERE",
-          "note": "Text; the urgency is filled in: routine unless changed; filled in by the core, never typed",
+          "note": "Text; the urgency is filled in: routine unless changed; filled in by the core, never typed; the rows the standards do not set are folded: the send question names the service",
           "standards": [
             {
               "doc": "AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019)",
@@ -235,7 +235,7 @@
               "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)",
               "section": "Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams",
               "page": "J-5 (PDF 6)",
-              "why": "precedence, DTG and the end of message in the ACP-127 schematic"
+              "why": "the precedence and DTG the screens show"
             },
             {
               "doc": "ACP 127(G)",
@@ -247,7 +247,7 @@
               "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)",
               "section": "Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams",
               "page": "J-5 (PDF 6)",
-              "why": "precedence, DTG and the end of message in the ACP-127 schematic"
+              "why": "the precedence and DTG the screens show"
             },
             {
               "doc": "ACP 127(G)",
@@ -345,8 +345,8 @@
             },
             {
               "where": "outbox-row (AAM491-17)",
-              "expected": "Station receipt (QSL) from AAM492",
-              "shown": "13 3290411 Routine (R) AAM492 AAM491-17 - Sent (SENT) · Next hop receipted Station receipt (QSL) from AAM492 at YYYY-MM-DD HH:MMZ"
+              "expected": "AAM492 at",
+              "shown": "13 3290411 Routine (R) AAM492 AAM491-17 - Sent (SENT) - Next hop receipted AAM492 at YYYY-MM-DD HH:MMZ"
             }
           ],
           "key": "o",
@@ -355,7 +355,7 @@
               "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)",
               "section": "J.1.2.4 ACP-131; J.2 Common operating signals used in the handling of messages",
               "page": "J-3 (PDF 4); J-8 (PDF 9)",
-              "why": "operating signals come from ACP 131"
+              "why": "the operating signals the screens name"
             },
             {
               "doc": "ACP 131(F)",
@@ -364,7 +364,7 @@
               "why": "QSL: \"I am acknowledging receipt\""
             }
           ],
-          "note": "the State column says \"Next hop receipted\"; the receipt column names the addressee"
+          "note": "Arrived? names the three marks apart: Frame ACK, Delivery, Station receipt (QSL); the last names the addressee"
         },
         {
           "n": 3,
@@ -379,9 +379,9 @@
           "layer": "Operate",
           "read": [
             {
-              "where": "screen-MSG-VIEW",
-              "expected": "Station receipt (QSL) from AAM492",
-              "shown": "Sent (SENT) - Station receipt (QSL) from AAM492 at YYYY-MM-DD HH:MMZ"
+              "where": "view-arrived",
+              "expected": "AAM492 at",
+              "shown": "AAM492 at YYYY-MM-DD HH:MMZ (its row CHAT-XXXXXXXX)"
             }
           ],
           "key": "Enter",
@@ -390,7 +390,7 @@
               "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)",
               "section": "J.1.2.4 ACP-131; J.2 Common operating signals used in the handling of messages",
               "page": "J-3 (PDF 4); J-8 (PDF 9)",
-              "why": "operating signals come from ACP 131"
+              "why": "the operating signals the screens name"
             },
             {
               "doc": "ACP 131(F)",
@@ -425,13 +425,13 @@
           "read": [
             {
               "where": "st-link",
-              "expected": "linked AAM492",
-              "shown": "linked AAM492"
+              "expected": "no link",
+              "shown": "no link"
             },
             {
-              "where": "main-ale",
-              "expected": "ALE link: none",
-              "shown": "ALE link: none"
+              "where": "main-last-call",
+              "expected": "Last call: none",
+              "shown": "Last call: none"
             },
             {
               "where": "main-call",
@@ -444,7 +444,7 @@
               "shown": "Answer and Decline: not available. The station answers by itself while ALE answers is on (SETTINGS, a)"
             }
           ],
-          "note": "power-on: the start screen; status strip, from the core's status.link (parts.tsx st-link); MAIN's Call panel, from ale_calls (main/link.ts)",
+          "note": "power-on: the start screen; status strip, from the station controller's ale_calls (parts.tsx st-link): the one place that answers \"linked\"; MAIN's Call panel, from ale_calls (main/link.ts callRows)",
           "standards": [
             {
               "doc": "MIL-STD-188-141B",
@@ -462,11 +462,11 @@
         }
       ],
       "notes": [
-        "Read with no key, on MAIN. Two places answer and on the stub they disagree: the status strip reads \"linked AAM492\" and the Call panel reads \"ALE link: none\".",
+        "Read with no key, on MAIN. One place answers: the status strip reads \"no link\" from ale_calls. The Call panel gives the last call (\"Last call: none\"), not the link. The stub's status.link names AAM492 linked, and the strip does not read it.",
         "Seeing the link needs no link control. MAIN says where one is made: the Call panel points to the Station book, where l places a call and r ends it (main-call-stage), and the Incoming panel says Answer and Decline are not available, as the core has no command for them (inc-call.answer, and HELP's help-no-keying). So no step here is recorded \"not available\"."
       ],
       "notDeterminable": [
-        "Whether status.link and ale_calls disagree on a real core: on the stub they are separate fixtures. A real core's status and ale_calls during a link would answer it (the T1 ALE case reads both)."
+        "Whether status.link and ale_calls disagree on a real core with a scanner running: T1 has no scanner (Task 3.1). The strip shows the station controller's view either way."
       ]
     },
     {
@@ -684,13 +684,13 @@
           "read": [
             {
               "where": "keys-now",
-              "expected": "Keys now: PRA01",
-              "shown": "Keys now: PRA01 (PRACTICE-NET, not CNSA 2.0 compliant)."
+              "expected": "In use now, the keys this box sends with: PRAC1",
+              "shown": "In use now, the keys this box sends with: PRAC1 (PRACTICE-NET, not CNSA 2.0 compliant)."
             },
             {
               "where": "keys-tape",
-              "expected": "Keys held: PRAC1",
-              "shown": "Keys held: PRAC1 (PRACTICE-NET, not CNSA 2.0 compliant). Cipher slot: pna-aes (built in), version 1."
+              "expected": "Keys held, in use or not: PRAC1",
+              "shown": "Keys held, in use or not: PRAC1 (PRACTICE-NET, not CNSA 2.0 compliant). Cipher slot: pna-aes (built in), version 1."
             }
           ],
           "key": "j"
@@ -750,16 +750,16 @@
             {
               "where": "keys-tape",
               "expected": "PRACX01 (PRACX-NET, not CNSA 2.0 compliant)",
-              "shown": "Keys held: PRAC1 (PRACTICE-NET, not CNSA 2.0 compliant), PRACX01 (PRACX-NET, not CNSA 2.0 compliant). Cipher slot: pna-aes (built in), version 1."
+              "shown": "Keys held, in use or not: PRAC1 (PRACTICE-NET, not CNSA 2.0 compliant), PRACX01 (PRACX-NET, not CNSA 2.0 compliant). Cipher slot: pna-aes (built in), version 1."
             },
             {
               "where": "keys-now",
-              "expected": "Keys now: PRA01 (PRACTICE-NET, not CNSA 2.0 compliant).",
-              "shown": "Keys now: PRA01 (PRACTICE-NET, not CNSA 2.0 compliant)."
+              "expected": "In use now, the keys this box sends with: PRAC1 (PRACTICE-NET, not CNSA 2.0 compliant).",
+              "shown": "In use now, the keys this box sends with: PRAC1 (PRACTICE-NET, not CNSA 2.0 compliant)."
             }
           ],
           "key": "y",
-          "note": "the loaded key is listed as held; \"Keys now\" still names the key that was in use before"
+          "note": "the loaded key is listed as held; the key in use is still the one that was in use before"
         }
       ],
       "notes": [
@@ -768,33 +768,26 @@
       "notDeterminable": [
         "Whether a real core lists a just-loaded key in \"Keys now\". The stub's rally_status answers a fixed keys_now (src/core/stub-forms.ts:280). The core lists its keyring's keys for sending (phoenix_nest_mars src/appliance-core/src/api_server.cpp, rally_status), which depends on the tape's dates. A load on a real core with a tape current today would answer it."
       ],
-      "stoppedAt": "KEYS after the load: the loaded key PRACX01 shows under \"Keys held\", and \"Keys now\" still names PRA01. KEYS offers no key that puts a held key into use."
+      "stoppedAt": "KEYS after the load: the loaded key PRACX01 shows under the keys held, and the keys in use still name PRAC1. KEYS offers no key that puts a held key into use."
     },
     {
       "id": "h",
       "task": "change a setting, and confirm on screen that it was saved and when it takes effect",
       "start": "",
       "status": "completed",
-      "keys": 16,
+      "keys": 9,
       "keyList": [
         "F8",
         "x",
-        "ArrowDown",
-        "ArrowDown",
-        "ArrowDown",
-        "ArrowDown",
-        "ArrowDown",
-        "ArrowDown",
-        "ArrowDown",
-        "ArrowDown",
-        "ArrowDown",
+        "/",
+        "Enter",
         "ArrowDown",
         "Enter",
         "Backspace",
         "Control+Enter",
         "y"
       ],
-      "typed": 1,
+      "typed": 2,
       "screens": [
         "MAIN",
         "SETTINGS"
@@ -819,13 +812,7 @@
           "n": 3,
           "screen": "SETTINGS",
           "layer": "Station setup",
-          "read": [
-            {
-              "where": "settings-rows",
-              "expected": "Tries before a message fails",
-              "shown": "Tries before a message fails 3 1 to 20 operator, none"
-            }
-          ],
+          "read": [],
           "key": "x"
         },
         {
@@ -833,66 +820,32 @@
           "screen": "SETTINGS",
           "layer": "Station setup",
           "read": [],
-          "key": "ArrowDown"
+          "key": "/",
+          "note": "Find: a box that shows only the settings whose label holds what is typed (E12)"
         },
         {
           "n": 5,
           "screen": "SETTINGS",
           "layer": "Station setup",
           "read": [],
-          "key": "ArrowDown"
+          "typed": "Tries"
         },
         {
           "n": 6,
           "screen": "SETTINGS",
           "layer": "Station setup",
-          "read": [],
-          "key": "ArrowDown"
+          "read": [
+            {
+              "where": "settings-rows",
+              "expected": "Tries before a message fails",
+              "shown": "Tries before a message fails 3 1 to 20 operator, none"
+            }
+          ],
+          "key": "Enter",
+          "note": "leaves the box and keeps what was typed"
         },
         {
           "n": 7,
-          "screen": "SETTINGS",
-          "layer": "Station setup",
-          "read": [],
-          "key": "ArrowDown"
-        },
-        {
-          "n": 8,
-          "screen": "SETTINGS",
-          "layer": "Station setup",
-          "read": [],
-          "key": "ArrowDown"
-        },
-        {
-          "n": 9,
-          "screen": "SETTINGS",
-          "layer": "Station setup",
-          "read": [],
-          "key": "ArrowDown"
-        },
-        {
-          "n": 10,
-          "screen": "SETTINGS",
-          "layer": "Station setup",
-          "read": [],
-          "key": "ArrowDown"
-        },
-        {
-          "n": 11,
-          "screen": "SETTINGS",
-          "layer": "Station setup",
-          "read": [],
-          "key": "ArrowDown"
-        },
-        {
-          "n": 12,
-          "screen": "SETTINGS",
-          "layer": "Station setup",
-          "read": [],
-          "key": "ArrowDown"
-        },
-        {
-          "n": 13,
           "screen": "SETTINGS",
           "layer": "Station setup",
           "read": [
@@ -905,14 +858,14 @@
           "key": "ArrowDown"
         },
         {
-          "n": 14,
+          "n": 8,
           "screen": "SETTINGS",
           "layer": "Station setup",
           "read": [],
           "key": "Enter"
         },
         {
-          "n": 15,
+          "n": 9,
           "screen": "SETTINGS",
           "layer": "Station setup",
           "read": [],
@@ -920,14 +873,14 @@
           "note": "the box opens holding the value now, with the cursor after it"
         },
         {
-          "n": 16,
+          "n": 10,
           "screen": "SETTINGS",
           "layer": "Station setup",
           "read": [],
           "typed": "5"
         },
         {
-          "n": 17,
+          "n": 11,
           "screen": "SETTINGS",
           "layer": "Station setup",
           "read": [
@@ -940,7 +893,7 @@
           "key": "Control+Enter"
         },
         {
-          "n": 18,
+          "n": 12,
           "screen": "SETTINGS",
           "layer": "Station setup",
           "read": [

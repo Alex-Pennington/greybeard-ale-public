@@ -31,6 +31,7 @@ Addresses are made-up test values.
 """
 import json
 import os
+import pathlib
 import random
 import re
 import signal
@@ -323,6 +324,50 @@ class AleLinkTest(unittest.TestCase):
         base = os.environ.get("TMPDIR") or os.path.join(REPO, ".tmp")
         with open(os.path.join(base, "ale-link-results.json"), "w") as f:
             json.dump(RESULTS, f, indent=1, default=float)
+
+    def test_aqc_opt_in_daemon(self):
+        pair = AlePair("aqc", 26, extra=("--aqc-resource", "15"))
+        try:
+            a, b = pair.ctl["a"], pair.ctl["b"]
+            a.send("LINK TSB AQC 15 garbage")
+            self.assertIsNotNone(a.wait(r"^ERROR .*AQC", 5)[1])
+            a.send("LINK TSB AQC 15")
+            self.assertIsNotNone(a.wait(r"^LINKED TSB caller .*aqc_resource=15", 20)[1])
+            self.assertIsNotNone(b.wait(r"^LINKED TSA called .*aqc_resource=15", 20)[1])
+            b.send("CHANNEL-REPLY TSA ACK")
+            self.assertIsNotNone(b.wait(r"^ERROR CHANNEL-REPLY has no pending offer", 5)[1])
+            a.send("CHANNEL TSB 0 2 USB LSB")
+            self.assertIsNotNone(a.wait(r"^ERROR CHANNEL expects ", 5)[1])
+            a.send("CHANNEL TSB 1 2 USB LSB")
+            self.assertEqual(b.wait(r"^CHANNEL_OFFER ", 10)[1], "CHANNEL_OFFER TSA 1 2 USB LSB")
+            b.send("CHANNEL-REPLY TSA ACK")
+            self.assertEqual(a.wait(r"^CHANNEL_RESULT ", 5)[1], "CHANNEL_RESULT TSB accepted")
+
+            since = time.time()
+            a.send("CHANNEL TSB 1 2 USB LSB")
+            _, offered = b.wait(r"^CHANNEL_OFFER ", 10, after=since)
+            self.assertEqual(offered, "CHANNEL_OFFER TSA 1 2 USB LSB")
+            b.send("CHANNEL-REPLY TSA ACK")
+            self.assertEqual(a.wait(r"^CHANNEL_RESULT ", 5, after=since)[1], "CHANNEL_RESULT TSB accepted")
+
+            a.send("RELEASE TSB")
+            self.assertIsNotNone(a.wait(r"^UNLINKED TSB released", 10)[1])
+            self.assertIsNotNone(b.wait(r"^UNLINKED TSA .*AQC INLINK", 10)[1])
+
+            since = time.time()
+            b.send("LINK TSA")
+            _, local = b.wait(r"^LINKED TSA caller ", 20, after=since)
+            _, remote = a.wait(r"^LINKED TSB called ", 20, after=since)
+            self.assertIsNotNone(local)
+            self.assertIsNotNone(remote)
+            self.assertNotIn("aqc_resource", local)
+            self.assertNotIn("aqc_resource", remote)
+        finally:
+            pair.close()
+        called_log = pathlib.Path(pair.dir, "ale-b.log").read_text()
+        self.assertRegex(called_log, r"CHANNEL_OFFER TSA\n")
+        self.assertNotIn("CHANNEL_OFFER TSA 1 2 USB LSB", called_log)
+
 
     def test_link_and_release(self):
         for case, snr in CASES:

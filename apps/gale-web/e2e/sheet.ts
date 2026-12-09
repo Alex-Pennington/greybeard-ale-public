@@ -4,37 +4,83 @@
 // still read words (a result joined from several entries, a row), it takes them from the sheet of the
 // profile under test, so a wording change in one profile breaks no test.
 //
-// The profile under test is the one the dev server draws: VITE_GALE_PROFILE (src/main.tsx), else
-// the default. The built app on :4173 (a production build, no stub) always draws the default.
+// The profile and the language under test are the ones the dev server's stub core has in its screen-profile
+// row: VITE_GALE_PROFILE and VITE_GALE_LANG (src/core/connect.ts), else the defaults; a test pins its own
+// (pinProfile, pinLang), which openStub asks the stub for with ?profile= and ?lang=. The built app on :4173
+// (a production build, no stub) reads the real core's row and has none: it draws the defaults.
 import { expect, type Locator, type Page } from '@playwright/test';
-import { DEFAULT_PROFILE, fill, fmt, isProfile, keyWords, type KeyWords, profile, type Profile, PROFILES, setProfile, SHEETS, t } from '../src/sheet';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DEFAULT_LANG, DEFAULT_PROFILE, fill, fmt, isProfile, keyWords, type KeyWords, lang, profile, type Profile, PROFILES, registerLanguage, setLang, setProfile, SHEETS, sheet, t } from '../src/sheet';
+
+/**
+ * The test languages, read from apps/gale-web/tests/test-lang as src/test-lang.ts reads them in the browser
+ * (Node has no import.meta.glob). A language that must not ship is added here so a spec can pin it.
+ */
+const TEST_LANG_DIR = fileURLToPath(new URL('../tests/test-lang', import.meta.url));
+for (const code of readdirSync(TEST_LANG_DIR)) {
+  const files: Record<string, Record<string, unknown>> = {};
+  for (const p of readdirSync(join(TEST_LANG_DIR, code))) {
+    files[p] = Object.fromEntries(readdirSync(join(TEST_LANG_DIR, code, p)).map((f) => [f.slice(0, -'.json'.length),
+      JSON.parse(readFileSync(join(TEST_LANG_DIR, code, p, f), 'utf8')) as unknown]));
+  }
+  registerLanguage(code, files);
+}
 
 const env: unknown = process.env.VITE_GALE_PROFILE;
 /** The profile the dev server (:5173) draws in this run. */
 export const PROFILE: Profile = isProfile(env) ? env : DEFAULT_PROFILE;
+/** The language the dev server (:5173) draws in this run. */
+export const LANG: string = process.env.VITE_GALE_LANG || DEFAULT_LANG;
 setProfile(PROFILE);
+setLang(LANG);
 
 /** The profiles the task walk walks, in the order it writes their records (src/sheet.ts). */
 export { PROFILES };
 
 let pinned: Profile | null = null;
+let pinnedLang: string | null = null;
 
 /**
- * Pin the profile of the test now running: its words come from that profile's sheet, and openStub asks the
- * stub for it with ?profile=, so the walk needs no VITE_GALE_PROFILE. null puts back the profile of the run.
+ * Pin the profile (and the language) of the test now running: its words come from that sheet, and openStub asks
+ * the stub for it with ?profile= and ?lang=, so the walk needs no VITE_GALE_PROFILE. null puts back the run's own.
  */
-export function pinProfile(p: Profile | null): void {
+export function pinProfile(p: Profile | null, l: string | null = null): void {
   pinned = p;
+  pinnedLang = l;
   setProfile(p ?? PROFILE);
+  setLang(l ?? LANG);
 }
 
-/** The ?profile= query of the pinned profile, '' when none is pinned. */
-export const pinnedQuery = (): string => (pinned ? `&profile=${pinned}` : '');
+/** The ?profile= and ?lang= query of the pinned profile and language, '' when none is pinned. */
+export const pinnedQuery = (): string => (pinned ? `&profile=${pinned}` : '') + (pinnedLang ? `&lang=${pinnedLang}` : '');
+
+/** The test language (tests/test-lang): a language that is no operator's choice. */
+export const TEST_LANG = 'zz';
+
+/** The language under test now. */
+export const langUnderTest = (): string => lang();
 
 type Slots = Record<string, string | number>;
 
 /** The words of a sheet entry in the profile under test, its slots filled in. */
 export const words = (tag: string, slots?: Slots): string => t(tag, slots);
+
+/**
+ * The words of an entry in the default language, in the profile under test. A box with no station call yet
+ * refuses settings_list (the core's first start), so the screens draw the default language until the row is read
+ * after the call is set (App.tsx).
+ */
+export function wordsInDefaultLang(tag: string, slots?: Slots): string {
+  const was = lang();
+  setLang(DEFAULT_LANG);
+  try {
+    return t(tag, slots);
+  } finally {
+    setLang(was);
+  }
+}
 
 /** A value in one of the sheet's formats (formats.<kind>), in the profile under test. */
 export const format = (kind: string, slots: Slots): string => fmt(kind, slots);
@@ -121,7 +167,7 @@ export const lead = (tag: string): string => upTo(words(tag), '{');
 
 /** A value format's words (formats.<kind>), with its {slots} unfilled. */
 export function formatOf(kind: string): string {
-  const f = SHEETS[profile()].formats[kind];
+  const f = sheet().formats[kind];
   if (f === undefined) throw new Error(`sheet ${profile()}: no format '${kind}'`);
   return f;
 }

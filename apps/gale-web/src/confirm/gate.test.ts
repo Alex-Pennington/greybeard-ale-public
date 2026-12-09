@@ -1,3 +1,4 @@
+import { t } from '../sheet';
 import { describe, expect, it } from 'vitest';
 import { burstRoute, controllerKeys, CONTROLLER_ROUTE, controllerSendsOnly, keyingLine, loopbackPractice, sendRoute, trainingRefused, wavQueued } from './gate';
 
@@ -35,7 +36,7 @@ describe('keyingLine: a confirm never says the radio is keyed on a route that do
     for (const modem of routes) {
       const g = burstRoute({ ok: true, modem });
       if (g.ok) expect(keyingLine(g.modem), modem).not.toMatch(/key the radio/);
-      else expect(keyingLine(modem), modem).toMatch(/^This will key the radio on /);
+      else expect(keyingLine(modem), modem).toBe(t('gate.will-key', { route: modem }));
     }
     expect(routes.some((m) => burstRoute({ ok: true, modem: m }).ok && /key the radio/.test(keyingLine(m)))).toBe(false);
   });
@@ -82,7 +83,6 @@ describe("sendRoute: the station controller's SIS route, exactly, for a send thr
   });
   it("its keying line says the radio is keyed, and only after the y", () => {
     expect(keyingLine(CONTROLLER_ROUTE)).toBe(controllerKeys());
-    expect(controllerKeys()).toMatch(/On your y/);
-    expect(controllerKeys()).toMatch(/Nothing is keyed before the y\.$/);
+    expect(controllerKeys()).toBe(t('gate.controller-keys'));
   });
 });

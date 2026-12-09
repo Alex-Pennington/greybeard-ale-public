@@ -55,6 +55,20 @@ BENCH_PREP = {"ok": True, "prepare_id": "SP-0123456789abcdef", "expires_s": 120,
               "dial_hz": int(SECRET_HZ), "call": SECRET_CALL}
 
 
+def shipped_services(d):
+    """The shipped service tables (plans/services), installed under d as the loader requires (owned by
+    this uid, writable by no one else). The walk reads its bench service from them (tw.bench_service)."""
+    out = os.path.join(d, "services")
+    os.makedirs(out, exist_ok=True)
+    os.chmod(out, 0o755)
+    shipped = os.path.join(REPO, "plans", "services")
+    for name in sorted(os.listdir(shipped)):
+        if name.endswith(".json"):
+            shutil.copyfile(os.path.join(shipped, name), os.path.join(out, name))
+            os.chmod(os.path.join(out, name), 0o644)
+    return out
+
+
 def limits(**kw):
     return tw.Limits(**dict(dict(tone_s=TONE_S, carrier_wait_s=0.9, abort_wait_s=0.8, cap_s=10.0,
                                  status_timeout_s=0.3), **kw))
@@ -289,9 +303,16 @@ class FakeTarget(tw.TuneTarget):
         return {"ok": True, "reason": None, "tune_ms": round((time.monotonic() - t0) * 1000)}
 
 
+def _scratch_base():
+    """The worktree's .t/tmp (or $TMPDIR when set), never the system temp folder."""
+    base = os.environ.get("TMPDIR") or os.path.join(REPO, ".t", "tmp")
+    os.makedirs(base, exist_ok=True)
+    return base
+
+
 class Base(unittest.TestCase):
     def setUp(self):
-        self.d = tempfile.mkdtemp(prefix="tw-")
+        self.d = tempfile.mkdtemp(prefix="tw-", dir=_scratch_base())
         self.addCleanup(shutil.rmtree, self.d, True)
         self.ev = Events()
         self.carrier = sim.Carrier()
@@ -307,8 +328,9 @@ class Base(unittest.TestCase):
     def run_walk(self, target, lim=None, **kw):
         out = io.StringIO()
         gk = tw.GaleKey(self.gk.status_path, self.gk.unkey_path, 1.0)
+        kw.setdefault("services_dir", shipped_services(self.d))
         code = tw.walk(target, tw.CoreSteps(self.core.addr, timeout=5, confirm_timeout=30), gk, out,
-                       limits=lim or limits(), log=lt.Log(self.log_path, quiet=True), **kw)
+                       limits=lim or limits(), log=lt.Log(self.log_path, quiet=True), owner_uid=os.getuid(), **kw)
         self.out = out.getvalue()
         return code
 
@@ -419,6 +441,19 @@ class Scenarios(Base):
         code = self.run_walk(FakeTarget(self.ev, self.carrier, silent=True))
         self.assertEqual(code, tw.EXIT_REFUSED, self.out)
         self.assertIn("FAIL pre ANT1", self.out)
+        self.assertNotIn("step_prepare", self.ev.what("core"))
+        self.assertIsNone(self.carrier.start)
+
+    def test_no_service_opted_in_refuses_before_the_prepare(self):
+        """The bench service is the one table with keying.step0_bench: none, or a table that cannot
+        be read, refuses before the prepare and nothing keys."""
+        self.station()
+        empty = os.path.join(self.d, "no-tables")
+        os.makedirs(empty)
+        os.chmod(empty, 0o755)
+        code = self.run_walk(FakeTarget(self.ev, self.carrier), services_dir=empty)
+        self.assertEqual(code, tw.EXIT_REFUSED, self.out)
+        self.assertIn("FAIL pre bench prepare: the service tables", self.out)
         self.assertNotIn("step_prepare", self.ev.what("core"))
         self.assertIsNone(self.carrier.start)
 
@@ -544,24 +579,25 @@ class Gate(Base):
     STEPS = {"ok": True, "steps": {"dummy_load": {"ok": True}}}
 
     def test_open_tx_gate(self):
-        self.assertTrue(tw.open_tx_gate(self.PREP, self.STEPS).unlocked)
+        svc = tw.bench_service(shipped_services(self.d), os.getuid())  # the shipped Step 0 service
+        self.assertTrue(tw.open_tx_gate(self.PREP, self.STEPS, service=svc).unlocked)
         core_shape = json.loads(json.dumps(self.PREP))
         core_shape["confirm"].update(kind="step", step="bench")
-        self.assertTrue(tw.open_tx_gate(core_shape, self.STEPS).unlocked)
+        self.assertTrue(tw.open_tx_gate(core_shape, self.STEPS, service=svc).unlocked)
         bad_steps = ({"ok": True, "steps": {"dummy_load": {"ok": False}}}, {"ok": False}, None, {},
                      {"steps": {"dummy_load": {"ok": "yes"}}})
         for s in bad_steps:
             with self.assertRaises(tw.GateRefused, msg=s):
-                tw.open_tx_gate(self.PREP, s)
+                tw.open_tx_gate(self.PREP, s, service=svc)
         for change in ({"kind": "first"}, {"service": "mars"}, {"tone_hz": 999}, {"tone_s": 4},
                        {"phrase": None}):
             p = json.loads(json.dumps(self.PREP))
             p["confirm"].update(change)
             with self.assertRaises(tw.GateRefused, msg=change):
-                tw.open_tx_gate(p, self.STEPS)
+                tw.open_tx_gate(p, self.STEPS, service=svc)
         for p in (None, {"ok": False}, dict(self.PREP, prepare_id=None), dict(self.PREP, ok="true")):
             with self.assertRaises(tw.GateRefused):
-                tw.open_tx_gate(p, self.STEPS)
+                tw.open_tx_gate(p, self.STEPS, service=svc)
 
     def test_gate_opens_in_one_function_only(self):
         """Every TxGate built in tools/ outside a test: TxGate(False), or the daemon's
@@ -625,7 +661,8 @@ class Order(Base):
     def test_the_gate_opens_after_the_prepare_and_before_the_confirm(self):
         self.station()
         w = tw.Walk(FakeTarget(self.ev, self.carrier), tw.CoreSteps(self.core.addr, timeout=5, confirm_timeout=30),
-                    tw.GaleKey(self.gk.status_path, self.gk.unkey_path, 1.0), io.StringIO(), limits=limits())
+                    tw.GaleKey(self.gk.status_path, self.gk.unkey_path, 1.0), io.StringIO(), limits=limits(),
+                    services_dir=shipped_services(self.d), owner_uid=os.getuid())
         self.assertEqual(w.run(), tw.EXIT_OK)
         e = w.events
         self.assertLess(e.index("step_prepare"), e.index("gate_open"))

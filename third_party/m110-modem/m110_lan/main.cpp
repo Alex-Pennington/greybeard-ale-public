@@ -2,22 +2,28 @@
 //
 // A DTE connects over TCP (A.5.1, the TCP data socket) or over the UDP data socket (A.5.2),
 // which needs a TCP control connection first (A.5.2.1). One DTE at a time (A.4.1).
-// Transmit: data from the DTE -> ModemTX (110A) -> audio to a WAV file or raw s16le on stdout.
+// Transmit: data from the DTE -> ModemTX (110A) or m110d::tx_audio (110D, --mode D<wid><U|S|M|L>)
+// -> audio to a WAV file or raw s16le on stdout.
 // Receive: audio from a WAV/raw file or stdin -> bursts found by preamble -> 110A receiver
 // (AUTO) -> data to the DTE. 75 bps bursts are found by the 75 bps acquisition, which
-// integrates the whole preamble (src/m110a/m75_acq.h), and end at their EOM. Audio is read
+// integrates the whole preamble (src/m110a/m75_acq.h), and end at their EOM. With a 110D --mode
+// the same audio also goes to the Appendix D streaming receiver (rx_d110). Audio is read
 // on its own thread, so a decode never stalls it.
 // There is no radio. docs/110d-appa-lan.md lists what is implemented and what is not.
 
 #include "api/modem.h"
 #include "dsp/fir_filter.h"
 #include "m110_lan/appa_proto.h"
+#include "m110_lan/async_serial.h"
 #include "m110a/brain_preamble.h"
 #include "m110a/m75_rx.h"
+#include "m110d/appd_stream.h"
+#include "m110d/appd_tx.h"
 #include "sync/preamble_acq.h"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <sys/stat.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -38,6 +44,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -51,6 +58,7 @@ using namespace m110a::api;
 using m110a::PreambleCorrelator;
 using m110a::generate_srrc_taps;
 using Clock = std::chrono::steady_clock;
+constexpr auto kSinkLead = std::chrono::milliseconds(60);
 namespace tcp = appa::tcp;
 namespace udp = appa::udp;
 
@@ -67,6 +75,7 @@ struct Config {
     int rci_port = 3001;  // A.5.2.1 control connection for the UDP data socket
     int udp_port = 3002;
     std::string mode_name = "600S";
+    std::string mode_file;
     Mode mode = Mode::M600_SHORT;
     std::string tx_out;   // file (may hold %d) or "-" for stdout
     std::string tx_format;  // wav | raw
@@ -76,15 +85,28 @@ struct Config {
     double rx_max = 120.0;  // longest burst, seconds
     double rx_threshold = 0.45;  // preamble correlation metric that starts a burst (0..1)
     bool rx_low_quality = false;  // deliver bytes the decoder scores below its quality gate
+    bool rx_110d = false;       // the 110D receiver runs: --mode is a 110D waveform
     int rx_verdict_fd = -1;     // private socket to the local receive process
     bool rx_realtime = true;   // pace delivery at the over-the-air rate
     Duplex duplex = Duplex::FULL;
     uint32_t min_latency_ms = 100, max_latency_ms = 5000;  // Figure A-8, modem configuration
+    tcp::InitialSetup socket_setup;
+    appa::AsyncSerial serial;
+    bool serial_framed() const { return socket_setup.sync == tcp::ASYNCHRONOUS && socket_setup.mode == tcp::STANDARD; }
+    unsigned tx_byte_bits() const { return serial_framed() ? serial.width() : 8; }
     size_t tx_queue = 1 << 20;
+    size_t rx_queue = 1 << 20;  // UDP decoded bytes awaiting delivery per reception
     double udp_set_timeout = 2.0;
     bool verbose = false;
 };
 Config cfg;
+
+// The transmit waveform is a 110D one (see Wave): its audio is made whole, never live.
+std::atomic<bool> g_tx_d110{false};
+
+bool live_audio_sink() {
+    return cfg.tx_out == "-" && cfg.tx_format == "raw" && !g_tx_d110.load();
+}
 
 void logf(const char* fmt, ...) {
     va_list ap;
@@ -103,12 +125,63 @@ const std::map<std::string, Mode> kModes = {
     {"1200S", Mode::M1200_SHORT}, {"1200L", Mode::M1200_LONG}, {"2400S", Mode::M2400_SHORT},
     {"2400L", Mode::M2400_LONG}, {"4800S", Mode::M4800_SHORT}};
 
+// A transmit waveform: a 110A mode, or a MIL-STD-188-110D Appendix D waveform (WID 0-13 at 3 kHz
+// with one of its interleavers). Named on the command line as D<wid><U|S|M|L>: D3S is WID 3 with
+// the short interleaver (docs/110d-appa-lan.md).
+struct Wave {
+    Mode a = Mode::M600_SHORT;
+    int wid = -1;  // >= 0: a 110D waveform, and `a` is not used
+    int il = 1;    // Table D-XVI: 0 ultra-short, 1 short, 2 medium, 3 long
+    bool d() const { return wid >= 0; }
+    bool operator==(const Wave& o) const { return d() ? o.wid == wid && o.il == il : !o.d() && o.a == a; }
+};
+
+std::optional<Wave> parse_wave(const std::string& name) {
+    const auto found = kModes.find(name);
+    Wave w;
+    if (found != kModes.end()) { w.a = found->second; return w; }
+    if (name.size() < 3 || name[0] != 'D') return std::nullopt;
+    const char il = name.back();
+    const std::string num = name.substr(1, name.size() - 2);
+    if (num.empty() || num.size() > 2 || num.find_first_not_of("0123456789") != std::string::npos) return std::nullopt;
+    const int wid = atoi(num.c_str());
+    const int idx = il == 'U' ? 0 : il == 'S' ? 1 : il == 'M' ? 2 : il == 'L' ? 3 : -1;
+    if (idx < 0 || !m110d::interleaver_params(wid, idx)) return std::nullopt;
+    w.wid = wid;
+    w.il = idx;
+    return w;
+}
+
+std::string wave_name(const Wave& w) {
+    if (!w.d()) return mode_name(w.a);
+    return "D" + std::to_string(w.wid) + "USML"[w.il];
+}
+
+std::optional<Wave> load_tx_mode(const std::string& path) {
+    std::ifstream file(path);
+    std::string name, extra;
+    if (!(file >> name) || file >> extra) return std::nullopt;
+    return parse_wave(name);
+}
+
 // Blocking factor (A.5.1.1.9 / A.5.1.1.8): user bits per 110A interleaver block, the data rate
 // times the interleaver span, 0.6 s short and 4.8 s long (MIL-STD-188-110 Table XII). 75S: 45
 // bits, 75L: 360 bits.
 uint32_t blocking_factor(Mode m) {
     double span = mode_is_long(m) ? 4.8 : 0.6;
     return uint32_t(std::lround(mode_bitrate(m) * span));
+}
+
+// 110D: the data rate of the WID (Table D-XLIX) and the interleaver's input bits (Table D-XVII),
+// the user bits one interleaver block carries.
+uint32_t wave_rate(const Wave& w) { return w.d() ? uint32_t(m110d::wid_data_rate(w.wid)) : uint32_t(mode_bitrate(w.a)); }
+uint32_t wave_bf(const Wave& w) {
+    return w.d() ? uint32_t(m110d::interleaver_params(w.wid, w.il)->input_bits) : blocking_factor(w.a);
+}
+// One blocking factor of the waveform on the air, milliseconds
+int64_t wave_span_ms(const Wave& w) {
+    if (w.d()) return int64_t(std::lround(1000.0 * double(wave_bf(w)) / double(wave_rate(w))));
+    return mode_is_long(w.a) ? 4800 : 600;
 }
 
 // Table A-XVII by data rate.
@@ -224,7 +297,9 @@ enum class RxVerdict : uint8_t { ACCEPTED = 1, QUALITY_REJECTED = 2, DECODE_FAIL
 struct Reception {
     uint64_t id = 0;  // the scanner's burst number; 0 for none
     Mode mode = Mode::AUTO;
+    std::string label;            // a 110D reception's waveform name (mode is not used)
     uint32_t rate = 0, bf = 0;
+    uint32_t pk = 0;              // bits of one TCP data packet when bf is too many for one; 0 is bf
     Clock::time_point sync_at;  // when the preamble was synchronised
     enum St { DECODING, READY, FAILED } st = DECODING;
     bool air_done = false;         // the burst has ended and its decode is over
@@ -232,11 +307,14 @@ struct Reception {
     std::vector<uint8_t> data;
     std::optional<float> quality_db;  // weakest delivered block, or the whole-burst score
     bool cut = false;              // delivery ended at a block below the quality gate
+    appa::AsyncSerialReader serial_reader;
     tcp::PacketId last_tcp_id{};
     RxVerdict verdict = RxVerdict::DECODE_FAILED;
     bool last_sent = false;        // the TCP packet with LAST (or FIRST_AND_LAST) has gone
     Clock::time_point first_sent;  // when the first data packet went
 };
+
+std::string rx_name(const Reception& r) { return r.label.empty() ? mode_name(r.mode) : r.label; }
 
 struct InSet {  // one interleaver set of an inbound UDP transfer
     std::vector<std::vector<uint8_t>> pk;
@@ -266,6 +344,8 @@ public:
     int udp_fd = -1;
     uint32_t session = 0;
     bool session_adopted = false;
+    std::optional<uint32_t> previous_reload_session;
+    bool awaiting_reload_session = false;
     uint16_t status_seq = 0;
     Clock::time_point udp_last_status, udp_last_ping_sent, udp_last_ping_reply;
     bool udp_ping_timeout = false;
@@ -289,8 +369,14 @@ public:
 
     // ---- transmitter ----
     TxSt tx = TxSt::FLUSHED;
+    Wave tx_wave;
+    bool tx_output_active = false;
     std::vector<uint8_t> txq;
     bool have_first = false, got_last = false;
+    uint64_t tx_generation = 0;
+    bool tx_live = false;
+    size_t tx_residual_bits = 0;
+    Clock::time_point tx_audio_end;
     uint16_t tx_tid = 0;  // UDP current transfer id reported in status
 
     // ---- receiver ----
@@ -317,7 +403,19 @@ public:
         else ::shutdown(tcp_fd, SHUT_RDWR);
     }
     void tcp_status() {
-        tcp_send(tcp::tx_status(tcp_tx_state(tx), uint32_t(cfg.tx_queue - txq.size()), uint32_t(txq.size()), 0, 0));
+        uint32_t critical_ms = 0, critical_bytes = 0;
+        if (tx_live && tx == TxSt::STARTED) {
+            const auto block_bits = wave_bf(tx_wave);
+            const auto width = cfg.tx_byte_bits();
+            const size_t bits = txq.size() * width + tx_residual_bits;
+            const auto buffered_ms = (bits / block_bits) * wave_span_ms(tx_wave);
+            const auto audio_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                tx_audio_end - Clock::now() - kSinkLead).count();
+            critical_ms = uint32_t(std::max<int64_t>(1, audio_ms + int64_t(buffered_ms)));
+            critical_bytes = uint32_t((block_bits - bits % block_bits + width - 1) / width);
+        }
+        tcp_send(tcp::tx_status(tcp_tx_state(tx), uint32_t(cfg.tx_queue - txq.size()),
+                               uint32_t(txq.size()), critical_ms, critical_bytes));
         tcp_last_status = Clock::now();
     }
     tcp::PacketId next_pid() {
@@ -339,9 +437,41 @@ public:
     }
     void tx_reset() {
         tx = TxSt::FLUSHED;
+        ++tx_generation;
+        tx_live = false;
+        tx_residual_bits = 0;
         txq.clear();
         have_first = got_last = false;
     }
+    void change_tx_mode(Wave mode) {
+        if (mode == tx_wave) return;
+        tx_wave = mode;
+        g_tx_d110 = mode.d();
+        tx_reset();
+        if (tcp_established) {
+            tcp_established = false;
+            ::shutdown(tcp_fd, SHUT_RDWR);
+        }
+        if (udp_have_dte) {
+            previous_reload_session = session;
+            awaiting_reload_session = true;
+            session = (session + 1) & 0x00ffffff;
+            session_adopted = true;
+            in_active = false;
+            in_holdoff = false;
+            have_done_tid = false;
+            in_sets.clear();
+            in_stream.clear();
+            in_dropped = 0;
+            jitter_win.clear();
+            cmd_seq_seen = false;
+            udp_ping_timeout = false;
+            udp_last_ping_reply = Clock::now();
+            udp_status(true);
+        }
+        cv.notify_all();
+    }
+
     void enter_started() {
         tx = TxSt::STARTED;
         // A.5.1.2.7.1: half-duplex transmitter master aborts a reception in progress
@@ -374,6 +504,10 @@ public:
     void tcp_start() {
         if (tx == TxSt::ARMED_READY) {
             enter_started();
+            tx_live = live_audio_sink();
+            tx_audio_end = Clock::now() + std::chrono::milliseconds(
+                int64_t(cfg.tx_lead * 1000) + wave_span_ms(tx_wave));
+            cv.notify_all();
             tcp_status();
             if (got_last) { enter_draining(); tcp_status(); }
         } else {
@@ -387,6 +521,10 @@ public:
         tcp::PacketId id;
         std::memcpy(id.data(), &p[2], 12);
         size_t n = p.size() - 14;
+        if (tx_live && tx == TxSt::DRAINING_FORCED) {
+            tcp_send(tcp::nack(tcp::UNDERRUN, id));
+            return true;
+        }
         bool armed = tx == TxSt::ARMED_READY || tx == TxSt::ARMED_NOT_READY || tx == TxSt::STARTED;
         if (!armed) { tcp_send(tcp::nack(tcp::NOT_ARMED, id)); return true; }
         bool first = order == tcp::FIRST_ONLY || order == tcp::FIRST_AND_LAST;
@@ -397,14 +535,15 @@ public:
         // step 10: never insert while the free space is below the maximum packet data size;
         // the reader stops reading, so the DTE's socket blocks
         int fd = tcp_fd;
-        cv.wait(lk, [&] { return stop || tcp_fd != fd || cfg.tx_queue - txq.size() >= tcp::kMaxData; });
-        if (stop || tcp_fd != fd) return false;
+        cv.wait(lk, [&] { return stop || !tcp_established || tcp_fd != fd || cfg.tx_queue - txq.size() >= tcp::kMaxData; });
+        if (stop || !tcp_established || tcp_fd != fd) return false;
         if (!(tx == TxSt::ARMED_READY || tx == TxSt::ARMED_NOT_READY || tx == TxSt::STARTED)) {
             tcp_send(tcp::nack(tcp::NOT_ARMED, id));
             return true;
         }
         if (first) have_first = true;
         txq.insert(txq.end(), p.begin() + 14, p.begin() + 14 + n);
+        cv.notify_all();
         if (last) got_last = true;
         if (got_last && tx == TxSt::STARTED) enter_draining();
         tcp_status();  // A.5.1.1.7: unsolicited when the queues change
@@ -461,7 +600,7 @@ public:
     // the burst is not taken (no DTE; or half duplex with the transmitter on, A.5.1.2.7).
     bool rx_sync(Reception r) {
         if (!dte()) {
-            logf("rx: %s preamble, no DTE: burst dropped", mode_name(r.mode).c_str());
+            logf("rx: %s preamble, no DTE: burst dropped", rx_name(r).c_str());
             return false;
         }
         if (cfg.duplex != Duplex::FULL &&
@@ -479,15 +618,41 @@ public:
         for (auto& p : rx_pending) if (p.id == id) return &p;
         return nullptr;
     }
+    bool udp_rx_room(Reception& reception, size_t added) {
+        if (!udp_have_dte) return true;
+        const size_t delivered = &reception == &cur ? out_sets_sent * out_set_bytes : 0;
+        const size_t queued = reception.data.size() - std::min(delivered, reception.data.size());
+        if (added <= cfg.rx_queue - std::min(queued, cfg.rx_queue)) return true;
+        udp_error |= udp::kErrRxOverrun;
+        reception.st = Reception::FAILED;
+        reception.cut = true;
+        reception.verdict = RxVerdict::DECODE_FAILED;
+        udp_status(true);
+        return false;
+    }
     // The decoder's verdict on burst id (a whole-burst decode). A burst no longer held is ignored.
     void rx_result(uint64_t id, bool ok, std::vector<uint8_t> data,
                    std::optional<float> quality = {}) {
         Reception* r = held(id);
         if (!r) return;
+        if (!udp_rx_room(*r, data.size())) {
+            r->air_done = true;
+            deliver_tick();
+            return;
+        }
         r->st = ok ? Reception::READY : Reception::FAILED;
         r->verdict = ok ? RxVerdict::ACCEPTED : RxVerdict::DECODE_FAILED;
         if (ok && quality && std::isfinite(*quality)) r->quality_db = *quality;
-        r->data = std::move(data);
+        if (ok && cfg.serial_framed()) {
+            ok = r->serial_reader.append(cfg.serial, data, r->data) && r->serial_reader.complete();
+            if (!ok) {
+                logf("rx: asynchronous framing error");
+                r->verdict = RxVerdict::DECODE_FAILED;
+                r->st = r->data.empty() ? Reception::FAILED : Reception::READY;
+            }
+        } else {
+            r->data = std::move(data);
+        }
         r->air_done = true;  // decoded whole, after the burst ended
         deliver_tick();
     }
@@ -495,9 +660,18 @@ public:
     void rx_block(uint64_t id, const std::vector<uint8_t>& bytes, bool last, float quality) {
         Reception* r = held(id);
         if (!r || r->st != Reception::DECODING) return;
+        if (!udp_rx_room(*r, bytes.size())) return;
         if (!bytes.empty() && std::isfinite(quality) && (!r->quality_db || quality < *r->quality_db))
             r->quality_db = quality;
-        r->data.insert(r->data.end(), bytes.begin(), bytes.end());
+        if (cfg.serial_framed()) {
+            if (!r->serial_reader.append(cfg.serial, bytes, r->data) || (last && !r->serial_reader.complete())) {
+                logf("rx: asynchronous framing error");
+                rx_cut(id, false);
+                return;
+            }
+        } else {
+            r->data.insert(r->data.end(), bytes.begin(), bytes.end());
+        }
         if (last) r->st = r->data.empty() ? Reception::FAILED : Reception::READY;
         deliver_tick();
     }
@@ -517,6 +691,7 @@ public:
     void rx_end(uint64_t id, bool ok) {
         Reception* r = held(id);
         if (!r) return;
+        if (cfg.serial_framed() && !r->serial_reader.complete()) ok = false;
         if (!r->cut) r->verdict = ok ? RxVerdict::ACCEPTED : RxVerdict::DECODE_FAILED;
         if (r->st == Reception::DECODING)
             r->st = r->data.empty() && !r->data_started ? Reception::FAILED : Reception::READY;
@@ -540,7 +715,7 @@ public:
             out_tid = uint16_t(out_tid + 1);
             udp_status(true);
         }
-        logf("rx: carrier detected, %s %u bps, blocking factor %u", mode_name(cur.mode).c_str(), cur.rate, cur.bf);
+        logf("rx: carrier detected, %s %u bps, blocking factor %u", rx_name(cur).c_str(), cur.rate, cur.bf);
     }
     void end_reception() {
         rx_tcp_verdict(cur.verdict);
@@ -572,7 +747,7 @@ public:
             return;
         }
         const bool complete = cur.st == Reception::READY;
-        if (!complete && cur.data.empty()) return;
+        if (!complete && (cur.data.empty() || cfg.socket_setup.sync == tcp::SYNCHRONOUS)) return;
         if (cur.last_sent || (udp_have_dte && !tcp_established && out_framed &&
                               out_sets_sent * out_set_bytes >= out_stream.size())) {
             if (cur.air_done) end_reception();  // all delivered: NO CARRIER once the burst is over
@@ -580,10 +755,11 @@ public:
         }
         if (!cur.data_started) {
             cur.data_started = true;
-            logf("rx: %s %u bps, first data", mode_name(cur.mode).c_str(), cur.rate);
+            logf("rx: %s %u bps, first data", rx_name(cur).c_str(), cur.rate);
         }
         if (cfg.rx_realtime && deliver_idx > 0 && Clock::now() < next_deliver) return;
-        const double block_s = double(cur.bf) / double(cur.rate);
+        const uint32_t chunk_bits = cur.pk ? cur.pk : cur.bf;  // one data packet's bits
+        const double block_s = double(chunk_bits) / double(cur.rate);
         bool sent = false, done = false;
         if (tcp_established) {
             // One packet per blocking factor (A.5.1.1.8: "data chunks equal to this value", in
@@ -593,12 +769,13 @@ public:
             // bytes floor(bf*i/8) to floor(bf*(i+1)/8). So the delivery rate is the air rate,
             // and a whole-byte blocking factor gives bf/8 bytes per packet, as before.
             const size_t total = cur.data.size();
-            auto upto = [&](size_t i) { return std::min(total, size_t(uint64_t(cur.bf) * i / 8)); };
+            const unsigned dte_byte_bits = cfg.serial_framed() ? cfg.serial.width() : 8;
+            auto upto = [&](size_t i) { return std::min(total, size_t(uint64_t(chunk_bits) * i / dte_byte_bits)); };
             const size_t i = size_t(deliver_idx);
             size_t end;
             bool last;
             if (complete) {
-                const size_t npk = std::max<size_t>(1, (total * 8 + cur.bf - 1) / cur.bf);
+                const size_t npk = std::max<size_t>(1, (total * dte_byte_bits + chunk_bits - 1) / chunk_bits);
                 if (i >= npk) {
                     // every byte went in packets that were not marked last (the delivery was
                     // cut at a block below the quality gate): end it with an empty LAST
@@ -611,7 +788,7 @@ public:
                 last = i + 1 >= npk;
             } else {
                 // a chunk not yet whole waits; a whole one before the last block is not the last
-                const size_t want = size_t(uint64_t(cur.bf) * (i + 1) / 8);
+                const size_t want = size_t(uint64_t(chunk_bits) * (i + 1) / dte_byte_bits);
                 if (total < want) return;
                 end = want;
                 last = false;
@@ -639,12 +816,25 @@ public:
                 sent = out_sets_sent > s0;
                 if (sent) deliver_idx++;
             }
+            if (!sent && !out_framed && out_sets_sent && cfg.rx_realtime) {
+                // Allow one delivery interval for decode and scheduler jitter.
+                const auto grace = std::chrono::microseconds(
+                    int64_t(out_set_bytes * 8000000.0 / cur.rate));
+                if (Clock::now() >= next_deliver + grace && !(udp_error & udp::kErrRxUnderrun)) {
+                    udp_error |= udp::kErrRxUnderrun;
+                    udp_status(true);
+                }
+            }
             done = out_framed && out_sets_sent * out_set_bytes >= out_stream.size();
         } else {
             done = complete;
             if (done) cur.last_sent = true;
         }
         if (sent) {
+            if (udp_have_dte && (udp_error & (udp::kErrRxUnderrun | udp::kErrRxOverrun))) {
+                udp_error &= uint8_t(~(udp::kErrRxUnderrun | udp::kErrRxOverrun));
+                udp_status(true);
+            }
             rx = RxSt::RECEIVING;  // the receive interleaver has filled
             if (deliver_idx == 1) cur.first_sent = Clock::now();
             double per = udp_have_dte && !tcp_established ? double(out_set_bytes * 8) / double(cur.rate) : block_s;
@@ -697,12 +887,12 @@ public:
             jit = std::sqrt(v / double(jitter_win.size()));
         }
         s.jitter = uint16_t(std::min(65535.0, jit));
-        size_t fill = txq.size() + 1200 * in_sets.size();  // A.5.2.6.5 step 5
+        size_t fill = udp_tx_fill();  // A.5.2.6.5 step 5
         s.tx_fill = uint32_t(fill);
         s.tx_space = uint32_t(cfg.tx_queue > fill ? cfg.tx_queue - fill : 0);
         if (rx != RxSt::NO_CARRIER) { s.rx_rate = cur.rate; s.rx_bf = cur.bf; }
-        s.tx_rate = uint32_t(mode_bitrate(cfg.mode));
-        s.tx_bf = blocking_factor(cfg.mode);
+        s.tx_rate = wave_rate(tx_wave);
+        s.tx_bf = wave_bf(tx_wave);
         return udp::status_payload(s);
     }
     // A.5.2.4.1: on any field change, or 500 ms since the last
@@ -725,18 +915,46 @@ public:
         if (in_holdoff) return;
         if (cfg.duplex == Duplex::HALF_RX_MASTER && rx != RxSt::NO_CARRIER) { tx = TxSt::ARMED_NOT_READY; return; }
         enter_started();
+        tx_live = live_audio_sink();
+        cv.notify_all();
         udp_status(true);
     }
-    void udp_transfer_end(bool ok) {
-        if (ok && !appa::rs::strip_eom(in_stream)) logf("udp: last set has no EOM; sending the data as received");
-        txq = in_stream;
+    void udp_clear_transfer() {
         in_stream.clear();
         in_sets.clear();
         in_active = false;
         have_done_tid = true;
         done_tid = in_tid;
-        if (tx == TxSt::FLUSHED || tx == TxSt::ARMED_READY || tx == TxSt::ARMED_NOT_READY) enter_started();
+    }
+    void udp_transfer_end(bool ok) {
+        if (ok && !appa::rs::strip_eom(in_stream)) logf("udp: last set has no EOM; sending the data as received");
+        txq.insert(txq.end(), in_stream.begin(), in_stream.end());
+        udp_clear_transfer();
+        if (tx == TxSt::FLUSHED || tx == TxSt::ARMED_READY || tx == TxSt::ARMED_NOT_READY) {
+            enter_started();
+            tx_live = live_audio_sink();
+        }
         tx = ok ? TxSt::DRAINING_OK : TxSt::DRAINING_FORCED;
+        cv.notify_all();
+        udp_status(true);
+    }
+    void udp_release_decoded() {
+        // A terminal EOM can start in this set and finish in the following
+        // one. Keep only a possible marker prefix until the next set arrives.
+        size_t keep = std::min(in_stream.size(), sizeof(appa::rs::kEom));
+        while (keep && !std::equal(in_stream.end() - keep, in_stream.end(), appa::rs::kEom)) --keep;
+        const auto end = in_stream.end() - keep;
+        txq.insert(txq.end(), in_stream.begin(), end);
+        in_stream.erase(in_stream.begin(), end);
+        cv.notify_all();
+    }
+    size_t udp_tx_fill() const {
+        return txq.size() + in_stream.size() + 1200 * in_sets.size();
+    }
+    void udp_tx_overrun() {
+        udp_clear_transfer();
+        tx_reset();
+        udp_error |= udp::kErrTxOverrun;
         cv.notify_all();
         udp_status(true);
     }
@@ -771,11 +989,16 @@ public:
                 udp_transfer_end(false);  // A.5.2.6.3: end of message, DRAINING
                 return;
             }
-            in_stream.insert(in_stream.end(), user.begin(), user.end());
             bool last = s.last;
             in_sets.erase(it);
+            if (user.size() + udp_tx_fill() > cfg.tx_queue) {
+                udp_tx_overrun();
+                return;
+            }
+            in_stream.insert(in_stream.end(), user.begin(), user.end());
             in_next_set++;
             if (last) { udp_transfer_end(true); return; }
+            if (live_audio_sink()) udp_release_decoded();
             udp_try_start();
         }
     }
@@ -804,7 +1027,7 @@ public:
             in_stream.clear();
             in_dropped = 0;
             jitter_win.clear();
-            udp_error &= uint8_t(~udp::kErrNotInControl);
+            udp_error &= uint8_t(~(udp::kErrNotInControl | udp::kErrTxOverrun | udp::kErrTxUnderrun));
             txq.clear();
             if (tx == TxSt::FLUSHED) {
                 // A.5.2.6.5 step 2: QUEUEING when data starts to arrive
@@ -814,6 +1037,10 @@ public:
         uint32_t set = h.seq / h.n;
         int j = h.seq % h.n;
         if (set < in_next_set) return;  // late: the set is decoded (A.5.2.6.3)
+        if (!in_sets.count(set) && udp_tx_fill() + 1200 > cfg.tx_queue) {
+            udp_tx_overrun();
+            return;
+        }
         InSet& s = in_sets[set];
         if (s.pk.empty()) {
             s.n = h.n; s.k = h.k; s.per = len;
@@ -828,8 +1055,12 @@ public:
         if (h.control & udp::kCvLastSet) s.last = true;
         in_holdoff = (h.control & udp::kCvHoldoff) != 0;
         // jitter: arrival minus timestamp, standard deviation over 100 packets (A.5.2.4.1)
-        double d = double((int64_t(udp_timestamp()) - int64_t(h.timestamp) + 3600000000LL) % 3600000000LL) / 1000.0;
-        jitter_win.push_back(d);
+        constexpr int64_t hour_us = 3600000000LL;
+        int64_t delta = (int64_t(udp_timestamp()) - int64_t(h.timestamp)) % hour_us;
+        // Keep small negative offsets negative, including across the top of the hour.
+        if (delta < -hour_us / 2) delta += hour_us;
+        if (delta > hour_us / 2) delta -= hour_us;
+        jitter_win.push_back(double(delta) / 1000.0);
         if (jitter_win.size() > 100) jitter_win.pop_front();
         udp_try_decode(false);
         udp_try_start();
@@ -854,6 +1085,9 @@ public:
         if (from.sin_addr.s_addr != udp_dte.sin_addr.s_addr || from.sin_port != udp_dte.sin_port) return;
         auto pk = udp::parse(b, n);
         if (!pk) return;  // A.5.2.6.3
+        if ((previous_reload_session && pk->session == *previous_reload_session) ||
+            (awaiting_reload_session && pk->session != session)) return;
+        awaiting_reload_session = false;
         if (!session_adopted || pk->session != session) {
             // A.5.2.3: the DTE's session id; a new one forces a resynchronisation
             if (session_adopted) {
@@ -927,6 +1161,8 @@ public:
         udp_have_dte = false;
         in_control = false;
         session_adopted = false;
+        previous_reload_session.reset();
+        awaiting_reload_session = false;
         in_active = false;
         in_sets.clear();
         in_stream.clear();
@@ -1011,12 +1247,12 @@ void tcp_session(int fd) {
     }
     if (ok) {
         std::lock_guard<std::mutex> lk(M.mu);
-        tcp::InitialSetup s;
+        tcp::InitialSetup s = cfg.socket_setup;
         s.rtt_ms = rtt;
         s.min_latency_ms = cfg.min_latency_ms;
         s.max_latency_ms = cfg.max_latency_ms;
         M.tcp_send(tcp::initial_setup(s));                                                   // 1
-        M.tcp_send(tcp::transmit_setup(uint32_t(mode_bitrate(cfg.mode)), blocking_factor(cfg.mode)));  // 2
+        M.tcp_send(tcp::transmit_setup(wave_rate(M.tx_wave), wave_bf(M.tx_wave)));  // 2
         M.tx_reset();
         M.tcp_send(tcp::tx_status(tcp::FLUSHED, uint32_t(cfg.tx_queue), 0, 0, 0));          // 3
         M.tcp_established = true;
@@ -1037,7 +1273,7 @@ void tcp_session(int fd) {
             continue;
         }
         std::unique_lock<std::mutex> lk(M.mu);
-        if (M.tcp_fd != fd) break;
+        if (M.tcp_fd != fd || !M.tcp_established) break;
         if (pk.type == tcp::ERROR) { logf("tcp: ERROR from the DTE"); break; }
         if (pk.type != tcp::DATA) { protocol_error(fd, "CONNECT after the connection is up, or an unused type"); break; }
         M.tcp_last_rx_data = Clock::now();  // A.5.1.2.2: any DATA packet resets the timer
@@ -1088,6 +1324,8 @@ void rci_session(int fd, sockaddr_in peer) {
                 M.udp_have_dte = true;
                 M.session = std::random_device{}() & 0xFFFFFF;  // A.5.2.3, until the DTE's is seen
                 M.session_adopted = false;
+                M.previous_reload_session.reset();
+                M.awaiting_reload_session = false;
                 M.udp_last_ping_reply = M.udp_last_ping_sent = Clock::now();
                 M.udp_ping_timeout = false;
                 M.tx_reset();
@@ -1228,6 +1466,21 @@ void udp_loop() {
     }
 }
 
+void mode_reload_loop(sigset_t signals) {
+    int received = 0;
+    while (sigwait(&signals, &received) == 0) {
+        auto mode = load_tx_mode(cfg.mode_file);
+        if (!mode) {
+            logf("mode reload ignored: expected one supported transmit mode");
+            continue;
+        }
+        std::unique_lock<std::mutex> lk(M.mu);
+        M.cv.wait(lk, [] { return M.stop || !M.tx_output_active; });
+        if (M.stop) return;
+        M.change_tx_mode(*mode);
+    }
+}
+
 void timer_loop() {
     while (!M.stop) {
         {
@@ -1241,24 +1494,159 @@ void timer_loop() {
 // ---------------------------------------------------------------------------------------------
 // transmitter: the queued message -> ModemTX -> audio sink
 // ---------------------------------------------------------------------------------------------
+// Keep raw stdout at sample-clock pace. The small writes bound how far a
+// downstream reader can get ahead of the simulated air.
+bool pace_pcm(std::unique_lock<std::mutex>& lk, const Samples& samples,
+              uint64_t generation, Clock::time_point& deadline, bool final = false) {
+    constexpr size_t slice = 960;  // 20 ms at 48 kHz
+    for (size_t start = 0; start < samples.size(); start += slice) {
+        // Give a separately scheduled real-time consumer a few slices of
+        // headroom so clock and scheduler jitter do not insert gaps in PCM.
+        M.cv.wait_until(lk, deadline - kSinkLead, [&] { return M.stop || M.tx_generation != generation; });
+        if (M.stop || M.tx_generation != generation) return false;
+        const size_t count = std::min(slice, samples.size() - start);
+        uint8_t pcm[2 * slice];
+        for (size_t i = 0; i < count; ++i) {
+            const long scaled = std::lround(samples[start + i] * 32767.0f);
+            const auto sample = uint16_t(int16_t(std::clamp(scaled, -32768L, 32767L)));
+            pcm[2 * i] = uint8_t(sample);
+            pcm[2 * i + 1] = uint8_t(sample >> 8);
+        }
+        lk.unlock();
+        size_t off = 0;
+        while (off < 2 * count) {
+            const ssize_t n = ::write(g_audio_out_fd, pcm + off, 2 * count - off);
+            if (n <= 0) break;
+            off += size_t(n);
+        }
+        lk.lock();
+        if (off != 2 * count || M.tx_generation != generation) return false;
+        deadline += std::chrono::microseconds(count * 1000000 / 48000);
+    }
+    if (final)
+        M.cv.wait_until(lk, deadline, [&] { return M.stop || M.tx_generation != generation; });
+    return !M.stop && M.tx_generation == generation;
+}
+
+void tx_live_burst(std::unique_lock<std::mutex>& lk) {
+    const uint64_t generation = M.tx_generation;
+    TxConfig config;
+    config.mode = M.tx_wave.a;
+    config.include_leading_symbols = false;
+    ModemTX encoder(config);
+    const size_t block = encoder.serial_block_bits();
+    auto preamble = encoder.begin_serial();
+    if (!preamble.ok() || !block) return;
+    auto deadline = Clock::now();
+    Samples lead(size_t(cfg.tx_lead * 48000), 0.f);
+    lead.insert(lead.end(), preamble.value().begin(), preamble.value().end());
+    M.tx_audio_end = deadline + std::chrono::microseconds(lead.size() * 1000000 / 48000);
+    if (!pace_pcm(lk, lead, generation, deadline)) return;
+
+    std::vector<int> bits;
+    const unsigned width = cfg.tx_byte_bits();
+    size_t sent_bits = 0;
+    while (!M.stop && M.tx_generation == generation) {
+        // Inspect the FIFO at the next encoding deadline, with sink lead so
+        // the following interleaver block can be handed off without a gap.
+        M.cv.wait_until(lk, deadline - kSinkLead,
+                        [&] { return M.stop || M.tx_generation != generation; });
+        if (M.stop || M.tx_generation != generation) return;
+        const bool available = bits.size() + M.txq.size() * width >= block;
+        bool final = !available && M.tx != TxSt::STARTED;
+        if (!available && !final) {
+            M.tx = TxSt::DRAINING_FORCED;
+            if (M.udp_have_dte) {
+                M.udp_clear_transfer();
+                M.udp_error |= udp::kErrTxUnderrun;
+            }
+            M.status_changed();
+            final = true;
+        }
+        const size_t take = final ? M.txq.size() : (block - bits.size() + width - 1) / width;
+        for (size_t i = 0; i < take; ++i) {
+            const uint8_t byte = M.txq[i];
+            if (cfg.serial_framed()) cfg.serial.emit_byte(byte, [&](bool bit) { bits.push_back(bit); });
+            else for (unsigned bit = 0; bit < 8; ++bit) bits.push_back((byte >> bit) & 1);
+        }
+        M.txq.erase(M.txq.begin(), M.txq.begin() + take);
+        std::vector<int> input;
+        if (final) {
+            input.swap(bits);
+            if (cfg.serial_framed()) input.resize(input.size() + (8 - (sent_bits + input.size()) % 8) % 8, 1);
+        } else {
+            input.assign(bits.begin(), bits.begin() + block);
+            bits.erase(bits.begin(), bits.begin() + block);
+        }
+        sent_bits += input.size();
+        M.tx_residual_bits = bits.size();
+        M.cv.notify_all();
+        lk.unlock();
+        auto audio = encoder.encode_serial(input, final);
+        lk.lock();
+        if (M.tx_generation != generation || !audio.ok()) return;
+        if (final) audio.value().resize(audio.value().size() + size_t(cfg.tx_tail * 48000), 0.f);
+        M.tx_audio_end = deadline + std::chrono::microseconds(audio.value().size() * 1000000 / 48000);
+        M.status_changed();
+        if (!pace_pcm(lk, audio.value(), generation, deadline, final) || final) return;
+    }
+}
+
 void tx_loop() {
     std::unique_lock<std::mutex> lk(M.mu);
     for (;;) {
-        M.cv.wait(lk, [] { return M.stop || M.tx == TxSt::DRAINING_OK || M.tx == TxSt::DRAINING_FORCED; });
+        M.cv.wait(lk, [] {
+            return M.stop || (M.tx_live && M.tx == TxSt::STARTED) ||
+                   M.tx == TxSt::DRAINING_OK || M.tx == TxSt::DRAINING_FORCED;
+        });
         if (M.stop) return;
+        if (M.tx_live) {
+            const auto generation = M.tx_generation;
+            M.tx_output_active = true;
+            tx_live_burst(lk);
+            M.tx_output_active = false;
+            M.cv.notify_all();
+            if (M.tx_generation == generation) {
+                M.tx_reset();
+                M.status_changed();
+                M.cv.notify_all();
+            }
+            continue;
+        }
         std::vector<uint8_t> data = M.txq;
+        const Wave wave = M.tx_wave;
+        M.tx_output_active = true;
         lk.unlock();
-        TxConfig tc;
-        tc.mode = cfg.mode;
-        tc.sample_rate = 48000;
-        tc.include_leading_symbols = false;
-        ModemTX txm(tc);
-        auto r = txm.encode(data);
-        bool ok = r.ok();
-        if (ok) ok = write_audio(to_pcm(r.value()));
-        if (r.ok()) logf("tx: %zu bytes, %s, %s", data.size(), cfg.mode_name.c_str(), ok ? "audio written" : "audio write FAILED");
-        else logf("tx: encode failed: %s", r.error().message.c_str());
+        if (cfg.serial_framed()) data = cfg.serial.encode(data);
+        if (wave.d()) {
+            // MIL-STD-188-110D Appendix D: the whole message, EOM and zero fill to the block
+            m110d::TxConfig dc;
+            dc.wid = wave.wid;
+            dc.interleaver = wave.il;
+            std::string err;
+            const auto audio = m110d::tx_audio(dc, data, 48000, 0.5, err);
+            bool ok = !audio.empty();
+            if (ok) {
+                std::vector<float> f(audio.begin(), audio.end());
+                ok = write_audio(to_pcm(f));
+                logf("tx: %zu bytes, %s, %s", data.size(), wave_name(wave).c_str(), ok ? "audio written" : "audio write FAILED");
+            } else {
+                logf("tx: encode failed: %s", err.c_str());
+            }
+        } else {
+            TxConfig tc;
+            tc.mode = wave.a;
+            tc.sample_rate = 48000;
+            tc.include_leading_symbols = false;
+            ModemTX txm(tc);
+            auto r = txm.encode(data);
+            bool ok = r.ok();
+            if (ok) ok = write_audio(to_pcm(r.value()));
+            if (r.ok()) logf("tx: %zu bytes, %s, %s", data.size(), mode_name(wave.a).c_str(), ok ? "audio written" : "audio write FAILED");
+            else logf("tx: encode failed: %s", r.error().message.c_str());
+        }
         lk.lock();
+        M.tx_output_active = false;
         M.tx_reset();  // A.5.1.2.5 step 13: FLUSHED
         M.status_changed();
         M.cv.notify_all();
@@ -1357,6 +1745,8 @@ struct AudioQueue {
     }
 };
 AudioQueue g_audio;
+AudioQueue g_audio_d;                    // the same audio for the 110D receiver
+std::atomic<uint64_t> g_rx_ids{0};       // burst numbers, shared by the 110A scanner and the 110D receiver
 
 // A burst for the decoder, its audio from 0.25 s before the preamble found. A correlator burst
 // is handed over as the scanner reads it and decoded as it arrives (ModemRX's streaming
@@ -1699,7 +2089,7 @@ private:
 
     void start_burst75(Mode mode, long ds, int frames, double carrier, double z, double pair_ratio) {
         Reception r;
-        r.id = ++next_id_;
+        r.id = ++g_rx_ids;
         r.mode = mode;
         r.rate = uint32_t(mode_bitrate(mode));
         r.bf = blocking_factor(mode);
@@ -1868,7 +2258,7 @@ private:
 
     void start_burst(Mode mode) {
         Reception r;
-        r.id = ++next_id_;
+        r.id = ++g_rx_ids;
         r.mode = mode;
         r.rate = uint32_t(mode_bitrate(mode));
         r.bf = blocking_factor(mode);
@@ -2006,7 +2396,7 @@ private:
     std::array<float, 8> d1_sc_{}, d2_sc_{};
     long mode_need_bb_ = 0;
 
-    uint64_t next_id_ = 0, id_ = 0;
+    uint64_t id_ = 0;
     Mode mode_ = Mode::AUTO;
     bool deliver_ = false;
     int preamble_frames_ = 3;
@@ -2034,8 +2424,48 @@ private:
 void rx_scan() {
     auto sc = std::make_unique<Scanner>();
     std::vector<float> x;
-    while (g_audio.pop(x)) sc->feed(x);
+    while (g_audio.pop(x)) {
+        if (cfg.rx_110d) g_audio_d.push(x, false);
+        sc->feed(x);
+    }
+    g_audio_d.push({}, true);
     sc->finish();
+}
+
+// The 110D receiver: the same audio through the Appendix D streaming receiver (appd_stream.h),
+// which finds a transmission by its preamble (a valid down-count and a WID with a good checksum),
+// decodes it and hands it over complete. The reception is then delivered as a 110A one is when
+// it is decoded whole: CARRIER DETECTED comes with the decoded transmission, not with its
+// preamble. A transmission without an EOM is not delivered (its length is unknown).
+void rx_d110() {
+    m110d::RxOptions opt;
+    m110d::StreamRx srx(opt, int(kFs), cfg.rx_max,
+                        [](const m110d::RxResult& r, long long seg0, int fs, const std::string& note) {
+        if (!r.acquired || !r.wid.checksum_ok) return;
+        const auto* ip = m110d::interleaver_params(r.wid.waveform, r.wid.interleaver);
+        if (!ip) { logf("rx: 110D preamble names a waveform with no interleaver: dropped"); return; }
+        Reception rc;
+        rc.id = ++g_rx_ids;
+        const Wave w{Mode::AUTO, r.wid.waveform, r.wid.interleaver};
+        rc.label = wave_name(w);
+        rc.rate = wave_rate(w);
+        rc.bf = wave_bf(w);
+        rc.pk = rc.bf;
+        while (rc.pk / 8 > tcp::kMaxData) rc.pk /= 2;
+        rc.sync_at = Clock::now();
+        rc.st = Reception::DECODING;
+        const bool ok = r.eom && !r.bytes.empty();
+        logf("rx: 110D %s %u bps at %.2f s of input: %zu bytes, %s%s%s; burst %llu", rc.label.c_str(), rc.rate,
+             double(seg0) / fs + r.acq_time, r.bytes.size(), r.eom ? "EOM found" : "no EOM",
+             note.empty() ? "" : ", ", note.c_str(), (unsigned long long)rc.id);
+        std::lock_guard<std::mutex> lk(M.mu);
+        if (!M.rx_sync(rc)) return;
+        M.rx_result(rc.id, ok, r.bytes);
+    });
+    std::vector<float> x;
+    if (!cfg.rx_110d) return;
+    while (g_audio_d.pop(x)) srx.push(std::vector<double>(x.begin(), x.end()));
+    srx.finish();
 }
 
 void rx_reader() {
@@ -2108,14 +2538,18 @@ void rx_reader() {
 [[noreturn]] void usage(const char* msg) {
     if (msg) fprintf(stderr, "m110_lan: %s\n", msg);
     fprintf(stderr,
-            "usage: m110_lan [--mode M] [--tx-out FILE|-] [--tx-format wav|raw] [--rx-in FILE|-]\n"
+            "usage: m110_lan [--mode M] [--mode-file PATH] [--tx-out FILE|-] [--tx-format wav|raw] [--rx-in FILE|-]\n"
             "                [--port P] [--rci-port P] [--udp-port P] [--bind ADDR]\n"
             "                [--duplex full|half-tx|half-rx] [--rx-fast] [--rx-gap S] [--rx-max S]\n"
             "                [--rx-threshold X] [--rx-low-quality]\n"
-            "                [--tx-lead S] [--tx-tail S] [--tx-queue BYTES] [--min-latency MS] [--max-latency MS]\n"
+            "                [--tx-lead S] [--tx-tail S] [--tx-queue BYTES] [--rx-queue BYTES] [--min-latency MS] [--max-latency MS]\n"
             "  --mode       transmit waveform: 75S 75L 150S 150L 300S 300L 600S 600L 1200S 1200L 2400S 2400L\n"
-            "               4800S (default 600S). 4800L and 110D waveforms are refused: no data path.\n"
+            "               4800S (default 600S), or a 110D waveform D<wid 0-13><U|S|M|L>, e.g. D3S.\n"
+            "               4800L is refused: no data path.\n"
             "               Appendix A gives the DTE no rate select: the mode is set here (A.5.1.2.1)\n"
+            "  --socket-mode data-only (default), synchronous or async-standard\n"
+            "  --async-data-bits 5|6|7|8, --async-stop-bits 1|2, --async-parity none|even|odd\n"
+            "               framing options apply only to async-standard\n"
             "  --tx-out     transmit audio: a WAV file per transmission (%%d in the name numbers them)\n"
             "               or - for raw s16le 48 kHz on stdout\n"
             "  --rx-in      receive audio: WAV (16-bit mono 48 kHz) or raw s16le 48 kHz; - is stdin\n"
@@ -2132,10 +2566,37 @@ void rx_reader() {
 }  // namespace
 
 int main(int argc, char** argv) {
+    bool async_options = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto val = [&]() -> std::string { if (++i >= argc) usage("missing value"); return argv[i]; };
         if (a == "--mode") cfg.mode_name = val();
+        else if (a == "--socket-mode") {
+            const auto mode = val();
+            if (mode == "data-only" || mode == "async-standard") {
+                cfg.socket_setup.sync = tcp::ASYNCHRONOUS;
+                cfg.socket_setup.mode = mode == "data-only" ? tcp::DATA_ONLY : tcp::STANDARD;
+            } else if (mode == "synchronous") {
+                cfg.socket_setup.sync = tcp::SYNCHRONOUS;
+            } else usage("invalid --socket-mode");
+        } else if (a == "--async-data-bits") {
+            const auto bits = val();
+            if (bits.size() != 1 || bits[0] < '5' || bits[0] > '8') usage("invalid --async-data-bits");
+            cfg.serial.data = unsigned(bits[0] - '0');
+            async_options = true;
+        } else if (a == "--async-stop-bits") {
+            const auto bits = val();
+            if (bits != "1" && bits != "2") usage("invalid --async-stop-bits");
+            cfg.serial.stops = unsigned(bits[0] - '0');
+            async_options = true;
+        } else if (a == "--async-parity") {
+            const auto parity = val();
+            if (parity != "none" && parity != "even" && parity != "odd") usage("invalid --async-parity");
+            cfg.serial.parity = parity != "none";
+            cfg.serial.odd = parity == "odd";
+            async_options = true;
+        }
+        else if (a == "--mode-file") cfg.mode_file = val();
         else if (a == "--tx-out") cfg.tx_out = val();
         else if (a == "--tx-format") cfg.tx_format = val();
         else if (a == "--rx-in") cfg.rx_in = val();
@@ -2154,6 +2615,11 @@ int main(int argc, char** argv) {
         else if (a == "--tx-lead") cfg.tx_lead = atof(val().c_str());
         else if (a == "--tx-tail") cfg.tx_tail = atof(val().c_str());
         else if (a == "--tx-queue") cfg.tx_queue = size_t(atol(val().c_str()));
+        else if (a == "--rx-queue") {
+            const long capacity = atol(val().c_str());
+            if (capacity <= 0) usage("--rx-queue must be positive");
+            cfg.rx_queue = size_t(capacity);
+        }
         else if (a == "--min-latency") cfg.min_latency_ms = uint32_t(atol(val().c_str()));
         else if (a == "--max-latency") cfg.max_latency_ms = uint32_t(atol(val().c_str()));
         else if (a == "--udp-set-timeout") cfg.udp_set_timeout = atof(val().c_str());
@@ -2166,13 +2632,33 @@ int main(int argc, char** argv) {
         } else if (a == "-h" || a == "--help") usage(nullptr);
         else usage(("unknown option " + a).c_str());
     }
-    auto m = kModes.find(cfg.mode_name);
-    if (m == kModes.end()) {
+    if (async_options && !cfg.serial_framed()) usage("async framing options require --socket-mode async-standard");
+    cfg.socket_setup.data_bits = uint8_t(cfg.serial.data - 5);
+    cfg.socket_setup.stop_bits = uint8_t(cfg.serial.stops - 1);
+    cfg.socket_setup.parity = !cfg.serial.parity ? tcp::NO_PARITY : cfg.serial.odd ? tcp::ODD : tcp::EVEN;
+    auto m = parse_wave(cfg.mode_name);
+    if (!m) {
         logf("transmit waveform %s is not supported: this modem has a data path for 75S 75L 150S 150L 300S "
-             "300L 600S 600L 1200S 1200L 2400S 2400L 4800S only", cfg.mode_name.c_str());
+             "300L 600S 600L 1200S 1200L 2400S 2400L 4800S, and for the 110D waveforms D<wid 0-13><U|S|M|L> "
+             "that Appendix D defines at 3 kHz", cfg.mode_name.c_str());
         return 2;
     }
-    cfg.mode = m->second;
+    cfg.rx_110d = m->d();
+    cfg.mode = m->d() ? Mode::M600_SHORT : m->a;
+    M.tx_wave = *m;
+    g_tx_d110 = m->d();
+    sigset_t reload_signals;
+    if (!cfg.mode_file.empty()) {
+        auto mode = load_tx_mode(cfg.mode_file);
+        if (!mode) usage("--mode-file must contain one supported transmit mode");
+        M.tx_wave = *mode;
+        g_tx_d110 = mode->d();
+        cfg.rx_110d = mode->d();
+        sigemptyset(&reload_signals);
+        sigaddset(&reload_signals, SIGHUP);
+        if (pthread_sigmask(SIG_BLOCK, &reload_signals, nullptr))
+            usage("cannot set up SIGHUP reload");
+    }
     if (cfg.tx_out.empty()) usage("--tx-out is required");
     if (cfg.tx_format.empty()) cfg.tx_format = cfg.tx_out == "-" ? "raw" : "wav";
     if (cfg.tx_format != "wav" && cfg.tx_format != "raw") usage("--tx-format takes wav or raw");
@@ -2195,14 +2681,16 @@ int main(int argc, char** argv) {
         return 1;
     }
     logf("ready: tcp %d, rci %d, udp %d, tx %s %u bps blocking factor %u", cfg.tcp_port, cfg.rci_port, cfg.udp_port,
-         cfg.mode_name.c_str(), unsigned(mode_bitrate(cfg.mode)), blocking_factor(cfg.mode));
+         wave_name(M.tx_wave).c_str(), unsigned(wave_rate(M.tx_wave)), wave_bf(M.tx_wave));
 
     std::thread(accept_loop, tl, rl).detach();
     std::thread(udp_loop).detach();
     std::thread(timer_loop).detach();
+    if (!cfg.mode_file.empty()) std::thread(mode_reload_loop, reload_signals).detach();
     std::thread(tx_loop).detach();
     std::thread(rx_decode).detach();
     std::thread(rx_scan).detach();
+    std::thread(rx_d110).detach();
     std::thread rx(rx_reader);
     // wake the reader of a file input when a DTE arrives
     std::thread([] {

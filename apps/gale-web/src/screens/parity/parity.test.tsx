@@ -1,6 +1,7 @@
 // gale-term parity, the main screen and frame (A1-A10) against the stub core: the header's state
 // word, the start screen's panels, the status strip's radio parts, DETAILS, SETTINGS, HELP and
 // NO-DATA. Every one of them only reads.
+import { t as expectedSheetText, t } from '../../sheet';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../../App';
@@ -12,7 +13,12 @@ import { noDataWhy, radioState, stripParts } from '../../frame/radio-state';
 import { contactRows, contactText, incomingPanel, logLineText, receivedRows, signalParts } from '../main/panels';
 import { notServedByCore, setNoFile, settingRows } from './Settings';
 import { stateLegend } from './Help';
-import { heardText } from '../radio/common';
+import { agoText, heardText } from '../radio/common';
+
+const holdWhy = () => t('rstate.holding-window', { window: 2 }) + t('rstate.hold-left', { s: 300 });
+const clockStrip = () => t('strip.clock-wwv', { age: t('rstate.age-min', { n: 10 }) });
+const channelStrip = () => t('sig-ch.window', { name: 'PRAC-A', more: t('sig-ch.more', { n: 1 }), window: 1, windows: 3 });
+const sinadStrip = (quality: string) => t('sig-sinad', { quality });
 
 afterEach(() => {
   cleanup();
@@ -41,8 +47,8 @@ describe('the state word (gale_term.py:1385-1431)', () => {
   it('No data beats Incoming beats Hold beats Scanning beats No radio beats Idle', () => {
     const store = { store: { root: '/srv/x', mounted: false, why: 'the store drive is not mounted on /srv/x' } };
     expect(radioState(ok({ view: 'incoming', reachable: true, ...store }), null).word).toBe('No data');
-    expect(radioState(ok({ view: 'incoming', reachable: true, incoming: { caller: 'AAM492', channel: 'PRAC-A' } }), null)).toMatchObject({ word: 'Incoming', why: 'a call from AAM492 on PRAC-A' });
-    expect(radioState(ok({ view: 'hold', reachable: true, scanner: { window: 2, hold: { window: 2, left_s: 300 } } }), null)).toMatchObject({ word: 'Hold', why: 'holding window 2, 300 s left' });
+    expect(radioState(ok({ view: 'incoming', reachable: true, incoming: { caller: 'AAM492', channel: 'PRAC-A' } }), null)).toMatchObject({ word: 'Incoming', why: t('rstate.call-from', { caller: 'AAM492', channel: 'PRAC-A' }) });
+    expect(radioState(ok({ view: 'hold', reachable: true, scanner: { window: 2, hold: { window: 2, left_s: 300 } } }), null)).toMatchObject({ word: 'Hold', why: holdWhy() });
     expect(radioState(ok({ view: 'recording', reachable: true, scanner: { hold: { window: 1 } } }), null).word).toBe('Hold');
     expect(radioState(ok({ view: 'scanning', reachable: true }), null).word).toBe('Scanning');
     const noRadio = ok({ radio: { available: true, radio: 'no radio', why: 'no RSP2 on USB' }, scanner_log: { available: true, state: 'stopped' } });
@@ -51,8 +57,8 @@ describe('the state word (gale_term.py:1385-1431)', () => {
   });
   it('the scanner log or the engine count as up without the socket, as gale-term reads them', () => {
     const none = { ok: true, view: 'no scanner', source: false };
-    expect(radioState(none, { ok: true, scanner_log: { available: true, state: 'running' } })).toMatchObject({ word: 'Scanning', why: 'scanner log: running' });
-    expect(radioState(none, { ok: true, engine: { available: true, connected: true } })).toMatchObject({ word: 'Scanning', why: 'engine: front end connected' });
+    expect(radioState(none, { ok: true, scanner_log: { available: true, state: 'running' } })).toMatchObject({ word: 'Scanning', why: expectedSheetText('rstate.scanner-log-running') });
+    expect(radioState(none, { ok: true, engine: { available: true, connected: true } })).toMatchObject({ word: 'Scanning', why: expectedSheetText('rstate.engine-connected') });
   });
   it('a core with no radio calls is Idle and says so; nothing read yet is no word', () => {
     const no = { ok: false, error: 'unknown cmd scanner_status' };
@@ -60,15 +66,15 @@ describe('the state word (gale_term.py:1385-1431)', () => {
     expect(radioState(null, null).word).toBeNull();
     expect(noDataWhy({ ok: true, store: { root: '/r', mounted: true } })).toBeNull();
     // Review B1: never the root, and the core's why only when it holds no path.
-    expect(noDataWhy({ ok: true, store: { root: '/srv/s', mounted: false } })).toBe('store not mounted');
-    expect(noDataWhy({ ok: true, store: { root: '/srv/s', mounted: false, why: 'not mounted on /srv/s' } })).toBe('store not mounted');
-    expect(noDataWhy({ ok: true, store: { root: '/srv/s', mounted: false, writable: false } })).toBe('store not writable');
+    expect(noDataWhy({ ok: true, store: { root: '/srv/s', mounted: false } })).toBe(expectedSheetText('rstate.store-not-mounted'));
+    expect(noDataWhy({ ok: true, store: { root: '/srv/s', mounted: false, why: 'not mounted on /srv/s' } })).toBe(expectedSheetText('rstate.store-not-mounted'));
+    expect(noDataWhy({ ok: true, store: { root: '/srv/s', mounted: false, writable: false } })).toBe(expectedSheetText('rstate.store-not-writable'));
     expect(noDataWhy({ ok: true, store: { root: '/srv/s', mounted: false, why: 'the drive is not there' } })).toBe('the drive is not there');
   });
   it('names sustained idle CPU load and clears the notice with the next health reply', () => {
     const h = { ok: true, idle_cpu: { process: 'bench-worker' } };
     const strip = (reply: typeof h) => stripParts(reply, radioState(null, reply));
-    expect(strip(h)).toContainEqual({ key: 'idle-cpu', text: 'High CPU while idle · bench-worker', bad: true });
+    expect(strip(h)).toContainEqual({ key: 'idle-cpu', text: t('strip.idle-cpu', { process: 'bench-worker' }), bad: true });
     expect(strip({ ok: true, idle_cpu: { process: '' } }).some((p) => p.key === 'idle-cpu')).toBe(false);
   });
   it('the status strip parts: clock, WWV sync, GPS, health, overloads, lost-sample words', () => {
@@ -80,9 +86,12 @@ describe('the state word (gale_term.py:1385-1431)', () => {
       words_last_hour: { available: true, gaps: 2 },
     };
     const parts = stripParts(h, radioState({ ok: true, view: 'scanning', reachable: true }, h));
-    expect(parts.map((p) => p.text)).toEqual(['clock set, WWV 10 min', 'WWV sync 4 min', 'GPS fix 9 sats', 'health ok', '4 overload/restart', '2 lost-sample words/h']);
+    expect(parts.map((p) => p.text)).toEqual([
+      clockStrip(), t('strip.wwv-sync', { min: 4 }), t('strip.gps-fix-sats', { sats: 9 }),
+      t('strip.health', { state: 'ok' }), t('strip.overloads', { n: 4 }), t('strip.gaps', { n: 2 }),
+    ]);
     const bad = stripParts({ ok: true, clock: { set_by: 'none', gps: { available: true, fresh: false, age_s: 120 } }, health: { available: false } }, radioState(null, null));
-    expect(bad.map((p) => [p.text, p.bad])).toEqual([['clock not set', true], ['GPS stale 2 min', true], ['health no data', false]]);
+    expect(bad.map((p) => [p.text, p.bad])).toEqual([[expectedSheetText('strip.clock-not-set'), true], [t('strip.gps-stale', { age: t('rstate.age-min', { n: 2 }) }), true], [expectedSheetText('strip.health-no-data'), false]]);
   });
 });
 
@@ -101,18 +110,18 @@ describe('the start screen panels (gale_term.py:1432-1446, 1641-1700, 1801-1822)
     const rs = radioState({ ok: true, view: 'incoming', reachable: true }, null);
     const p = incomingPanel(rs, null, feed, heard, NOW);
     expect(p.title).toBe('Incoming');
-    expect(p.rows[0].text).toBe('INCOMING CALL  AAM492 -> AAM491');
+    expect(p.rows[0].text).toBe(t('inc-call', { caller: 'AAM492', to: 'AAM491' }));
     expect(p.rows[1].text).toMatch(/PRAC-A, 16\.0\/24, 20 s ago  Net Control$/);
     const inbox = { ok: true, messages: [{ id: 'AAM493-7', from: 'AAM493', prec: 'R', type: 'GENADMIN', created_at: NOW - 300 }, { id: 'DEC-1', from: 'UNKNOWN', unverified: true, created_at: NOW - 900 }] };
     const rows = receivedRows(feed, inbox, NOW);
-    expect(rows.map((r) => `${r.source} ${r.from} ${r.what}`)).toEqual(['MSG AAM493 R GENADMIN AAM493-7', 'AMD AAM492 PRACTICE NET AT 1900Z', 'MODEM UNKNOWN DEC-1 · no content check']);
+    expect(rows.map((r) => `${r.source} ${r.from} ${r.what}`)).toEqual(['MSG AAM493 R GENADMIN AAM493-7', 'AMD AAM492 PRACTICE NET AT 1900Z', 'MODEM UNKNOWN ' + t('main-received-nocheck', { id: 'DEC-1' })]);
     expect(logLineText({ ts: 1795600000, id: 'AAM491-3', text: 'queued  ROUTINE\nfor AAM492' })).toMatch(/^\d\d:\d\dZ AAM491-3 queued ROUTINE for AAM492$/);
   });
   it('Scanning shows the window by its channel names; No radio and Idle say why', () => {
     const sc = { ok: true, view: 'scanning', reachable: true, scanner: { state: 'scan', window: 2, windows: 3, channels: ['PRAC-C'] } };
     const p = incomingPanel(radioState(sc, null), sc, null, null, NOW);
     expect(p.title).toBe('Scanning');
-    expect(p.rows.map((r) => r.text)).toEqual(['Scanning - waiting for incoming calls...', 'window 2/3: PRAC-C']);
+    expect(p.rows.map((r) => r.text)).toEqual([expectedSheetText('inc-scanning'), 'window 2/3: PRAC-C']);
     const nr = { ok: true, radio: { radio: 'no radio', why: 'no RSP2 on USB' } };
     expect(incomingPanel(radioState({ ok: true, view: 'no scanner', source: false }, nr), null, null, null, NOW).rows[0].text).toBe('No radio - no RSP2 on USB');
   });
@@ -149,9 +158,9 @@ describe('the start screen panels (gale_term.py:1432-1446, 1641-1700, 1801-1822)
     const sc = { ok: true, scanner: { state: 'scan', window: 1, windows: 3, channels: ['PRAC-A', 'PRAC-B'] } };
     const feed = { ok: true, last_word: { sinad: 14.1, channel: 'PRAC-A', signal_sinad_score: 0, signal_sinad_valid: true } };
     const h = { ok: true, clock: { set_by: 'wwv', wwv: { age_s: 600, stale: false } } };
-    expect(signalParts(sc, feed, h).map((x) => x.text)).toEqual(['CH PRAC-A +1 w1/3', 'SINAD 14.1/0', 'SYNC WWV 10 min ago']);
-    expect(signalParts({ ok: true, scanner: { state: 'wwv' } }, null, { ok: true, clock: { set_by: 'none' } }).map((x) => x.text)).toEqual(['CH WWV block', 'SINAD -/?', 'SYNC WWV syncing']);
-    expect(signalParts(null, null, null).map((x) => x.text)).toEqual(['CH -', 'SINAD -/?', 'SYNC -']);
+    expect(signalParts(sc, feed, h).map((x) => x.text)).toEqual([channelStrip(), sinadStrip('14.1/0'), t('sig-sync.wwv', { ago: agoText(600), stale: '' })]);
+    expect(signalParts({ ok: true, scanner: { state: 'wwv' } }, null, { ok: true, clock: { set_by: 'none' } }).map((x) => x.text)).toEqual([expectedSheetText('sig-ch.wwv'), sinadStrip('-/?'), t('sig-sync.syncing', { min: '' })]);
+    expect(signalParts(null, null, null).map((x) => x.text)).toEqual([t('sig-ch'), sinadStrip('-/?'), t('sig-sync')]);
   });
 });
 
@@ -165,13 +174,13 @@ describe('the start screen and the frame, in the App', () => {
     await waitFor(() => expect(screen.getAllByTestId('recv-AMD')[0].textContent).toMatch(/AAM492 AMD PRACTICE NET AT 1900Z/));
     await waitFor(() => expect(screen.getAllByTestId('recv-MSG').length).toBeGreaterThan(0));
     await waitFor(() => expect(screen.getByTestId('main-log').textContent).toMatch(/practice log line for the start screen/));
-    expect(screen.getByTestId('sig-ch').textContent).toBe('CH PRAC-A +1 w1/3');
-    await waitFor(() => expect(screen.getByTestId('sig-sinad').textContent).toBe('SINAD 16.0/24'));
-    await waitFor(() => expect(screen.getByTestId('st-clock').textContent).toBe('clock set, WWV 10 min'));
-    expect(screen.getByTestId('st-gps').textContent).toBe('GPS fix 9 sats');
-    expect(screen.getByTestId('st-health').textContent).toBe('health ok');
-    expect(screen.getByTestId('st-overloads').textContent).toBe('3 overload/restart');
-    expect(screen.getByTestId('st-gaps').textContent).toBe('2 lost-sample words/h');
+    expect(screen.getByTestId('sig-ch').textContent).toBe(channelStrip());
+    await waitFor(() => expect(screen.getByTestId('sig-sinad').textContent).toBe(sinadStrip('16.0/24')));
+    await waitFor(() => expect(screen.getByTestId('st-clock').textContent).toBe(clockStrip()));
+    expect(screen.getByTestId('st-gps').textContent).toBe(expectedSheetText('strip.gps-fix-sats', { sats: '9' }));
+    expect(screen.getByTestId('st-health').textContent).toBe(t('strip.health', { state: 'ok' }));
+    expect(screen.getByTestId('st-overloads').textContent).toBe(expectedSheetText('strip.overloads', { n: '3' }));
+    expect(screen.getByTestId('st-gaps').textContent).toBe(expectedSheetText('strip.gaps', { n: '2' }));
     expect(bodyText()).not.toMatch(/\b\d{3,5}\.\d{1,3}\b|[kM]Hz/);
     expect(changes(core)).toEqual([]);
   });
@@ -193,8 +202,9 @@ describe('the start screen and the frame, in the App', () => {
       const contacts = screen.getByTestId('main-contacts');
       const call = screen.getByTestId('main-call');
       expect(contacts.nextElementSibling).toBe(call);
-      expect(screen.getByTestId('call-inactive').textContent).toBe('[ Call ]');
-      expect(screen.getByTestId('call-none').textContent).toBe('no call in progress');
+      expect(screen.getByTestId('call-inactive').textContent).toBe(expectedSheetText('call-inactive'));
+      // The new profile says "Last call: none" where classic says "no call in progress" (the link is on the strip).
+      await waitFor(() => expect(screen.getByTestId('main-last-call').textContent).toBe(expectedSheetText('main-last-call.none')));
       expect(changes(core)).toEqual([]);
       cleanup();
     }
@@ -206,7 +216,7 @@ describe('the start screen and the frame, in the App', () => {
     core.radio.hold = { window: 2, left_s: 300 };
     setup({}, core);
     await waitFor(() => expect(screen.getByTestId('state-word').getAttribute('data-state')).toBe('Hold'));
-    expect(screen.getByTestId('inc-scanning').textContent).toMatch(/^Holding - holding window 2, 300 s left/);
+    expect(screen.getByTestId('inc-scanning').textContent).toBe(t('inc-scanning.hold', { why: holdWhy() }));
     cleanup();
     const idle = stub();
     idle.radio.socket = false;
@@ -236,24 +246,24 @@ describe('the start screen and the frame, in the App', () => {
     expect(id()).toBe('DETAILS');
     expect(changes(core)).toEqual([]);
   });
-  it('SETTINGS (x, Station setup): read only, each line the core does not serve says so', async () => {
+  it('DETAILS (new profile): what this box runs with is read only, each line the core does not serve says so', async () => {
     const { core } = setup({ layer: 'station' });
-    key('x');
-    expect(id()).toBe('SETTINGS');
-    await waitFor(() => expect(screen.getByTestId('set-words').textContent).toBe('Word logset'));
-    // Review B1: no path, socket, plan file name or store root anywhere on the screen.
-    expect(screen.getByTestId('screen-SETTINGS').textContent).not.toMatch(/\//);
-    expect(screen.getByTestId('screen-SETTINGS').textContent).not.toMatch(/words-2026|day\b|scan\.plan/);
+    key('n');
+    expect(id()).toBe('DETAILS');
+    await waitFor(() => expect(screen.getByTestId('set-words').textContent).toBe(t('set-words.label') + t('set.set')));
+    // Review B1: no path, socket, plan file name or store root in the table.
+    expect(screen.getByTestId('settings-table').textContent).not.toMatch(/\//);
+    expect(screen.getByTestId('settings-table').textContent).not.toMatch(/words-2026|day\b|scan\.plan/);
     // 4477ef6: the Audio device row is gone (the core will not serve it); the rows the core serves are drawn.
     expect(screen.queryByTestId('set-audio')).toBeNull();
     expect(screen.getByTestId('set-own_addresses').textContent).toMatch(/Own addresses.*station AAM491/);
     expect(screen.getByTestId('set-own_addresses').getAttribute('data-served')).toBe('true');
     expect(screen.getByTestId('set-stale').textContent).toMatch(/Stale after.*clock 8 h 0 min, GPS 10 s, health 15 min, engine 60 s, scanner 2 min/);
-    expect(screen.getByTestId('set-send_queue').textContent).toBe('Send queue folderset, there');
-    expect(screen.getByTestId('set-plan_labels').textContent).toBe('Scan plan labels12 channel(s) labelled');
+    expect(screen.getByTestId('set-send_queue').textContent).toBe(t('set-send_queue.label') + t('set-send_queue.there'));
+    expect(screen.getByTestId('set-plan_labels').textContent).toBe(t('set-plan_labels.label') + t('set-plan_labels.count', { n: 12 }));
     expect(screen.getByTestId('set-favourite_count').textContent).toMatch(/2 station\(s\)/);
     expect(screen.getByTestId('set-route').textContent).toMatch(/Send route/);
-    expect(screen.getByTestId('screen-SETTINGS').querySelectorAll('input, textarea, select')).toHaveLength(0);
+    expect(screen.getByTestId('screen-DETAILS').querySelectorAll('input, textarea, select')).toHaveLength(0);
     expect(changes(core)).toEqual([]);
   });
   it('settingRows: a source is set, not set or not served, never its path (review B1)', () => {
@@ -266,7 +276,7 @@ describe('the start screen and the frame, in the App', () => {
     });
     for (const r of full) expect(r.value, r.key).not.toMatch(/\/|ale-scan|day\.plan|words-2026|health\.json|srv/);
     const v = Object.fromEntries(full.map((r) => [r.key, r.value]));
-    expect(v).toMatchObject({ control: 'set', plan: 'set', words: 'set', wwv_dir: 'set', gps: 'not set', health: 'set', captures: 'not set', store: 'set, mounted', own_address: 'set', favourites: 'set', lqa: 'set' });
+    expect(v).toMatchObject({ control: t('set.set'), plan: t('set.set'), words: t('set.set'), wwv_dir: t('set.set'), gps: t('set.not-set'), health: t('set.set'), captures: t('set.not-set'), store: expectedSheetText('set-store.mounted'), own_address: t('set.set'), favourites: t('set.set'), lqa: t('set.set') });
     expect(v.audio).toBeUndefined();
     const rows = settingRows({ status: null, feed: null, heard: null, health: null, captures: null });
     expect(rows.filter((r) => !r.served).map((r) => r.key)).toEqual(expect.arrayContaining(['own_address', 'own_addresses', 'send_queue', 'stale', 'plan_labels', 'wwv_dir', 'plan', 'captures']));
@@ -280,8 +290,8 @@ describe('the start screen and the frame, in the App', () => {
     const v = Object.fromEntries(rows.map((r) => [r.key, r]));
     expect(v.own_addresses).toMatchObject({ value: 'station AAM491; alpha AAM491, AAM492; beta no file', served: true });
     expect(v.stale.value).toBe('clock 8 h 0 min, GPS 10 s, health 15 min, engine 60 s, scanner 2 min');
-    expect(v.send_queue).toMatchObject({ value: "not available: this station's link has no send queue folder", served: true });
-    expect(v.plan_labels.value).toBe('7 channel(s) labelled');
+    expect(v.send_queue).toMatchObject({ value: t('radio.not-available', { why: "this station's link has no send queue folder" }), served: true });
+    expect(v.plan_labels.value).toBe(t('set-plan_labels.count', { n: 7 }));
     expect(v.audio).toBeUndefined();
     // A core before 4477ef6 serves none of them, and each says so.
     const old = settingRows({ status: null, heard: null, captures: null, feed: { ok: true }, health: { ok: true, sources: {} } });
@@ -291,7 +301,7 @@ describe('the start screen and the frame, in the App', () => {
     const core = stub();
     core.radio.txs = core.radio.txs.filter((x) => !x.called.includes('AAM491'));
     setup({}, core);
-    await waitFor(() => expect(screen.getByTestId('inc-own').textContent).toMatch(/^own addresses: station AAM491/));
+    await waitFor(() => expect(screen.getByTestId('inc-own').textContent).toMatch(new RegExp(t('inc-own', { addresses: '\u0000' }).split('\u0000').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*AAM491.*'))));
     expect(screen.getByTestId('inc-own').textContent).not.toMatch(/the addresses are not served/);
   });
   it('MAIN: a core that does not serve own_addresses keeps the older line', async () => {
@@ -299,7 +309,7 @@ describe('the start screen and the frame, in the App', () => {
     core.radio.ownAddressesServed = false;
     core.radio.txs = core.radio.txs.filter((x) => !x.called.includes('AAM491'));
     setup({}, core);
-    await waitFor(() => expect(screen.getByTestId('inc-own').textContent).toMatch(/^own address: set \(this core does not serve the addresses\)/));
+    await waitFor(() => expect(screen.getByTestId('inc-own').textContent).toBe(t('inc-own.set')));
   });
   it('settingRows: a source set with no file says so, as HEALTH does (walk defect 12)', () => {
     const rows = settingRows({
@@ -314,7 +324,7 @@ describe('the start screen and the frame, in the App', () => {
     setup({ layer: 'station', screen: 'RADIO' });
     key('F1', { shiftKey: true });
     expect(id()).toBe('HELP');
-    expect(screen.getByTestId('help-from').textContent).toMatch(/The scanner \(RADIO\)/);
+    expect(screen.getByTestId('help-from').textContent).toBe(t('help-from', { screen: t('screen-RADIO') }));
     expect(screen.getByTestId('help-own').textContent).toMatch(/hHold/);
     for (const [w] of stateLegend()) expect(screen.getByTestId('help-states').textContent).toContain(w.toUpperCase());
     expect(screen.getByTestId('help-frame').textContent).toMatch(/Shift\+F1/);
@@ -335,14 +345,14 @@ describe('the start screen and the frame, in the App', () => {
     setup({}, core);
     await waitFor(() => expect(id()).toBe('NO-DATA'));
     // Review B1: the store root is never shown, nor a reason that holds a path.
-    expect(screen.getByTestId('nodata-why').textContent).toBe('store not mounted');
+    expect(screen.getByTestId('nodata-why').textContent).toBe(expectedSheetText('rstate.store-not-mounted'));
     expect(document.body.textContent).not.toMatch(/practice-store/);
-    expect(screen.getByTestId('state-word').textContent).toBe('* NO DATA');
+    expect(screen.getByTestId('state-word').textContent).toBe(expectedSheetText('no-data-title'));
     key('Enter');
     expect(id()).toBe('MAIN');
     key('o');
     expect(id()).toBe('MSG-OUTBOX');
-    expect(screen.getByTestId('nodata-band').textContent).toMatch(/^NO DATA: store not mounted\./);
+    expect(screen.getByTestId('nodata-band').textContent).toBe(t('band.no-data', { why: t('rstate.store-not-mounted') }));
     fireEvent.click(screen.getByTestId('nodata-band'));
     expect(id()).toBe('NO-DATA');
     // Not opened by itself from another screen: nothing typed there is lost.

@@ -32,6 +32,72 @@ export interface VoiceCase {
   clip: string;
   /** The far core's id for the clip's decode: DEC- and its sha256's first 12 (core.cpp decode_in). */
   decoded: string;
+  /**
+   * How the far station's clip is found. exact (the default, T1's clean air): the row `decoded`, the clip byte for byte.
+   * message (on the air, #164): the clip of this send, whatever bytes the air gave it (receivedClip).
+   */
+  match?: 'exact' | 'message';
+  /** The run's service: message matching reads it in the far reception. */
+  service?: string;
+}
+
+/**
+ * What message matching reads (#164): the far core records no sender and no serial for a voice clip (its DEC- row has
+ * no source, and the clip carries no message id), so the clip of a send is the far core's one in-box DEC- row that is
+ * new since the send and whose reception gives these.
+ */
+export const RECEIVED_MATCH = 'new since the send, reception.report controller, reception.service, reception.voice.profile';
+
+type InRow = { id: string; reception: Record<string, unknown> | null };
+
+/** The far core's in-box DEC- ids now: the send's clip is one that is not among them. */
+export async function inboxDecodes(b: Pick<Station, 'api'>): Promise<Set<string>> {
+  const rows = ((await b.api.call('list', { limit: '1000' })).messages as Row[] | undefined) ?? [];
+  return new Set(rows.filter((m) => m.direction === 'in' && String(m.id).startsWith('DEC-')).map((m) => m.id));
+}
+
+/** The rows of `rows` that are this send's clip by RECEIVED_MATCH. */
+export function clipRows(rows: InRow[], before: Set<string>, service: string, profile: string): string[] {
+  return rows.filter((r) => {
+    const rec = r.reception ?? {};
+    const voice = (rec.voice ?? {}) as Record<string, unknown>;
+    return !before.has(r.id) && rec.report === 'controller' && rec.service === service && voice.profile === profile;
+  }).map((r) => r.id);
+}
+
+/**
+ * The far core's clip of this send (message matching): waits until exactly one new DEC- row matches RECEIVED_MATCH,
+ * and gives its id. More than one fails at once as ambiguous; none by the cap fails as zero rows. Each failure names
+ * which, and the fields it matched on.
+ */
+export async function receivedClip(b: Pick<Station, 'name' | 'api'>, service: string, profile: string,
+  before: Set<string>, capMs = CAP_MS): Promise<string> {
+  const reception = new Map<string, Record<string, unknown> | null>();
+  let seen: string[] = [];
+  const found = await until(`${b.name}: the far core has this send's clip`, async () => {
+    const now = await inboxDecodes(b);
+    const rows: InRow[] = [];
+    for (const id of now) {
+      if (before.has(id)) continue;
+      // a reception waits for the controller's report: read again until it is controller
+      if ((reception.get(id) as Record<string, unknown> | undefined)?.report !== 'controller') {
+        const got = await b.api.call('get', { id });
+        reception.set(id, got.ok === true ? (got.reception as Record<string, unknown> | null) ?? null : null);
+      }
+      rows.push({ id, reception: reception.get(id) ?? null });
+    }
+    seen = rows.map((r) => r.id);
+    const ids = clipRows(rows, before, service, profile);
+    if (ids.length > 1)
+      throw new Error(`${b.name}: ambiguous: ${ids.length} rows match this send's clip (${ids.join(', ')}), matched on ${RECEIVED_MATCH}`);
+    return ids.length === 1 ? ids[0] : false;
+  }, capMs, async () => ({ newDecodes: seen }), ).catch((e: unknown) => {
+    const why = String(e instanceof Error ? e.message : e);
+    if (why.includes('ambiguous')) throw e;
+    throw new Error(`${b.name}: zero rows match this send's clip (new DEC- rows: ${seen.join(', ') || 'none'}), ` +
+      `matched on ${RECEIVED_MATCH} in ${service}, profile ${profile} (${why})`);
+  });
+  return found;
 }
 
 export interface VoiceCaseResult {
@@ -40,6 +106,8 @@ export interface VoiceCaseResult {
   ok: boolean;
   /** From y on the send question to the far core's playback-ready (voice_audio answers), in ms; null when not reached. */
   ready_ms: number | null;
+  /** The far core's id for the clip it got: `decoded`, or under message matching the row receivedClip found. */
+  received: string | null;
   steps: StepResult[];
 }
 
@@ -162,6 +230,11 @@ async function sentLocally(a: Station, id: string): Promise<string> {
   return `${id} ${state}`;
 }
 
+/** The failure line of the voice step: whether the clip arrived at the far core, and whether it decoded (issue #118). */
+export function voiceFailure(name: string, arrived: boolean, decoder: string): string {
+  return arrived ? `${name}: clip arrived, speech not decoded (${decoder})` : `${name}: clip did not arrive at the far core, speech not decoded`;
+}
+
 /** The far station's half: the core's playback-ready, then MSG-INBOX, the row, Enter, and Play speech. */
 export async function waitForSpeech(b: Pick<Station, 'name' | 'api'>, decoded: string, at: number): Promise<number> {
   let arrived = false;
@@ -175,18 +248,21 @@ export async function waitForSpeech(b: Pick<Station, 'name' | 'api'>, decoded: s
     if (!['no live speech for this message', 'the voice decoder is busy'].includes(decoder))
       throw new Error(`${b.name}: clip arrived, speech decode failed: ${decoder}`);
     return false;
-  }, CAP_MS, async () => ({ expectedClipArrived: arrived, speechDecoded: false, decoder }));
+  }, CAP_MS, async () => ({ expectedClipArrived: arrived, speechDecoded: false, decoder })).catch((e) => {
+    const m = String(e instanceof Error ? e.message : e);
+    throw new Error(m.includes(': not within ') ? `${voiceFailure(b.name, arrived, decoder)}; ${m}` : m);
+  });
   return Date.now() - at;
 }
 
-async function openClip(b: Station, c: VoiceCase, W: number): Promise<string> {
+async function openClip(b: Station, c: VoiceCase, id: string, W: number): Promise<string> {
   if ((await screenId(b.ui)) === 'MSG-INBOX') await goTo(b.ui, 'MSG-OUTBOX');
   await goTo(b.ui, 'MSG-INBOX');
-  await until(`${b.name}: MSG-INBOX shows ${c.decoded}`, async () => !!(await row(b.ui, 'MSG-INBOX', c.decoded)), W, () => row(b.ui, 'MSG-INBOX', c.decoded));
-  await select(b, 'MSG-INBOX', c.decoded);
+  await until(`${b.name}: MSG-INBOX shows ${id}`, async () => !!(await row(b.ui, 'MSG-INBOX', id)), W, () => row(b.ui, 'MSG-INBOX', id));
+  await select(b, 'MSG-INBOX', id);
   await b.ui.key(SCREEN_KEYS['MSG-INBOX'].read.key);
   const title = () => b.ui.evaluate<string | null>(`document.querySelector(${js(`${sel('screen-MSG-VIEW')} h1`)})?.textContent ?? null`);
-  await until(`${b.name}: MSG-VIEW is ${c.decoded}'s`, async () => (await screenId(b.ui)) === 'MSG-VIEW' && isViewOf(await title(), c.decoded), W, title);
+  await until(`${b.name}: MSG-VIEW is ${id}'s`, async () => (await screenId(b.ui)) === 'MSG-VIEW' && isViewOf(await title(), id), W, title);
   const shown = await until(`${b.name}: MSG-VIEW shows ${c.name} speech`, async () => {
     const t = await text(b.ui, 'view-voice');
     return t?.includes(words('view-voice-name', { name: c.name })) ? t : false;
@@ -214,8 +290,10 @@ async function play(b: Station, W: number): Promise<string> {
 export async function voiceCase(a: Station, b: Station, c: VoiceCase, W: number, dir: string): Promise<VoiceCaseResult> {
   const steps: StepResult[] = [];
   let ready: number | null = null;
+  let received: string | null = null;
   let id = '';
   let at = 0;
+  let before = new Set<string>();
   const step = async (name: string, fn: () => Promise<string>): Promise<boolean> => {
     const t0 = Date.now();
     try {
@@ -229,12 +307,23 @@ export async function voiceCase(a: Station, b: Station, c: VoiceCase, W: number,
       return false;
     }
   };
-  const ok = await step(VOICE_STEPS[0], async () => { const r = await send(a, b, c, W); id = r.id; at = r.at; return r.note; })
+  const byMessage = c.match === 'message';
+  const ok = await step(VOICE_STEPS[0], async () => {
+    if (byMessage) before = await inboxDecodes(b);   // the far in-box before the send: its clip is new since
+    const r = await send(a, b, c, W); id = r.id; at = r.at; return r.note;
+  })
     && await step(VOICE_STEPS[1], () => sentLocally(a, id))
-    && await step(VOICE_STEPS[2], async () => { ready = await waitForSpeech(b, c.decoded, at); return `${ready} ms after y`; })
-    && await step(VOICE_STEPS[3], () => openClip(b, c, W))
+    && await step(VOICE_STEPS[2], async () => {
+      const got = byMessage ? await receivedClip(b, c.service ?? '', c.profile, before) : c.decoded;
+      ready = await waitForSpeech(b, got, at);
+      received = got;
+      const how = byMessage ? (got === c.decoded ? `${got}, byte for byte the clip sent` :
+        `${got}, the clip of ${id} (its bytes differ from the clip sent, ${c.decoded}); matched on ${RECEIVED_MATCH}`) : got;
+      return `${how}; ${ready} ms after y`;
+    })
+    && await step(VOICE_STEPS[3], () => openClip(b, c, received ?? c.decoded, W))
     && await step(VOICE_STEPS[4], () => play(b, W));
-  return { direction: c.direction, profile: c.profile, ok, ready_ms: ready, steps };
+  return { direction: c.direction, profile: c.profile, ok, ready_ms: ready, received, steps };
 }
 
 /** Every case in order, each from its direction's sender; a failed case does not stop the next. */

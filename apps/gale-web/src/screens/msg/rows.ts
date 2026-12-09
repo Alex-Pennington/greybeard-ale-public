@@ -5,7 +5,7 @@
 import type { CoreReply } from '../../core/types';
 import { hideFreqs } from '../../core/paths';
 import { dash, heardHead, unknown } from './text';
-import { fmt, t } from '../../sheet';
+import { fmt, sheet, t } from '../../sheet';
 import { decodeBytesNote, NO_CHECK_WHY, noCheckLine } from '../check';
 
 export interface MsgRow {
@@ -33,6 +33,8 @@ export interface MsgRow {
   created_at?: number;
   qsl?: string[];
   attempts?: number;
+  /** A modem decode's heard block (docs/api.md, heard): modem, channel label, radio, size, text or bytes. */
+  heard?: { waveform?: string; mode?: string; channel?: string; radio?: string; bytes?: number; text?: boolean };
   /** A modem decode (appliance-core 80f5721): `unverified: true`, core_state unverified. */
   unverified?: boolean;
   /** Its service (`service`; `world` for one release): nothing is sent or answered across services. */
@@ -170,6 +172,37 @@ export function outStateHelp(m: MsgRow): string {
   }
   const state = String(m.core_state ?? m.state ?? '').toLowerCase();
   return OUT_HELP_STATES.includes(state) ? t(`out-state-help-${state}`) : '';
+}
+
+/**
+ * Whether this profile draws the "Arrived?" marks (the new profile): both profiles carry the entries
+ * (the sheets hold the same tags); classic's switch, arrived.on, is empty and classic keeps its State and
+ * Station receipt columns (decode.ts namesDecode is the same kind of switch).
+ */
+export const arrivedOn = (): boolean => !!sheet().text['arrived.on'];
+
+/** Whether this profile writes MSG-VIEW's head as the message heading (view-heading.on, the same kind of switch). */
+export const headingOn = (): boolean => !!sheet().text['view-heading.on'];
+
+/**
+ * The three marks of "Arrived?", each from its own core field, kept apart (PLAN.md, Choices made, E4):
+ *  - the frame ACK (STANAG 5066 node to node): core_state acked is yes, unacked is no, any other state is "-";
+ *  - delivery (the client to client side, Data Delivery Confirmation): delivered, or core_state delivered (5066 ARQ), else delivery_state;
+ *  - the station receipt (ACP 131 QSL): the core's `receipt`, who and when.
+ */
+export function ackMark(m: Pick<MsgRow, 'core_state' | 'state'>): string {
+  const s = String(m.core_state ?? m.state ?? '').toLowerCase();
+  return s === 'acked' ? t('arrived-yes') : s === 'unacked' ? t('arrived-no') : dash();
+}
+
+export function deliveryMark(m: Pick<MsgRow, 'core_state' | 'state' | 'delivered' | 'delivery_state'>): string {
+  // core_state delivered is the core's word that 5066 ARQ confirmed delivery (out-state-help-delivered).
+  if (String(m.core_state ?? m.state ?? '').toLowerCase() === 'delivered') return t('delivery-delivered');
+  return deliveryStateText(m) || dash();
+}
+
+export function receiptMark(m: MsgRow): string {
+  return receiptByText(m) || dash();
 }
 
 /** The states R (requeue) takes: the core refuses any other (docs/api.md, hold, release, cancel, requeue). */

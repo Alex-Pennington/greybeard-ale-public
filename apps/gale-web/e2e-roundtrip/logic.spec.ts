@@ -7,13 +7,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { screenDef } from '../src/screens';
-import { ARQ_CONFIRMED, ARQ_GOES, ARQ_REMARKS, ARQ_STEPS, arqTrip, bothWays, CAP_MS, capWait, COMPOSE_READY_EXPR, composeSend, composeTo, failFast, FINAL_STATES, isViewOf, keepLink, QUESTION_WAIT_MS, roundTrip, STEPS, STILL_LOADING, waitOut, WENT_OUT, WRITE_NOT_CONFIRMED, type RoundTripOptions, type RoundTripResult } from './roundtrip';
+import { ARQ_CONFIRMED, ARQ_GOES, ARQ_REMARKS, ARQ_STEPS, arqTrip, bothWays, CAP_MS, capWait, COMPOSE_READY_EXPR, composeSend, composeTo, CROSSING_HOLD_MS, crossingRefused, failFast, HELP_TAG_EXPR, FINAL_STATES, isViewOf, keepLink, QUESTION_LINES_EXPR, QUESTION_WAIT_MS, questionNames, roundTrip, slotsOf, STEPS, STILL_LOADING, waitOut, WENT_OUT, WRITE_NOT_CONFIRMED, type AskedLine, type RoundTripOptions, type RoundTripResult } from './roundtrip';
 import { receiptQuestion, sendQuestion } from '../src/screens/msg/text';
 import { words } from './sheet';
-import { WRITTEN_WAIT_MS, writePending } from '../src/confirm/controller';
+import { summaryLines, WRITTEN_WAIT_MS, writePending } from '../src/confirm/controller';
+import { t, textIdOf } from '../src/sheet';
+import { addressService, type BookAddr } from '../src/screens/compose/service';
 import { SCREEN_KEYS } from '../src/screens/msg/keys';
 import { screenId, type Reply, type Station, type StationUI } from './station';
-import { waitForSpeech } from './voice';
+import { clipRows, receivedClip, RECEIVED_MATCH, voiceFailure, waitForSpeech } from './voice';
 
 const screenIdOf = (ui: StationUI) => screenId(ui);
 
@@ -68,6 +70,48 @@ test('voice receive reports an arrived clip and a definitive decoder refusal imm
   };
   await expect(waitForSpeech(far, 'fixture', Date.now())).rejects.toThrow('clip arrived, speech decode failed: c2dec not found');
   expect(commands).toEqual(['get', 'voice_audio']);
+});
+
+test('voice failure line (#118) says whether the clip arrived and whether it decoded', () => {
+  expect(voiceFailure('far bench', false, 'waiting for the expected clip')).toBe('far bench: clip did not arrive at the far core, speech not decoded');
+  expect(voiceFailure('far bench', true, 'no live speech for this message')).toBe('far bench: clip arrived, speech not decoded (no live speech for this message)');
+});
+
+// #164: on the air the far clip is found by the send it belongs to, not by its bytes. A clip with a two-byte error has
+// another DEC- id than the clip sent; message matching still finds it, and says which failure when it cannot.
+function farCore(rows: { id: string; service: string; profile: string; report?: string }[]): Pick<Station, 'name' | 'api'> {
+  return {
+    name: 'far bench',
+    api: { async call(cmd: string, f?: Record<string, unknown>): Promise<Reply> {
+      if (cmd === 'list') return { ok: true, messages: rows.map((r) => ({ id: r.id, direction: 'in' })) };
+      const r = rows.find((x) => x.id === f?.id);
+      if (cmd === 'get' && r)
+        return { ok: true, reception: { report: r.report ?? 'controller', service: r.service, voice: { profile: r.profile } } };
+      return { ok: false, error: 'no message with that id' };
+    } } as Station['api'],
+  };
+}
+
+test('voice on the air (#164): the clip of the send is found with a two-byte error, by the send, not by its hash', async () => {
+  const sent = 'DEC-0123456789ab';            // the clip sent
+  const got = 'DEC-ba9876543210';             // the same clip with two bytes changed on the air
+  const before = new Set(['DEC-000000000001']);
+  const far = farCore([{ id: 'DEC-000000000001', service: 'svc', profile: 'melpe-2400' },
+    { id: got, service: 'svc', profile: 'melpe-2400' }, { id: 'DEC-000000000002', service: 'svc', profile: 'melpe-600' }]);
+  expect(await receivedClip(far, 'svc', 'melpe-2400', before, 500)).toBe(got);
+  // exact matching, the old leg, never finds the clip sent: the far core does not hold it
+  expect((await far.api.call('get', { id: sent })).ok).toBe(false);
+  // not yet reported by the controller: not this send's clip yet
+  expect(clipRows([{ id: got, reception: { report: 'none', service: 'svc', voice: { profile: 'melpe-2400' } } }], before, 'svc', 'melpe-2400')).toEqual([]);
+});
+
+test('voice on the air (#164): zero rows and ambiguous fail, each by name, with the fields matched on', async () => {
+  const none = farCore([{ id: 'DEC-000000000003', service: 'other', profile: 'melpe-2400' }]);
+  await expect(receivedClip(none, 'svc', 'melpe-2400', new Set(), 300)).rejects.toThrow(`zero rows match this send's clip`);
+  await expect(receivedClip(none, 'svc', 'melpe-2400', new Set(), 300)).rejects.toThrow(`matched on ${RECEIVED_MATCH}`);
+  const two = farCore([{ id: 'DEC-000000000004', service: 'svc', profile: 'melpe-2400' }, { id: 'DEC-000000000005', service: 'svc', profile: 'melpe-2400' }]);
+  await expect(receivedClip(two, 'svc', 'melpe-2400', new Set(), 300)).rejects.toThrow('ambiguous: 2 rows match');
+  await expect(receivedClip(two, 'svc', 'melpe-2400', new Set(), 300)).rejects.toThrow(`matched on ${RECEIVED_MATCH}`);
 });
 
 test('rule 5: every cap is 60 s, and a longer wait is held to it', () => {
@@ -161,6 +205,23 @@ test('both ways: a failed leg 2 fails the run, named by its leg', async () => {
 
 type Row = Record<string, unknown> & { id: string };
 interface FakeCore { name: string; out: Map<string, Row>; in: Map<string, Row>; err: Map<string, string> }
+/** The question's lines as ConfirmPanel draws them for a prepare's confirm summary (summaryLines, each tagged by the
+ * sheet entry it shows, as ConfirmPanel's data-text-id). */
+const drawn = (confirm: Record<string, unknown>): AskedLine[] =>
+  summaryLines({ ok: true, confirm, expires_s: 30 }).map((text) => ({ tag: textIdOf(text) ?? '', text }));
+
+/** The stand-in cores' channels and services (labels only, never a frequency): amateur sends with its station ID. */
+const STAND_CHANNELS = [{ name: 'TEST1A', label: 'TEST1A', service: 'amateur' }, { name: 'TESTM1', label: 'TESTM1', service: 'mars' }];
+const STAND_SERVICES = [{ service: 'amateur', station_id: true }, { service: 'mars', station_id: false }];
+const standLists = (cmd: string): Reply | null =>
+  cmd === 'channels_list' ? { ok: true, channels: STAND_CHANNELS } : cmd === 'services_list' ? { ok: true, services: STAND_SERVICES } : null;
+
+/** The y question of a stand-in kiosk's send of message id: amateur, on TEST1A, its station ID going out. */
+const sendLines = (id: string): AskedLine[] => drawn({ msg_id: id, service: 'amateur', channel: 'TEST1A', id: true });
+
+/** A stand-in station that says the id its next send will get, so its kiosk can draw the question first. */
+type Peeks = Station & { peekId?: () => string };
+
 interface PairOpts {
   outState?: string; receiptState?: string; receiptErr?: string; receiptBy?: string; receiptFor?: string;
   /** A station's address in the service, by its call, where it is not the call (an identity file's). */
@@ -191,7 +252,7 @@ function pairUI(c: FakeCore, peer: string): StationUI {
       const back = c.out.get(lastRow)?.receipt as { by: string; receipt_id: string } | null | undefined;
       const v: Record<string, string | null> = {
         station: c.name, 'st-core': words('strip.core-up'), 'screen-id': screen, 'view-from': peer, 'view-pane': '',
-        'view-receipt': back ? `${words('receipt-from', { by: words('receipt-by', { by: back.by, when: '00:00Z' }) })}${words('view-receipt.row', { row: back.receipt_id })}` : words('view-receipt.none'),
+        'view-mark-receipt': back ? `${words('receipt-by', { by: back.by, when: '00:00Z' })}${words('view-receipt.row', { row: back.receipt_id })}` : words('view-receipt.none'),
       };
       return (id && id in v ? v[id] : null) as T;
     },
@@ -230,9 +291,11 @@ function fakePair(an: string, bn: string, o: PairOpts = {}): [Station, Station] 
             return { ok: true, id };
           }
           if (cmd === 'list') return { ok: true, messages: [...(args.dir === 'in' ? c.in : c.out).values()] };
+          const lists = standLists(cmd);
+          if (lists) return lists;
           if (cmd === 'get') {
             const m = c.out.get(args.id) ?? c.in.get(args.id);
-            return { ok: true, messages: m ? [{ ...m, ...(c.err.has(m.id) ? { last_error: c.err.get(m.id) } : {}) }] : [],
+            return { ok: true, messages: m ? [{ ...m, service: 'amateur', ...(c.err.has(m.id) ? { last_error: c.err.get(m.id) } : {}) }] : [],
               ...(m?.events ? { events: m.events } : {}) };
           }
           if (cmd === 'qsl') {
@@ -255,7 +318,8 @@ function fakePair(an: string, bn: string, o: PairOpts = {}): [Station, Station] 
           return { ok: true };
         },
       } as Station['api'],
-    };
+      peekId: () => `${me}-${seq + 1}`,
+    } as Peeks;
   };
   return [station(an, bn), station(bn, an)];
 }
@@ -401,7 +465,7 @@ function queuedUI(questionAfterMs: number, refusal?: string) {
       if (id === 'help-line') {
         if (since < 0) return 'Text: What you want to say.' as T;
         if (refusal && since >= questionAfterMs) return refusal as T;
-        return `${words('compose-note-queued', { id: 'QQ9AAA-11', to: 'QQ9BBB' })}; ${writePending(['QQ9AAA-11'], WRITTEN_WAIT_MS)}` as T;
+        return `${words('compose-note-queued', { id: 'QQ9AAA-11', to: 'QQ9BBB' })}; ${writePending(['QQ9AAA-11'])}` as T;
       }
       return null as T;
     },
@@ -479,13 +543,13 @@ test('keepLink: a receipt in a final state fails the run at once, naming it', as
 // takes only y. The cores are fakePair's, behind the line API the screens call. ----
 
 /** A kiosk over station s's core (s.api): COMPOSE, MSG-OUTBOX, MSG-INBOX and MSG-VIEW, driven by keys only. */
-function kioskUI(s: Station, peerAddr: string): StationUI & { log: string[] } {
+function kioskUI(s: Station, peerAddr: string, book?: BookAddr[]): StationUI & { log: string[] } {
   let screen = 'MAIN';
   let focus = '';
   const fields = ['to_station', 'subject', 'text'];
   let typed: Record<string, string> = {};
   let note: string | null = null;
-  let question: { text: string; act: () => Promise<void> } | null = null;
+  let question: { text: string; lines?: AskedLine[]; act: () => Promise<void> } | null = null;
   let sel = 0;
   let viewing: string | null = null;
   const log: string[] = [];
@@ -501,6 +565,8 @@ function kioskUI(s: Station, peerAddr: string): StationUI & { log: string[] } {
     kind: 'playwright',
     log,
     async evaluate<T>(expr: string): Promise<T> {
+      if (expr === QUESTION_LINES_EXPR) return (question?.lines ?? []) as T;
+      if (expr === HELP_TAG_EXPR) return (textIdOf(note) ?? null) as T;
       if (expr === COMPOSE_READY_EXPR) return (screen === 'MSG-COMPOSE' ? 'ready' : 'loading') as T;
       if (expr.includes('document.activeElement ===')) return (screen === 'MSG-COMPOSE' && expr.includes('f-to_station') && focus === 'to_station') as T;
       const rid = /data-id=\\"([^"\\]+)\\"/.exec(expr)?.[1];
@@ -513,6 +579,8 @@ function kioskUI(s: Station, peerAddr: string): StationUI & { log: string[] } {
       if (expr.includes('screen-MSG-VIEW') && expr.includes(' h1')) return (screen === 'MSG-VIEW' && viewing ? words('view-title.from', { party: peerAddr, id: viewing }) : null) as T;
       const id = /data-testid=\\?"([^"\\]+)\\?"/.exec(expr)?.[1];
       const v: Record<string, string | null> = {
+        // The frame's strip, as the kiosk draws it once its core is up (roundtrip.ts frameUp).
+        station: s.name, 'st-core': words('strip.core-up'),
         'screen-id': screen, confirm: question?.text ?? null, 'help-line': note ?? `the ${screen} screen`,
         'view-from': screen === 'MSG-VIEW' ? peerAddr : null,
       };
@@ -529,7 +597,10 @@ function kioskUI(s: Station, peerAddr: string): StationUI & { log: string[] } {
       if (k in FKEYS) return open(FKEYS[k]);
       if (screen === 'MSG-COMPOSE' && k === 'Tab') { focus = fields[Math.min(fields.indexOf(focus) + 1, fields.length - 1)]; return; }
       if (screen === 'MSG-COMPOSE' && k === SCREEN_KEYS['MSG-COMPOSE'].send.key) {
-        question = { text: `Send to ${typed.to_station}? ${sendQuestion()}`, act: async () => {
+        // Compose.tsx: addresses of two services are refused on the help line, before any question
+        const addr = book ? addressService(typed.to_station ?? '', book) : null;
+        if (addr?.kind === 'mixed') { note = t('compose-say-mixed', { services: addr.services.join(', ') }); return; }
+        question = { text: `Send to ${typed.to_station}? ${sendQuestion()}`, lines: sendLines((s as Peeks).peekId?.() ?? ''), act: async () => {
           const r = await s.api.call('compose_send', { to: typed.to_station ?? '', subj: typed.subject ?? '' });
           typed = {};  // Compose.tsx: the fields empty, the cursor left where it was
           note = r.ok ? words('compose-note-queued', { id: String(r.id), to: peerAddr }) : words('compose-say-not-sent', { why: String(r.error) });
@@ -570,7 +641,8 @@ test('keepLink through the screens: a fresh COMPOSE for every message, and each 
   expect(r.steps.filter((s) => !s.ok)).toEqual([]);
   const sends = r.steps.filter((s) => s.name.startsWith('A sends message '));
   expect(sends.length).toBeGreaterThanOrEqual(3);  // the screen path three times and more in a row
-  const ids = sends.map((s) => /as (QQ9AAA-\d+)$/.exec(s.note ?? '')?.[1]);
+  const ids = sends.map((s) => /as (QQ9AAA-\d+)(;|$)/.exec(s.note ?? '')?.[1]);
+  for (const s of sends) expect(s.note).toContain('the y question named service AMATEUR, channel TEST1A and station ID');
   expect(new Set(ids).size).toBe(sends.length);  // every message its own id, none read off an earlier help line
   const rcpts = r.steps.filter((s) => s.name.startsWith('B receipts message '));
   expect(rcpts.length).toBe(sends.length);
@@ -745,7 +817,7 @@ function arqPair(o: { deliverAfterMs?: number | null; outState?: string; garble?
     let focus = '';
     let typed: Record<string, string> = {};
     let note: string | null = null;
-    let question: { text: string; act: () => void } | null = null;
+    let question: { text: string; lines?: AskedLine[]; act: () => void } | null = null;
     let sel = 0;
     let viewing: { id: string; dir: 'in' | 'out'; events: string[] } | null = null;
     let tab = 0;
@@ -753,6 +825,7 @@ function arqPair(o: { deliverAfterMs?: number | null; outState?: string; garble?
     const ui: StationUI = {
       kind: 'playwright',
       async evaluate<T>(expr: string): Promise<T> {
+        if (expr === QUESTION_LINES_EXPR) return (question?.lines ?? []) as T;
         if (expr === COMPOSE_READY_EXPR) return (screen === 'MSG-COMPOSE' ? 'ready' : 'loading') as T;
         if (expr.includes('document.activeElement ===')) return (screen === 'MSG-COMPOSE' && focus === 'to_station') as T;
         const rid = /data-id=\\"([^"\\]+)\\"/.exec(expr)?.[1];
@@ -779,7 +852,7 @@ function arqPair(o: { deliverAfterMs?: number | null; outState?: string; garble?
         if (k in FKEYS) { if (FKEYS[k] !== screen) { screen = FKEYS[k]; note = null; sel = -1; if (screen === 'MSG-COMPOSE') { focus = 'to_station'; typed = {}; } } return; }
         if (screen === 'MSG-COMPOSE' && k === 'Tab') { focus = focus === 'to_station' ? 'subject' : 'text'; return; }
         if (screen === 'MSG-COMPOSE' && k === SCREEN_KEYS['MSG-COMPOSE'].send.key) {
-          question = { text: `Send? ${sendQuestion()}`, act: () => {
+          question = { text: `Send? ${sendQuestion()}`, lines: sendLines(`${me}-${seq + 1}`), act: () => {
             const id = `${me}-${++seq}`;
             typedText[id] = typed.text ?? '';
             c.out.set(id, { id, core_state: o.outState ?? 'queued', receipted: false, events: [] });
@@ -821,7 +894,9 @@ function arqPair(o: { deliverAfterMs?: number | null; outState?: string; garble?
       api: {
         async call(cmd: string, args: Record<string, string> = {}): Promise<Reply> {
           if (cmd === 'list') return { ok: true, messages: [...(args.dir === 'in' ? c.in : c.out).values()] };
-          if (cmd === 'get') return { ok: true, messages: [c.out.get(args.id) ?? c.in.get(args.id)].filter(Boolean) };
+          const lists = standLists(cmd);
+          if (lists) return lists;
+          if (cmd === 'get') return { ok: true, messages: [c.out.get(args.id) ?? c.in.get(args.id)].filter(Boolean).map((m) => ({ ...m, service: 'amateur' })) };
           return { ok: true };
         },
       } as Station['api'],
@@ -876,4 +951,90 @@ test('isViewOf takes the loaded titles and not the placeholder drawn before the 
   expect(isViewOf(words('view-title.open', { id }), id)).toBe(false);
   expect(isViewOf(words('view-title.from', { party: 'PEER', id: '4712' }), id)).toBe(false);
   expect(isViewOf(null, id)).toBe(false);
+});
+
+// ---- the y question names the service, the channel and the station ID (ROADMAP stage 1), each read by tag and slot
+// value against the core's API. The lines are gale-web's own (summaryLines, tagged as ConfirmPanel tags them); the
+// core is a table. Channel labels only, never a frequency. ----
+
+/** A core with one message of `service`, the channels and services_list rows given. */
+function namesCore(service: string, stationId: boolean): Station {
+  const chans = STAND_CHANNELS;
+  const rows = STAND_SERVICES.map((r) => (r.service === service ? { ...r, station_id: stationId } : r));
+  return {
+    name: 'QQ9AAA', addr: 'QQ9AAA', ui: fakeUI('QQ9AAA'),
+    api: { async call(cmd: string, args: Record<string, string> = {}): Promise<Reply> {
+      if (cmd === 'get') return { ok: true, messages: [{ id: args.id, service }] };
+      if (cmd === 'channels_list') return { ok: true, channels: chans };
+      if (cmd === 'services_list') return { ok: true, services: rows };
+      return { ok: true };
+    } } as Station['api'],
+  };
+}
+
+test('the y question: its key line reads back as its slots, by the sheet entry', () => {
+  const [keys] = drawn({ msg_id: 'QQ9AAA-1', service: 'amateur', channel: 'TEST1A', id: true });
+  expect(keys.tag).toBe('confirm.keys-line');
+  expect(slotsOf('confirm.keys-line', keys.text)).toEqual({ msg: 'QQ9AAA-1', service: 'AMATEUR', channel: 'TEST1A' });
+  expect(slotsOf('confirm.keys-line', 'some other words')).toBeNull();
+  expect(QUESTION_LINES_EXPR).toContain('data-testid=\\"confirm-line\\"');
+});
+
+test('the y question names the service, the channel and the station ID the core gives, in each service', async () => {
+  for (const [service, channel, sid] of [['amateur', 'TEST1A', true], ['mars', 'TESTM1', false]] as const) {
+    const a = namesCore(service, sid);
+    const note = await questionNames(a, 'QQ9AAA-1', drawn({ msg_id: 'QQ9AAA-1', service, channel, id: sid }));
+    expect(note).toBe(`the y question named service ${service.toUpperCase()}, channel ${channel} and station ID ` +
+      `${words(sid ? 'confirm.id-goes' : 'confirm.id-none')}, as the core's get, channels_list and services_list give them`);
+  }
+});
+
+test('the y question fails on a service, a channel or a station ID the core does not give, or a line missing', async () => {
+  const a = namesCore('amateur', true);
+  const ok = { msg_id: 'QQ9AAA-1', service: 'amateur', channel: 'TEST1A', id: true };
+  const fails = async (asked: AskedLine[], why: string) => { await expect(questionNames(a, 'QQ9AAA-1', asked)).rejects.toThrow(why); };
+  await fails(drawn({ ...ok, service: 'mars' }), 'names service MARS, and the core has QQ9AAA-1 in AMATEUR');
+  await fails(drawn({ ...ok, channel: 'TESTM1' }), 'a MARS channel, for a AMATEUR message');
+  await fails(drawn({ ...ok, channel: 'NOWHERE' }), "which the core's channels_list does not hold");
+  await fails(drawn({ ...ok, id: false }), 'station ID line is not');
+  await fails(drawn({ ...ok, id: undefined }), 'station ID line is not');
+  await fails(drawn({ ...ok, msg_id: 'QQ9AAA-9' }), 'keys QQ9AAA-9, and the message queued is QQ9AAA-1');
+  await fails(drawn(ok).slice(1), 'has 0 key lines');
+  await fails(drawn(ok).slice(0, 1), 'station ID line is not');
+});
+
+// ---- a send that would cross services is refused on the kiosk, before any question and before anything is queued:
+// COMPOSE's check is gale-web's own (compose/service.ts addressService), over a book of two services' addresses, made up.
+
+const TWO_SERVICES: BookAddr[] = [
+  { name: 'QQ9BBB', call: 'QQ9BBB', ri: '', ale: '', service: 'amateur' },
+  { name: 'QQMBBB', call: 'QQMBBB', ri: '', ale: '', service: 'mars' },
+];
+
+test('crossing: a To line naming two services is refused on COMPOSE, with no question and nothing queued', async () => {
+  const [a, b] = fakePair('QQ9AAA', 'QQ9BBB', { outState: 'sent' });
+  const ua = kioskUI(a, b.addr, TWO_SERVICES);
+  const at = { ...a, ui: ua };
+  const note = await crossingRefused(at, 'QQ9BBB QQMBBB', 2_000);
+  expect(note).toContain('refused on COMPOSE before any question (compose-say-mixed: ');
+  expect(note).toContain(`no question within ${CROSSING_HOLD_MS} ms; the core's out rows unchanged`);
+  expect(ua.log.filter((k) => k === 'MSG-COMPOSE:y')).toEqual([]);
+  expect(((await a.api.call('list', { dir: 'out' })).messages as unknown[]).length).toBe(0);
+  // one service in To goes on to its question as before
+  expect((await composeTo(at, b, 'ONE', 'LINK TRAFFIC', 2_000)).id).toBe('QQ9AAA-1');
+});
+
+test('crossing: a question for a To line of two services fails the step, and so does a message queued', async () => {
+  const [a, b] = fakePair('QQ9AAA', 'QQ9BBB', { outState: 'sent' });
+  // a COMPOSE that does not check the services asks as for any send
+  await expect(crossingRefused({ ...a, ui: kioskUI(a, b.addr) }, 'QQ9BBB QQMBBB', 1_000)).rejects.toThrow("a send to two services' addresses drew a question");
+  // the screen refuses, and the core queues a message all the same
+  type Call = (cmd: string, args?: Record<string, string>) => Promise<Reply>;
+  const call = a.api.call.bind(a.api) as Call;
+  let n = 0;
+  a.api.call = (async (cmd: string, args?: Record<string, string>) => {
+    if (cmd === 'list' && n++ > 0) return { ok: true, messages: [{ id: 'QQ9AAA-9', core_state: 'queued' }] };
+    return call(cmd, args);
+  }) as Station['api']['call'];
+  await expect(crossingRefused({ ...a, ui: kioskUI(a, b.addr, TWO_SERVICES) }, 'QQ9BBB QQMBBB', 1_000)).rejects.toThrow('and the core queued QQ9AAA-9');
 });

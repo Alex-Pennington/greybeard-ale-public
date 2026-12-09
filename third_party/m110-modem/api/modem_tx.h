@@ -126,6 +126,14 @@ public:
     Result<Samples> encode_bits(const std::vector<uint8_t>& bits,
                                 std::vector<int>* symbols = nullptr);
 
+    // Serial 110A burst on a dedicated ModemTX instance. Configure before starting.
+    // begin_serial returns preamble audio. Every nonfinal chunk must contain whole
+    // serial_block_bits() blocks, each bit in transmit order. The final chunk can
+    // be empty and adds configured message termination and the pulse-shaping tail.
+    size_t serial_block_bits() const;
+    Result<Samples> begin_serial();
+    Result<Samples> encode_serial(const std::vector<int>& bits, bool final);
+
     /**
      * Generate preamble only (no data)
      * @return Preamble audio samples or error

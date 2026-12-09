@@ -20,6 +20,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import wave
@@ -334,6 +335,61 @@ class VerdictTest(unittest.TestCase):
             self.assertEqual(modem.result(ids[3]), ("missing-verdict", None))
 
 
+class RingTest(unittest.TestCase):
+    """The audio the content check reads: the last RING_S fed to the modem, by RTP timestamp."""
+
+    def pcm(self, n, v):
+        return struct.pack("<%dh" % n, *([v] * n))
+
+    def test_read_back_across_the_wrap(self):
+        r = L.Ring(seconds=0.05)                        # 2400 samples
+        for i in range(8):
+            r.write(1000 + 480 * i, self.pcm(480, i))
+        lo, hi = r.span()
+        self.assertEqual((lo, hi), (1000 + 480 * 8 - 2400, 1000 + 480 * 8))
+        got = r.read(hi - 960, hi)
+        self.assertEqual(got, self.pcm(480, 6) + self.pcm(480, 7))
+        self.assertIsNone(r.read(lo - 1, hi), "older than kept")
+        self.assertIsNone(r.read(lo, hi + 1), "not yet in")
+
+    def test_a_jump_starts_over(self):
+        r = L.Ring(seconds=1)
+        r.write(0, self.pcm(480, 1))
+        r.write(10 ** 6, self.pcm(480, 2))
+        self.assertEqual(r.span(), (10 ** 6, 10 ** 6 + 480))
+        self.assertIsNone(r.read(0, 480))
+
+
+class CheckerTest(unittest.TestCase):
+    """Each delivered burst's content check, from the live decoder's own audio (#15, #175): its record goes
+    to gale-rx, and a burst it cannot check says why."""
+
+    def run_check(self, job, ring, bin_dir):
+        got = []
+        work = tempfile.mkdtemp(dir=os.path.join(HERE, ".."), prefix=".t-checker-")
+        self.addCleanup(shutil.rmtree, work, True)
+        c = L.Checker(ring, bin_dir, work, lambda j, rec: got.append((j["burst"], rec)))
+        c.put(job)
+        end = time.time() + 30
+        while not got and time.time() < end:
+            time.sleep(0.05)
+        return got
+
+    def test_without_the_check_s_tools_it_is_not_checked(self):
+        ring = L.Ring(seconds=5)
+        ring.write(0, b"\0\0" * 48000 * 3)
+        job = {"burst": 1, "sha256": "0" * 64, "data": b"x" * 30, "mode": "600S", "e0": 0, "e1": 48000 * 2}
+        got = self.run_check(job, ring, os.path.join(HERE, "no-such-dir"))
+        self.assertEqual(got, [(1, {"verdict": "not checked", "why": "re-encode check not installed"})])
+
+    def test_audio_no_longer_kept_is_not_checked(self):
+        ring = L.Ring(seconds=1)
+        ring.write(48000 * 10, b"\0\0" * 48000)
+        job = {"burst": 2, "sha256": "0" * 64, "data": b"x", "mode": "600S", "e0": 0, "e1": 48000 * 11}
+        got = self.run_check(job, ring, os.path.join(HERE, "no-such-dir"))
+        self.assertEqual(got, [(2, {"verdict": "not checked", "why": "the burst is longer than the audio kept"})])
+
+
 @unittest.skipUnless(os.environ.get("LIVE_110A_MODEM") and os.environ.get("LIVE_110A_TXWAV"),
                      "LIVE_110A_MODEM and LIVE_110A_TXWAV not set")
 class BurstTest(unittest.TestCase):
@@ -359,7 +415,36 @@ class BurstTest(unittest.TestCase):
         self.assertLess(len(payload), len(message))
         self.assertTrue(message.startswith(payload))
 
-    def play_burst(self, msg, damage=False):
+    @unittest.skipUnless(all(os.access(os.path.join(os.path.dirname(os.environ.get("LIVE_110A_MODEM") or "/"), n),
+                                       os.R_OK) for n in ("reencode_check.py", "modem_tx_wav", "m110a_rx")),
+                         "the check's tools (reencode_check.py, modem_tx_wav, m110a_rx) are not beside m110_lan")
+    def test_live_check_verifies_a_burst_through_a_radio_passband(self):
+        """#15 and #175: the live decoder checks each delivered burst over its own audio, as it ends, and sends
+        gale-rx the record. Through a 500-2500 Hz receive passband (a radio's SSB filter) a short 600S burst
+        is verified byte for byte; unequalized, the check read every such burst NOT VERIFIABLE."""
+        import numpy as np
+        from scipy.signal import butter, sosfilt
+        message = b"ZCZC 3\r\nNNNN far station"            # 24 bytes, under one 600S block: the tail check judges it
+
+        def passband(pcm):
+            x = sosfilt(butter(8, (500, 2500), btype="band", fs=48000, output="sos"), np.array(pcm, float))
+            x = x + np.random.default_rng(5).normal(0, np.sqrt(np.mean(x ** 2)) / 10, len(x))   # 20 dB
+            return [int(v) for v in np.clip(np.round(x), -32768, 32767)]
+
+        msgs = []
+        burst, payload, _ = self.play_burst(message, shape=passband, feed=msgs, wait_check=True)
+        self.assertEqual(payload, message)
+        bursts = [m for m in msgs if "data_b64" in m]
+        checks = [m for m in msgs if "check" in m]
+        self.assertEqual(len(bursts), 1)
+        self.assertEqual(len(checks), 1, msgs)
+        self.assertLess(msgs.index(bursts[0]), msgs.index(checks[0]), "gale-rx has the burst before its check")
+        c = checks[0]
+        self.assertEqual((c["burst"], c["sha256"], c["radio"]), (burst["burst"], burst["sha256"], "r1"))
+        self.assertEqual(c["check"]["verdict"], "content ok", c["check"])
+        self.assertEqual(c["check"]["verified_bytes"], len(message))
+
+    def play_burst(self, msg, damage=False, shape=None, feed=None, wait_check=False):
         work = os.environ.get("LIVE_110A_WORK") or os.path.join(HERE, ".live110a-work")
         shutil.rmtree(work, ignore_errors=True)
         os.makedirs(work, mode=0o700)
@@ -383,11 +468,32 @@ class BurstTest(unittest.TestCase):
         sig = len(pcm)
         lead = tail = 3 * 48000
         pcm = [0] * lead + pcm + [0] * tail
+        if shape is not None:
+            pcm = shape(pcm)
         out = os.path.join(work, "out")
+        extra = []
+        if feed is not None:  # a stand-in for gale-rx's live socket: each message kept, each answered ok
+            path = os.path.join(work, "live.sock")
+            srv = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            srv.bind(path)
+            srv.listen(4)
+            self.addCleanup(srv.close)
+
+            def serve():
+                while True:
+                    try:
+                        conn, _ = srv.accept()
+                    except OSError:
+                        return
+                    with conn:
+                        feed.append(json.loads(conn.recv(1 << 20)))
+                        conn.send(b'{"ok": true, "why": null}')
+            threading.Thread(target=serve, daemon=True).start()
+            extra = ["--feed", path, "--radio", "r1"]
         p = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "..", "tools", "live_110a.py"), "run",
                               "--modem", os.environ["LIVE_110A_MODEM"], "--out-dir", out,
                               "--group", "127.0.0.1", "--port", str(self.PORT),
-                              "--modem-port", str(self.MODEM_PORT)])
+                              "--modem-port", str(self.MODEM_PORT)] + extra)
         try:
             time.sleep(1.5)
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as tx:
@@ -415,6 +521,9 @@ class BurstTest(unittest.TestCase):
                                 burst = r
                 except OSError:
                     pass
+            deadline = time.time() + 60
+            while wait_check and time.time() < deadline and not any("check" in m for m in feed):
+                time.sleep(0.2)
         finally:
             p.terminate()
             p.wait(10)

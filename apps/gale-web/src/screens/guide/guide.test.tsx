@@ -3,6 +3,7 @@
 // the seven-step walkthrough, every page by id, see-also links, the next step, and a page edit
 // in the Station layer only. jsdom events are untrusted: an edit's question opens and is never
 // answered here (acts.test.ts answers it).
+import { t as expectedSheetText } from '../../sheet';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../../App';
@@ -11,6 +12,9 @@ import { SCREENS, coreScreenId } from '../../screens';
 import type { FrameState } from '../../state/frame';
 import { forgetRemembered } from '../msg/MsgList';
 import { guideNotServed } from './Guide';
+const nextStepText = (title: string, screen: string) => expectedSheetText('guide-next.label') + title
+  + expectedSheetText('guide-next.screen', { screen }) + expectedSheetText('guide-next.n') + expectedSheetText('guide-next.goes');
+
 
 afterEach(() => {
   cleanup();
@@ -51,11 +55,11 @@ describe('? on every screen: the core\'s page for that screen id', () => {
     expect(text()).not.toContain(title);
   });
   it('a screen with no page of its own: the core\'s MAIN page, and the screen says so', async () => {
-    // The core has no DETAILS page (its guide/ folder, 2026-12-06).
-    setup({ screen: 'DETAILS' });
+    // The core has no RX-LOG page (its guide/ folder; DETAILS and SETTINGS have one since UI review Phase 7).
+    setup({ screen: 'RX-LOG' });
     key('?');
     await waitFor(() => expect(shown()).toBe('MAIN'));
-    expect(screen.getByTestId('guide-not-found').textContent).toBe('(no guide page for DETAILS yet: the core gives its MAIN page)');
+    expect(screen.getByTestId('guide-not-found').textContent).toBe(expectedSheetText('guide-not-found.screen', { core: 'RX-LOG', page: 'MAIN' }));
   });
   it('Esc goes back to the screen the guide came from', async () => {
     setup({ screen: 'MSG-OUTBOX' });
@@ -114,7 +118,8 @@ describe('pages per message type and per form', () => {
     setup();
     key('?');
     await waitFor(() => expect(shown()).toBe('MAIN'));
-    expect(screen.getByTestId('guide-see').textContent).toBe('See also: 1 START2 TRAINING3 EMCON');
+    expect(screen.getByTestId('guide-see').textContent).toBe(expectedSheetText('guide-see') + ' '
+      + ['START', 'TRAINING', 'EMCON'].map((id, index) => expectedSheetText('guide-see.chip', { n: index + 1, id })).join(''));
     key('3');
     await waitFor(() => expect(shown()).toBe('EMCON'));
     key('Escape');
@@ -138,7 +143,7 @@ describe('the first-start walkthrough and the next step (section 8)', () => {
   it('every topic leads with the next step, and n goes there: a step with no screen here opens its page', async () => {
     setup({ screen: 'MSG-INBOX' });
     key('?');
-    await waitFor(() => expect(screen.getByTestId('guide-next').textContent).toBe('Next step: Show your card to your keymaster (FORM-CARD_SAVE). n goes there.'));
+    await waitFor(() => expect(screen.getByTestId('guide-next').textContent).toBe(nextStepText('Show your card to your keymaster', 'FORM-CARD_SAVE')));
     key('n');
     await waitFor(() => expect(shown()).toBe('FORM-CARD_SAVE'));
   });
@@ -152,7 +157,7 @@ describe('the first-start walkthrough and the next step (section 8)', () => {
     };
     setup({ screen: 'MSG-INBOX' }, core);
     key('?');
-    await waitFor(() => expect(screen.getByTestId('guide-next').textContent).toMatch(/^Next step: Send your first message \(MSG-COMPOSE\)/));
+    await waitFor(() => expect(screen.getByTestId('guide-next').textContent).toBe(nextStepText('Send your first message', 'MSG-COMPOSE')));
     key('n');
     expect(id()).toBe('MSG-COMPOSE');
   });
@@ -165,7 +170,7 @@ describe('the first-start walkthrough and the next step (section 8)', () => {
     expect(id()).toBe('guide');
     await screen.findByTestId('guide-step-SETUP');
     expect(screen.getByTestId('guide-step-SETUP').textContent).toMatch(/^\[ \]/);
-    expect(screen.getByTestId('guide-next').textContent).toMatch(/^Next step: Give the box your call \(FORM-SETUP\)/);
+    expect(screen.getByTestId('guide-next').textContent).toBe(nextStepText('Give the box your call', 'FORM-SETUP'));
     fireEvent.click(screen.getByTestId('guide-topic-screen'));
     await waitFor(() => expect(shown()).toBe('FORM-SETUP'));
     expect(screen.queryByTestId('action-E')).toBeNull();

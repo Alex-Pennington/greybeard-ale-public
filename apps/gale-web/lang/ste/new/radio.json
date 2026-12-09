@@ -1,0 +1,1029 @@
+{
+  "formats": {
+    "captures-size-b": "{n} B",
+    "captures-size-kib": "{n} KiB",
+    "captures-size-mib": "{n} MiB",
+    "radio-ago-days": "{n} days ago",
+    "radio-ago-h": "{n} h ago",
+    "radio-ago-min": "{n} min ago",
+    "radio-ago-s": "{n} s ago",
+    "radio-clock-z": "{hms}Z",
+    "radio-daytime-z": "{day} {hm}Z",
+    "radio-heard-day": "{dd} {hh}:{mm}Z",
+    "radio-heard-today": "{hh}:{mm}Z",
+    "radio-signal-compact": "{reading}/{score}",
+    "radio-signal-quality": "{sinad} · 141B {score}",
+    "radio-sinad": "{n} dB",
+    "radio-span-h": "{h} h {m} min",
+    "radio-span-min": "{n} min",
+    "radio-span-s": "{n} s",
+    "rxlog-quality": "{n} dB",
+    "rxlog-sec": "{n} s",
+    "rxlog-time-full": "{date} {time}",
+    "rxlog-time-short": "{dd}-{hh}{mm}Z"
+  },
+  "keys": {
+    "radio-CALLS": {
+      "again": {
+        "help": "Read the word log again now.",
+        "label": "Read again"
+      },
+      "all": {
+        "help": "Clear the station filter.",
+        "label": "All stations"
+      },
+      "back": {
+        "help": "Back one screen.",
+        "label": "Back"
+      },
+      "details": {
+        "help": "The picked transmission in full, below the list.",
+        "label": "Details"
+      },
+      "done": {
+        "help": "Close the filter box. The filter stays.",
+        "label": "Close"
+      },
+      "filter": {
+        "help": "Show only the calls from or to a station: type part of its address.",
+        "label": "Station"
+      },
+      "stations": {
+        "help": "Every station heard, and your favourites (HEARD).",
+        "label": "Stations heard"
+      }
+    },
+    "radio-CAPTURES": {
+      "again": {
+        "help": "Read the recordings list again now.",
+        "label": "Read again"
+      },
+      "back": {
+        "help": "Back one screen.",
+        "label": "Back"
+      },
+      "play": {
+        "help": "Play the picked recording on the speakers of this box. It does not go to the radio.",
+        "label": "Play"
+      },
+      "stop": {
+        "help": "Stop the sound.",
+        "label": "Stop"
+      }
+    },
+    "radio-DETAILS": {
+      "again": {
+        "help": "Read the calls and stations again now.",
+        "label": "Read again"
+      },
+      "back": {
+        "help": "Back one screen.",
+        "label": "Back"
+      },
+      "calls": {
+        "help": "Every call heard (CALLS).",
+        "label": "Calls"
+      },
+      "health": {
+        "help": "The full station health (HEALTH).",
+        "label": "Health"
+      },
+      "stations": {
+        "help": "Every station heard (HEARD).",
+        "label": "Stations"
+      }
+    },
+    "radio-HEALTH": {
+      "again": {
+        "help": "Read the station health again now.",
+        "label": "Read again"
+      },
+      "back": {
+        "help": "Back one screen.",
+        "label": "Back"
+      }
+    },
+    "radio-HEARD": {
+      "again": {
+        "help": "Read the stations heard again now.",
+        "label": "Read again"
+      },
+      "back": {
+        "help": "Back one screen.",
+        "label": "Back"
+      },
+      "fav": {
+        "help": "Show the favourites only, or every station. The favourites list comes with the box. You cannot edit it here.",
+        "label": "Favourites only"
+      },
+      "fav-all": {
+        "help": "Show the favourites only, or every station. The favourites list comes with the box. You cannot edit it here.",
+        "label": "All stations"
+      },
+      "open": {
+        "help": "The calls from and to the picked station (CALLS).",
+        "label": "Its calls"
+      }
+    },
+    "radio-HELP": {
+      "back": {
+        "help": "Back to the screen you came from.",
+        "label": "Back"
+      }
+    },
+    "radio-HELP-frame": {
+      "back": {
+        "help": "back one screen (right click too)",
+        "label": ""
+      },
+      "colour": {
+        "help": "the next colour theme",
+        "label": ""
+      },
+      "guide": {
+        "help": "the guide page for this screen",
+        "label": ""
+      },
+      "help": {
+        "help": "this page: every key, and the states",
+        "label": ""
+      },
+      "layer": {
+        "help": "Station setup, and back to Operate",
+        "label": ""
+      },
+      "start": {
+        "help": "the start screen (MAIN)",
+        "label": ""
+      },
+      "text-size": {
+        "help": "text bigger, smaller, as it was",
+        "label": ""
+      },
+      "yes": {
+        "help": "Answer yes to a question. Use the keyboard only. Any other key is no.",
+        "label": ""
+      }
+    },
+    "radio-NO-DATA": {
+      "back": {
+        "help": "Back one screen.",
+        "label": "Back"
+      },
+      "go-on": {
+        "help": "Go back to the screen you came from. The band stays on every screen until the drive is back.",
+        "label": "Go on"
+      }
+    },
+    "radio-RADIO": {
+      "again-scanner": {
+        "help": "Read the scanner's state again now.",
+        "label": "Read again"
+      },
+      "again-table": {
+        "help": "Read the radio table again now.",
+        "label": "Read again"
+      },
+      "back": {
+        "help": "Back one screen.",
+        "label": "Back"
+      },
+      "close": {
+        "help": "Close the box. The core gets no order.",
+        "label": "Close"
+      },
+      "hold": {
+        "help": "Stay on the window shown for {s} s, at once. Press r to release it. The core transmits nothing.",
+        "label": "Hold"
+      },
+      "hold-window": {
+        "help": "Type the window, and the seconds if not 600 (at most 900): held at once.",
+        "label": "Hold a window"
+      },
+      "record": {
+        "help": "Type a channel by its name and the seconds (at most 900): one question, then it records.",
+        "label": "Record"
+      },
+      "release": {
+        "help": "Scan again, at once. Press h to hold again.",
+        "label": "Release"
+      },
+      "submit-hold": {
+        "help": "Give the order typed. Enter in the box does the same.",
+        "label": "Hold it"
+      },
+      "submit-record": {
+        "help": "Give the order typed. Enter in the box does the same.",
+        "label": "Record, after a question"
+      },
+      "trim": {
+        "help": "{help} Then the core tells the scanner.",
+        "label": "Trim"
+      },
+      "trim-off": {
+        "help": "{help} Then the core tells the scanner.",
+        "label": "Trim off"
+      }
+    },
+    "radio-RX-LOG": {
+      "again": {
+        "help": "Read the whole log again now.",
+        "label": "Read again"
+      },
+      "back": {
+        "help": "Back one screen.",
+        "label": "Back"
+      },
+      "clear": {
+        "help": "Show every stream and every result.",
+        "label": "Clear filters"
+      },
+      "close": {
+        "help": "Back to the log.",
+        "label": "Close"
+      },
+      "open": {
+        "help": "Open the burst of the picked line. It shows its lines and the reason, and the recording that holds it.",
+        "label": "Open burst"
+      },
+      "play": {
+        "help": "Play the recording that holds this burst on the speakers of this box. It does not go to the radio.",
+        "label": "Play"
+      },
+      "result": {
+        "help": "Show one result. Press again for the next. At the end it shows all.",
+        "label": "Result"
+      },
+      "stop": {
+        "help": "Stop the sound.",
+        "label": "Stop"
+      },
+      "stream": {
+        "help": "Show one radio or one of its streams. Press again for the next. At the end it shows all.",
+        "label": "Stream"
+      }
+    },
+    "radio-SETTINGS": {
+      "again": {
+        "help": "Read the settings again now.",
+        "label": "Read again"
+      },
+      "ale-off": {
+        "help": "Do not answer ALE calls to this station. The core asks first.",
+        "label": "ALE answers OFF"
+      },
+      "ale-on": {
+        "help": "Answer ALE calls to this station by itself. This is a standing grant with its own y.",
+        "label": "ALE answers ON"
+      },
+      "back": {
+        "help": "Back one screen.",
+        "label": "Back"
+      },
+      "book": {
+        "help": "The station book (BOOK).",
+        "label": "Book"
+      },
+      "change": {
+        "help": "Change the picked setting. A locked setting says why, and it does not change.",
+        "label": "Change"
+      },
+      "channels": {
+        "help": "The channel plan and the channel table of record (CHANNELS): labels, modes and sources, never a frequency.",
+        "label": "Channels"
+      },
+      "close": {
+        "help": "Close the box. Nothing changes.",
+        "label": "Close"
+      },
+      "emcon-off": {
+        "help": "Turn radio silence (EMCON) off. The station sends again. No standing grant comes back by itself. The core asks first.",
+        "label": "Radio silence OFF"
+      },
+      "emcon-on": {
+        "help": "Turn radio silence (EMCON) on. The station sends nothing, and the core revokes every standing grant. The core asks first.",
+        "label": "Radio silence ON"
+      },
+      "find": {
+        "help": "Show only the settings whose label holds what you type. Enter or Esc leaves the box.",
+        "label": "Find"
+      },
+      "follow-on-off": {
+        "help": "Do not let the station reply by itself to follow-on channel proposals.",
+        "label": "ALE follow-on replies OFF"
+      },
+      "follow-on-on": {
+        "help": "Let the station reply by itself to follow-on channel proposals. The core asks first.",
+        "label": "ALE follow-on replies ON"
+      },
+      "reset": {
+        "help": "Drop your value of the picked setting. The value of the config, or the default, is in force again. The core asks first.",
+        "label": "Reset"
+      },
+      "save": {
+        "help": "Asks first, by the setting's gate. Enter in the box does the same.",
+        "label": "Set"
+      },
+      "schedule": {
+        "help": "The net schedule (SCHEDULE).",
+        "label": "Schedule"
+      },
+      "services": {
+        "help": "Turn a service off or on: the pick, then one y.",
+        "label": "Services"
+      },
+      "steps": {
+        "help": "The station steps (STEPS): the dummy load, the first on-air key and ALE ANSWER.",
+        "label": "Steps"
+      },
+      "svc-set": {
+        "help": "Set the services worked as picked: one y, then in force at once. Nothing keys.",
+        "label": "Set"
+      },
+      "svc-toggle": {
+        "help": "Turn the picked service off or on in the pick. You set nothing yet.",
+        "label": "Off / on"
+      }
+    },
+    "radio-TUNER": {
+      "again": {
+        "help": "Ask the core for the tuner's status again.",
+        "label": "Read again"
+      },
+      "antenna-1": {
+        "help": "Antenna port 1 (no RF). The tuner refuses while the radio is keyed. Under a channel, this is an override. The next channel change puts ant_rx back.",
+        "label": "Antenna 1"
+      },
+      "antenna-2": {
+        "help": "Antenna port 2 (no RF). The tuner refuses while the radio is keyed. Under a channel, this is an override. The next channel change puts ant_rx back.",
+        "label": "Antenna 2"
+      },
+      "ask-again": {
+        "help": "Ask the core for the tuner's status again.",
+        "label": "Ask again"
+      },
+      "back": {
+        "help": "Back one screen.",
+        "label": "Back"
+      },
+      "bypass": {
+        "help": "Bypass the tuner (no RF). The tuner refuses while the radio is keyed.",
+        "label": "Bypass"
+      },
+      "close": {
+        "help": "No tune. The core does nothing.",
+        "label": "Close"
+      },
+      "full": {
+        "help": "A full tune (up to about 20 s): a transmit, one question, keyboard y only.",
+        "label": "Full tune"
+      },
+      "memory": {
+        "help": "A memory tune (up to about 6 s): a transmit, one question, keyboard y only.",
+        "label": "Memory tune"
+      },
+      "recall": {
+        "help": "Recall the relays that the tuner holds for the channel of the radio (no RF). gale-web does not hold the value for that channel. It recalls nothing and says why. It names the transmit radio and its label when the core gives them.",
+        "label": "Recall"
+      },
+      "store": {
+        "help": "Store the relays in the tuner's memory for its channel: one question.",
+        "label": "Store"
+      },
+      "tune": {
+        "help": "A tune puts RF on the antenna. Pick memory or full. Then answer one question. Press y on the keyboard. The core refuses while TX is locked and in Practice traffic.",
+        "label": "Tune (a transmit)"
+      }
+    }
+  },
+  "text": {
+    "calls-absent": "word log {why}",
+    "calls-detail-amd": "Messages sent in it (AMD): {amd}",
+    "calls-detail-called": "Called: {called}. SINAD {quality}. {words} words.",
+    "calls-detail-called.gaps": "Called: {called}. SINAD {quality}. {words} words, {gaps} decoded across lost samples: the call may be incomplete.",
+    "calls-detail-called.none": "no one (a sounding)",
+    "calls-detail-time": "From {start} to {end} on {channel}.",
+    "calls-detail-time.open": "From {start} to {end} on {channel}, still on air.",
+    "calls-detail-title": "{kind} from {caller}",
+    "calls-error": "the core cannot read the calls: {why}",
+    "calls-hour": "Last hour: {words} words, {gaps} across lost samples, {local} decoded here.",
+    "calls-hour.partial": "Last hour: {words} words, {gaps} across lost samples, {local} decoded here (the log read did not reach a full hour back).",
+    "calls-incoming": "INCOMING: {caller} called {called} on {channel}, {quality}, {ago}",
+    "calls-incoming.this-station": "this station",
+    "calls-list.empty": "no calls heard yet",
+    "calls-list.empty.station": "no calls from or to {station}",
+    "calls-list.head.141b": "141B",
+    "calls-list.head.amd": "Message (AMD)",
+    "calls-list.head.called": "Called",
+    "calls-list.head.caller": "Caller",
+    "calls-list.head.channel": "Channel",
+    "calls-list.head.kind": "Kind",
+    "calls-list.head.sinad": "SINAD",
+    "calls-list.head.time": "Time",
+    "calls-list.head.words": "Words",
+    "calls-list.on-air": " (on air)",
+    "calls-list.words.lost": "{words} ({n} lost)",
+    "calls-no-own": "this box has no own address (own_address.txt). The core cannot tell a call to this station from other calls",
+    "calls-showing": " calls from or to {station} (press x for all)",
+    "calls-station-label": "Station ",
+    "calls-title": "Calls heard (CALLS)",
+    "calls.kind.call": "call",
+    "calls.kind.call-end": "call end",
+    "calls.kind.call-partial": "call (part heard)",
+    "calls.kind.sounding": "sounding (I am here)",
+    "calls.kind.unknown": "unknown",
+    "captures-error": "the core cannot read the recordings: {why}",
+    "captures-folders": "Folders read:",
+    "captures-list.clock.host": "this computer",
+    "captures-list.clock.wwv": "WWV",
+    "captures-list.decoded.bursts": "{n} burst(s), see Received",
+    "captures-list.decoded.none": "checked, nothing decoded",
+    "captures-list.empty": "no recordings",
+    "captures-list.head.channel": "Channel",
+    "captures-list.head.clock": "Clock",
+    "captures-list.head.decoded": "Decoded",
+    "captures-list.head.length": "Length",
+    "captures-list.head.lost": "Lost",
+    "captures-list.head.service": "Service",
+    "captures-list.head.size": "Size",
+    "captures-list.head.source": "Source",
+    "captures-list.head.started": "Started",
+    "captures-list.head.stream": "Stream",
+    "captures-list.head.why": "Why",
+    "captures-list.head.window": "Window",
+    "captures-list.lost": "{s} s",
+    "captures-list.open": "OPEN",
+    "captures-list.why.decoded": "voice that the core decoded from a recording",
+    "captures-list.why.open": "the core still writes it, or it stopped early",
+    "captures-no-source.none": "Source: the core does not say which radio made these recordings, so it shows -.",
+    "captures-no-source.why": "Source: {why}",
+    "captures-play-note": "Press A to play the picked recording on the speakers of this box. Press T to stop. The core sends nothing to the radio. Decoded bursts go to Received (INBOX).",
+    "captures-play-note.no-audio": "A: {why}. Decoded bursts go to Received (INBOX).",
+    "captures-playing": "The speakers of this box play {label}. Press T to stop.",
+    "captures-title": "Recordings (CAPTURES)",
+    "captures-total": "{total} recording(s).",
+    "captures-total.newest": "{total} recording(s). The screen shows the newest {shown}.",
+    "captures.folder.fallback": "the store-failure folder",
+    "captures.folder.kind": "{kind} recordings",
+    "captures.folder.kind.service": "{kind} recordings of {service}",
+    "captures.folder.not-there": "NOT THERE",
+    "captures.folder.radio": "radio {source}",
+    "captures.folder.there": "there",
+    "captures.pick": "pick a recording first",
+    "captures.playing-say": "the speakers of this box play {label}. Press T to stop",
+    "captures.rec-label": "the recording of {when}",
+    "captures.still-open": "not played: the core still writes it, or it stopped early",
+    "captures.trigger.after-link": "after a call",
+    "captures.trigger.data": "a data burst",
+    "captures.trigger.net": "a net, or an order",
+    "captures.trigger.voice": "voice",
+    "details-calls-line": "{time}Z {caller}{called} {channel} {quality}",
+    "details-calls-line.called": " -> {called}",
+    "details-calls-none": "no calls heard",
+    "details-calls-none.no-log": "no word log",
+    "details-calls-title": "Calls, newest first",
+    "details-clock-label": "Clock",
+    "details-gps-label": "GPS",
+    "details-health-label": "Health",
+    "details-health-value.ok": "{state}, no problems",
+    "details-health-value.problems": "{state}: {problems}",
+    "details-health-value.unreadable": "the core cannot read it: {why}",
+    "details-hint": "The full Health, Calls and Stations screens are under Station setup (F8). Nothing here changes anything.",
+    "details-hint.station": "h health, k calls, w stations: the full screens. Nothing here changes anything.",
+    "details-lqa-line": "{address} {quality} {channel} {ago}",
+    "details-lqa-none": "no stations heard",
+    "details-lqa-title": "Stations heard best (LQA)",
+    "details-lqa-title.source": "Stations heard best (LQA: {source})",
+    "details-state-label": "State",
+    "details-state-value": "{word}: {why}",
+    "details-title": "Details (DETAILS)",
+    "health-check.label": "Health check",
+    "health-clock.label": "Clock",
+    "health-engine.label": "Engine (decoder)",
+    "health-error": "the core cannot read the station health: {why}",
+    "health-gps.label": "GPS",
+    "health-no-scanner-label": "Scanner",
+    "health-poll": "The core reads it again every {every}. You cannot change anything here.",
+    "health-radio.label": "Radio",
+    "health-radios-title": "Radios",
+    "health-reading": "wait...",
+    "health-scanlog.label": "Scanner log",
+    "health-scanner.label": "Scanner",
+    "health-title": "Station health (HEALTH)",
+    "health-words.label": "Last hour",
+    "health-wwv.label": "WWV",
+    "heard-error": "the core cannot read the stations: {why}",
+    "heard-favourites-hint": "* is a favourite. The favourites come with the box (favourites.txt). You cannot change them here.",
+    "heard-list.empty": "no station heard yet",
+    "heard-list.empty.fav": "no favourites on this box",
+    "heard-list.head.best-141b": "Best 141B",
+    "heard-list.head.best-sinad": "Best SINAD",
+    "heard-list.head.channel": "Channel",
+    "heard-list.head.channels": "Channels",
+    "heard-list.head.in-all": "In all",
+    "heard-list.head.last-day": "Last day",
+    "heard-list.head.last-heard": "Last heard",
+    "heard-list.head.name": "Name",
+    "heard-list.head.station": "Station",
+    "heard-list.never": "not heard yet",
+    "heard-no-favourites": "this box has no favourites file (favourites.txt). No station has a star",
+    "heard-source.fav": ". Favourites only (press f for all)",
+    "heard-source.lqa": "from the link quality database",
+    "heard-source.word-log": "from the recent calls (no link quality database on this box)",
+    "heard-title": "Stations heard (HEARD)",
+    "help-frame-title": "On every screen",
+    "help-from": "On {screen}",
+    "help-letters-title.operate": "On the start screen (Operate)",
+    "help-letters-title.station": "On the start screen (Station setup)",
+    "help-no-keying": "No transmitter keys without your y. Use the Station book to place and end an ALE call (l, r). You cannot answer or decline here.",
+    "help-own-hint": "press Shift+F1 on a screen to list its own keys here",
+    "help-state.hold": "The scanner stays on one channel group on purpose, or it records one channel. It does not step through the channels. It listens. It does not transmit. Do nothing: the hold ends by itself. The seconds that remain show when the pointer is on the word. To end the hold now, open RADIO (Station setup, d) and press r (Release).",
+    "help-state.hold.word": "Hold",
+    "help-state.idle": "The station does not scan. A missing radio or a missing drive is not the cause. Read the reason beside the word. If the reason says that the scanner stopped, or that no scanner answers, ask the technician to start the scanner. This interface has no start control.",
+    "help-state.idle.word": "Idle",
+    "help-state.incoming": "Another station just called the address of this station on the air. Do nothing to keep the station in operation. To see who called, and on which channel, open CALLS (Station setup, k). The call is at the top as INCOMING. You cannot answer or decline here. The station answers by itself while ALE answers is on (SETTINGS, a). Use the Station book to place and end an ALE call (l, r).",
+    "help-state.incoming.word": "Call to this station",
+    "help-state.no-data": "The data drive of the station is not on the box. The radio screens do not show what the box stored. The radio cannot record, decode or log to the drive. The messages are not on that drive, and they still work. Continue to work on messages. Tell the station technician. Do not restart the box to clear the fault. The NO DATA screen (click the red band) gives the reason.",
+    "help-state.no-data.word": "No data",
+    "help-state.no-radio": "The station program runs, but you did not attach a receiver. The station cannot hear calls, and nothing comes in by radio. Read the reason beside the word. Check the USB lead and the power of the receiver. The launcher looks for the device every 5 s. It tries again 30 s after the last try when the device is there. You do not need to restart. If the reason does not change after you attach the device, tell the station technician.",
+    "help-state.no-radio.word": "No radio",
+    "help-state.scanning": "The receiver steps through the channel plan and listens for calls. This is the normal state. Do nothing. A call to this station changes the word to INCOMING.",
+    "help-state.scanning.word": "Scan",
+    "help-states-title": "States (the word in the title bar)",
+    "help-title": "Keys and states (HELP)",
+    "no-data-messages": "The messages are not on that drive. Received, New message and Messages to send still work.",
+    "no-data-title": "* NO DATA",
+    "no-data-why": "The radio cannot record, decode or log to the store without it: what the radio screens show is not what the box has stored.",
+    "nodata-clock": "{clock} (this computer's clock)",
+    "nodata-ok": "The store drive is on the box again, or the station has no store drive. There is data.",
+    "panel-tune-title": "Tune: m memory, f full. Either puts RF on the antenna: a transmit, asked next. Esc: no tune.",
+    "radio-eng-decoder-label": "Decoder",
+    "radio-eng-decoder-value.local": "here (local)",
+    "radio-eng-decoder-value.remote": "the engine (remote)",
+    "radio-eng-visits-label": "Visits",
+    "radio-error": "the core cannot read the state of the scanner: {why}",
+    "radio-error.last": "the core cannot read the state of the scanner: {why}. The screen shows the last data in grey",
+    "radio-hold": "window {window}, {left} s left",
+    "radio-hold.none": "none: the scanner scans every window",
+    "radio-hold.recording": "window {window}, {left} s left, the core records {label}",
+    "radio-incoming": "{caller} called this station on {channel}, {ago} ({clock}). CALLS (k) says more.",
+    "radio-keys-hint": "h hold, r release, H hold a window, c record. None of them transmits. Every hold ends by itself. The scan plan comes from the service tables and the services that the station works (SETTINGS).",
+    "radio-no-scanner": "{why}. The radios above are the whole station: nothing here scans, holds or records a window.",
+    "radio-order.none": "none in the queue",
+    "radio-order.pending": "ORDER PENDING: the scanner takes it between visits",
+    "radio-panel-title.hold": "Hold a window: type WINDOW, and SECONDS if not {s} (at most 900), e.g. 2 300. Enter holds it.",
+    "radio-panel-title.record": "Record a channel: type its name and the seconds (at most 900), e.g. {example} 120. Enter asks first.",
+    "radio-plan.loading": "{plan} (the core loads a new plan)",
+    "radio-radios-head-channel": "Channel",
+    "radio-radios-head-claim": "Claim",
+    "radio-radios-head-keyed": "Keyed",
+    "radio-radios-head-mode": "Mode",
+    "radio-radios-head-radio": "Radio",
+    "radio-radios-head-service": "Service",
+    "radio-radios-head-since": "Since",
+    "radio-radios-head-state": "State",
+    "radio-radios-head-why": "Why",
+    "radio-reading": "wait...",
+    "radio-receivers-head-plan-window": "Plan window",
+    "radio-receivers-head-receiver": "Receiver",
+    "radio-receivers-head-since": "Since",
+    "radio-receivers-head-state": "State",
+    "radio-receivers-head-why": "Why",
+    "radio-stale": "the scanner did not answer {ago}. The screen shows the last data in grey",
+    "radio-stale.why": "the scanner did not answer {ago}. The screen shows the last data in grey ({why})",
+    "radio-state-head-channels": "Its channels",
+    "radio-state-head-clock": "Clock",
+    "radio-state-head-hold": "Hold",
+    "radio-state-head-note": "Note",
+    "radio-state-head-order": "Order",
+    "radio-state-head-plan": "Plan",
+    "radio-state-head-window": "Window",
+    "radio-title": "The scanner (RADIO)",
+    "radio-window": "{window} of {windows}",
+    "radio.again.calls": "the word log",
+    "radio.again.captures": "the recordings list",
+    "radio.again.health": "the station health",
+    "radio.again.heard": "the stations heard",
+    "radio.again.rxlog": "the whole log",
+    "radio.again.scanner": "the scanner's state",
+    "radio.again.table": "the radio table",
+    "radio.ago.just-now": "just now",
+    "radio.audio.not-served": "this core does not give playback. captures_list gives no recording id, and the core has no capture_audio call (a core ask)",
+    "radio.claim.none": "none",
+    "radio.claim.priority": "priority {n}",
+    "radio.claim.since": "since {ago}",
+    "radio.clock.host": "not set by WWV yet: this computer's clock",
+    "radio.clock.not-set": "NOT SET: times come from this computer's own clock and may be off",
+    "radio.clock.set-gps": "set by GPS ({source})",
+    "radio.clock.set-wwv": "set by WWV {ago}",
+    "radio.clock.set-wwv.stale": "set by WWV {ago} (STALE: over 8 hours)",
+    "radio.clock.with-block": "{set}. The last WWV block of the scanner ended {ago}",
+    "radio.clock.wwv-set": "set by WWV",
+    "radio.engine.connected": "connected to the radio",
+    "radio.engine.disconnected": "NOT CONNECTED to the radio",
+    "radio.engine.eng": "last frame {frame}. Overloads {overloads}, visits with lost samples {gaps}, decoded here {local}",
+    "radio.engine.line": "{link}, status {ago}{stale}",
+    "radio.engine.stale": " (STALE: over 60 s)",
+    "radio.gps.disconnected": "the GPS receiver is NOT CONNECTED",
+    "radio.gps.fix": "fix",
+    "radio.gps.line": "{fix}, {sats} satellites, {source}{stale}",
+    "radio.gps.nofix": "NO FIX",
+    "radio.gps.offset": "this computer minus UTC: {ms} ms{unc}",
+    "radio.gps.pps": "last pulse (PPS) {s} s ago",
+    "radio.gps.stale": ", STALE ({ago})",
+    "radio.gps.unc": " (plus or minus {ms} ms)",
+    "radio.health.line": "{state}, checked {ago}",
+    "radio.health.line.stale": "{state}, checked {ago} (STALE: over 15 min)",
+    "radio.health.none": "no problems",
+    "radio.health.problem": "problem: {problem}",
+    "radio.hold.done": "hold window {window} for {seconds} s (r releases it)",
+    "radio.hold.no-window": "not held: the scanner has not said which window it is on",
+    "radio.hold.refused": "not held",
+    "radio.hold.why.args": "type the window, then the seconds if not 600: 2 300",
+    "radio.hold.why.plan": "the plan has {n} window(s)",
+    "radio.hold.why.window": "the window is a whole number from 1",
+    "radio.keyed.no": "not keyed",
+    "radio.keyed.yes": "KEYED",
+    "radio.mode.none": "no mode: the station controller gave none",
+    "radio.no-data": "no data",
+    "radio.no-reply": "no reply",
+    "radio.not-available": "not available: {why}",
+    "radio.not-served": "this core has no radio calls (they came with appliance-core 80f5721)",
+    "radio.order.ok": "{done}: the scanner takes it between visits (the order is in the queue until it does)",
+    "radio.order.refused": "{refused}: {why}",
+    "radio.order.unknown": "unknown: the order may have reached the scanner ({why})",
+    "radio.pick-station": "pick a station first: Up and Down move, a click selects",
+    "radio.pick-tx": "pick a transmission first: Up and Down move, a click selects",
+    "radio.played.err": "not played: {why}",
+    "radio.played.no-browser-sound": "not played: this browser can't play sound",
+    "radio.played.no-sound": "not played: the core sent no usable sound (rate or channels)",
+    "radio.played.partial": "not played: the sound did not arrive whole",
+    "radio.radio.why": "{radio}: {why}",
+    "radio.reading": "wait...",
+    "radio.record.done": "the core records {channel} for {seconds} s (window {window}). The scanner takes it between visits",
+    "radio.record.line1": "The scanner holds the window of {channel} in plan {plan}. It records {channel} for {seconds} s. It does not transmit.",
+    "radio.record.line2": "The core writes the recording to the data store. It ends by itself, or when you press r (release).",
+    "radio.record.line3": "The scan stops until the recording ends. The scanner does not hear calls on other windows in this time.",
+    "radio.record.name-word": "NAME",
+    "radio.record.no-scanner": "{refused}: no scanner answers ({why})",
+    "radio.record.no-socket": "no scanner socket",
+    "radio.record.question": "Record it?",
+    "radio.record.refused": "not recorded",
+    "radio.record.status-unreadable": "{refused}: the core cannot read the state of the scanner ({why})",
+    "radio.record.title": "Record {channel} for {seconds} s (RECORD)",
+    "radio.record.why.args": "type the channel by its name, then the seconds: NET-A 120",
+    "radio.record.why.name": "a channel name: letters, digits and . _ + -",
+    "radio.record.why.number": "type the channel by its name (its label in the plan), not a number",
+    "radio.release.done": "released. The scanner scans again",
+    "radio.release.refused": "not released",
+    "radio.roles.none": "no role",
+    "radio.roles.sep": " and ",
+    "radio.row.driven-by": "driven by {driver}",
+    "radio.row.keyed-by": ". Keyed by {ptt}",
+    "radio.row.scans": ". Scans",
+    "radio.rows.stale": "the station controller does not answer. The screen shows the last rows in grey. {why}",
+    "radio.rows.stale.age": "the station controller does not answer (the last read was {ago}). The screen shows the last rows in grey. {why}",
+    "radio.scanner.answering": "answers",
+    "radio.scanner.line": "{answer}, {state}, decoder {engine}, clock {clock}",
+    "radio.scanner.none": "no scanner socket on this box",
+    "radio.scanner.not-answering": "NOT ANSWERING",
+    "radio.scanner.not-answering.why": "NOT ANSWERING: {why}",
+    "radio.score.unknown": "unknown",
+    "radio.score.unknown-short": "?",
+    "radio.slog.counts": "overloads {overloads} (a strong signal nearby), restarts {restarts}, since its last start",
+    "radio.slog.eng": "decoder connection {link}, last visit {visit}",
+    "radio.slog.line": "{state} since {since}, log written {ago}",
+    "radio.slog.visit-engine": "on the engine",
+    "radio.slog.visit-local": "decoded here",
+    "radio.state.claimed": "CLAIMED: held for a job",
+    "radio.state.net": "NET: on the scheduled net",
+    "radio.state.parked": "PARKED: one channel held",
+    "radio.stopped": "stopped",
+    "radio.store.not-mounted": "THE DATA STORE IS NOT MOUNTED: what this screen shows is not what the box has stored",
+    "radio.store.not-mounted.why": "THE DATA STORE IS NOT MOUNTED: what this screen shows is not what the box has stored ({why})",
+    "radio.trim.done.off": "trim off. The scanner scans every channel of {names} again",
+    "radio.trim.done.on": "trim on: the scan of {names} keeps what its rule keeps",
+    "radio.trim.err.already-off": "trim not changed: it is already off",
+    "radio.trim.err.already-on": "trim not changed: it is already on",
+    "radio.trim.err.no-rule": "trim not changed: no service this station works has a trim rule",
+    "radio.trim.err.not-offered": "trim not changed. The scanner offers no trim now (the cycle is short, or the scanner has no channel to drop)",
+    "radio.trim.err.unreadable": "trim not changed. The core cannot read the state of the scanner ({why})",
+    "radio.trim.err.why": "trim not changed: {why}",
+    "radio.trim.help.off": "Scan every channel of {names} again: one question.",
+    "radio.trim.help.on": "Trim the scan of {names} by its trim rule (the cycle is over 15 s): one question.",
+    "radio.trim.left": "The core does not change the channels of {others} and the net slots. It transmits nothing.",
+    "radio.trim.line.offer": "The scan cycle takes {cycle} s, over 15 s. Alt+T trims the scan of {names} by its trim rule.",
+    "radio.trim.line.on": "TRIM ON: the scan of {names} keeps {n} channel(s). T turns it off.",
+    "radio.trim.no-other": "no other service",
+    "radio.trim.no-service": "no service",
+    "radio.trim.no-service-to-trim": "no service to trim",
+    "radio.trim.none-named": "(none named)",
+    "radio.trim.off.l1": "The scanner goes back to every channel of {names} in its plan. {left}",
+    "radio.trim.off.l2": "Sent: scanner_trim off for {names}, to the core, which tells the scanner (through the station controller).",
+    "radio.trim.on.l1": "A full scan cycle takes {cycle} s, over 15 s. The trim keeps, of {names}, only {rules}:",
+    "radio.trim.on.l2": "  {keeps}",
+    "radio.trim.on.l3": "{left} The trim stays on until T turns it off.",
+    "radio.trim.on.l4": "Sent: scanner_trim on for {names}, to the core, which tells the scanner (through the station controller) to trim.",
+    "radio.trim.question.off": "Turn the trim off?",
+    "radio.trim.question.on": "Trim the scan?",
+    "radio.trim.refused": "trim not changed",
+    "radio.trim.rule-item": "{name}: {rule}",
+    "radio.trim.rule-other": "the channels its rule ({rule}) keeps",
+    "radio.trim.rule.auto_only": "the channels where automatic control is allowed",
+    "radio.trim.title.off": "Trim off: scan every channel again (TRIM)",
+    "radio.trim.title.on": "Trim the scan (TRIM)",
+    "radio.view.no-call": "this core has no receivers_status call yet",
+    "radio.view.no-radios": "this core does not list its radios yet (receivers_status has no radios)",
+    "radio.view.none-reported": "the station controller has not reported any radios",
+    "radio.view.not-answering": "the station controller does not answer",
+    "radio.viewword.hold": "HOLD: one window held",
+    "radio.viewword.incoming": "INCOMING: a call to this station",
+    "radio.viewword.no-scanner": "NO SCANNER: the scanner does not answer",
+    "radio.viewword.recording": "RECORDING",
+    "radio.viewword.scanning": "SCAN: the scanner waits for calls",
+    "radio.viewword.starting": "STARTING",
+    "radio.viewword.stopping": "STOPPING",
+    "radio.viewword.wwv": "WWV: the core reads the clock (ALE continues)",
+    "radio.why.seconds": "seconds: above 0 and at most {max}",
+    "radio.words.line": "{words} words, {gaps} across lost samples, {local} decoded here",
+    "radio.words.line.partial": "{words} words, {gaps} across lost samples, {local} decoded here (the log read did not reach a full hour back)",
+    "radio.wwv.count-err": ", count error {ms} ms",
+    "radio.wwv.count-hours": " over {h} h",
+    "radio.wwv.fix": "fix {ago}",
+    "radio.wwv.fix.stale": "fix {ago}, STALE (over 8 hours)",
+    "radio.wwv.last-fix": "last fix: block {block}",
+    "radio.wwv.no-fix": "no fix: {why}",
+    "radio.wwv.not-confirmed": "not confirmed",
+    "radio.wwv.offset": "offset {ms} ms",
+    "radio.wwv.running": "a WWV read is in progress: {min} min so far",
+    "radio.wwv.sigma": "sigma {ms} ms",
+    "radio.wwv.tcxo": "TCXO {ppm} ppm",
+    "rxlog-burst-capture": "{who} recording of {when}{span}{channel}{burst}",
+    "rxlog-burst-capture.burst": ". The burst is at {start}",
+    "rxlog-burst-capture.burst-to": ". The burst is at {start} to {end}",
+    "rxlog-burst-capture.channel": ", on {channel}",
+    "rxlog-burst-capture.no-recording": "the core names no recording for it",
+    "rxlog-burst-capture.none": "none: this line is not about one burst",
+    "rxlog-burst-capture.not-named": "not named: {why}",
+    "rxlog-burst-capture.span": ", {span}",
+    "rxlog-burst-capture.unknown-source": "unknown source",
+    "rxlog-burst-capture.unreadable": "the core could not read the burst",
+    "rxlog-burst-capture.who-source": "{radio} ({source})",
+    "rxlog-burst-detail.bytes": "{n} bytes",
+    "rxlog-burst-detail.decoder": "decoder {decoder}",
+    "rxlog-burst-detail.eom": "end of message seen",
+    "rxlog-burst-detail.no-eom": "no end of message",
+    "rxlog-burst-detail.sha": "sha256 {sha}…",
+    "rxlog-burst-detail.src": "from a {src}",
+    "rxlog-burst-hint": "Esc goes back to the log.",
+    "rxlog-burst-lines-head-event": "Event",
+    "rxlog-burst-lines-head-quality": "Quality",
+    "rxlog-burst-lines-head-result": "Result",
+    "rxlog-burst-lines-head-time-utc": "Time (UTC)",
+    "rxlog-burst-lines-head-waveform-mode": "Waveform/mode",
+    "rxlog-burst-lines-head-why": "Why",
+    "rxlog-burst-play": "A plays it on this box's speakers, T stops it. Nothing goes to the radio.",
+    "rxlog-burst-play.nothing": "nothing to play",
+    "rxlog-burst-play.playing": "The speakers of this box play it. Press T to stop.",
+    "rxlog-burst-reading": "wait for the burst...",
+    "rxlog-burst-recording-title": "The recording that holds it",
+    "rxlog-burst-title": "Burst {ref} on {stream}",
+    "rxlog-burst-title.none": "One line (it names no burst) on {stream}",
+    "rxlog-count": "{shown} of {all} line(s)",
+    "rxlog-count.filtered": "{shown} of {all} line(s). Press c to clear",
+    "rxlog-legend": "{legend}. Heard is orange. Failed, no decode and lost are red. Press Enter to open the burst.",
+    "rxlog-list.empty": "no receive events yet",
+    "rxlog-list.empty.filtered": "no line matches the filters",
+    "rxlog-list.head.event": "Event",
+    "rxlog-list.head.quality": "Quality",
+    "rxlog-list.head.result": "Result",
+    "rxlog-list.head.stream": "Stream",
+    "rxlog-list.head.time": "Time",
+    "rxlog-list.head.waveform-mode": "Waveform/mode",
+    "rxlog-list.head.why": "Why",
+    "rxlog-result": "Result: {result} (r)",
+    "rxlog-stream": "Stream: {stream} (s)",
+    "rxlog-title": "Modem receive log (RX LOG)",
+    "rxlog.avail.no-call": "not available: this core has no {call} call yet (core ask {ask})",
+    "rxlog.freq-not-shown": "(not shown: it looked like a frequency)",
+    "rxlog.no-recording": "not played: the core names no recording for this burst",
+    "rxlog.pick-line": "pick a line first: Up and Down move, a click selects",
+    "rxlog.playback-not-yet": "playback is not available yet: the core does not serve this recording's sound",
+    "rxlog.playing-say": "the speakers of this box play the recording of {when}. Press T to stop",
+    "rxlog.playing-say.from-burst": "the speakers of this box play the recording of {when} from the burst, {in} in. Press T to stop",
+    "rxlog.result-all": "all results",
+    "rxlog.state.following": "FOLLOWING: on traffic it was cued to",
+    "rxlog.state.net": "NET: on the scheduled net",
+    "rxlog.state.parked": "PARKED: one channel held",
+    "rxlog.state.scanning": "SCANNING: the scan plan",
+    "rxlog.stream-all": "all streams",
+    "set-cap.label": "Airtime cap",
+    "set-cap.none": "no cap",
+    "set-cap.value": "{n} automatic sends an hour",
+    "set-captures.label": "Recordings folder",
+    "set-control.label": "Scanner socket",
+    "set-core.label": "Message core",
+    "set-core.value": "on this box, through this screen's own connection",
+    "set-engine_status.label": "Engine status",
+    "set-favourite_count.label": "Favourites",
+    "set-favourite_count.value": "{n} station(s)",
+    "set-favourites.label": "Favourites file",
+    "set-gps.label": "GPS",
+    "set-health.label": "Health",
+    "set-incoming.label": "Calls to this station",
+    "set-incoming.value": "a call to our own address in the last 60 s (the core's scanner_status rule)",
+    "set-lqa.label": "LQA database",
+    "set-own_address.label": "Own address file",
+    "set-own_addresses.label": "Own addresses",
+    "set-plan.label": "Scan plan",
+    "set-plan_labels.count": "{n} channel(s) labelled",
+    "set-plan_labels.label": "Scan plan labels",
+    "set-poll.label": "Read every",
+    "set-poll.value": "status {status} s, scanner {scanner} s, health {health} s, calls {calls} s (gale-web's own)",
+    "set-radio.label": "Radio state",
+    "set-route.label": "Send route",
+    "set-route.none": "none",
+    "set-scan_log.label": "Scanner log",
+    "set-send_queue.label": "Send queue folder",
+    "set-send_queue.there": "set, there",
+    "set-stale.clock_s": "clock",
+    "set-stale.engine_s": "engine",
+    "set-stale.gps_s": "GPS",
+    "set-stale.health_s": "health",
+    "set-stale.label": "Stale after",
+    "set-stale.none": "none given",
+    "set-stale.part": "{word} {span}",
+    "set-stale.scanner_s": "scanner",
+    "set-station.label": "Station call",
+    "set-store.label": "Data store",
+    "set-store.mounted": "set, mounted",
+    "set-store.not-mounted": "set, NOT MOUNTED",
+    "set-store.not-mounted.why": "set, NOT MOUNTED: {why}",
+    "set-store.not-set.why": "not set: {why}",
+    "set-words.label": "Word log",
+    "set-wwv_dir.label": "WWV clock",
+    "set.not-available": "not available",
+    "set.not-served": "not served by the core",
+    "set.not-set": "not set",
+    "set.set": "set",
+    "set.set-no-file": "set, but not available now (see HEALTH)",
+    "settings-ale.after.off": " (press a to turn them off. The station answers a call to its own address by itself, in the reply window).",
+    "settings-ale.after.on": " (press a to turn them on. The station answers a call to its own address by itself, in the reply window).",
+    "settings-ale.before": "ALE answers: ",
+    "settings-ale.off": "OFF",
+    "settings-ale.on": "ON",
+    "settings-emcon.after.off": " (press e to turn it off. While it is ON, the station sends nothing and the core revokes every standing grant).",
+    "settings-emcon.after.on": " (press e to turn it on. While it is ON, the station sends nothing and the core revokes every standing grant).",
+    "settings-emcon.before": "Radio silence (EMCON): ",
+    "settings-emcon.off": "OFF",
+    "settings-emcon.on": "ON",
+    "settings-filter.aria-label": "Find in Settings",
+    "settings-find-label": "Find",
+    "settings-find-none": "No setting's label holds what you typed. Clear the box to see them all.",
+    "settings-fixed-hint": "Read only. They come with the unit. You type nothing here.",
+    "settings-fixed-title": "What this box runs with",
+    "settings-group": "Rows go by group: {groups}.",
+    "settings-group.picked": "Rows go by group: {groups}. Picked: {picked}.",
+    "settings-hint": "You can change every setting. Some changes are at once, some at the next start. The box refuses a row that is locked: press Enter to see why. Press r to drop your value.",
+    "settings-rows.empty": "no settings",
+    "settings-services-hint": "Press s to turn a service off or on. When a service is off, its channels are not in the scan and the core refuses every send of it. Its records stay.",
+    "settings-services-hint.pick": "Press Space to turn the picked service off or on. Press Ctrl+Enter to set it (one y). Press Esc to leave it as it was.",
+    "settings-services-title": "Services",
+    "settings-title": "Settings (SETTINGS)",
+    "settings.again": "the settings",
+    "settings.ale-none": "ALE answers: no service worked here lists them in its table",
+    "settings.already": "{label} is {value} already: nothing to set",
+    "settings.already.empty": "empty",
+    "settings.cant-turn-on": "you cannot turn on {name} here: this station does not work its table",
+    "settings.cipher": "the cipher module: I installs one, R removes it (KEYS)",
+    "settings.locked": "{label} is locked: {why}",
+    "settings.locked.default": "the kiosk shows it and cannot change it",
+    "settings.no-service": "the core lists no service",
+    "settings.pick": "pick a setting first: Up and Down move, a click picks",
+    "settings.row-set-with": "{label} is set with {call}",
+    "settings.services-unknown": "you cannot turn the services off or on: {why}",
+    "settings.set-with.default": "its own call sign",
+    "tuner-about": "LDG AT-200PC antenna tuner, through the message core (ldg-tuner/1)",
+    "tuner-channel.aria": "Channel antennas",
+    "tuner-not-fitted": "{why}. This station has no tuner to read or switch, so no tuner key does anything here.",
+    "tuner-reading": "wait...",
+    "tuner-title": "Antenna tuner (TUNER)",
+    "tuner.absent-why": "tuner absent",
+    "tuner.antenna.override": "{what}: done. It is not the ant_rx of this channel ({rx}), so the next channel change puts ant_rx back",
+    "tuner.blocked.absent": "tuner-absent: {why}",
+    "tuner.blocked.absent.default": "not present",
+    "tuner.blocked.no-block": "no tuner block in the reply",
+    "tuner.blocked.tx-locked": "refused-tx-locked: {why}",
+    "tuner.blocked.tx-locked.default": "TX is locked",
+    "tuner.blocks.absent": "tuner absent",
+    "tuner.blocks.absent-all": "tuner absent: nothing to tune or switch",
+    "tuner.blocks.not-on-tx": "the tuner is not on ant_tx ({tx}): the core refuses tune and store (refused-antenna)",
+    "tuner.blocks.tx-locked": "TX locked: {why}",
+    "tuner.blocks.tx-locked.default": "the TX gate is shut",
+    "tuner.ch.antenna": "Antenna  {port}, {by}",
+    "tuner.ch.line": "Channel antennas: RX {rx} / TX {tx}   tuner on antenna {port}   {recalled}",
+    "tuner.ch.no-rule7": "Channel antennas: {why}",
+    "tuner.ch.none": "Channel antennas: none named yet (the core names them on a channel change)",
+    "tuner.ch.not-recalled": "not recalled there yet",
+    "tuner.ch.override": "  {words}",
+    "tuner.ch.pending": "  RX on antenna {port}{role}: the return to ant_rx is in the queue since {since}",
+    "tuner.ch.recalled": "recalled on {port}",
+    "tuner.ch.rev-absent": "1 (absent)",
+    "tuner.ch.role-tx": " (ant_tx)",
+    "tuner.done": "{what}: done",
+    "tuner.kind.full": "full",
+    "tuner.kind.memory": "memory",
+    "tuner.line.absent": "Tuner    absent: {where}",
+    "tuner.line.absent-all": "  tuner absent: nothing to tune or switch",
+    "tuner.line.absent-port": "Tuner    ABSENT: port {port}",
+    "tuner.line.absent-port.why": "Tuner    ABSENT: port {port} ({why})",
+    "tuner.line.blocked-head": "Tune blocked",
+    "tuner.line.busy": "Busy     {busy}",
+    "tuner.line.error": "Error    last: {code}: {reason}, at {at}",
+    "tuner.line.from": "         (from {where})",
+    "tuner.line.last-reply": "         last reply: {why}",
+    "tuner.line.meter": "Meter    fwd {fwd} W  ref {ref} W  SWR {swr} (fwd/ref)  at {at}",
+    "tuner.line.meter.none": "Meter    no read yet",
+    "tuner.line.not-blocked": "  the tuner does not block it. Press t to check the route. The core asks first",
+    "tuner.line.plain": "         {plain}",
+    "tuner.line.present": "Tuner    present, port {port}{ver}",
+    "tuner.line.relays": "Relays   L {L}   C {C}   Hi/Lo {hilo}   antenna {antenna}   bypass {bypass}   (as sent. No read-back)",
+    "tuner.line.relays-head": "Relays (r b 1 2)",
+    "tuner.line.relays.allowed": "  allowed now: not keyed ({why}). The tuner checks again before each relay",
+    "tuner.line.relays.cant-tell": "can't tell",
+    "tuner.line.relays.keyed": "  refused now: keyed: {why}",
+    "tuner.line.relays.rf": "  refused now: the tuner reads forward power ({w} W at {at}): RF is on",
+    "tuner.line.relays.training": "  refused in Practice traffic",
+    "tuner.line.tune": "Tune     last: {kind} {result}{bypass}, at {at}",
+    "tuner.line.tune.none": "Tune     last: none since the daemon started",
+    "tuner.line.tuning-head": "Tune",
+    "tuner.line.version": "  version {a} {b} (raw)",
+    "tuner.no": "no",
+    "tuner.no-channel": "gale-web doesn't know the transmit radio's channel (the station controller sets it and the core reported none): nothing recalled",
+    "tuner.no-channel.label": "{radio} is on {label}, by its label: gale-web never holds the channel's value, so nothing recalled",
+    "tuner.no-channel.label.state": "{radio} is on {label} ({state}), by its label: gale-web never holds the channel's value, so nothing recalled",
+    "tuner.no-rule7": "the core does not give the antenna rule for each channel. This tuner daemon is contract_rev {rev}. Rule 7 needs 2",
+    "tuner.no-tune": "No. The core did nothing",
+    "tuner.not-available": "tuner not available from this core",
+    "tuner.override.override": "an override: the next channel change puts ant_rx ({rx}) back",
+    "tuner.override.transmit": "on ant_tx for a transmit: the core's tuner_post_tx puts ant_rx ({rx}) back",
+    "tuner.plain.refused-antenna": "not on the TX antenna of this channel. The core sends tune and store only to ant_tx",
+    "tuner.plain.refused-no-channel": "no channel named yet: the core must send tuner_channel first",
+    "tuner.plain.refused-power": "forward power over 25 W, or unread: a tune runs at 25 W or less",
+    "tuner.port-by.channel": "set by the core's channel change (tuner_channel, ant_rx)",
+    "tuner.port-by.operator": "set by the operator (tuner_antenna: keys 1 and 2)",
+    "tuner.port-by.post_tx": "set by the core after a transmit (tuner_post_tx, ant_rx)",
+    "tuner.port-by.pre_tx": "set by the core before a transmit (tuner_pre_tx, ant_tx)",
+    "tuner.port-by.recall": "set by a recall: the memories table chose the port",
+    "tuner.port-by.unknown": "set by: unknown (none sent since open, or the tuner said another)",
+    "tuner.protocol": "the core's tuner reply is protocol {protocol}, not {want}",
+    "tuner.protocol.none": "none",
+    "tuner.recall.applied": "{what}: from {src}: L {L}  C {C}  {hilo}",
+    "tuner.recall.nothing": "{what}: the tuner holds nothing for this channel. The relays stay as they were",
+    "tuner.recall.src.memories": "the memories table",
+    "tuner.recall.src.tuner": "the tuner's memory",
+    "tuner.status-unreadable": "{what}: the core cannot read the status ({why})",
+    "tuner.store.absent": "not stored: tuner-absent: {why}",
+    "tuner.store.done": "store: done",
+    "tuner.store.line1": "The tuner stores its relays as they are (L, C, Hi/Lo) in its memory for the channel it is on.",
+    "tuner.store.line2": "That replaces what it held there, and only a tune, which is a transmit, makes a new one.",
+    "tuner.store.line3": "Nothing goes on the air.",
+    "tuner.store.line4": "Memories are per antenna port: a store goes on this channel's ant_tx ({tx}), and the daemon refuses it on any other port.",
+    "tuner.store.not-stored": "not stored: {why}",
+    "tuner.store.question": "Store them?",
+    "tuner.store.refused": "not stored",
+    "tuner.store.refused-why": "store refused: {why}",
+    "tuner.store.status-unreadable": "not stored: the core cannot read the status ({why})",
+    "tuner.store.title": "Store in the tuner's memory (STORE)",
+    "tuner.store.training": "store: {why}",
+    "tuner.training": "Practice traffic: the tuner does not change (ldg-tuner/1 cannot tell a simulated tuner from the real one)",
+    "tuner.transmit-radio": "the transmit radio",
+    "tuner.tune.blocked": "tune: blocked: {why}",
+    "tuner.tune.bypass": ", bypass {bypass}",
+    "tuner.tune.kind-refused": "{kind} tune refused: {why}",
+    "tuner.tune.line1": "A {kind} tune puts RF on the antenna: it is a transmit.",
+    "tuner.tune.line2": "The carrier comes from the keying side. The power is 25 W or less (docs/ldg-tuner.md, rule 3).",
+    "tuner.tune.line3": "A failed tune puts the tuner in bypass.",
+    "tuner.tune.line4": "Route: {modem}, pinned by the core.",
+    "tuner.tune.ok": "{kind} tune: ok",
+    "tuner.tune.question": "Start a {kind} tune?",
+    "tuner.tune.refused": "tune refused",
+    "tuner.tune.refused-why": "tune refused: {why}",
+    "tuner.tune.result.failed": "failed: {why}",
+    "tuner.tune.result.ok": "ok",
+    "tuner.tune.title.full": "Tune: a transmit (FULL TUNE)",
+    "tuner.tune.title.memory": "Tune: a transmit (MEMORY TUNE)",
+    "tuner.tune.training": "tune: {why}",
+    "tuner.tune.unknown": "unknown: the tune may have run ({why}): look at the tuner's last tune here",
+    "tuner.what-refused": "{what} refused: {why}",
+    "tuner.what-why": "{what}: {why}",
+    "tuner.what.antenna": "antenna {port}",
+    "tuner.what.bypass": "bypass",
+    "tuner.what.recall": "recall",
+    "tuner.where.core": "core status",
+    "tuner.where.no-block": "no tuner block in the core's status (the tuner's socket is not there)",
+    "tuner.where.reply": "the last tuner reply (the core's status has no tuner block)",
+    "tuner.where.unreadable": "the core cannot read the status",
+    "tuner.yes": "yes"
+  }
+}

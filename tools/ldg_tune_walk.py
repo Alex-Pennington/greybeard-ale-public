@@ -19,7 +19,8 @@ AT-200PC; main() wires that in, and nothing else here names the LDG.
     pre gale-key        gale-key's status: "keyed": false, ok, PTT port held, EMCON off, lines low
     pre ANT1            the target selects port 1 and confirms it; then bypass
     pre idle            forward and reflected below the target's RF-on limit (1.00 W)
-    pre bench prepare   the core's step_prepare of bench for the amateur service: its confirm names
+    pre bench prepare   the core's step_prepare of bench for the station's Step 0 service (the one
+                        table with keying.step0_bench, services.step0_service): its confirm names
                         the bench step, the service and the tone, 1000 Hz for 5 s. The TX gate opens
                         here (open_tx_gate), with DUMMY LOAD confirmed again in steps.
   the carrier: step_confirm "y" from a worker thread, after the 0.5 s arming time. The controller
@@ -60,9 +61,9 @@ sys.path.insert(0, HERE)
 # TxGate is rule 3's gate object, the one the driver checks; load_conf, Log, gale_key_status and
 # swr_from_fwd_ref are not LDG-specific.
 import ldg_tuner as lt  # noqa: E402
+import services  # noqa: E402  (the one loader of the service tables)
 
 EXIT_OK, EXIT_FAIL, EXIT_REFUSED, EXIT_PTT = 0, 1, 2, 5
-SERVICE = "amateur"
 STEP = "bench"
 TONE_HZ = 1000
 GALE_KEY_EXIT_UNKEY = 5  # gale-key's EXIT_UNKEY: PTT off not confirmed (tools/gale_key.py)
@@ -286,9 +287,15 @@ class GateRefused(Exception):
     pass
 
 
-def open_tx_gate(prep, steps_reply, tone_s=5.0):
+def bench_service(services_dir=None, owner_uid=0):
+    """The service the bench step keys in: the station's one table with keying.step0_bench
+    (services.step0_service). Raises services.ServiceError when there is not exactly one."""
+    return services.step0_service(services_dir, owner_uid)["service"]
+
+
+def open_tx_gate(prep, steps_reply, tone_s=5.0, *, service):
     """Rule 3's gate, opened from the station's own gates (Alex's ruling 2, 2026-12-03): the
-    core's bench step_prepare passed for the amateur service with the bench tone, and the core's
+    core's bench step_prepare passed for the expected service with the bench tone, and the core's
     steps reads the dummy load as confirmed. The only place a TxGate opens on hardware. Returns
     the open gate; raises GateRefused with why."""
     if not isinstance(prep, dict) or prep.get("ok") is not True:
@@ -300,8 +307,8 @@ def open_tx_gate(prep, steps_reply, tone_s=5.0):
     bench = c.get("kind") == STEP or (c.get("kind") == "step" and c.get("step") == STEP)
     if not bench:
         raise GateRefused("the prepare is not the bench step's")
-    if c.get("service") != SERVICE:
-        raise GateRefused(f"the prepare is not for the {SERVICE} service")
+    if c.get("service") != service:
+        raise GateRefused(f"the prepare is not for the {service} service")
     if c.get("tone_hz") != TONE_HZ or c.get("tone_s") != tone_s:
         raise GateRefused(f"the prepare's tone is not {TONE_HZ} Hz for {tone_s:g} s")
     dl = ((steps_reply or {}).get("steps") or {}).get("dummy_load") if isinstance(steps_reply, dict) else None
@@ -362,8 +369,9 @@ def _step_reply(r):
 
 class Walk:
     def __init__(self, target, core, gale_key, out=sys.stdout, limits=None, log=None,
-                 clock=time.monotonic, sleep=time.sleep, install_signals=True):
+                 clock=time.monotonic, sleep=time.sleep, install_signals=True, services_dir=None, owner_uid=0):
         self.target, self.core, self.gk, self.out = target, core, gale_key, out
+        self.services_dir, self.owner_uid = services_dir, owner_uid  # the service tables (bench_service)
         self.lim = limits or Limits()
         self.log = log or (lambda event, **kw: None)
         self.clock, self.sleep = clock, sleep
@@ -500,8 +508,13 @@ class Walk:
             if not self._pre(what, fn):
                 return None, None
         try:
+            service = bench_service(self.services_dir, self.owner_uid)
+        except services.ServiceError as e:
+            self.rep("FAIL", "pre", "bench prepare", f"the service tables: {e}")
+            return None, None
+        try:
             self.session = self.core.session()
-            prep = self.session.prepare(STEP, SERVICE)
+            prep = self.session.prepare(STEP, service)
         except (OSError, ValueError) as e:
             self.rep("FAIL", "pre", "bench prepare", f"the core did not answer ({type(e).__name__})")
             return None, None
@@ -513,12 +526,12 @@ class Walk:
         except (OSError, ValueError):
             steps_now = None
         try:
-            gate = open_tx_gate(prep, steps_now, lim.tone_s)
+            gate = open_tx_gate(prep, steps_now, lim.tone_s, service=service)
         except GateRefused as e:
             self.rep("FAIL", "pre", "bench prepare", str(e))
             return None, None
         self.events.append("gate_open")
-        self.rep("PASS", "pre", "bench prepare", f"the bench step for {SERVICE}, {TONE_HZ} Hz for "
+        self.rep("PASS", "pre", "bench prepare", f"the bench step for {service}, {TONE_HZ} Hz for "
                  f"{lim.tone_s:g} s, DUMMY LOAD confirmed: the TX gate is open for this tune only")
         return gate, prep
 

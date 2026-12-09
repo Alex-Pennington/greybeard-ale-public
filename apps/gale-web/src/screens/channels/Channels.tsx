@@ -112,10 +112,12 @@ const COLS = (): Column<ChannelRow>[] => [
   { head: t('channels-col.source'), cell: (r) => sourceText(r) },
 ];
 
-type Edit = { old: ChannelRow | null; name: string; label: string; use: string; ant_rx: string; ant_tx: string; service: string };
+type Edit = { old: Pick<ChannelRow, 'name' | 'service' | 'ant_tx' | 'inRecord'> | null; name: string; label: string; use: string; ant_rx: string; ant_tx: string; service: string };
 
-const editOf = (r: ChannelRow | null, newService = ''): Edit => ({
-  old: r, name: r?.name ?? '', label: r?.label ?? '', use: r?.use ?? '', ant_rx: String(r?.ant_rx ?? 1), ant_tx: String(r?.ant_tx ?? 1),
+type OpenEdit = Edit & { instance: symbol };
+
+const editOf = (r: ChannelRow | null, newService = ''): OpenEdit => ({
+  instance: Symbol(), old: r, name: r?.name ?? '', label: r?.label ?? '', use: r?.use ?? '', ant_rx: String(r?.ant_rx ?? 1), ant_tx: String(r?.ant_tx ?? 1),
   service: r ? r.service : newService,
 });
 
@@ -147,7 +149,7 @@ export function Channels() {
   const newService = one.length === 1 ? one[0].service : '';
   const [selId, setSelId] = useRemembered<string | null>('channels.sel', null);
   const sel = selId === null ? -1 : rows.findIndex((r) => r.id === selId);
-  const [edit, setEdit] = useState<Edit | null>(null);
+  const [edit, setEdit] = useState<OpenEdit | null>(null);
   useEffect(() => {
     if (edit) document.querySelector<HTMLElement>('[data-first="1"]')?.focus();
   }, [edit?.old?.name, edit === null]);
@@ -166,9 +168,16 @@ export function Channels() {
     if (!edit) return;
     const c = channelOf(edit, rows.map((r) => r.name), sv.list);
     if (typeof c === 'string') return say(t('channels-say.not-saved', { why: c }), true);
-    // The panel stays on screen while the question is open; a saved channel closes it, and an
-    // answer of no leaves it to change or close.
-    askChannelPut(ask, api, c, edit.old, () => { setEdit(null); after(); });
+    askChannelPut(ask, api, c, edit.old, () => {
+      setEdit((current) => {
+        if (current === edit) return null;
+        // The previous save can finish while the operator is editing again. For the same
+        // channel, use what was saved as the basis for the next confirmation.
+        if (current?.instance !== edit.instance || current.name.trim().toUpperCase() !== c.name) return current;
+        return { ...current, old: { name: c.name, service: c.service, ant_tx: c.ant_tx, inRecord: edit.old?.inRecord ?? false } };
+      });
+      after();
+    });
   };
   const back: Action = act('channels', edit ? 'close' : 'back', () => (edit ? setEdit(null) : dispatch({ type: 'back' })), edit ? { closesBox: true as const } : {});
   const actions: Action[] = edit ? [

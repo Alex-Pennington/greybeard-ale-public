@@ -110,6 +110,20 @@ sets that variable in the station's `ale-engine` unit (the unit whose `--on-capt
 `scripts/deploy_engine.sh` runs no hook on munin and sets nothing), so a test suite run in a checkout never adds lines to
 that checkout's `local/` fallback. A failed write is said on stderr and never fails the verdict.
 
+### What the live path writes
+
+gale-rx writes these for each burst a live decoder (`tools/live_110a.py`) delivers from a far
+station, with `src` `live` and `stream` `RADIO:live`. Our own transmission gets none of them
+(its copy check is the controller's).
+
+- As gale-rx takes the burst, whether or not the core takes it: a `decoded` line with `mode`
+  (from Carrier Detect's rate and blocking factor), `quality_db`, `bytes`, `sha256`, `eom` and
+  `result` `UNVERIFIED`. A complete burst's line also carries `payload_sha256` and `sample_utc`.
+- When live-110a's content check of the burst's own audio comes in (`docs/live-110a.md`, "The
+  content check"): a `checked` line with the same fields and the check's result. The words
+  come from `content_check.burst_result`, as for a recording or a capture. A burst it could
+  not check says why.
+
 ## API
 
 ```python

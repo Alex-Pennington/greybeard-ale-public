@@ -56,6 +56,80 @@ class Loader(unittest.TestCase):
         self.assertEqual(channels.find(t, SVC, "TEST1", 4100030)["label"], "TEST1")   # within 50 Hz
         self.assertIsNone(channels.find(t, SVC, "TEST1", 4100050))
 
+    def test_follow_on_requires_same_net_role_and_service_policy(self):
+        calling = dict(ROWS[0], ale_net="bench", ale_role="calling")
+        traffic = dict(ROWS[1], ale_net="bench", ale_role="data")
+        another_net = dict(traffic, label="OTHER", ale_net="other")
+        self.put(SVC + ".json", self.table([calling, traffic, another_net]))
+        loaded, why = self.refused(SVC + ".json")
+        self.assertIsNone(why)
+        rows = loaded[SVC]
+        lower, upper = traffic["dial_hz"] - 5000, traffic["dial_hz"] + 5000
+        table = {"service": SVC, "transmit": True, "radio": {
+            "default_mode": "USB", "passband_hz": 1000, "bands_hz": [[lower, upper]],
+            "data_segments_hz": [[lower, upper]], "auto_segments_hz": [[lower, upper]],
+        }}
+        units = traffic["dial_hz"] // 100
+        wire = (units, units, "USB", "USB")
+
+        self.assertEqual(channels.follow_on(rows, table, "TEST1", "data", automatic=True), [rows[1]])
+        self.assertEqual(channels.follow_on(rows, table, "TEST1", "data", automatic=True, wire=wire), [rows[1]])
+        self.assertFalse(channels.follow_on(rows, table, "TEST1", "data", automatic=True,
+                                           wire=(units, units + 1, "USB", "USB")))
+        self.assertFalse(channels.follow_on(rows, table, "TEST2", "data", automatic=True))
+        self.assertFalse(channels.follow_on(rows, table, "TEST1", "voice", automatic=False))
+        self.assertFalse(channels.follow_on([*rows, dict(rows[1], label="DUP")], table,
+                                           "TEST1", "data", automatic=True, wire=wire))
+
+        duplicate_voice = dict(rows[1], label="VOICE", ale_role="voice")
+        self.assertFalse(channels.follow_on([*rows, duplicate_voice], table,
+                                           "TEST1", "data", automatic=True, wire=wire))
+
+        rows[1]["ale_role"] = "voice"
+        self.assertEqual(channels.follow_on(rows, table, "TEST1", "voice", automatic=False), [rows[1]])
+        self.assertFalse(channels.follow_on(rows, table, "TEST1", "voice", automatic=True))
+        rows[1]["ale_role"] = "data"
+        table["radio"]["auto_segments_hz"] = []
+        self.assertEqual(channels.follow_on(rows, table, "TEST1", "data", automatic=False), [rows[1]])
+        self.assertFalse(channels.follow_on(rows, table, "TEST1", "data", automatic=True))
+
+    def test_follow_on_finds_a_row_in_the_shipped_tables(self):
+        """The tables as shipped (plans/, their radio's default_mode the radio's data mode, never a sideband) and
+        the T1 stand's: with the park channel calling and one other row marked data, follow_on finds that row, for
+        an operator's call and, in the stand's table, for the called station's automatic reply too (#154: a
+        comparison of the row's sideband with default_mode found none in any of them)."""
+        sys.path.insert(0, HERE)
+        import rt_stand
+        found = {}
+        services_dir, channels_dir = os.path.join(REPO, "plans", "services"), os.path.join(REPO, "plans", "channels")
+        for name in sorted(os.listdir(channels_dir)):
+            if not name.endswith(".json") or not os.path.exists(os.path.join(services_dir, name)):
+                continue
+            with open(os.path.join(services_dir, name), encoding="utf-8") as f:
+                table = json.load(f)
+            with open(os.path.join(channels_dir, name), encoding="utf-8") as f:
+                rows = json.load(f)["channels"]
+            park = table["receive"]["park_channel"]
+            for row in rows:
+                if row["label"] == park:
+                    continue
+                marked = [dict(r, service=table["service"])
+                          for r in rt_stand.follow_on_marked(rows, park, row["label"])]
+                if [r["label"] for r in channels.follow_on(marked, table, park, "data", automatic=False)] == [row["label"]]:
+                    found.setdefault(name, row["label"])
+        self.assertTrue(found, "no shipped table has an eligible follow-on data row for its park channel")
+        calling, traffic = rt_stand.follow_on_labels()          # the stand's table: operator and automatic both
+        self.assertNotEqual(calling, traffic)
+
+    def test_follow_on_columns_are_optional_but_require_a_pair(self):
+        for extra in ({"ale_net": "bench"}, {"ale_role": "calling"},
+                      {"ale_net": "bench", "ale_role": "unknown"}):
+            with self.subTest(extra=extra):
+                self.put(SVC + ".json", self.table([dict(ROWS[0], **extra)]))
+                loaded, why = self.refused(SVC + ".json")
+                self.assertEqual(loaded, {})
+                self.assertIn("ALE follow-on", why)
+
     def test_use_and_ports_are_optional(self):
         """The core's label entry (use) and the tuner's ports (ant_rx, ant_tx) ride on the row of
         record (docs/station-controller.md, "The channel table")."""

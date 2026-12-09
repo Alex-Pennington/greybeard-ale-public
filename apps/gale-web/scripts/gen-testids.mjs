@@ -297,15 +297,59 @@ export function styleSources(root = ROOT) {
   return out.sort((a, b) => a.file.localeCompare(b.file));
 }
 
-/** Each profile's sheet files, as written: { [profile]: { [group]: { file, text } } }. */
-export function sheetSources(root = ROOT) {
-  const dir = join(root, 'sheets');
+/** The language shipped and the default: where an entry another language lacks is read (src/sheet.ts DEFAULT_LANG). */
+export const DEFAULT_LANG = 'en';
+
+/** What a profile's files hold, and what a language's files hold (src/sheet.ts). */
+const PROFILE_SECTIONS = ['keys', 'layout', 'look'];
+const LANG_SECTIONS = ['text', 'formats'];
+/** What a language other than the default also holds: the label and help of a key (src/sheet.ts, #165). */
+const LANG_SECTIONS_OTHER = ['text', 'formats', 'keys'];
+
+/** The .json files of a directory, as { group: { file, text } }; [] when it is not there. */
+function jsonFiles(root, rel) {
+  const dir = join(root, rel);
   const out = {};
   if (!existsSync(dir)) return out;
-  for (const p of readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort()) {
-    out[p] = {};
-    for (const f of readdirSync(join(dir, p)).filter((x) => x.endsWith('.json')).sort()) {
-      out[p][f.slice(0, -'.json'.length)] = { file: `sheets/${p}/${f}`, text: readFileSync(join(dir, p, f), 'utf8') };
+  for (const f of readdirSync(dir).filter((x) => x.endsWith('.json')).sort()) {
+    out[f.slice(0, -'.json'.length)] = { file: `${rel}/${f}`, text: readFileSync(join(dir, f), 'utf8') };
+  }
+  return out;
+}
+
+/** The directories of a directory: [] when it is not there. */
+function subdirs(root, rel) {
+  const dir = join(root, rel);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
+}
+
+/**
+ * Each profile's sheet files, as written: { [profile]: { [group]: { file, text } } }. A profile's own files
+ * are sheets/<profile>/<group>.json (keys, layout, look); its default-language words are
+ * lang/en/<profile>/<group>.json, under the group name en/<group> (text, formats). The checks over entries
+ * and keys read both, as src/sheet.ts joins them.
+ */
+export function sheetSources(root = ROOT) {
+  const out = {};
+  for (const p of subdirs(root, 'sheets')) {
+    out[p] = jsonFiles(root, `sheets/${p}`);
+    for (const [g, f] of Object.entries(jsonFiles(root, `lang/${DEFAULT_LANG}/${p}`))) out[p][`${DEFAULT_LANG}/${g}`] = f;
+  }
+  return out;
+}
+
+/**
+ * The languages other than the default, as written: { [code]: { [profile]: { [group]: { file, text } } } }.
+ * The shipped ones are lang/<code>/<profile>/<group>.json. The test languages (tests/test-lang, never shipped)
+ * are checked the same way: they prove a language can pass every check.
+ */
+export function langSources(root = ROOT) {
+  const out = {};
+  for (const base of ['lang', 'tests/test-lang']) {
+    for (const code of subdirs(root, base).filter((c) => base !== 'lang' || c !== DEFAULT_LANG)) {
+      out[code] = {};
+      for (const p of subdirs(root, `${base}/${code}`)) out[code][p] = jsonFiles(root, `${base}/${code}/${p}`);
     }
   }
   return out;
@@ -313,7 +357,7 @@ export function sheetSources(root = ROOT) {
 
 /** The whole tree the checks read. Tests pass a tree of their own. */
 export function tree(root = ROOT) {
-  return { src: sources(root), sheets: sheetSources(root), css: styleSources(root) };
+  return { src: sources(root), sheets: sheetSources(root), langs: langSources(root), css: styleSources(root) };
 }
 
 const SECTIONS = ['formats', 'keys', 'layout', 'look', 'text'];
@@ -396,7 +440,42 @@ export function joinSheets(sheets) {
   return out;
 }
 
-/** Check 7: each sheet file is canonical JSON, and every profile holds the same files and keys. */
+/** The faults of one sheet file's form: canonical JSON (sorted keys, 2-space indent, trailing newline). */
+function formFaults(file, text, add) {
+  let v;
+  try { v = JSON.parse(text); } catch (e) { add(`${file}:1`, `not JSON: ${e.message}`); return null; }
+  const want = canonical(v) + '\n';
+  if (text !== want) {
+    const a = text.split('\n');
+    const b = want.split('\n');
+    let i = 0;
+    while (i < a.length && a[i] === b[i]) i++;
+    const why = i >= b.length - 1 && text.startsWith(want.slice(0, -1)) ? 'no trailing newline, or text after the end'
+      : `want ${JSON.stringify(b[i] ?? '')}`;
+    add(`${file}:${i + 1}`, `not canonical (sorted keys, 2-space indent, trailing newline): ${why}`);
+  }
+  return v;
+}
+
+/** A file holds the sections its tree allows: a profile's keys, layout and look; a language's text and formats. */
+function sectionFaults(file, v, lines, allowed, what, add) {
+  for (const sec of Object.keys(v)) {
+    if (!allowed.includes(sec)) add(`${file}:${lines.get(sec) ?? 1}`, `${what} holds ${allowed.join(', ').replace(/, ([^,]*)$/, ' and $1')}, not ${sec}`);
+  }
+}
+
+/**
+ * What the new profile's sheets hold that classic's do not (the sheet test's NEW_ONLY, src/sheet.test.ts): a screen built
+ * in a chosen alternative (UI review Phase 7) adds its keys and layout lists, which classic, pinned to its snapshot, never
+ * gains. A path or its descendants, dotted. Words are never listed: both profiles word every entry.
+ */
+const NEW_ONLY = [
+  'keys.compose.more', // MSG-COMPOSE (E15): the key that opens the folded rows
+  'layout.compose-standard', // MSG-COMPOSE (E15): the fields the standards set, which stay in view
+];
+const newOnly = (path) => NEW_ONLY.some((x) => path === x || path.startsWith(`${x}.`));
+
+/** Check 7: each sheet file is canonical JSON in its own tree, and every profile holds the same files and keys. */
 export function checkCanonical(sheets) {
   const faults = [];
   const add = (at, msg) => faults.push({ check: 'canonical', at, msg });
@@ -404,18 +483,12 @@ export function checkCanonical(sheets) {
   for (const [p, groups] of Object.entries(sheets)) {
     parsed[p] = {};
     for (const [g, { file, text }] of Object.entries(groups)) {
-      let v;
-      try { v = JSON.parse(text); } catch (e) { add(`${file}:1`, `not JSON: ${e.message}`); continue; }
-      parsed[p][g] = { file, v, lines: keyLines(text) };
-      const want = canonical(v) + '\n';
-      if (text === want) continue;
-      const a = text.split('\n');
-      const b = want.split('\n');
-      let i = 0;
-      while (i < a.length && a[i] === b[i]) i++;
-      const why = i >= b.length - 1 && text.startsWith(want.slice(0, -1)) ? 'no trailing newline, or text after the end'
-        : `want ${JSON.stringify(b[i] ?? '')}`;
-      add(`${file}:${i + 1}`, `not canonical (sorted keys, 2-space indent, trailing newline): ${why}`);
+      const v = formFaults(file, text, add);
+      if (v === null) continue;
+      const lines = keyLines(text);
+      parsed[p][g] = { file, v, lines };
+      if (g.startsWith(`${DEFAULT_LANG}/`)) sectionFaults(file, v, lines, LANG_SECTIONS, 'a language file', add);
+      else sectionFaults(file, v, lines, PROFILE_SECTIONS, 'a profile file', add);
     }
   }
   const profiles = Object.keys(parsed);
@@ -430,7 +503,62 @@ export function checkCanonical(sheets) {
       for (const q of have) {
         if (p === q) continue;
         for (const k of paths[p]) {
-          if (!paths[q].has(k)) add(`${parsed[p][g].file}:${parsed[p][g].lines.get(k) ?? 1}`, `${k.split('\0').join('.')} is in ${p}, not in ${q}`);
+          if (!paths[q].has(k) && !(p === 'new' && q === 'classic' && newOnly(k.split('\0').join('.')))) add(`${parsed[p][g].file}:${parsed[p][g].lines.get(k) ?? 1}`, `${k.split('\0').join('.')} is in ${p}, not in ${q}`);
+        }
+      }
+    }
+  }
+  return faults;
+}
+
+/**
+ * Check 9 (#166): each language other than the default. Its files are canonical, hold text, formats and the label and help of keys only, and
+ * word only profiles that exist. It may leave an entry out (the screens then draw the default's and say so), but
+ * it may not hold an entry the default language does not have (an unused tag), and an entry it has names the
+ * same {slots} as the default's, in any order. The colours are the profile's, so contrast is checked once per
+ * profile (check 6), whatever the language.
+ */
+export function checkLanguages(joined, langs) {
+  const faults = [];
+  const add = (check, at, msg) => faults.push({ check, at, msg });
+  for (const [code, profiles] of Object.entries(langs ?? {})) {
+    for (const [p, groups] of Object.entries(profiles)) {
+      if (!joined[p]) { add('canonical', `${Object.values(groups)[0]?.file ?? code}:1`, `${code} words a profile that does not exist: ${p}`); continue; }
+      const seen = {};
+      for (const { file, text } of Object.values(groups)) {
+        const v = formFaults(file, text, (at, msg) => add('canonical', at, msg));
+        if (v === null) continue;
+        const lines = keyLines(text);
+        sectionFaults(file, v, lines, LANG_SECTIONS_OTHER, 'a language file', (at, msg) => add('canonical', at, msg));
+        for (const [table, acts] of Object.entries(v.keys ?? {})) {
+          for (const [a, e] of Object.entries(acts ?? {})) {
+            const at = `${file}:${lines.get(`keys\0${table}\0${a}`) ?? 1}`;
+            const name = `key '${table}.${a}'`;
+            if (seen[`keys.${table}.${a}`]) add('canonical', at, `${name} is in two ${code} files`);
+            seen[`keys.${table}.${a}`] = true;
+            const base = joined[p].s.keys[table]?.[a];
+            if (base === undefined) { add('unused-tag', at, `${name} is in ${code}, and no key of the ${p} profile has it`); continue; }
+            for (const w of Object.keys(e ?? {})) {
+              if (w !== 'label' && w !== 'help') { add('canonical', at, `${name} in ${code} holds ${w}; a language words label and help only`); continue; }
+              if (base[w] === undefined) { add('unused-tag', at, `${name} has no ${w} in the ${p} profile`); continue; }
+              const x = [...slotsIn(e[w])].sort().join(', ');
+              const y = [...slotsIn(base[w])].sort().join(', ');
+              if (x !== y) add('slots', at, `${name} ${w} has slots {${x}} in ${code}, {${y}} in the ${p} profile`);
+            }
+          }
+        }
+        for (const sec of LANG_SECTIONS) {
+          for (const [k, w] of Object.entries(v[sec] ?? {})) {
+            const at = `${file}:${lines.get(`${sec}\0${k}`) ?? 1}`;
+            const name = sec === 'text' ? `text '${k}'` : `format '${k}'`;
+            if (seen[`${sec}.${k}`]) add('canonical', at, `${name} is in two ${code} files`);
+            seen[`${sec}.${k}`] = true;
+            const en = joined[p].s[sec][k];
+            if (en === undefined) { add('unused-tag', at, `${name} is in ${code}, and no entry of ${DEFAULT_LANG} has it (${p})`); continue; }
+            const a = [...slotsIn(w)].sort().join(', ');
+            const b = [...slotsIn(en)].sort().join(', ');
+            if (a !== b) add('slots', at, `${name} has slots {${a}} in ${code}, {${b}} in ${DEFAULT_LANG} (${p})`);
+          }
         }
       }
     }
@@ -1054,6 +1182,7 @@ export function sheetChecks(t = tree(), held = HELD) {
     ...keys.faults,
     ...contrastR.faults,
     ...checkCanonical(t.sheets),
+    ...checkLanguages(joined, t.langs),
   ];
   const kept = [];
   const heldOut = [];
@@ -1068,7 +1197,7 @@ export function sheetChecks(t = tree(), held = HELD) {
   return {
     faults: kept,
     held: heldOut,
-    stats: { slots: slots.stats, keys: keys.stats, contrast: contrastR.stats, allowlist: lits.allowed },
+    stats: { slots: slots.stats, keys: keys.stats, contrast: contrastR.stats, allowlist: lits.allowed, langs: [DEFAULT_LANG, ...Object.keys(t.langs ?? {})] },
   };
 }
 
@@ -1097,7 +1226,7 @@ function main() {
     const st = r.stats;
     console.log(`${relative(ROOT, OUT)} is current; every input and output carries a tag; every output of one sheet entry names it`);
     console.log(`sheet checks pass: ${st.slots.calls} t()/fmt() calls (${st.slots.unread} not readable), ${st.keys.lists} action lists, `
-      + `${st.contrast.pairs} colour pairs (${st.contrast.judged} judged), literal allowlist ${st.allowlist}, ${r.held.length} held`);
+      + `languages ${st.langs.join(', ')} (each against ${DEFAULT_LANG}: form, slots, unused entries), ${st.contrast.pairs} colour pairs (${st.contrast.judged} judged), literal allowlist ${st.allowlist}, ${r.held.length} held`);
   } else {
     console.error('usage: gen-testids.mjs [gen|check]');
     process.exit(2);

@@ -36,6 +36,7 @@ int failures = 0;
 
 constexpr double AMP = 8000;  // peak, as tests/make_ale_wav.cpp
 constexpr int STEP = 80;      // 10 ms at 8 kHz
+constexpr double LEVEL_BLOCK_MS = 100, LEVEL_HANG_MS = 300;
 
 struct Station {
     std::string name;
@@ -46,13 +47,15 @@ struct Station {
     size_t txpos = 0;
     double phase = 0;
     bool present = true;
+    int air_channel = 0; // Simulated tuning for the audio relay.
     std::string refuse;  // non-empty: the station's controller does not key a frame (TXFAIL)
     int refused = 0;
     std::vector<al::Event> events;
     std::vector<std::pair<double, double>> tx_spans;  // on-air start and end, ms
     std::vector<double> word_latency;                  // decoded word end minus true end, ms
     Station(const std::string& n, al::Config c)
-        : name(n), ctl(c), rx({0.0}, 3, [this](const al::RxWord& w) { ctl.on_word(w, now); }), level(4.0) {}
+        : name(n), ctl(c), rx({0.0}, 3, [this](const al::RxWord& w) { ctl.on_word(w, now); }, c.aqc_enabled),
+          level(4.0, LEVEL_BLOCK_MS, LEVEL_HANG_MS) {}
     double now = 0;
     bool keyed() const { return txpos < txq.size(); }
 };
@@ -108,8 +111,8 @@ struct Sim {
         step_station(b);
         int16_t ra[STEP], rb[STEP];
         for (int i = 0; i < STEP; ++i) {
-            const double sa = a.keyed() ? a.txq[a.txpos] : 0.0;
-            const double sb = (b.present && b.keyed()) ? b.txq[b.txpos] : 0.0;
+            const double sa = a.air_channel == b.air_channel && a.keyed() ? a.txq[a.txpos] : 0.0;
+            const double sb = a.air_channel == b.air_channel && b.present && b.keyed() ? b.txq[b.txpos] : 0.0;
             double intf = 0;
             if (t >= int_from && t < int_to) intf = sigma * std::pow(10, int_db / 20) * n01(rng);
             const double na = sigma * n01(rng) + intf, nb = sigma * n01(rng) + intf;
@@ -911,7 +914,163 @@ static void test_reply_during_feed_stall() {
           s.a.tx_spans.size());
 }
 
+static void test_aqc_handshake() {
+    for (bool reverse : {false, true}) {
+        auto ca = config("UNITA"), cb = config("UNITB");
+        ca.aqc_enabled = cb.aqc_enabled = true;
+        Sim sim(ca, cb, 32, 37);
+        auto& caller = reverse ? sim.b : sim.a;
+        auto& answer = reverse ? sim.a : sim.b;
+        const auto& from = caller.ctl.config().self;
+        const auto& to = answer.ctl.config().self;
+        caller.ctl.link(to, sim.t, "", 0, true);
+        CHECK(sim.run_until(12000, [&] { return caller.ctl.linked(to) && answer.ctl.linked(from); }),
+              "AQC data reaches the link controller in both directions");
+        CHECK(caller.tx_spans.size() == 2 && answer.tx_spans.size() == 1,
+              "AQC uses exactly three legs");
+        if (caller.tx_spans.size() == 2 && answer.tx_spans.size() == 1) {
+            auto words = [](const auto& item) { return std::lround((item.second - item.first) / al::TRW); };
+            CHECK(words(caller.tx_spans.front()) == 4 && words(answer.tx_spans.front()) == 4 &&
+                  words(caller.tx_spans.back()) == 2, "AQC call, response and bare conclusion lengths");
+            const auto response_delay = answer.tx_spans.front().first - caller.tx_spans.front().second;
+            const auto acknowledge_delay = caller.tx_spans.back().first - answer.tx_spans.front().second;
+            // The callback reports the end of its audio block. TX starts
+            // on a later simulation step, after the demodulator commits.
+            const auto slack = 2 * STEP / 8.0 + al::DEMOD_COMMIT_MS;
+            CHECK(std::fabs(response_delay - al::TRW) <= slack && std::fabs(acknowledge_delay - al::TRW) <= slack,
+                  "AQC replies use the first word boundary after the frame, got %.1f / %.1f ms",
+                  response_delay, acknowledge_delay);
+        }
+        caller.ctl.release(to, sim.t);
+        CHECK(sim.run_until(sim.t + 6000, [&] { return !caller.ctl.linked(to) && !answer.ctl.linked(from); }),
+              "AQC directed termination releases both peers");
+        CHECK(caller.tx_spans.size() == 3 && answer.tx_spans.size() == 1,
+              "termination gets no radio response");
+        if (caller.tx_spans.size() == 3)
+            CHECK(std::lround((caller.tx_spans.back().second - caller.tx_spans.back().first) / al::TRW) == 4,
+                  "directed termination carries the destination and INLINK source");
+    }
+    auto ca = config("UNITA"), cb = config("UNITB");
+    cb.aqc_enabled = true;
+    Sim baseline(ca, cb, 32, 38);
+    baseline.a.ctl.link("UNITB", baseline.t);
+    CHECK(baseline.run_until(20000, [&] { return baseline.a.ctl.linked("UNITB") && baseline.b.ctl.linked("UNITA"); }),
+          "the AQC receiver still answers a baseline call");
+}
+
+static void test_aqc_follow_on() {
+    for (int outcome : {1, 2, 0, -1}) {
+        auto ca = config("UNITA"), cb = config("UNITB");
+        ca.aqc_enabled = cb.aqc_enabled = true;
+        Sim sim(ca, cb, 32, 37);
+        const bool reverse = outcome % 2 == 0;
+        auto& caller = reverse ? sim.b : sim.a;
+        auto& answer = reverse ? sim.a : sim.b;
+        const auto from = caller.ctl.config().self;
+        const auto to = answer.ctl.config().self;
+        CHECK(!caller.ctl.offer_channel(to, {1, 2, false, true}, sim.t), "a channel offer requires a link");
+        caller.ctl.link(to, sim.t, "", 0, true);
+        if (!sim.run_until(12000, [&] { return caller.ctl.linked(to) && answer.ctl.linked(from); })) {
+            CHECK(false, "AQC link established");
+            continue;
+        }
+        CHECK(caller.ctl.offer_channel(to, {1, 2, false, true}, sim.t), "offer sent on the current link");
+        CHECK(!caller.ctl.offer_channel(to, {2, 1, true, false}, sim.t), "one exchange may be pending");
+        if (!sim.run_until(sim.t + 6000, [&] { return find(answer, al::Event::CHANNEL_OFFER); })) {
+            CHECK(false, "peer receives the channel offer");
+            continue;
+        }
+        const auto* proposal = find(answer, al::Event::CHANNEL_OFFER);
+        CHECK(proposal->peer == from && proposal->text == "1 2 USB LSB", "peer receives the channel definition");
+        CHECK(!answer.ctl.reply_channel(to, true, sim.t), "an unrelated peer cannot be acknowledged");
+        if (outcome >= 0) {
+            CHECK(answer.ctl.reply_channel(from, outcome > 0, sim.t), "reply to pending channel offer");
+            CHECK(!answer.ctl.reply_channel(from, true, sim.t), "the same offer cannot be answered twice");
+        }
+        CHECK(sim.run_until(sim.t + 6000, [&] { return find(caller, al::Event::CHANNEL_RESULT); }),
+              "caller gets a bounded outcome");
+        const auto* result = find(caller, al::Event::CHANNEL_RESULT);
+        const char* expected = outcome > 0 ? "accepted" : outcome == 0 ? "rejected" : "no reply";
+        CHECK(result && result->peer == to && result->text == expected, "caller sees %s", expected);
+        if (!result || result->text != "accepted") continue;
+
+        // Use a different simulated traffic channel. Only the relay's
+        // channel assignment changes; both ends still use real ALE audio.
+        const double confirmation = sim.t + 1;
+        sim.run_until(confirmation);
+        caller.air_channel = 1;
+        if (!reverse) answer.air_channel = 1;
+        CHECK(caller.ctl.offer_channel(to, {1, 2, false, true}, sim.t), "confirm on the traffic channel");
+        if (!reverse) {
+            CHECK(sim.run_until(sim.t + 6000, [&] { return find(answer, al::Event::CHANNEL_OFFER, confirmation); }),
+                  "the moved peer can decode the confirmation");
+            CHECK(answer.ctl.reply_channel(from, true, sim.t), "confirm the move over simulated air");
+        }
+        const auto& cfg = caller.ctl.config();
+        const double confirmation_wait = cfg.twt_ms + 8 * al::TRW + cfg.twr_ms +
+                                         al::TDRW + cfg.end_ms + LEVEL_BLOCK_MS + LEVEL_HANG_MS + 3 * STEP / 8.0;
+        const bool complete = sim.run_until(confirmation + confirmation_wait,
+                                            [&] { return find(caller, al::Event::CHANNEL_RESULT, confirmation); });
+        CHECK(complete, "traffic confirmation timed out (reverse=%d, elapsed=%.1f, last TX end +%.1f, state=%s)",
+              reverse, sim.t - confirmation, caller.ctl.last_tx_end() - confirmation,
+              al::Controller::hs_name(caller.ctl.state()));
+        const auto* verified = find(caller, al::Event::CHANNEL_RESULT, confirmation);
+        CHECK(verified && verified->text == (reverse ? "no reply" : "accepted"),
+              "an ACK requires both radios on the traffic channel");
+        if (reverse)
+            CHECK(!find(answer, al::Event::CHANNEL_OFFER, confirmation), "an unmoved peer hears no traffic-channel offer");
+    }
+}
+
+static void test_aqc_cancel_queued_follow_on() {
+    auto ca = config("UNITA"), cb = config("UNITB");
+    ca.aqc_enabled = cb.aqc_enabled = true;
+    Sim sim(ca, cb, 32, 37);
+    sim.a.ctl.link("UNITB", sim.t, "", 0, true);
+    if (!sim.run_until(12000, [&] { return sim.a.ctl.linked("UNITB") && sim.b.ctl.linked("UNITA"); })) {
+        CHECK(false, "AQC link established");
+        return;
+    }
+    CHECK(sim.a.ctl.offer_channel("UNITB", {1, 2, false, true}, sim.t), "queue the follow-on offer");
+    sim.a.ctl.release("UNITB", sim.t);
+    CHECK(sim.run_until(sim.t + 10000, [&] { return !sim.a.ctl.linked("UNITB") && !sim.b.ctl.linked("UNITA"); }),
+          "release ends the current link");
+    CHECK(!find(sim.b, al::Event::CHANNEL_OFFER), "a cancelled offer never reaches simulated air");
+    CHECK(sim.a.tx_spans.size() == 3, "only the two handshake frames and directed release go on simulated air");
+}
+
+static void test_aqc_resource() {
+    const auto voice = 1u << 0;
+    const auto digital_voice = 1u << 1;
+    auto ca = config("UNITA"), cb = config("UNITB");
+    ca.aqc_enabled = cb.aqc_enabled = true;
+    ca.aqc_resources = voice | digital_voice;
+    cb.aqc_resources = voice;
+    Sim fallback(ca, cb, 32, 39);
+    fallback.a.ctl.link("UNITB", fallback.t, "", 0, true, 1);
+    CHECK(fallback.run_until(12000, [&] { return fallback.a.ctl.linked("UNITB") && fallback.b.ctl.linked("UNITA"); }),
+          "Table A-XXXIX permits clear voice when digital voice is unavailable");
+    if (fallback.a.ctl.linked("UNITB") && fallback.b.ctl.linked("UNITA"))
+        CHECK(fallback.a.ctl.links().at("UNITB").aqc_resource == 0 &&
+              fallback.b.ctl.links().at("UNITA").aqc_resource == 0, "both peers retain the negotiated resource");
+
+    cb.aqc_resources = 1u << 10;
+    Sim unrelated(ca, cb, 32, 41);
+    unrelated.a.ctl.link("UNITB", unrelated.t, "", 0, true, 1);
+    unrelated.run_until(9000);
+    CHECK(!unrelated.a.ctl.linked("UNITB") && !unrelated.b.ctl.linked("UNITA") &&
+          unrelated.a.tx_spans.size() == 1 && unrelated.b.tx_spans.size() == 1,
+          "an unrelated resource gives a refusal and no acknowledgement");
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && !std::strcmp(argv[1], "--aqc")) {
+        test_aqc_handshake();
+        test_aqc_resource();
+        test_aqc_follow_on();
+        test_aqc_cancel_queued_follow_on();
+        return failures ? 1 : 0;
+    }
     const bool quick = argc > 1 && !std::strcmp(argv[1], "--quick");
     test_handshake();
     test_absent();

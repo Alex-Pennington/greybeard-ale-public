@@ -1,6 +1,8 @@
 // MSG-REPORTS (W2) rendered against the stub core, by keys and mouse. A Station screen (spec
-// section 8). It reads; COMTRAFSUM opens a draft in MSG-COMPOSE and sends nothing; e writes the
+// section 8). It reads; COMTRAFICSUM opens a draft in MSG-COMPOSE and sends nothing; e writes the
 // report shown to the export folder through report_export (appliance-core 80f5721), at once.
+import { screenDef } from '../../screens';
+import { t as expectedSheetText } from '../../sheet';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../../App';
@@ -30,7 +32,7 @@ describe('in the Station layer (spec section 8)', () => {
     setup();
     key(letter!);
     expect(screen.getByTestId('screen-id').textContent).toBe('MAIN');
-    expect(help()).toMatch(/under Station setup: press F8 first/);
+    expect(help()).toBe(expectedSheetText('note.station-only', { what: screenDef(id).label }));
     if (fkey) {
       key(fkey);
       expect(screen.getByTestId('screen-id').textContent).toBe('MAIN');
@@ -53,7 +55,9 @@ describe('MSG-REPORTS', () => {
     await screen.findByTestId('report-out');
     expect(calls(core, 'report')).toEqual([{ cmd: 'report', kind: 'station_log', from: '2026-11-01', to: '2026-11-25', lines_per_page: 60 }]);
     expect(screen.getByTestId('report-out').textContent).toMatch(/^STATION LOG AAM491 2026-11-01 TO 2026-11-25/);
-    expect(screen.getByTestId('report-title').textContent).toMatch(/Station log {3}2026-11-01 to 2026-11-25 {3}1 page/);
+    expect(screen.getByTestId('report-title').textContent).toBe(expectedSheetText('report-title', {
+      title: expectedSheetText('report-station_log'), span: expectedSheetText('report-title.span', { from: '2026-11-01', to: '2026-11-25' }), pages: 1,
+    }));
     key('2');
     await waitFor(() => expect(screen.getByTestId('report-out').textContent).toMatch(/^COMTRAFSTAT AAM491/));
     expect(changes(core)).toEqual([]);
@@ -63,7 +67,7 @@ describe('MSG-REPORTS', () => {
     const { core } = setup({ layer: 'station', screen: 'MSG-REPORTS' });
     fireEvent.change(screen.getByTestId('r-per'), { target: { value: '9' } });
     key('1');
-    expect(screen.getByTestId('report-error').textContent).toBe('lines per page: 10 to 200');
+    expect(screen.getByTestId('report-error').textContent).toBe(expectedSheetText('reports-why.lines', { min: '10', max: '200' }));
     expect(calls(core, 'report')).toHaveLength(0);
     for (let i = 0; i < 12; i++) core.handle({ cmd: 'compose_send', template: 'GENADMIN_SIMPLE', service: 'mars', routing: 'AAM492', to: 'AAM492', subj: 'S', remarks: 'T' });
     fireEvent.change(screen.getByTestId('r-per'), { target: { value: '10' } });
@@ -76,29 +80,31 @@ describe('MSG-REPORTS', () => {
     fireEvent.change(screen.getByTestId('r-from'), { target: { value: '2026-11-20' } });
     fireEvent.change(screen.getByTestId('r-to'), { target: { value: '2026-11-19' } });
     key('1');
-    expect(help()).toBe('Station log: the first day is after the last day');
+    expect(help()).toBe(expectedSheetText('reports-say-problem', {
+      label: expectedSheetText('report-station_log'), why: expectedSheetText('reports-why.order'),
+    }));
     fireEvent.change(screen.getByTestId('r-to'), { target: { value: '2026-02-30' } });
     key('3');
-    expect(screen.getByTestId('report-error').textContent).toBe('the last day is not a date (YYYY-MM-DD)');
+    expect(screen.getByTestId('report-error').textContent).toBe(expectedSheetText('reports-why.last'));
     expect(calls(core, 'report')).toHaveLength(0);
   });
 
-  it('walk defect 7: the screen says COMTRAFSUM RECEIVED leaves out modem decodes', async () => {
+  it('walk defect 7: the screen says COMTRAFICSUM RECEIVED leaves out modem decodes', async () => {
     render(<App transport={new StubTransport(new StubCore(), 0)} initial={{ screen: 'MSG-REPORTS', layer: 'station' }} />);
     await waitFor(() => expect(screen.getByTestId('report-note').textContent).toBe(comtrafsumNote()));
     expect(comtrafsumNote()).not.toMatch(/unverified/i);
   });
-  it('3 COMTRAFSUM opens its draft in MSG-COMPOSE and sends nothing', async () => {
+  it('3 COMTRAFICSUM opens its draft in MSG-COMPOSE and sends nothing', async () => {
     const { core } = setup({ layer: 'station', screen: 'MSG-REPORTS' });
     fireEvent.change(screen.getByTestId('r-from'), { target: { value: '2026-11-01' } });
     fireEvent.change(screen.getByTestId('r-to'), { target: { value: '2026-11-25' } });
     key('3');
     await screen.findByTestId('f-text');
     expect(screen.getByTestId('screen-id').textContent).toBe('MSG-COMPOSE');
-    expect((screen.getByTestId('f-subject') as HTMLInputElement).value).toBe('COMTRAFSUM 2026-11-01 TO 2026-11-25');
+    expect((screen.getByTestId('f-subject') as HTMLInputElement).value).toBe('COMTRAFICSUM 2026-11-01 TO 2026-11-25');
     // The core's draft: the report without its heading line, which is the subject.
     expect((screen.getByTestId('f-text') as HTMLTextAreaElement).value).toMatch(/^RECEIVED {2}Z 0 .*\nSENT .*\nPENDING ACTION NOW 3\n$/s);
-    expect(help()).toBe(`COMTRAFSUM: a draft. Check it, then Ctrl+Enter sends it, after its own question. ${comtrafsumNote()}`);
+    expect(help()).toBe(expectedSheetText('reports-say-draft', { note: comtrafsumNote() }));
     expect(calls(core, 'compose_send')).toHaveLength(0);
     expect(changes(core)).toEqual([]);
   });
@@ -106,12 +112,14 @@ describe('MSG-REPORTS', () => {
   it('e exports the report shown through report_export, with the store it was pressed against; with no report it says pick one first', async () => {
     const { core } = setup({ layer: 'station', screen: 'MSG-REPORTS' });
     key('e');
-    expect(help()).toBe('no report to export: 1, 2 or 3 first');
+    expect(help()).toBe(expectedSheetText('reports-nothing-to-export'));
     expect(calls(core, 'report_export')).toEqual([]);
     key('2');
     await screen.findByTestId('report-out');
     key('e');
-    await waitFor(() => expect(help()).toMatch(/^report exported: comtrafstat-\d{4}-\d{2}-\d{2}-\d{4}-\d{2}-\d{2}\.txt in export, \d+ bytes$/));
+    await waitFor(() => expect(screen.getByTestId('help-line').getAttribute('data-text-id')).toBe('do-report-export.done'));
+    expect(help()).toContain(expectedSheetText('do-report-export.in-folder', { folder: 'export' }));
+    expect(help()).toMatch(/comtrafstat-\d{4}-\d{2}-\d{2}-\d{4}-\d{2}-\d{2}\.txt/);
     expect(calls(core, 'report_export')).toEqual([expect.objectContaining({ kind: 'comtrafstat' })]);
     expect(core.expected.map((e) => [e.cmd, e.expect_store])).toEqual([['report_export', 'real']]);
     expect(core.exported).toHaveLength(1);
@@ -124,7 +132,7 @@ describe('MSG-REPORTS', () => {
     await screen.findByTestId('report-out');
     core.handle({ cmd: 'training', on: 'Y' }); // another client: the core now answers from the practice store
     key('e');
-    await waitFor(() => expect(help()).toMatch(/^not exported: /));
+    await waitFor(() => expect(screen.getByTestId('help-line').getAttribute('data-text-id')).toBe('do-export.failed'));
     expect(core.exported).toEqual([]);
   });
 

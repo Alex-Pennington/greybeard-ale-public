@@ -8,13 +8,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useActions, useFrame, type Action, type Keypress } from '../../state/context';
 import { t, tt } from '../../sheet';
 import css from '../../frame/frame.module.css';
-import { askCancel, askRelease, askRequeue } from './acts';
+import { askCancel, askKeyWritten, askRelease, askRequeue } from './acts';
 import { CANCEL_FROM, HOLD_FROM, RELEASE_FROM, REQUEUE_FROM } from '../../core/outbox-states';
 import { doExport, doHold } from './direct';
 import { moveActions, refreshKey, selectionGone } from './common';
 import { MsgList, useRemembered, type Column } from './MsgList';
 import { dash, errText, unknown } from './text';
-import { deliveryStateText, dtgText, filterRows, LIST_LIMIT, outStateHelp, outStateText, pageLimit, precText, receiptText, rowsOf, type MsgRow } from './rows';
+import { ackMark, arrivedOn, deliveryMark, deliveryStateText, dtgText, filterRows, LIST_LIMIT, outStateHelp, outStateText, pageLimit, precText, receiptMark, receiptText, rowsOf, type MsgRow } from './rows';
 
 /**
  * The header's counts. Waiting counts what the status strip's "waiting" counts: queued, and
@@ -86,11 +86,18 @@ export function Outbox() {
     { head: t('msg-col-next'), cell: (m) => (place[m.id] ? t('outbox-next', { n: place[m.id] }) : dash()), right: true },
     { head: t('msg-col-state'), cell: (m) => {
       const label = outStateText(m);
+      // The new profile's Delivery mark says it: State is the link's state alone.
+      if (arrivedOn()) return label;
       const delivery = deliveryStateText(m);
       return delivery && (String(m.core_state ?? m.state).toLowerCase() !== 'delivered' || delivery !== t('delivery-unconfirmed'))
         ? t('in-state.delivery', { workflow: label, delivery }) : label;
     } },
-    { head: t('msg-col-receipt'), cell: (m) => receiptText(m) },
+    // classic: one Station receipt column. The new profile: Arrived?, the three facts kept apart (E4).
+    ...(arrivedOn() ? [
+      { head: t('arrived-ack'), group: t('arrived-col'), mark: 'ack', cell: (m: MsgRow) => ackMark(m) },
+      { head: t('arrived-delivery'), group: t('arrived-col'), mark: 'delivery', cell: (m: MsgRow) => deliveryMark(m) },
+      { head: t('arrived-receipt'), group: t('arrived-col'), mark: 'receipt', cell: (m: MsgRow) => receiptMark(m) },
+    ] : [{ head: t('msg-col-receipt'), cell: (m: MsgRow) => receiptText(m) }]),
   ];
 
   const shown = filterRows(rows ?? [], filter);
@@ -119,7 +126,7 @@ export function Outbox() {
     ...(may(HOLD_FROM) ? [{ ...OUTBOX_KEYS.hold, run: need((x, k) => void doHold(api, k, x, say, after)) }] : []),
     ...(may(RELEASE_FROM) ? [{ ...OUTBOX_KEYS.release, run: need((x) => askRelease(ask, api, x, after)) }] : []),
     ...(may(CANCEL_FROM) ? [{ ...OUTBOX_KEYS.cancel, run: need((x) => askCancel(ask, api, x, after)) }] : []),
-    ...(may(REQUEUE_FROM) ? [{ ...OUTBOX_KEYS.sendAgain, run: need((x) => askRequeue(ask, api, x, after)) }] : []),
+    ...(may(REQUEUE_FROM) ? [{ ...OUTBOX_KEYS.sendAgain, run: need((x) => (String(x.core_state ?? x.state ?? '').toLowerCase() === 'written' ? askKeyWritten(ask, x, after) : askRequeue(ask, api, x, after))) }] : []),
     { ...OUTBOX_KEYS.export, run: need((x, k) => void doExport(api, k, x, say)) },
     { ...OUTBOX_KEYS.new, run: () => dispatch({ type: 'open', screen: 'MSG-COMPOSE' }) },
     { ...OUTBOX_KEYS.find, run: () => filterRef.current?.focus() },

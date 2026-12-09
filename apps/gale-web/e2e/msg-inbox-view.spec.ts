@@ -2,7 +2,7 @@
 // keyboard and by mouse. Every change is a question answered by a trusted keyboard y
 // (page.keyboard.press), after the panel arms at 300 ms.
 import { expect, test } from '@playwright/test';
-import { expectFrame, openStub, selected, stubCalls, yes } from './helpers';
+import { expectFrame, openStub, selected, stubCalls, yes, openByRail } from './helpers';
 import { expectEntry, expectHolds, pattern, words } from './sheet';
 
 /** A received message's state as the lists and MSG-VIEW show it: the state's word and its code. */
@@ -56,7 +56,7 @@ test('MSG-INBOX and MSG-VIEW by keyboard: read marks read, QSL, receipt, done', 
 
 test('MSG-INBOX and MSG-VIEW by mouse: rail, click, double click, tabs, right click back, a click never says yes', async ({ page }) => {
   await openStub(page);
-  await page.getByTestId('rail-MSG-INBOX').click();
+  await openByRail(page, 'MSG-INBOX');
   await page.getByTestId('inbox-row-1').click();
   await expect(selected(page, 'inbox')).toHaveAttribute('data-id', 'AAM494-2');
   await page.getByTestId('inbox-row-1').hover();
@@ -98,14 +98,14 @@ test('MSG-VIEW: tag, corrected copy and send again, each in place, each one ques
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('confirm')).toHaveCount(0); // acts at once (calls.ts DIRECT)
   await expect(page.getByTestId('view-tag')).toHaveText('PRACTICE TAG');
-  await page.keyboard.press('E');
+  await page.keyboard.press('c');
   await expect(page.getByTestId('f-correct')).toBeFocused();
   await page.keyboard.press('Control+End');
   await page.keyboard.type('\nPRACTICE FIX');
   await page.keyboard.press('Control+Enter');
   await expect(page.getByTestId('confirm')).toHaveCount(0); // acts at once (calls.ts DIRECT)
   await expectHolds(page.getByTestId('view-pane'), 'view-corrected-rule');
-  await page.keyboard.press('T');
+  await page.keyboard.press('a');
   await expect(page.getByTestId('f-tx-to')).toBeFocused();
   await expect(page.getByTestId('f-tx-to')).toHaveValue('AAM493');
   await page.getByTestId('f-tx-key').selectOption('PRACTICE-NET');

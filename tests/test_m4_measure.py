@@ -6,8 +6,8 @@
 
 No radio, no build and no chain run: canned lscpu, /proc/asound and aplay -l text, a fake sysfs
 USB tree, and made-up reports for the pass/fail summary. The synthetic plan must have the live
-shape (21 channels in 4 windows) and no frequency may reach the summary. bash -n checks the
-script. Scratch goes to a new directory under TMPDIR and is left there.
+shape (21 channels in 4 windows) and no frequency may reach the summary. --modems-only's stream
+pieces, judges and summary are checked on made-up decoder output. bash -n checks the script. Scratch goes to a new directory under TMPDIR and is left there.
 """
 import contextlib
 import copy
@@ -111,6 +111,7 @@ class Plan(unittest.TestCase):
         text, dials = m4.synthetic_plan(m4.LIVE_SHAPE)
         rate, bw, dwell, shape, centers = m4.plan_shape(text)
         self.assertEqual((rate, bw, dwell, shape), (8000000, 7000, 2.0, [6, 5, 5, 5]))
+        self.assertIn("service ars", text.splitlines())      # ale-scan refuses a plan with no service
         flat = [d for w in dials for d in w]
         self.assertEqual(len(set(flat)), 21)
         for c, ds in zip(centers, dials):
@@ -555,7 +556,417 @@ class PcStep(unittest.TestCase):
             self.assertIsNone(m4.chrony_tracking())
 
 
+def fake_sys(zones=(("cpu-thermal", 61250),), cpus=((1500000, 2400000),) * 4, fans=(3120,)):
+    """A fake /sys: thermal zones (type, milli-C), cpufreq per CPU (cur kHz, max kHz), hwmon fans (rpm)."""
+    root = tempfile.mkdtemp(dir=WORK)
+    def put(rel, text):
+        path = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+    for i, (kind, mc) in enumerate(zones):
+        put(f"class/thermal/thermal_zone{i}/type", kind + "\n")
+        put(f"class/thermal/thermal_zone{i}/temp", f"{mc}\n")
+    for i, (cur, top) in enumerate(cpus):
+        put(f"devices/system/cpu/cpu{i}/cpufreq/scaling_cur_freq", f"{cur}\n")
+        put(f"devices/system/cpu/cpu{i}/cpufreq/cpuinfo_max_freq", f"{top}\n")
+    put("devices/system/cpu/online", "0-3\n")
+    for i, rpm in enumerate(fans):
+        put(f"class/hwmon/hwmon{i}/name", "pwmfan\n")
+        put(f"class/hwmon/hwmon{i}/fan1_input", f"{rpm}\n")
+    return root
+
+
+class Thermal(unittest.TestCase):
+    """run's thermal conditions: sysfs only, a Raspberry Pi 5's shape (cpu-thermal, 4 CPUs, pwmfan)."""
+
+    def test_sample_reads_zones_cpufreq_and_fan(self):
+        root = fake_sys(zones=(("cpu-thermal", 61250), ("rp1_adc", 40000)))
+        s = m4.thermal_sample(root)
+        self.assertEqual(s["zones"], {"cpu-thermal": 61.25, "rp1_adc": 40.0})
+        self.assertEqual(s["cur_khz"], {f"cpu{i}": 1500000 for i in range(4)})
+        self.assertEqual(s["max_khz"]["cpu3"], 2400000)
+        self.assertEqual(s["fan_rpm"], [3120])
+
+    def test_sample_with_nothing_readable(self):
+        s = m4.thermal_sample(tempfile.mkdtemp(dir=WORK))
+        self.assertEqual(s, {"zones": {}, "cur_khz": {}, "max_khz": {}, "fan_rpm": []})
+        t = m4.thermal_summary([s])
+        self.assertIsNone(t["temp_c_max"])
+        self.assertIsNone(t["cpu_clock"])
+        self.assertIsNone(t["fan_rpm"])
+        self.assertIn("no thermal zone read", m4.thermal_line(t))
+        self.assertIn("no fan read", m4.thermal_line(t))
+
+    def test_unreadable_values_are_skipped(self):
+        root = fake_sys()
+        with open(os.path.join(root, "class/thermal/thermal_zone0/temp"), "w") as f:
+            f.write("garbage\n")
+        self.assertEqual(m4.thermal_sample(root)["zones"], {})
+
+    def test_summary_max_last_and_lowest_clock(self):
+        seq = [m4.thermal_sample(fake_sys(zones=(("cpu-thermal", mc),), cpus=((cur, 2400000),) * 4, fans=(rpm,)))
+               for mc, cur, rpm in ((55000, 2400000, 0), (82100, 1500000, 6200), (79400, 2400000, 5800))]
+        t = m4.thermal_summary(seq)
+        self.assertEqual(t["samples"], 3)
+        self.assertEqual((t["hottest_zone"], t["temp_c_max"], t["temp_c_last"]), ("cpu-thermal", 82.1, 79.4))
+        self.assertEqual(t["cpu_clock"]["cpu0"], {"min_ghz": 1.5, "last_ghz": 2.4, "max_ghz": 2.4})
+        self.assertEqual(t["clock_min_pct"], 62.5)
+        self.assertEqual(t["fan_rpm"], {"min": 0, "max": 6200, "last": 5800})
+        line = m4.thermal_line(t)
+        self.assertIn("max 82.1 C, last 79.4 C", line)
+        self.assertIn("lowest clock 1.50 of 2.40 GHz (62.5 %", line)
+        self.assertIn("fan max 6200 rpm, last 5800 rpm", line)
+        self.assertNotIn("MHz", line)
+        self.assertNotIn("kHz", line)
+
+    def test_one_slow_cpu_is_the_one_named(self):
+        s = m4.thermal_sample(fake_sys(cpus=((2400000, 2400000), (2400000, 2400000), (1000000, 2400000),
+                                             (2400000, 2400000))))
+        t = m4.thermal_summary([s])
+        self.assertEqual(t["clock_min_cpu"], "cpu2")
+        self.assertIn("cpu2", m4.thermal_line(t))
+
+    def test_cpus_sort_by_number(self):
+        s = m4.thermal_sample(fake_sys(cpus=((2400000, 2400000),) * 12))
+        self.assertEqual(list(m4.thermal_summary([s])["cpu_clock"])[:3], ["cpu0", "cpu1", "cpu2"])
+
+    def test_sampler_reads_at_start_and_at_stop(self):
+        calls = []
+        sampler = m4.ThermalSampler(every=60.0, sample=lambda: calls.append(1) or
+                                    {"zones": {"cpu-thermal": 50.0 + len(calls)}, "cur_khz": {}, "max_khz": {},
+                                     "fan_rpm": []})
+        sampler.start()
+        deadline = time.monotonic() + 5
+        while not calls and time.monotonic() < deadline:
+            time.sleep(0.01)
+        sampler.stop.set()
+        sampler.join(5)
+        self.assertFalse(sampler.is_alive())
+        t = sampler.result()
+        self.assertEqual(t["samples"], 2)
+        self.assertEqual((t["temp_c_max"], t["temp_c_last"]), (52.0, 52.0))
+
+    def test_summary_carries_the_thermal_line_and_keeps_the_verdict(self):
+        rep = report()
+        rep["conditions"]["thermal"] = m4.thermal_summary([m4.thermal_sample(fake_sys(zones=(("cpu-thermal", 84900),)))])
+        lines, overall = m4.summarise(rep)
+        self.assertEqual(overall, "INCOMPLETE")
+        self.assertIn("  thermal    hottest zone cpu-thermal: max 84.9 C", "\n".join(lines))
+
+    def test_a_report_without_thermal_still_summarises(self):
+        lines, _ = m4.summarise(report())
+        self.assertFalse(any(x.startswith("  thermal") for x in lines))
+
+
+class PrepareTxBin(unittest.TestCase):
+    def test_m110a_tx_comes_from_tx_bin(self):
+        """--arch aarch64: the rx programs are aarch64, m110a_tx is a native build run here (--tx-bin)."""
+        d = tempfile.mkdtemp(dir=WORK)
+        for sub in ("build", "rx", "tx", "t5", "bundle/data"):
+            os.makedirs(os.path.join(d, sub), exist_ok=True)
+        for p in ("build/ale-scan", "build/ale-engine", "rx/m110a_rx", "rx/m110d_rx"):
+            open(os.path.join(d, p), "w").close()
+        for where, word in (("rx", "rx-dir"), ("tx", "tx-dir")):
+            p = os.path.join(d, where, "m110a_tx")
+            with open(p, "w") as f:
+                f.write(f"#!/bin/sh\necho {word} >&2\nexit 3\n")
+            os.chmod(p, 0o755)
+        plan = os.path.join(d, "plan")
+        with open(plan, "w") as f:
+            f.write("rate 8000000\nwindow 9000000 9001000\n")
+        open(os.path.join(d, "bundle/data/ale_segment.cs16"), "wb").close()
+        a = m4.argparse.Namespace(bundle=os.path.join(d, "bundle"), build=os.path.join(d, "build"),
+                                  modem_bin=os.path.join(d, "rx"), tx_bin=os.path.join(d, "tx"),
+                                  t5=os.path.join(d, "t5"), plan=plan, shape=None, remake=False, seg_secs=1.0,
+                                  a110_secs=1, modem_commit="", repo_commit="")
+        with self.assertRaises(SystemExit) as e:
+            m4.prepare(a)
+        self.assertIn("tx-dir", str(e.exception))
+        a.tx_bin = None
+        with self.assertRaises(SystemExit) as e:
+            m4.prepare(a)
+        self.assertIn("rx-dir", str(e.exception))
+
+
+LIVE = {"cycle_s": 100.0, "d_rate": 8000,
+        "schedule": [{"kind": "110A", "name": "1200H", "start_s": 4.0, "end_s": 13.0},
+                     {"kind": "110D", "name": "28_WID07_4800bps_8PSK_USHORT.wav", "start_s": 16.0, "end_s": 17.0},
+                     {"kind": "110A", "name": "4800S", "start_s": 20.0, "end_s": 29.0},
+                     {"kind": "110D", "name": "51_WID12_16000bps_256QAM_LONG.wav", "start_s": 32.0, "end_s": 43.0}],
+        "d110_ids": {"28_WID07_4800bps_8PSK_USHORT.wav": "28/60", "51_WID12_16000bps_256QAM_LONG.wav": "51/60"}}
+PAY = {"1200H": m4.live_payload("1200H"), "4800S": m4.live_payload("4800S")}
+
+
+def modems_report(a_lag=0.4, d_late=0.0, d_lag=1.5, decoded_a=4, decoded_d=4):
+    a = m4.judge_110a([{"data": PAY["1200H"], "last_data_wall": 1000 + 13 + a_lag},
+                       {"data": PAY["4800S"], "last_data_wall": 1000 + 29 + a_lag},
+                       {"data": PAY["1200H"], "last_data_wall": 1000 + 113 + a_lag},
+                       {"data": PAY["4800S"], "last_data_wall": 1000 + 129 + a_lag}][:decoded_a], LIVE, 2, 1000.0, PAY)
+    blocks = [{"text": f"110D AppD interop {i}", "stream_end_s": str(e), "wall": 1000 + e + d_lag}
+              for i, e in (("28/60", 17.0), ("51/60", 43.0), ("28/60", 117.0), ("51/60", 143.0))][:decoded_d]
+    d = m4.judge_110d(blocks, LIVE, 2, 1000.0)
+    return {
+        "kind": "modems-live", "when_utc": "2026-12-07T00:00:00Z",
+        "host": {"hostname": "pi", "nproc": 4, "cpu": {"model": "Cortex-A76", "max_mhz": 2400.0,
+                                                       "board": "Raspberry Pi 5 Model B Rev 1.0"}},
+        "stream": {"cycle_s": 100.0, "cycles": 2, "stream_s": 200.0, "secs_asked": 160, "snr_db": 30.0,
+                   "noise_band_hz": [300.0, 3000.0], "modems": ["110a", "110d"], "schedule": LIVE["schedule"],
+                   "lag_limit_s": m4.LIVE_LAG_LIMIT_S, "drain_s": m4.LIVE_DRAIN_S},
+        "rows": {"rtp_send": {"cores": 0.02}, "m110_lan": {"cores": 0.3, "busiest_thread_core": 0.25},
+                 "live_110a_py": {"cores": 0.05},
+                 "a110": {**a, "kept_pace": m4.kept_pace_110a(a, 0, 0), "rtp_lost": 0, "modem_queue_drops": 0},
+                 "m110d_rx": {**d, "cores": 0.6, "busiest_thread_core": 0.6, "feed_late_max_s": d_late,
+                              "input": "8000 Hz streamed WAV on stdin", "kept_pace": m4.kept_pace_110d(d, d_late)}},
+        "decoders": {"cores": 0.95, "pct_of_machine": 23.8},
+        "conditions": {"other_load_cores": 0.1, "loadavg_before": ["0.1", "0.1", "0.1"]},
+    }
+
+
+class ModemsLive(unittest.TestCase):
+    """--modems-only: the stream's pieces, the judges, the summary."""
+
+    def test_payload_is_tagged_sized_and_repeatable(self):
+        p = m4.live_payload("2400L")
+        self.assertTrue(p.startswith(b"M4LIVE 2400L "))
+        self.assertEqual(len(p), 2400 * m4.LIVE_TX_S // 8)
+        self.assertEqual(p, m4.live_payload("2400L"))
+        self.assertNotEqual(m4.live_payload("2400S")[20:], p[20:])
+        self.assertTrue(all(0x20 <= c < 0x7F for c in p))
+
+    def test_t5_id(self):
+        self.assertEqual(m4.t5_id("51_WID12_16000bps_256QAM_LONG.wav"), "51/60")
+
+    def test_heavier_modes_and_both_t5_files_are_in_the_cycle(self):
+        modes = [m for m, _ in m4.LIVE_A110]
+        for m in ("1200H", "2400S", "2400L", "4800S"):
+            self.assertIn(m, modes)
+        self.assertEqual(m4.LIVE_D110[0], m4.T5_PICK)
+        self.assertIn("256QAM_LONG", m4.LIVE_D110[1])
+        self.assertEqual(sorted(k for k in m4.LIVE_ORDER if isinstance(k, str)), sorted(modes))
+        self.assertEqual(sorted(k for k in m4.LIVE_ORDER if not isinstance(k, str)), [0, 1])
+
+    def test_schedule_has_noise_before_between_and_after(self):
+        sched, cycle = m4.live_schedule([("110A", "a", 9.0), ("110D", "d", 1.5)])
+        self.assertEqual(sched[0]["start_s"], m4.LIVE_LEAD_S)
+        self.assertEqual(sched[0]["end_s"], m4.LIVE_LEAD_S + 9.0)
+        self.assertEqual(sched[1]["start_s"], sched[0]["end_s"] + m4.LIVE_GAP_S)
+        self.assertEqual(cycle, sched[1]["end_s"] + m4.LIVE_TAIL_S)
+        self.assertGreater(m4.LIVE_LEAD_S, 0)
+
+    def test_streamed_wav_header(self):
+        import struct
+        h = m4.streamed_wav_header(8000)
+        self.assertEqual(len(h), 44)
+        self.assertEqual(h[:4] + h[8:16] + h[36:40], b"RIFFWAVEfmt data")
+        self.assertEqual(struct.unpack_from("<I", h, 4)[0], 0xFFFFFFFF)
+        self.assertEqual(struct.unpack_from("<I", h, 40)[0], 0xFFFFFFFF)
+        self.assertEqual(struct.unpack_from("<HHIIHH", h, 20), (1, 1, 8000, 16000, 2, 16))
+
+    def test_parse_110d_stream_stamps_each_block(self):
+        lines = [(1.0, "message=1"), (1.0, "acquired=1"), (1.1, 'text="110D AppD interop 28/60 x"'),
+                 (1.2, "stream_end_s=17.1000"), (1.2, ""), (5.0, "noise"), (9.0, "message=2"), (9.5, "stream_end_s=43"),
+                 (9.5, "")]
+        b = m4.parse_110d_stream(lines)
+        self.assertEqual([x["message"] for x in b], ["1", "2"])
+        self.assertEqual(b[0]["wall"], 1.2)
+        self.assertEqual(b[0]["stream_end_s"], "17.1000")
+        self.assertIn("28/60", b[0]["text"])
+
+    def test_judge_110a_matches_by_tag_cycle_and_payload(self):
+        bad = bytearray(PAY["4800S"])
+        bad[100] ^= 0xFF
+        j = m4.judge_110a([{"data": PAY["1200H"] + b"\0\0", "last_data_wall": 1013.5},
+                           {"data": bytes(bad), "last_data_wall": 1129.25},     # cycle 1, one byte wrong
+                           {"data": PAY["1200H"], "last_data_wall": 1013.6},    # the same transmission again
+                           {"data": b"noise", "last_data_wall": 1050.0},
+                           {"data": PAY["1200H"], "last_data_wall": None}], LIVE, 2, 1000.0, PAY)
+        self.assertEqual(j["expected"], 4)
+        self.assertEqual(j["decoded"], 1)
+        self.assertEqual(j["per_mode"]["1200H"]["lag_s"], [0.5])
+        self.assertEqual(j["per_mode"]["4800S"]["lag_s"], [0.25])
+        self.assertEqual(j["per_mode"]["4800S"]["decoded"], 0)
+        self.assertEqual(j["other_bursts"], 3)
+        self.assertEqual(j["max_lag_s"], 0.5)
+
+    def test_a_late_burst_lands_in_its_own_cycle(self):
+        j = m4.judge_110a([{"data": PAY["1200H"], "last_data_wall": 1000 + 13 + 20.0}], LIVE, 2, 1000.0, PAY)
+        self.assertEqual(j["per_mode"]["1200H"]["lag_s"], [20.0])
+
+    def test_judge_110d_by_number_and_stream_time(self):
+        blocks = [{"text": '"110D AppD interop 51/60 WID12"', "stream_end_s": "143.2", "wall": 1145.0},
+                  {"text": '"110D AppD interop 28/60"', "stream_end_s": "17.05", "wall": 1017.5},
+                  {"text": '"garbled"', "stream_end_s": "60", "wall": 1061.0},
+                  {"text": '"110D AppD interop 28/60"', "stream_end_s": "17.05"}]
+        j = m4.judge_110d(blocks, LIVE, 2, 1000.0)
+        self.assertEqual(j["expected"], 4)
+        self.assertEqual(j["decoded"], 2)
+        self.assertEqual(j["per_file"]["51_WID12_16000bps_256QAM_LONG.wav"]["lag_s"], [2.0])
+        self.assertEqual(j["per_file"]["28_WID07_4800bps_8PSK_USHORT.wav"]["lag_s"], [0.5])
+        self.assertEqual(j["other_messages"], 2)
+
+    def test_kept_pace(self):
+        j = {"max_lag_s": 0.4}
+        self.assertTrue(m4.kept_pace_110a(j, 0, 0))
+        self.assertFalse(m4.kept_pace_110a(j, 3, 0))
+        self.assertFalse(m4.kept_pace_110a(j, 0, 1))
+        self.assertFalse(m4.kept_pace_110a({"max_lag_s": m4.LIVE_LAG_LIMIT_S + 0.1}, 0, 0))
+        self.assertIsNone(m4.kept_pace_110a({"max_lag_s": None}, 0, 0))
+        self.assertTrue(m4.kept_pace_110d(j, 0.01))
+        self.assertFalse(m4.kept_pace_110d(j, m4.LIVE_FEED_LATE_S + 0.1))
+        self.assertFalse(m4.kept_pace_110d(j, 0.0, broken=True))
+
+    def test_summary_pass(self):
+        lines, overall = m4.summarise_modems(modems_report())
+        text = "\n".join(lines)
+        self.assertEqual(overall, "PASS")
+        self.assertIn("110A live  rtp_send.py -> live_110a.py -> m110_lan --rx-in - --rx-fast: 4 of 4 decoded", text)
+        self.assertIn("m110_lan      0.3 cores; busiest thread 0.25 of one core", text)
+        self.assertIn("110D       m110d_rx --stream, 8000 Hz streamed WAV on stdin: 0.6 cores", text)
+        self.assertIn("4800S", text)
+        self.assertIn("51_WID12_16000bps_256QAM_LONG 2 of 2 decoded", text)
+        self.assertTrue(lines[-1].startswith("Modems: PASS"))
+        self.assertNotIn("MHz", text)
+
+    def test_summary_names_each_decoder_that_fails(self):
+        lines, o = m4.summarise_modems(modems_report(d_late=2.0))
+        self.assertEqual(o, "FAIL")
+        self.assertIn("FELL BEHIND (input backed up: feed 2.0 s behind)", "\n".join(lines))
+        lines, o = m4.summarise_modems(modems_report(a_lag=9.0, decoded_d=3))
+        self.assertEqual(o, "FAIL")
+        self.assertIn("FELL BEHIND (lag 9.0 s over 3 s)", "\n".join(lines))
+        self.assertIn("110A FELL BEHIND", lines[-1])
+        self.assertIn("110D 3 of 4 decoded", lines[-1])
+        self.assertIn("110A live", "\n".join(lines))
+        lines, o = m4.summarise_modems(modems_report(decoded_a=0))
+        self.assertIn("110A pace not shown", lines[-1])
+
+    def test_summary_of_one_modem(self):
+        rep = modems_report()
+        for k in ("a110", "m110_lan", "live_110a_py", "rtp_send"):
+            del rep["rows"][k]
+        lines, o = m4.summarise_modems(rep)
+        self.assertEqual(o, "PASS")
+        self.assertFalse(any("110A" in x for x in lines))
+
+    def test_finish_writes_the_modems_report_and_no_noise_procedure(self):
+        d = tempfile.mkdtemp(dir=WORK)
+        p = os.path.join(d, "m4-report.json")
+        for rep, code in ((modems_report(), 0), (modems_report(d_late=2.0), 1)):
+            with open(p, "w") as f:
+                json.dump(rep, f)
+            a = m4.argparse.Namespace(report=p, noise_off=None, noise_on=None)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(m4.finish(a), code)
+            self.assertNotIn("Noise floor", out.getvalue())
+            with open(os.path.join(d, "m4-report.txt")) as f:
+                self.assertIn("Modems:", f.read())
+
+    def test_free_base_gives_free_ports_in_a_row(self):
+        import socket
+        for kind, n in ((socket.SOCK_STREAM, 3), (socket.SOCK_DGRAM, 2)):
+            p = m4.free_base(n, kind)
+            socks = [socket.socket(socket.AF_INET, kind) for _ in range(n)]
+            try:
+                for i, s in enumerate(socks):
+                    s.bind(("127.0.0.1", p + i))
+            finally:
+                for s in socks:
+                    s.close()
+
+    def test_busiest_thread_from_proc(self):
+        d = tempfile.mkdtemp(dir=WORK)
+        tck = os.sysconf("SC_CLK_TCK")
+        for tid, (u, s) in ((101, (10, 5)), (102, (3 * tck, tck)), (103, (0, 0))):
+            os.makedirs(os.path.join(d, "77", "task", str(tid)))
+            with open(os.path.join(d, "77", "task", str(tid), "stat"), "w") as f:
+                f.write(f"{tid} (m110 lan) R 1 1 1 0 -1 0 0 0 0 0 {u} {s} 0 0 20 0 3 0\n")
+        self.assertEqual(m4.busiest_thread_s(77, proc=d), 4.0)
+        self.assertIsNone(m4.busiest_thread_s(78, proc=d))
+
+    def test_d110_feed_paces_and_closes(self):
+        r, w = os.pipe()
+        got = bytearray()
+        reader = m4.threading.Thread(target=lambda: got.extend(iter_read(r)))
+        reader.start()
+        cycle = b"\1\0" * 1600                     # 0.2 s at 8 kHz
+        f = m4.D110Feed(os.fdopen(w, "wb"), cycle, 8000, 2)
+        t = time.monotonic()
+        f.start()
+        f.join(5)
+        reader.join(5)
+        self.assertGreaterEqual(time.monotonic() - t, 0.35)
+        self.assertEqual(bytes(got[:44]), m4.streamed_wav_header(8000))
+        self.assertEqual(bytes(got[44:]), cycle * 2)
+        self.assertEqual(f.fed_s, 0.4)
+        self.assertFalse(f.broken)
+        self.assertLess(f.late_max_s, m4.LIVE_FEED_LATE_S)
+
+    def test_run_modems_only_dispatches(self):
+        seen = {}
+        with mock.patch.object(m4, "run_modems", lambda a: seen.update(m=a.modems) or 0), \
+                mock.patch.object(m4, "run", lambda a: seen.update(chain=True) or 0):
+            m4.main(["run", "--bundle", "b", "--out", "o", "--modems-only", "--modems", "110d"])
+            self.assertEqual(seen, {"m": "110d"})
+            m4.main(["run", "--bundle", "b", "--out", "o"])
+            self.assertTrue(seen["chain"])
+
+    def test_bad_modems_choice_is_refused(self):
+        d = tempfile.mkdtemp(dir=WORK)
+        with open(os.path.join(d, "bundle.json"), "w") as f:
+            json.dump({"live": LIVE}, f)
+        a = m4.argparse.Namespace(bundle=d, out=os.path.join(d, "o"), secs=10, cache=None, modems="110b")
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(m4.run_modems(a), 2)
+        with open(os.path.join(d, "bundle.json"), "w") as f:
+            json.dump({}, f)
+        a.modems = "110a"
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(m4.run_modems(a), 2)
+
+    def test_prepare_live_runs_modem_tx_wav_from_tx_bin(self):
+        """The standard modes come from modem_tx_wav, which prepare runs here (--tx-bin, native)."""
+        d = tempfile.mkdtemp(dir=WORK)
+        for sub in ("rx", "tx", "t5", "bundle/bin", "bundle/data"):
+            os.makedirs(os.path.join(d, sub), exist_ok=True)
+        open(os.path.join(d, "rx", "m110_lan"), "w").close()
+        mk = os.path.join(d, "mkwav.py")
+        with open(mk, "w") as f:
+            f.write("import sys, wave\nw = wave.open(sys.argv[1], 'wb')\nw.setnchannels(1)\nw.setsampwidth(2)\n"
+                    "w.setframerate(48000)\nw.writeframes(b'\\x10\\x00' * 4800)\nw.close()\n")
+        with open(os.path.join(d, "tx", "m110a_tx"), "w") as f:
+            f.write(f'#!/bin/sh\nfor a; do last=$a; done\nexec "{sys.executable}" -I "{mk}" "$last"\n')
+        with open(os.path.join(d, "tx", "modem_tx_wav"), "w") as f:
+            f.write("#!/bin/sh\necho tx-dir modem_tx_wav >&2\nexit 3\n")
+        for p in ("m110a_tx", "modem_tx_wav"):
+            os.chmod(os.path.join(d, "tx", p), 0o755)
+        with self.assertRaises(SystemExit) as e:
+            m4.prepare_live(m4.Path(d, "bundle"), m4.Path(d, "tx"), m4.Path(d, "rx"), m4.Path(d, "t5"))
+        self.assertIn("modem_tx_wav 2400S failed: tx-dir", str(e.exception))
+        self.assertTrue(os.path.exists(os.path.join(d, "bundle", "bin", "m110_lan")))
+        self.assertTrue(os.path.exists(os.path.join(d, "bundle", "live_110a.py")))
+        self.assertTrue(os.path.exists(os.path.join(d, "bundle", "rtp_send.py")))
+        with open(os.path.join(d, "bundle", "data", "live", "1200H.bin"), "rb") as f:
+            self.assertEqual(f.read(), m4.live_payload("1200H"))
+
+
+def iter_read(fd):
+    while True:
+        b = os.read(fd, 65536)
+        if not b:
+            os.close(fd)
+            return
+        yield from b
+
+
 class Script(unittest.TestCase):
+    def test_modems_only_is_in_the_help(self):
+        r = subprocess.run(["bash", os.path.join(ROOT, "scripts", "m4_measure.sh"), "--help"],
+                           capture_output=True, text=True)
+        self.assertIn("--modems-only", r.stdout)
+        self.assertIn("rtp_send.py -> live_110a.py -> m110_lan", r.stdout)
+        self.assertNotIn("set -euo", r.stdout)
+
     def test_bash_syntax(self):
         r = subprocess.run(["bash", "-n", os.path.join(ROOT, "scripts", "m4_measure.sh")],
                            capture_output=True, text=True)
@@ -603,6 +1014,27 @@ class Script(unittest.TestCase):
         r = subprocess.run(["bash", os.path.join(ROOT, "scripts", "m4_measure.sh"), "--frobnicate"],
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
+
+    def test_arch_is_in_the_help(self):
+        r = subprocess.run(["bash", os.path.join(ROOT, "scripts", "m4_measure.sh"), "--help"],
+                           capture_output=True, text=True)
+        self.assertIn("--arch aarch64", r.stdout)
+        self.assertIn("GALE_REPLAY_ONLY", r.stdout)
+        self.assertNotIn("set -euo", r.stdout)
+
+    def test_unknown_arch_is_refused_before_any_build(self):
+        r = subprocess.run(["bash", os.path.join(ROOT, "scripts", "m4_measure.sh"), "--arch", "mips", "--no-build"],
+                           capture_output=True, text=True, env=dict(os.environ, TMPDIR=WORK))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--arch takes aarch64", r.stderr)
+
+    @unittest.skipIf(os.uname().machine == "aarch64", "on an aarch64 host --arch aarch64 is the native build")
+    def test_pi_out_under_tmp_is_refused(self):
+        r = subprocess.run(["bash", os.path.join(ROOT, "scripts", "m4_measure.sh"), "--arch", "aarch64"],
+                           capture_output=True, text=True,
+                           env=dict(os.environ, TMPDIR=WORK, GALE_PI_OUT="/tmp/pi-m4-test"))
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("never under /tmp", r.stderr)
 
 
 if __name__ == "__main__":

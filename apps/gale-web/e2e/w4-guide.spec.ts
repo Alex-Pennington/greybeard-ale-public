@@ -2,7 +2,7 @@
 // core's page for that screen id; the walkthrough, every page by id, see-also links and the next
 // step; a page edited and put back in the Station layer, each after a trusted keyboard y.
 import { expect, test, type Page } from '@playwright/test';
-import { expectFrame, openStub, yes } from './helpers';
+import { expectFrame, openStub, yes, openByRail } from './helpers';
 import { expectEntry, literal, words } from './sheet';
 
 const shown = (page: Page) => page.getByTestId('guide-page');
@@ -23,7 +23,7 @@ test('? on every Operate screen, and F1 by mouse, open the core\'s page for that
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('screen-id')).toHaveText(sid);
   }
-  await page.getByTestId('rail-MSG-COMPOSE').click();
+  await openByRail(page, 'MSG-COMPOSE');
   await page.getByTestId('fkey-F1').click();
   await expect(shown(page)).toHaveAttribute('data-page', 'MSG-COMPOSE');
   await page.getByTestId('guide-topic-type').click();
@@ -50,8 +50,9 @@ test('the walkthrough, the contents and see-also, by keyboard and mouse; n goes 
   await page.keyboard.press('Escape');
   await page.getByTestId('guide-topic-screen').click();
   await expect(shown(page)).toHaveAttribute('data-page', 'MAIN');
-  await page.getByTestId('guide-see-MSG-INBOX').click();
-  await expect(shown(page)).toHaveAttribute('data-page', 'MSG-INBOX');
+  // A see-also link the core's MAIN page carries (SEE START TRAINING EMCON) opens its page.
+  await page.getByTestId('guide-see-EMCON').click();
+  await expect(shown(page)).toHaveAttribute('data-page', 'EMCON');
   await page.keyboard.press('n');
   await expect(shown(page)).toHaveAttribute('data-page', 'FORM-CARD_SAVE');
 });

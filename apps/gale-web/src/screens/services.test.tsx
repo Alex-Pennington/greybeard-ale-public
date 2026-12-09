@@ -4,6 +4,7 @@
 // the stub core, whose practice tables (core/stub-services.json) name the services. Then the
 // names check, the trim, LISTEN ONLY and the services on the status line, the reference log
 // beside COMPOSE, labels, and the engineering readouts. Every call, label and name is made up.
+import { t as expectedSheetText } from '../sheet';
 import { withYes } from '../core/yes';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -29,6 +30,7 @@ import { servicesOf } from '../core/services';
 import { engineeringOn } from './radio/engineering';
 import type { FrameState } from '../state/frame';
 import { t as sheetT } from '../sheet';
+import { openMore } from './compose/test-more';
 
 // Words in the profile in force, as a pattern part.
 const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -64,7 +66,9 @@ function rig(world: 'mars' | 'amateur' | 'both' = 'mars') {
 }
 const noop = () => undefined;
 const IN = { id: 'AAM493-7', from: 'AAM493', to: 'AAM491' };
-const CROSS = /^not (sent|released|requeued|run|done|re-run|saved|turned on)?.*(crossing|is off on this station|does not work)/;
+const serviceOff = (what: string, name: string) => sheetT('services.refuse-off', { what, name });
+const serviceOffPattern = (name: string) => new RegExp(esc(serviceOff('\u0000', name)).replace('\u0000', '.+'));
+const sentRefusal = (why: string) => sheetT('confirm.refused', { refused: sheetT('ask.refused-not-sent'), why });
 
 async function queued(r: ReturnType<typeof rig>, state = 'held'): Promise<string> {
   // Written while its service was worked; the station may work another one by the time it is asked.
@@ -122,8 +126,7 @@ describe('every send path refuses an item of a service the station does not work
       await p.run(r, 'amateur');
       await r.asked();
       expect(r.c.open).toBeNull();
-      expect(r.notes.at(-1)).toMatch(CROSS);
-      expect(r.notes.at(-1)).toMatch(/is Amateur, and the Amateur service is off on this station/);
+      expect(r.notes.at(-1)).toMatch(serviceOffPattern('Amateur'));
       expect(r.calls(p.call).filter((x) => p.call !== 'qsl' || x.send === 'Y')).toEqual([]);
     });
     it(`${p.name}: either way round`, async () => {
@@ -131,7 +134,7 @@ describe('every send path refuses an item of a service the station does not work
       await p.run(r, 'mars');
       await r.asked();
       expect(r.c.open).toBeNull();
-      expect(r.notes.at(-1)).toMatch(/is MARS, and the MARS service is off on this station/);
+      expect(r.notes.at(-1)).toMatch(serviceOffPattern('MARS'));
       expect(r.calls(p.call)).toEqual([]);
     });
     it(`${p.name}: an item that names no service is refused, never read as a default`, async () => {
@@ -156,7 +159,7 @@ describe('every send path refuses an item of a service the station does not work
     expect(q).not.toBeNull();
     r.core.radio.worked = new Set(['amateur']);
     await r.c.yes(q);
-    expect(r.notes.at(-1)).toMatch(new RegExp(`^not sent: AAM493-7 is MARS, and the MARS service is off on this station \\(SETTINGS turns it on\\): nothing is sent; \\S+ ${esc(waitingKey())}`));
+    expect(r.notes.at(-1)).toMatch(new RegExp(`^${esc(sentRefusal(serviceOff(IN.id, 'MARS')))}; \\S+ ${esc(waitingKey())}`));
     expect(r.calls('key_confirm')).toEqual([]);
   });
   it("BBS: routing ON and machine mode ON ask where a worked service's table lists the mode, and say the y is a standing grant for it", async () => {
@@ -164,12 +167,12 @@ describe('every send path refuses an item of a service the station does not work
     askRoutingOn(r.ask, r.api, noop);
     await r.asked();
     const q = r.c.open!;
-    expect(q.lines[0]).toBe('STANDING PERMISSION: this y lets the station transmit by itself in MARS (routing) until it is turned off, radio silence (EMCON), the hourly cap, or a service is turned off.');
+    expect(q.lines[0]).toBe(sheetT('services.standing-line', { names: "MARS", mode: "routing" }));
     r.c.no();
     const held = bbsDraftOf(await r.api.bbs_get());
     askBbsSave(r.ask, r.api, held, { ...held, machine_mode: true }, noop, (x) => r.notes.push(x));
     await r.asked();
-    expect(r.c.open!.lines[0]).toContain('(machine mode)');
+    expect(r.c.open!.lines[0]).toBe(sheetT('services.standing-line', { names: 'MARS', mode: sheetT('bbs-acts.mm-standing') }));
   });
   it('BBS: auto-QSL turned on is the traffic gate with the standing grant; its bbs_set is held to the y', async () => {
     const r = rig('mars');
@@ -178,7 +181,7 @@ describe('every send path refuses an item of a service the station does not work
     await r.asked();
     const q = r.c.open!;
     expect(q.spec.gate).toBe('traffic');
-    expect(q.lines[0]).toContain('(auto-QSL)');
+    expect(q.lines[0]).toBe(sheetT('services.standing-line', { names: 'MARS', mode: sheetT('mode.auto_qsl') }));
     expect((await r.api.bbs_set({ ack: 'auto' })).no_yes).toBe(true);
   });
   it("BBS: routing ON, a routing run, machine mode ON and auto-QSL are refused where no worked service's table lists the mode", async () => {
@@ -187,16 +190,24 @@ describe('every send path refuses an item of a service the station does not work
       askRoutingOn(r.ask, r.api, noop);
       await r.asked();
       expect(r.c.open, how).toBeNull();
-      expect(r.notes.at(-1), how).toBe('routing not turned on: routing, which the message center runs, is refused: no service this station works allows routing');
+      expect(r.notes.at(-1), how).toBe(sheetT('confirm.refused', {
+        refused: sheetT('bbs-acts.ron-refused'),
+        why: sheetT('services.refuse-no-mode', { what: sheetT('bbs-acts.ron-service'), mode: sheetT('mode.routing') }),
+      }));
       const held = bbsDraftOf(await r.api.bbs_get());
       askBbsSave(r.ask, r.api, held, { ...held, machine_mode: true }, noop, (x) => r.notes.push(x));
       await r.asked();
       expect(r.c.open, how).toBeNull();
-      expect(r.notes.at(-1), how).toMatch(new RegExp(`^${sheetT('bbs-acts.mm-refused').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: .*no service this station works allows machine mode`));
+      expect(r.notes.at(-1), how).toBe(sheetT('confirm.refused', {
+        refused: sheetT('bbs-acts.mm-refused'),
+        why: sheetT('services.refuse-no-mode', { what: sheetT('bbs-acts.mm-service'), mode: sheetT('mode.machine') }),
+      }));
       askBbsSave(r.ask, r.api, { ...held, ack: 'off' }, { ...held, ack: 'auto' }, noop, (x) => r.notes.push(x));
       await r.asked();
       expect(r.c.open, how).toBeNull();
-      expect(r.notes.at(-1), how).toMatch(/^not saved: auto-QSL.*no service this station works allows auto-QSL/);
+      expect(r.notes.at(-1), how).toMatch(new RegExp(esc(sheetT('services.refuse-no-mode', {
+        what: '\u0000', mode: sheetT('mode.auto_qsl'),
+      })).replace('\u0000', '.+')));
       expect(r.calls('bbs_set'), how).toEqual([]);
     }
   });
@@ -208,7 +219,7 @@ describe('every send path refuses an item of a service the station does not work
     await r.asked();
     // The write comes first: the core refuses it there, so nothing is asked or prepared.
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe('not sent: refused: crossing: a mars message to an amateur station (PRACTICE HAM)');
+    expect(r.notes.at(-1)).toBe(sentRefusal('refused: crossing: a mars message to an amateur station (PRACTICE HAM)'));
     expect(r.calls('retransmit')).toHaveLength(1);
     expect(r.core.outbox).toHaveLength(before);
   });
@@ -225,7 +236,7 @@ describe('every send path refuses an item of a service the station does not work
     const opened: unknown[] = [];
     const marsOnly = stationServices(await r.api.services_list());
     await openReply(r.api, (a) => opened.push(a), (x) => said.push(x), { ...IN, service: 'amateur' }, marsOnly);
-    expect(said[0]).toMatch(/^no reply: AAM493-7 is Amateur traffic and the Amateur service is off on this station \(SETTINGS turns it on\)\. Nothing is copied between services/);
+    expect(said[0]).toBe(sheetT('reply.service-off', { id: IN.id, name: 'Amateur' }));
     expect(opened).toEqual([]);
     expect(r.calls('reply_draft')).toEqual([]);
     await openReply(r.api, (a) => opened.push(a), (x) => said.push(x), { ...IN, service: 'mars' }, marsOnly);
@@ -236,10 +247,10 @@ describe('every send path refuses an item of a service the station does not work
     expect(opened[1]).toMatchObject({ type: 'open', screen: 'MSG-COMPOSE', draft: { replyTo: 'AAM493-7' } });
     // A message that names no service: no reply (never read as a default).
     await openReply(r.api, (a) => opened.push(a), (x) => said.push(x), { ...IN }, stationServices(await r.api.services_list()));
-    expect(said.at(-1)).toBe('no reply: AAM493-7 names no service, so nothing is drafted');
+    expect(said.at(-1)).toBe(sheetT('reply.no-service', { id: "AAM493-7" }));
     // And none while the services list says nothing (fail closed).
     await openReply(r.api, (a) => opened.push(a), (x) => said.push(x), { ...IN, service: 'mars' }, stationServices(null));
-    expect(said.at(-1)).toBe("no reply: the services this station works can't be read, so nothing is drafted");
+    expect(said.at(-1)).toBe(sheetT('reply.unreadable'));
   });
   it("LISTEN ONLY: a service whose table needs a call has none, so even its own item is refused", async () => {
     const r = rig('amateur');
@@ -247,7 +258,7 @@ describe('every send path refuses an item of a service the station does not work
     askQslReceipt(r.ask, r.api, { ...IN, service: 'amateur' }, noop);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe(`not sent: ${listenOnlyWhy('Amateur')}`);
+    expect(r.notes.at(-1)).toBe(sentRefusal(listenOnlyWhy('Amateur')));
   });
   it('every traffic ask in the screens names its service (a source check)', () => {
     const SRC = join(__dirname, '..');
@@ -290,28 +301,33 @@ describe('MSG-COMPOSE: the send names its service', () => {
   // The send's service is its address's (the book entry's): PRAC-TWO is a MARS station in the stub's book.
   it('a message to an address of a service that is off is refused; nothing is sent', async () => {
     const core = setup('amateur');
+    await openMore();
     await screen.findByTestId('shown-service');
     fireEvent.change(screen.getByTestId('f-to_station'), { target: { value: 'PRAC-TWO' } });
     await waitFor(() => expect(screen.getByTestId('shown-service').textContent).toBe(sheetT('shown-service-label') + sheetT('compose-service-book', { name: 'MARS' })));
     await screen.findByTestId('shown-routing');
     fill('PRAC-TWO', 'HELLO', 'PRACTICE');
-    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toMatch(/^not sent: this message \(to PRAC-TWO\) is MARS, and the MARS service is off on this station/));
+    const what = sheetT('compose-ask-what-message', { to: 'PRAC-TWO' });
+    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toBe(sentRefusal(serviceOff(what, 'MARS'))));
     expect(screen.queryByTestId('confirm')).toBeNull();
     expect(core.calls.filter((x) => x.cmd === 'compose_send')).toEqual([]);
   });
   it("a reply sent to an address of another service than the message it answers is refused (reply path)", async () => {
     const core = setup('both', { draft: { to: 'PRAC-TWO', subject: 'RE', replyTo: 'HAM-1', service: 'amateur' } });
-    await screen.findByTestId('shown-routing');
+    await openMore();
     await waitFor(() => expect(screen.getByTestId('shown-service').textContent).toBe(sheetT('shown-service-label') + sheetT('compose-service-book', { name: 'MARS' })));
     fill('PRAC-TWO', 'RE', 'PRACTICE');
-    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toMatch(/crossing: this reply \(to PRAC-TWO, or HAM-1 it answers\) is Amateur, and what it goes with is MARS/));
+    const what = sheetT('compose-ask-what-reply', { to: 'PRAC-TWO', replyTo: 'HAM-1' });
+    await waitFor(() => expect(screen.getByTestId('help-line').textContent).toBe(sentRefusal(sheetT('services.refuse-crossing', {
+      what, a: 'Amateur', b: 'MARS', note: sheetT('services.no-crossing'),
+    }))));
     expect(core.calls.filter((x) => x.cmd === 'compose_send')).toEqual([]);
   });
 });
 
 describe("a send in one service: the check for another service's private names (names_private, on the Confirmer)", () => {
   const amateurSend = (r: ReturnType<typeof rig>, text: string) => r.ask({
-    title: 'amateur send', gate: 'traffic', lines: [], question: 'Send it?', refused: 'not sent',
+    title: 'amateur send', gate: 'traffic', lines: [], question: 'Send it?', refused: sheetT('ask.refused-not-sent'),
     service: { items: ['amateur'], what: 'this amateur text', text: () => text },
     act: async () => ({ text: 'sent' }),
   });
@@ -320,7 +336,10 @@ describe("a send in one service: the check for another service's private names (
     amateurSend(r, 'QSY FROM PRAC-A AFTER PRACTICE NET, PRAC-NCS, AAM491');
     await r.asked();
     // AAM491 is the station's own address: the calls of a service whose table names no identity file.
-    expect(r.c.open!.lines[0]).toBe("ANOTHER SERVICE'S NAME IN THIS AMATEUR SEND: AAM491 (MARS call), PRAC-A (MARS channel), PRAC-NCS (MARS call), PRACTICE NET (MARS net)");
+    const names = [
+      ['AAM491', 'call'], ['PRAC-A', 'channel'], ['PRAC-NCS', 'call'], ['PRACTICE NET', 'net'],
+    ].map(([name, kind]) => sheetT('others.found-name', { name, service: 'MARS', kind: sheetT(`others.kind-${kind}`) })).join(', ');
+    expect(r.c.open!.lines[0]).toBe(sheetT('others.found', { send: 'AMATEUR', names }));
   });
   it('none in it: a plain question', async () => {
     const r = rig('amateur');
@@ -333,7 +352,7 @@ describe("a send in one service: the check for another service's private names (
     r.core.radio.calls.amateur = [];
     amateurSend(r, 'HELLO');
     await r.asked();
-    expect(r.notes.at(-1)).toBe(`not sent: ${listenOnlyWhy('Amateur')}`);
+    expect(r.notes.at(-1)).toBe(sentRefusal(listenOnlyWhy('Amateur')));
   });
 });
 
@@ -395,11 +414,10 @@ describe('the 15 s trim', () => {
     askTrim(r.ask, r.api, true, noop);
     await r.asked();
     const q = r.c.open!;
-    expect(q.lines.join('\n')).toContain('A full scan cycle takes 21 s, over 15 s.');
     expect(q.lines.join('\n')).toContain('PRAC-HFL-2, PRAC-HFL-3');
-    expect(q.lines.join('\n')).toContain('The trim keeps, of Amateur, only Amateur: the channels where automatic control is allowed:');
-    expect(q.lines.join('\n')).toContain('Channels of MARS and net slots are not touched.');
-    expect(q.lines.at(-1)).toBe('Sent: scanner_trim on for Amateur, to the core, which tells the scanner (through the station controller) to trim.');
+    expect(q.lines.join('\n')).toContain(sheetT('radio.trim.on.l1', { cycle: 21, names: 'Amateur', rules: sheetT('radio.trim.rule-item', { name: 'Amateur', rule: sheetT('radio.trim.rule.auto_only') }) }));
+    expect(q.lines.join('\n')).toContain(sheetT('radio.trim.left', { others: 'MARS' }));
+    expect(q.lines.at(-1)).toBe(sheetT('radio.trim.on.l4', { names: "Amateur" }));
     expect(r.calls('scanner_trim')).toEqual([]);
     await r.c.yes(q);
     expect(r.calls('scanner_trim')).toEqual([{ cmd: 'scanner_trim', on: 'Y', service: 'amateur' }]);
@@ -417,24 +435,24 @@ describe('the 15 s trim', () => {
     askTrim(r.ask, r.api, true, noop);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toBe('trim not changed: no service this station works has a trim rule');
+    expect(r.notes.at(-1)).toBe(sheetT('radio.trim.err.no-rule'));
   });
   it('not offered when the cycle is short', async () => {
     const r = rig('both');
     askTrim(r.ask, r.api, true, noop);
     await r.asked();
     expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toMatch(/offers no trim now/);
+    expect(r.notes.at(-1)).toContain(expectedSheetText('radio.trim.err.not-offered'));
   });
-  it('MAIN offers it while the scanner says the cycle is long, and asks only on T, never by itself', async () => {
+  it('MAIN offers it while the scanner says the cycle is long, and asks only on Alt+T, never by itself', async () => {
     const core = new StubCore();
     core.radio.worked = new Set(['mars', 'amateur']);
     core.radio.dwellS = 3;
     render(<App transport={new StubTransport(core, 0)} />);
-    await waitFor(() => expect(screen.getByTestId('main-trim').textContent).toMatch(/21 s, over 15 s\. T trims the scan of Amateur by its trim rule/));
+    await waitFor(() => expect(screen.getByTestId('main-trim').textContent).toBe(sheetT('radio.trim.line.offer', { cycle: 21, names: 'Amateur' })));
     expect(screen.queryByTestId('confirm')).toBeNull();
-    fireEvent.keyDown(window, { key: 'T' });
-    expect((await screen.findByTestId('confirm')).textContent).toContain('Trim the scan (TRIM)');
+    fireEvent.keyDown(window, { key: 't', altKey: true });
+    expect((await screen.findByTestId('confirm')).textContent).toContain(sheetT('radio.trim.title.on'));
     expect(core.calls.filter((x) => x.cmd === 'scanner_trim')).toEqual([]);
   });
 });
@@ -445,8 +463,8 @@ describe('the services and LISTEN ONLY on the status line and MAIN', () => {
     core.radio.worked = new Set(['amateur']);
     core.radio.calls.amateur = [];
     render(<App transport={new StubTransport(core, 0)} />);
-    await waitFor(() => expect(screen.getByTestId('st-services').textContent).toBe('AMATEUR LISTEN ONLY'));
-    expect(screen.getByTestId('main-services').textContent).toBe('Services: Amateur');
+    await waitFor(() => expect(screen.getByTestId('st-services').textContent).toBe(sheetT('services.strip-listen-only', { name: 'AMATEUR' })));
+    expect(screen.getByTestId('main-services').textContent).toBe(sheetT('main-services') + 'Amateur');
     // LISTEN ONLY itself is the CallPrompt's, once per service.
     expect(screen.getAllByTestId('listen-only')).toHaveLength(1);
   });
@@ -455,7 +473,7 @@ describe('the services and LISTEN ONLY on the status line and MAIN', () => {
     core.radio.worked = new Set(['mars', 'amateur']);
     render(<App transport={new StubTransport(core, 0)} />);
     await waitFor(() => expect(screen.getByTestId('st-services').textContent).toBe('MARS + AMATEUR'));
-    expect(screen.getByTestId('main-services').textContent).toBe('Services: MARS, Amateur');
+    expect(screen.getByTestId('main-services').textContent).toBe(sheetT('main-services') + 'MARS, Amateur');
     expect(screen.queryByTestId('main-world')).toBeNull();
   });
 });
@@ -510,8 +528,8 @@ describe('the core shapes of appliance-core 6397d05', () => {
     const r = rig('both');
     const svc = servicesOf(await r.api.services_list());
     expect(entryOf({ name: 'HAM ONE', call: 'N0HAM1', note: '', service: 'amateur' }, svc)).toMatchObject({ name: 'HAM ONE', call: 'N0HAM1', note: '', service: 'amateur' });
-    expect(entryOf({ name: 'X', call: 'AAM499', note: '', service: 'moon' }, svc)).toBe('service: moon has no table on this station');
-    expect(entryOf({ name: 'X', call: 'AAM499', note: '', service: '' }, svc)).toBe('service: not known for this entry; pick one');
+    expect(entryOf({ name: 'X', call: 'AAM499', note: '', service: 'moon' }, svc)).toBe(sheetT('book-problem.service-table', { service: 'moon' }));
+    expect(entryOf({ name: 'X', call: 'AAM499', note: '', service: '' }, svc)).toBe(sheetT('book-problem.service'));
     await r.api.book_put({ name: 'HAM ONE', call: 'N0HAM9', service: 'amateur' });
     expect(((await r.api.book_list()).entries as { name: string; service: string }[]).find((e) => e.name === 'HAM ONE')?.service).toBe('amateur');
     // The book marks it amateur: a message to it is amateur, and a MARS one is a crossing.
@@ -522,7 +540,7 @@ describe('the core shapes of appliance-core 6397d05', () => {
     const reply = { ok: true, rules: [{ id: 3, ale: ['AAM492', 'AAM493', 'AAM494'] }], routed: [{ msg_id: 'M-1', rule: 3, state: 'failed', ale_pos: 2, why: 'no address left' }] };
     const l = routedFor(reply, 'M-1')!;
     expect(l.failed).toBe(true);
-    expect(routedText(l)).toBe('rule 3, FAILED, ALE address 3 of 3, why: no address left');
+    expect(routedText(l)).toBe([sheetT('routed.rule', { rule: 3 }), 'FAILED', sheetT('routed.pos-of', { n: 3, of: 3 }), sheetT('routed.why', { why: 'no address left' })].join(', '));
     expect(routedFor(reply, 'M-2')).toBeNull();
   });
   it('C: tuner_recall goes by channel; a request holding freq_hz is refused by the core', async () => {

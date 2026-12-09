@@ -11,7 +11,7 @@
 //   also_set[{key, value}]?, keys_made?, fingerprint?, note?}; a gated change without confirm
 //   "Y" -> {ok:false, confirm_needed:true, key, value, warning, error}. `key` takes - or _.
 // settings_reset {key} -> as settings_set, with the operator's value dropped.
-// keying_settings -> {ok, keying: {version, ptt_line, cat_ptt, engineering_readouts, station,
+// keying_settings -> {ok, keying: {version, ptt_line, cat_ptt, engineering_readouts, screen_profile, station,
 //   updated_at}, file} (no `world`: retired).
 // settings_set {key: "services", value: "a b"}: the services worked (group Services), at once and
 //   with no gate; the reply adds services[], turned_on[], turned_off[] and controller.
@@ -60,6 +60,9 @@ export function opTable(): OpRow[] {
     { ...op('cat-ptt', 'Keying', 'Key by CAT command', 'bool', 'no', 'Key the radio with a CAT command in place of the PTT line. Off unless you turn it on.'), gate: 'confirm', applies: 'now',
       warning: "CAT keying goes over the CAT line: a kill switch on the PTT line won't stop it." },
     { ...op('engineering-readouts', 'Display', 'Engineering readouts', 'bool', 'no', "Developer and engineer readouts on the operator's screens. Off unless turned on."), applies: 'now' },
+    // The screens' profile and language in one row, "<profile>:<lang>" (the core's key, matched with - or _;
+    // gale-web's sheet.ts screenRow). A language ships as one more choice; a test-only language is never one.
+    { ...pick('screen-profile', 'Display', 'Screens', ['new:en', 'classic:en', 'new:ste'], 'new:en', "The operator screens' profile and language. A language the screens lack shows English."), applies: 'now' },
     op('no-acks', 'Traffic', "Don't answer with ACKs", 'bool', 'no', 'Received messages are not answered with an ACK.'),
     num('max-attempts', 'Traffic', 'Tries before a message fails', 1, 20, '', '3', 'Modem failures before a message is marked failed.'),
     num('ack-timeout', 'Traffic', 'Wait for an ACK', 0, 3600, 's', '120', 'Seconds to wait for an ACK before sending again; 0 never sends again.'),
@@ -80,7 +83,7 @@ export function opTable(): OpRow[] {
 }
 
 // No `tx-world`: the row retired (the core's docs/api.md, "Services": a send carries its own service).
-const KEYING = new Set(['ptt-line', 'cat-ptt', 'engineering-readouts']);
+const KEYING = new Set(['ptt-line', 'cat-ptt', 'engineering-readouts', 'screen-profile']);
 
 /** The stub core's services worked, as the settings row `services` reads and sets them. */
 export interface ServicesHook {
@@ -142,7 +145,7 @@ export class StubOpSettings {
     const ptt = this.value('ptt-line');
     return {
       version: 1, ptt_line: ptt === '' ? null : ptt, cat_ptt: this.value('cat-ptt') === 'yes',
-      engineering_readouts: this.value('engineering-readouts') === 'yes', station: this.value('station'), updated_at: this.now(),
+      engineering_readouts: this.value('engineering-readouts') === 'yes', screen_profile: this.value('screen-profile'), station: this.value('station'), updated_at: this.now(),
     };
   }
 

@@ -59,6 +59,8 @@ import os
 import re
 
 SECTIONS = ("formats", "keys", "layout", "look", "text")
+# The language the audits read: standard English (apps/gale-web/src/sheet.ts DEFAULT_LANG).
+DEFAULT_LANG = "en"
 READERS = ("t", "fmt", "keysOf", "layoutOf")
 # The key-table helpers over keyWords (src/sheet.ts) that screens call instead of keysOf, by the module
 # each is imported from: helper(table, name, ...) reads keys.<table>.<name>. keyTable(table, {name:
@@ -119,28 +121,32 @@ class Sheet:
     def __init__(self, src_dir, profile):
         self.profile = profile
         self.sections = {s: {} for s in SECTIONS}
-        self.at = {}  # (section, key) -> "apps/gale-web/sheets/<profile>/<group>.json:<line>"
+        self.at = {}  # (section, key) -> "apps/gale-web/{sheets,lang/en}/<profile>/<group>.json:<line>"
         self.at_entry = {}  # (section, key, entry) -> the same, one level down (keys.<table>.<action>)
         self.files = []  # (repo-relative path, text), for the digests
-        root = os.path.join(web_dir(src_dir), "sheets", profile)
-        for fn in sorted(os.listdir(root)):
-            if not fn.endswith(".json"):
-                continue
-            rel = "apps/gale-web/sheets/%s/%s" % (profile, fn)
-            text = read(os.path.join(root, fn))
-            self.files.append((rel, text))
-            data = json.loads(text)
-            lines = key_lines(text)
-            for (section, k, sub), ln in key_lines(text, 3).items():
-                self.at_entry[(section, k, sub)] = "%s:%d" % (rel, ln)
-            for section, entries in data.items():
-                if section not in SECTIONS:
-                    raise ValueError("sheet %s/%s: unknown section '%s'" % (profile, fn, section))
-                for k, v in entries.items():
-                    if k in self.sections[section]:
-                        raise ValueError("sheet %s: %s.%s is in two files" % (profile, section, k))
-                    self.sections[section][k] = v
-                    self.at[(section, k)] = "%s:%d" % (rel, lines.get((section, k), 0))
+        # The profile's own files (keys, layout, look), then its words in the default language (text, formats): #166.
+        for tree, place in (("sheets", ("sheets", profile)), ("lang", ("lang", DEFAULT_LANG, profile))):
+            root = os.path.join(web_dir(src_dir), *place)
+            if not os.path.isdir(root):
+                continue  # a tree before #166 (a test tree) holds the words beside the keys
+            for fn in sorted(os.listdir(root)):
+                if not fn.endswith(".json"):
+                    continue
+                rel = "apps/gale-web/%s/%s" % ("/".join(place), fn)
+                text = read(os.path.join(root, fn))
+                self.files.append((rel, text))
+                data = json.loads(text)
+                lines = key_lines(text)
+                for (section, k, sub), ln in key_lines(text, 3).items():
+                    self.at_entry[(section, k, sub)] = "%s:%d" % (rel, ln)
+                for section, entries in data.items():
+                    if section not in SECTIONS:
+                        raise ValueError("sheet %s/%s: unknown section '%s'" % (profile, fn, section))
+                    for k, v in entries.items():
+                        if k in self.sections[section]:
+                            raise ValueError("sheet %s: %s.%s is in two files" % (profile, section, k))
+                        self.sections[section][k] = v
+                        self.at[(section, k)] = "%s:%d" % (rel, lines.get((section, k), 0))
 
     @property
     def text(self):
@@ -1281,3 +1287,46 @@ def combine(names, results, insert_after=1):
             md += "\n---\n\n# Profile %s\n\n" % p + mdp
             data["by_profile"][p] = dp
     return md, data
+
+
+FULL_OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "local", "ui-audit")
+
+
+def full_dir(full_out, out, default_out):
+    """Where the full file goes: --full-out when given; else local/ui-audit when the tracked files go to their usual
+    place; else beside them, so a run into a scratch --out leaves no mark in the repository."""
+    if full_out:
+        return full_out
+    return FULL_OUT if os.path.abspath(str(out)) == os.path.abspath(str(default_out)) else str(out)
+
+
+def split_full(data, drop):
+    """(tracked, full): tracked is data with the per-string, per-element detail taken out, full is data whole.
+    drop maps a key to None (remove it) or to a function giving what stays in its place; it applies to the
+    top level and to each data["by_profile"][profile]. The tracked file keeps the findings and the counts;
+    the whole is written to local/ui-audit/<name>.full.json (untracked) by write_full."""
+    import copy
+
+    def strip(d):
+        d = dict(d)
+        for k, fn in drop.items():
+            if k in d:
+                if fn is None:
+                    del d[k]
+                else:
+                    d[k] = fn(d[k])
+        return d
+    tracked = strip(data)
+    if "by_profile" in data:
+        tracked["by_profile"] = {p: strip(v) for p, v in data["by_profile"].items()}
+    return tracked, copy.deepcopy(data)
+
+
+def write_full(full_out, name, full, **dump):
+    """Write <full_out>/<name>.full.json, the whole output the tracked JSON was cut from."""
+    full_out = os.path.abspath(full_out)
+    os.makedirs(full_out, exist_ok=True)
+    p = os.path.join(full_out, name + ".full.json")
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(json.dumps(full, ensure_ascii=False, **dump) + "\n")
+    return p

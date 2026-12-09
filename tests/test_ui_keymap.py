@@ -31,7 +31,7 @@ class KeymapTest(unittest.TestCase):
                     self.assertEqual(x.read(), y.read(), n)
             r = subprocess.run([sys.executable, "-I", SCRIPT, "--out", a, "--check"], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout)
-            with open(os.path.join(a, "keymap.json"), encoding="utf-8") as f:
+            with open(os.path.join(a, "keymap.full.json"), encoding="utf-8") as f:   # the bindings are in the full file
                 self.data = json.load(f)
         d = self.data
         self.assertEqual(d["warnings"], [])

@@ -1,4 +1,5 @@
 // B1 and the link checks (review M10, M11), on the Confirmer itself.
+import { t as expectedSheetText } from '../sheet';
 import { withYes } from '../core/yes';
 import { describe, expect, it, vi } from 'vitest';
 import { makeApi } from '../core/api';
@@ -134,11 +135,11 @@ describe('link checks (M10 at the question, M11 after the y)', () => {
 describe('N1: a send whose reply never came is unknown, not "not sent"', () => {
   it('delivery unknown says check the outbox', () => {
     expect(sendNote({ ok: false, error: 'no reply', delivery: 'unknown' }, 'ok').text).toMatch(new RegExp(`^${unknownSend().replace(/[()]/g, '\\$&')}`));
-    expect(unknownSend()).toBe('unknown: check Waiting to send (OUTBOX)');
+    expect(unknownSend()).toBe(expectedSheetText('confirm.unknown-send'));
   });
   it('a refusal or a request that never left is "not sent"', () => {
-    expect(sendNote({ ok: false, error: 'To is empty.' }, 'ok').text).toBe('not sent: To is empty.');
-    expect(sendNote({ ok: false, error: 'core down', delivery: 'not-sent' }, 'ok').text).toBe('not sent: core down');
+    expect(sendNote({ ok: false, error: 'To is empty.' }, 'ok').text).toBe(t('confirm.refused', { refused: t('ask.refused-not-sent'), why: 'To is empty.' }));
+    expect(sendNote({ ok: false, error: 'core down', delivery: 'not-sent' }, 'ok').text).toBe(t('confirm.refused', { refused: t('ask.refused-not-sent'), why: 'core down' }));
     expect(sendNote({ ok: true }, 'queued')).toEqual({ text: 'queued' });
   });
   it('the stub core queues a send whose reply it withholds', async () => {

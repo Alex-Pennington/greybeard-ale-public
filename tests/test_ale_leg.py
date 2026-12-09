@@ -23,6 +23,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
 import agent_walk as aw  # noqa: E402
 import ale_leg  # noqa: E402
 import arq_ctl  # noqa: E402
+import gale_sheet  # noqa: E402
+
+W = gale_sheet.words   # the stub kiosk draws the default profile's words from the sheet, with their tags
+ALE_ROW_LABEL = W("step.label.ale_answer")   # the STEPS row's label, as the kiosk draws it
+NO_REPLY_START = W("ale.no-reply-start")
 
 DRAWS = "not applicable: draws-ssh-hold is not yes in gale-rx.conf: without the held-open connection the 857Draws unit cannot start an answer inside Twr"
 NO_LINK = "not applicable: ale-link is not set in gale-rx.conf: this station makes no ALE link"
@@ -42,7 +47,7 @@ ANSWER_ROW = {"from": "", "service": "svc", "channel": "", "result": "", "why": 
               "answer_play_ms": None, "answer_sum_ms": 1050.1, "answer_rx_ms": 104.9}
 # The operator kiosk's STEPS rows (gale-web core/steps.ts OPERATOR_STEPS): bench and the PTT line are the engineering
 # kiosk's (Alex, 2026-12-04), not rows of the screen.
-STEP_LABELS = ["Dummy load confirmed (DUMMY LOAD)", "First on-air key (ON AIR)", aw.ALE_ROW_LABEL]
+STEP_ROWS = ["dummy_load", "first_on_air", "ale_answer"]   # their data-id, the core's step
 # A radio head's answer as its BOOK shows it (core/ale.ts answerTiming; docs/ale-link.md, "The answer's timing").
 ANSWER = ("; the answer: ale-link's frame +802.0 ms, the order +3.1 ms, the DUMMY LOAD attestation read back +63.0 ms, "
           "draws-send started +7.0 ms, PTT on (the Pi's clock) +175.0 ms; 1050.1 ms from the call's decoded end to PTT on; "
@@ -166,73 +171,137 @@ class Station:
                 if self.peer.on and not self.peer.mute:
                     self.calls[i] = (p, to, "linked", "")
                     self.peer.links.append(ADDR[self.station])
-                    self.peer.answers.append(f"ALE call from {ADDR[self.station]}: answered, linked (svc){self.peer.answer_text}")
+                    self.peer.answers.append(W("ale.answer-linked", {"from": ADDR[self.station], "service": "svc",
+                                                                     "tail": self.peer.answer_text}))
                 else:
                     self.calls[i] = (p, to, "failed", "no response")
-                    self.peer.answers.append(f"ALE call from {ADDR[self.station]}: not answered: {NO_GRANT}")
+                    self.peer.answers.append(W("ale.answer-refused", {"from": ADDR[self.station], "why": NO_GRANT}))
 
-    # the kiosk
+    # the kiosk, drawn from the sheet with its tags (frame/parts.tsx, Settings.tsx, Steps.tsx, Book.tsx, link.ts)
     def rows(self):
+        """The selectable rows of the screen: [(data-id, its line)]."""
         if self.screen == "STEPS":
             out = []
-            for lab in STEP_LABELS[:2] + ([aw.ALE_ROW_LABEL] if self.steps_row else []):
-                st = "ok" if lab != aw.ALE_ROW_LABEL else (
-                    "does not apply here" if not self.applies else "granted" if self.on else "not done")
-                out.append(f"{lab}\t{st}")
+            for step in STEP_ROWS[:2] + (["ale_answer"] if self.steps_row else []):
+                st = "step.state-done" if step != "ale_answer" else (
+                    "step.not-here" if not self.applies else "step.state-granted" if self.on else "step.state-not-done")
+                out.append((step, W(f"step.label.{step}"), st))
             return out
         if self.screen == "BOOK":
-            return [f"{n}\tstation\t{c or '-'}\t-\t-\tsvc" for n, c in self.book]
+            return [(n, f"{n}\tstation\t{c or '-'}\t-\t-\tsvc", None) for n, c in self.book]
         return []
+
+    def say(self, tag, slots=None):
+        """The help line's note, drawn by t() (data-text-id its tag)."""
+        self.said = (W(tag, slots), tag)
+
+    def call_line(self, p, to, st, w):
+        """core/ale.ts callLine, from the sheet."""
+        head = W("ale.call-head-placed", {"to": to, "at": p})
+        where = W("ale.call-where", {"channel": "N1", "service": "svc"})
+        if st == "linked":
+            early = (W("ale.early-by", {"ms": f"{self.early:.1f}"}) if self.early is not None else W("ale.early-unbounded"))
+            reply = (W("ale.reply", {"ms": f"{self.reply:.1f}", "twr": W("ale.ms", {"ms": "1306.7"}), "early": early,
+                                     "late": self.measured,
+                                     "not": W("ale.not-counted", {"not": W("ale.term.rx_path") + ", " + W("ale.term.tx_start")})})
+                     if self.reply is not None else NO_REPLY_START)
+            return W("ale.call-linked", {"head": head, "where": where, "since": "", "reply": reply})
+        if st == "calling":
+            return W("ale.call-calling", {"head": head, "where": where})
+        if st == "failed":
+            return W("ale.call-failed", {"head": head, "why": w, "tail": ""})
+        return W("ale.call-ended-why", {"head": head, "why": w, "tail": ""}) if w else W("ale.call-ended", {"head": head, "tail": ""})
 
     def text(self):
         self.resolve()
-        t = f"{self.screen}\n{self.layer}\n"
-        if self.screen == "MAIN" and self.incoming:
-            t += f"Incoming\nCall from {ADDR['har' if self.station == 'gangleri' else 'gangleri']} on N1 SINAD 21\n"
+        lines, els = [], []
+        if self.screen == "MAIN":
+            peer = ADDR['har' if self.station == 'gangleri' else 'gangleri']
+            word = "Incoming" if self.incoming else "Scanning"
+            els.append({"tid": "state-word", "id": "state-word", "st": word,
+                        "text": W("state-word", {"word": W(f"rstate.word.{word}").upper()})})
+            if self.incoming:
+                lines.append(f"Call from {peer} on N1 SINAD 21")
         if self.screen == "SETTINGS" and self.applies:
-            t += f"ALE answers: {'ON' if self.on else 'off'} (a turns them {'off' if self.on else 'on'}: a call ...)\n"
+            tag = "settings-ale.on" if self.on else "settings-ale.off"
+            lines.append(W("settings-ale.before") + W(tag) + W("settings-ale.after.off" if self.on else "settings-ale.after.on"))
+            els += [{"tid": "settings-ale", "text": lines[-1]}, {"id": tag, "in": "settings-ale", "text": W(tag)}]
         rows = self.rows()
+        sel_line = None
+        for n, (rid, line, state) in enumerate(rows):
+            row, sel = f"{'steps' if self.screen == 'STEPS' else 'book'}-row-{n}", self.sel == n
+            if sel:
+                sel_line = line
+            if self.screen == "STEPS":
+                lines.append(f"{line}\t{W(state)}")
+                els += [{"tid": row, "row": row, "rid": rid, "sel": sel, "text": lines[-1]},
+                        {"tid": "msg-list-cell", "id": f"step.label.{rid}", "in": row, "row": row, "rid": rid, "sel": sel, "text": line},
+                        {"tid": "msg-list-cell", "id": state, "in": row, "row": row, "rid": rid, "sel": sel, "text": W(state)}]
+            else:
+                lines.append(line)
+                els.append({"tid": row, "row": row, "rid": rid, "sel": sel, "text": line})
         if self.screen == "BOOK":
-            t += "Station book (BOOK)\n"
-        t += "".join(r + "\n" for r in rows)
-        if self.screen == "BOOK":
-            t += ("ALE link control: ft897d, svc\n" if self.applies else f"No ALE link control: {self.why}\n")
-            for p, to, st, w in self.calls:
-                reply = ""
-                if st == "linked":  # core/ale.ts callLine: the reply's start beside Twr, or the words for none
-                    early = (f"reads early by at most {self.early:.1f} ms" if self.early is not None
-                             else "may read early, not bounded")
-                    reply = (f"; reply started {self.reply:.1f} ms after the call (Twr 1306.7 ms; {early}{self.measured}; "
-                             f"not counted: the receive path, the call's player start-up)" if self.reply is not None
-                             else f"; {aw.NO_REPLY_START}")
-                t += f"ALE call to {to} (placed {p}): {st}{' on N1 (svc)' if st in ('linked', 'calling') else ''}{': ' + w if w else ''}{reply}\n"
+            tag, slots = ("book-ale-control", {"radio": "ft897d", "service": W("book-ale-control.service", {"service": "svc"})}) \
+                if self.applies else ("book-ale-control.none", {"why": self.why})
+            lines.append(W(tag, slots))
+            els.append({"tid": "book-ale-control", "id": tag, "in": "book-ale", "text": lines[-1]})
+            for c in self.calls:
+                lines.append(self.call_line(*c))
+                els.append({"tid": "book-ale-call", "in": "book-ale", "text": lines[-1]})
             for a in self.links:
-                t += f"Linked to {a} (it called this station) on N1 (svc)\n"
-            t += "".join(a + "\n" for a in self.answers)
+                lines.append(W("book-ale-link", {"to": a, "role": W("book-ale-link.called"), "channel": "N1", "service": "svc", "since": ""}))
+                els.append({"tid": "book-ale-link", "id": "book-ale-link", "in": "book-ale", "text": lines[-1]})
+            for a in self.answers:
+                lines.append(a)
+                els.append({"tid": "book-ale-answer", "in": "book-ale", "text": a})
         if self.screen == "MAIN" and self.main_shows:
-            t += "".join(x + "\n" for x in self.main_link())
+            for tid, x, tag in self.main_link():
+                lines.append(x)
+                els.append({"tid": tid, "id": tag, "in": "main-ale", "text": x})
         if self.pick:
-            prow = [aw.PICK_DEFAULT + " (the controller's send channel)"] + self.channels
-            t += aw.PICK_PANEL + " (Up and Down pick, Enter asks, Esc closes)\n" + "".join(x + "\n" for x in prow)
-            t += "[selected]\n  " + prow[self.pick["sel"]] + "\n"
-            return t
+            prow = [("", W("book-ale-pick.default"))] + [(c, c) for c in self.channels]
+            els.append({"tid": "book-ale-pick-title", "id": "book-ale-pick-title", "in": "book-ale-pick", "text": W("book-ale-pick-title")})
+            for n, (rid, x) in enumerate(prow):
+                row = f"book-ale-pick-list-row-{n}"
+                els.append({"tid": row, "row": row, "rid": rid, "sel": self.pick["sel"] == n, "text": x})
+            lines += [W("book-ale-pick-title")] + [x for _, x in prow]
+            return self.draw(lines + ["[selected]", "  " + prow[self.pick["sel"]][1]], els)
         if self.q:
-            t += self.q["text"] + "\nN No (default)\ny Yes: keyboard only\n"
-        if self.said:
-            t += self.said + "\n"
-        if self.sel is not None and rows:
-            t += "[selected]\n  " + rows[self.sel].replace("\t", " ") + "\n"
-        return t
+            lines += [self.q["text"], "N No (default)", "y Yes: keyboard only"]
+            els += [{"tid": "confirm-question", "id": self.q.get("id", ""), "in": "confirm", "text": self.q["text"]},
+                    {"tid": "confirm-no", "in": "confirm", "text": "N No (default)"}]
+        elif self.said:
+            text, tag = self.said if isinstance(self.said, tuple) else (self.said, "")
+            lines.append(text)
+            els.append({"tid": "help-line", "id": tag, "text": text})
+        if sel_line is not None:
+            lines += ["[selected]", "  " + sel_line.replace("\t", " ")]
+        return self.draw(lines, els)
+
+    def draw(self, lines, els):
+        layer = "layer.operate" if self.layer == "Operate" else "layer.station"
+        return (f"{self.screen}\n{W(layer)}\n" + "".join(x + "\n" for x in lines)
+                + aw.tags_text([{"tid": "screen-id", "text": self.screen}, {"tid": "layer", "id": layer, "text": W(layer)}] + els))
 
     def main_link(self):
-        """MAIN's ALE link lines (screens/main/link.ts linkRows): each link up, else the newest end, else none."""
-        up = ([f"ALE link up: {to} (this station called) on N1 (svc) since 15:00:10Z" for _, to, st, _ in self.calls if st == "linked"]
-              + [f"ALE link up: {a} (it called this station) on N1 (svc) since 15:00:10Z" for a in self.links])
+        """MAIN's ALE link lines (screens/main/link.ts linkRows): each link up, else the newest end, else none:
+        [(testid, words, data-text-id)]."""
+        where = W("main-ale-where", {"channel": "N1", "service": "svc"})
+        since = W("main-ale-up.since", {"time": "15:00:10Z"})
+        up = ([("main-ale-up", W("main-ale-up", {"lead": W("main-ale-up.lead"), "peer": to, "role": W("main-ale-role.caller"),
+                                                 "where": where, "since": since}), "main-ale-up")
+               for _, to, st, _ in self.calls if st == "linked"]
+              + [("main-ale-up", W("main-ale-up", {"lead": W("main-ale-up.lead"), "peer": a, "role": W("main-ale-role.called"),
+                                                   "where": where, "since": since}), "main-ale-up") for a in self.links])
         if up:
             return up
         if self.ended:
-            return [f"ALE link ended: {self.ended[0]} ({self.ended[1]}) on N1 (svc) at 15:01:00Z: {self.ended[2]}"]
-        return ["ALE link: none"]
+            role = "main-ale-role.caller" if self.ended[1] == "this station called" else "main-ale-role.called"
+            return [("main-ale-end", W("main-ale-end", {"lead": W("main-ale-end.lead-ended"), "peer": self.ended[0],
+                                                        "role": W(role), "where": where,
+                                                        "at": W("main-ale-end.at", {"time": "15:01:00Z"}),
+                                                        "why": W("main-ale-why", {"why": self.ended[2]})}), "main-ale-end")]
+        return [("main-ale-none", W("main-ale-none.lead"), "main-ale-none.lead")]
 
     def do(self, req):
         self.ops.append(req["op"])
@@ -252,7 +321,7 @@ class Station:
             elif k == "Enter":
                 to, ch = self.pick["to"], ([""] + self.channels)[self.pick["sel"]]
                 self.pick = None
-                self.q = {"text": f"Place an ALE call to {to}?", "act": lambda: self.place(to, ch)}
+                self.q = {"text": W("book-ale-call.ask", {"to": to}), "id": "book-ale-call.ask", "act": lambda: self.place(to, ch)}
             elif k == "Escape":
                 self.pick = None
             else:
@@ -271,12 +340,12 @@ class Station:
             self.sel = 0
         elif k == "ArrowDown" and rows:
             self.sel = 0 if self.sel is None else min(self.sel + 1, len(rows) - 1)
-        elif k == "Enter" and self.screen == "STEPS" and self.sel is not None and rows[self.sel].startswith(aw.ALE_ROW_LABEL):
+        elif k == "Enter" and self.screen == "STEPS" and self.sel is not None and rows[self.sel][0] == "ale_answer":
             self.q = {"text": QUESTION, "typed": "", "need": "ALE ANSWER", "act": self.grant}
         elif k == "l" and self.screen == "BOOK" and self.sel is not None:
             to = self.book[self.sel][1]
             if not to:
-                self.said = "ALE call: not placed: PRACTICE ALL is a collective, so a call to it is a group call"
+                self.say("book-ale-call.refused-why", {"why": "PRACTICE ALL is a collective, so a call to it is a group call"})
             else:
                 self.pick = {"to": to, "sel": 0}  # BOOK picks the channel: the pick first
         elif k == "r" and self.screen == "BOOK":
@@ -285,9 +354,9 @@ class Station:
                 self.twa_first = None
             up = [c for c in self.calls if c[2] == "linked"]
             if not up:
-                self.said = "no ALE call placed here is up: nothing to end"
+                self.say("book-say.no-call")
             else:
-                self.q = {"text": f"End the ALE link to {up[0][1]}?", "act": lambda: self.end(up[0][1])}
+                self.q = {"text": W("book-ale-end.ask", {"to": up[0][1]}), "id": "book-ale-end.ask", "act": lambda: self.end(up[0][1])}
         else:
             raise AssertionError(f"the walk pressed {k} on {self.screen}")
         return {}
@@ -308,13 +377,13 @@ class Station:
 
     def grant(self):
         self.on = True
-        self.said = f"{aw.ALE_ROW_LABEL}: done"
+        self.say("step.done", {"name": ALE_ROW_LABEL})
 
     def place(self, to, channel=""):
         self.placed_on.append(channel)
         self.seq += 1
         self.calls.insert(0, (f"15:00:{self.seq:02d}Z", to, "calling", ""))
-        self.said = f"ALE call to {to}: placed, calling on N1 (svc); BOOK shows when it links or fails"
+        self.say("ale.placed-calling", {"to": to, "channel": "N1", "service": "svc"})
 
     def end(self, to, why="released", peer_why="terminated by peer (TWAS)"):
         self.calls = [(p, t, "ended" if t == to and s == "linked" else s, why if t == to and s == "linked" else w)
@@ -322,7 +391,7 @@ class Station:
         self.peer.links = [a for a in self.peer.links if a != ADDR[self.station]]
         self.ended = (to, "this station called", why)
         self.peer.ended = (ADDR[self.station], "it called this station", peer_why)
-        self.said = f"ALE link to {to}: ended"
+        self.say("book-ale-end.ended", {"to": to})
         for st in (self, self.peer):  # each controller stamps its link's end (status.arq.ale_ends, issue #95)
             st.arq.setdefault("ale_ends", []).append({"at": ale_leg.utc(ale_leg.now()), "to": to})
 
@@ -791,7 +860,7 @@ class Scanning(unittest.TestCase):
         self.assertEqual(lines[first:first + 10], traffic_lines("har", "gangleri"))
         self.assertRegex(lines[first - 1], r"^PASS har: BOOK: the reply started ")
         self.assertEqual(self.traffic.events, ["prepare", "start", "go", "result", "close"])
-        self.assertIn("PASS gangleri: BOOK: Linked to TESTHA1 (it called this station)", lines)
+        self.assertIn("PASS gangleri: BOOK: Linked to TESTHA1 (it called this station) on N1 (svc)", lines)
         self.assertIn("PASS gangleri: status.scan_cue: the call heard on 03DALE was followed, and the answer went out on "
                       "03DALE: the transceiver moved there from its park", lines)
         self.assertIn("MEASURED gangleri: the cue: the first scanning-call word heard to the retune ordered: 350 ms", lines)
@@ -808,8 +877,8 @@ class Scanning(unittest.TestCase):
         end2 = at(lines, r"^PASS har: the end key: BOOK: ALE link to TESTGA1: ended \(pressed F8 F10 x b r y F10 F8\), \d+ s after")
         inc = at(lines, r"Incoming")
         cue = at(lines, r"status\.scan_cue")
-        self.assertLess(trf, lines.index("PASS gangleri: BOOK: Linked to TESTHA1 (it called this station)"))
-        self.assertLess(lines.index("PASS gangleri: BOOK: Linked to TESTHA1 (it called this station)"), took)
+        self.assertLess(trf, lines.index("PASS gangleri: BOOK: Linked to TESTHA1 (it called this station) on N1 (svc)"))
+        self.assertLess(lines.index("PASS gangleri: BOOK: Linked to TESTHA1 (it called this station) on N1 (svc)"), took)
         self.assertEqual([trf < took < end1 < keep < arq < call2, call2 + 1, end2 < inc < cue], [True, end2, True])
         self.assertEqual(self.arq.events, ["prepare", "start", "go", "result", "close"])
         self.assertEqual((g.drops_set, h.drops_set), (["data3", ""], []), "the drop: the called station's, set and cleared")
@@ -954,7 +1023,7 @@ class Walk(unittest.TestCase):
         self.assertEqual(t.events, ["prepare", "start", "go", "result", "close"])
         # MAIN on both kiosks shows the link up (MIL-STD-188-141B A.5.5.3.4), and ale_calls confirms each.
         self.assertEqual(lines[16:18], MAIN_UP)
-        self.assertEqual(lines[18], "PASS har: BOOK: Linked to TESTGA1 (it called this station)")
+        self.assertEqual(lines[18], "PASS har: BOOK: Linked to TESTGA1 (it called this station) on N1 (svc)")
         # Har's answer, phase by phase, read from its BOOK line for the call: MEASURED lines, never a gate.
         self.assertEqual(lines[19:27], MEASURED_ANSWER)
         self.assertRegex(lines[27], r"^MEASURED gangleri: the link-up reads took \d+ s, ending \d+ s after BOOK showed the link$")
@@ -1466,7 +1535,7 @@ class Walk(unittest.TestCase):
         self.assertEqual(lines[4], "FAIL gangleri: BOOK: the reply started 1304.0 ms after the call; with the 4.0 ms it can "
                                    "read early, as late as 1308.0 ms, over Twr 1306.7 ms by 1.3 ms; not counted: the receive "
                                    "path, the call's player start-up")
-        self.assertIn("PASS har: BOOK: Linked to TESTGA1 (it called this station)", lines)
+        self.assertIn("PASS har: BOOK: Linked to TESTGA1 (it called this station) on N1 (svc)", lines)
         self.assertIn("PASS gangleri: BOOK: ALE link to TESTHA1: ended (pressed F8 F10 x b r y F10 F8)", lines)
         self.assertEqual(lines[-2:], MAIN_ENDED)
         self.assertEqual(b.links, [], "the link ended")
@@ -1511,7 +1580,7 @@ class Walk(unittest.TestCase):
         a.reply = None
         rc, lines = run(a, b)
         self.assertEqual(rc, 1, lines)
-        self.assertEqual(lines[4], f"FAIL gangleri: BOOK: the call line shows no reply start ({aw.NO_REPLY_START}), so the "
+        self.assertEqual(lines[4], f"FAIL gangleri: BOOK: the call line shows no reply start ({NO_REPLY_START}), so the "
                                    f"reply window (Twr) is not proven")
         self.assertIn("PASS gangleri: BOOK: ALE link to TESTHA1: ended (pressed F8 F10 x b r y F10 F8)", lines)
 
@@ -1557,11 +1626,11 @@ class Walk(unittest.TestCase):
 
     def test_a_grant_refused_at_the_y_fails_with_the_screen_s_why_and_no_call_is_placed(self):
         a, b = pair()
-        b.grant = lambda: setattr(b, "said", f"{aw.ALE_ROW_LABEL}: not done: the station controller: {NO_GRANT}")
+        b.grant = lambda: setattr(b, "said", f"{ALE_ROW_LABEL}: not done: the station controller: {NO_GRANT}")
         t = FakeTraffic([a, b])
         rc, lines = run(a, b, t)
         self.assertEqual(rc, 1, lines)
-        self.assertEqual(lines[-1], f"FAIL har: STEPS: {aw.ALE_ROW_LABEL}: not done: the station controller: {NO_GRANT}")
+        self.assertEqual(lines[-1], f"FAIL har: STEPS: {ALE_ROW_LABEL}: not done: the station controller: {NO_GRANT}")
         self.assertEqual(a.calls, [], "no call is placed without the grant")
         self.assertNotIn("l", a.pressed)
         self.assertEqual(t.events, [])
@@ -1608,7 +1677,7 @@ class Walk(unittest.TestCase):
 
     def test_no_ale_line_while_the_row_applies_fails(self):
         a, b = pair()
-        b.text = lambda: f"{b.screen}\n{b.layer}\n"   # a SETTINGS that never shows the line
+        b.text = lambda: b.draw([], [])   # a SETTINGS that never shows the line
         rc, lines = run(a, b)
         self.assertEqual(rc, 1)
         self.assertIn("FAIL har: SETTINGS: har: SETTINGS shows no ALE answers line, and steps reads the ALE ANSWER row "
@@ -1623,7 +1692,7 @@ class Walk(unittest.TestCase):
         b.logdir = d
         aw.learn_values([ADDR["har"]])
         self.addCleanup(aw.forget_learned)
-        b.text = lambda: f"{b.screen}\n{b.layer}\nThis station: {ADDR['har']}\n"   # SETTINGS with no ALE line
+        b.text = lambda: b.draw([f"This station: {ADDR['har']}"], [])   # SETTINGS with no ALE line
         rc, lines = run(a, b)
         self.assertEqual(rc, 1)
         path = os.path.join(d, "screen-settings.txt")
@@ -1637,7 +1706,7 @@ class Walk(unittest.TestCase):
 
     def test_a_failure_with_no_run_dir_names_no_file(self):
         a, b = pair()
-        b.text = lambda: f"{b.screen}\n{b.layer}\n"
+        b.text = lambda: b.draw([], [])
         rc, lines = run(a, b)
         self.assertEqual(rc, 1)
         self.assertNotIn("(screen:", lines[-1])

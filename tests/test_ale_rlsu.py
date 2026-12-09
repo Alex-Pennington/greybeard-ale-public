@@ -1,0 +1,277 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""tools/ale_rlsu.py's traffic listen and the reply's go at its slot, through tools/ale_ctl.py.
+
+  python3 -I tests/test_ale_rlsu.py
+
+MIL-STD-188-141B Notice 1 §C.5.2.4.2.3: the responder listens on a traffic channel for about 800 ms "to determine
+occupancy" and keys its response at §C.5.2.4.2.10.2's time (920 ms after the call's end). Table C-XXXII's
+AsyncTrafCheck sends the LE_Handshake on FinishedListening and has no branch that withholds it; listen before transmit
+(§C.5.2.4.2.1) binds a scanning call or a sound. So the reply keys in its slot whatever the listen reads, and the
+listen is logged.
+
+No decoder, generator, radio or socket: the endpoint is driven in process, its sample clock and its waveform renderer
+stood in. The addresses and levels are made up, never a station's.
+"""
+import argparse
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+import types
+import unittest
+import unittest.mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+
+import ale_ctl  # noqa: E402
+import ale_rlsu  # noqa: E402
+
+SELF, PEER = "TESTA1", "TESTB2"   # stand-in addresses
+NUMBERS = {SELF: 1, PEER: 2}
+RATE = 48000
+BLOCK = 1920                       # 40 ms at 48 kHz, as ale3g-decode --bw0-levels reads
+NOISE = -50.0                      # made up: the receive noise when the busy threshold was measured
+BUSY = NOISE + 4.0                 # the threshold: that noise plus ale-link's 4 dB busy margin
+SVC = "test-svc"
+
+
+class Client:
+    def __init__(self):
+        self.lines = []
+
+    def sendall(self, data):
+        self.lines.extend(data.decode("ascii").splitlines())
+
+
+def endpoint(test, prepare=True, lead_ms=100.0):
+    d = tempfile.mkdtemp(prefix="ale-rlsu.", dir=os.environ.get("TMPDIR") or None)
+    test.addCleanup(shutil.rmtree, d, True)
+    path = os.path.join(d, "a.json")
+    with open(path, "w") as f:
+        json.dump(NUMBERS, f)
+    args = argparse.Namespace(addresses=path, decoder="d", generator="g", group="239.0.0.1",
+                              clock_file=os.path.join(d, "clock.json"), tx_dir=d, port=0, rtp_port=0, channel=3,
+                              iface="", rate=RATE, busy_dbfs=BUSY, order_lead_ms=lead_ms, idle_s=30,
+                              prepare_reply=prepare)
+    setattr(args, "self", SELF)
+    e = ale_rlsu.Endpoint(args)
+    e.client = Client()
+    render = unittest.mock.patch.object(
+        ale_rlsu.subprocess, "check_output",
+        lambda cmd, timeout: json.dumps({"start_s": 0.01, "symbols_n": 1216, "seconds": 0.53}).encode())
+    render.start()
+    test.addCleanup(render.stop)
+    return e
+
+
+class Stream:
+    """The endpoint's sample clock: sample 0 is at base (Unix seconds)."""
+
+    def __init__(self, e, base):
+        self.e, self.base, self.sample = e, base, 0
+        e.clock = lambda sample: self.base + sample / RATE
+
+    def at(self):
+        return self.base + self.sample / RATE
+
+    def blocks(self, seconds, level):
+        """seconds of 40 ms blocks at level (a number, or a function of the block's index)."""
+        for i in range(round(seconds / 0.040)):
+            self.sample += BLOCK
+            lv = level(i) if callable(level) else level
+            self.e.receive({"level_dbfs": lv, "end_sample": self.sample, "samples": BLOCK})
+            self.e.tick()
+
+    def call(self):
+        """A scanning call to SELF and PEER's individual call after it: (call end, Unix seconds). The call's samples
+        are the caller's burst, read busy."""
+        start = self.sample
+        self.blocks(0.52, NOISE + 20)
+        self.e.receive({"verdict": "pass", "pdu": {"pdu": "RLSU_Scanning_Call", "called_address": NUMBERS[SELF]},
+                        "start_sample": start, "end_sample": self.sample})
+        start = self.sample
+        self.blocks(0.52, NOISE + 20)
+        member, group = divmod(NUMBERS[PEER], 32)
+        self.e.receive({"verdict": "pass", "pdu": {"pdu": "RLSU_Call", "caller_member": member, "caller_group": group,
+                                                   "called_member": NUMBERS[SELF] // 32, "call_type": 1},
+                        "start_sample": start, "end_sample": self.sample})
+        return self.at()
+
+
+def manager(events):
+    r = types.SimpleNamespace(conf={"ale-rlsu-addresses": "x"}, grants={SVC: ("ale",)},
+                              claim_by_id=lambda cid: {"service": SVC, "claim": cid} if cid == "C-1" else None,
+                              log=lambda ev, **kw: events.append((ev, kw)))
+    return ale_ctl.Manager(r)
+
+
+def run_reply(test, floor, prepare=True):
+    """Today's shape, end to end through the endpoint and the controller: a call heard, the called station's reply
+    prepared, the traffic listen read at floor dBFS for 0.9 s after the call's end, every RLSU_CLEAR line handed to
+    the controller as ale-link's reader does; then the controller asked for the reply's go at the start of its PTT
+    lead (gale-key's rlsu_gate). (go, endpoint, manager, events, call end)."""
+    e = endpoint(test, prepare=prepare)
+    # The stream runs so that the call ends 0.86 s before now: the go is asked at the slot's PTT lead.
+    lead_in = 1.04 + 2.0
+    s = Stream(e, time.time() - 0.86 - lead_in)
+    s.blocks(2.0, NOISE)
+    end = s.call()
+    e.tick()
+    test.assertIsNotNone(e.frame, "the reply is prepared at once")
+    test.assertEqual(e.frame["state"], "responding")
+    n = e.frame["number"]
+    events = []
+    m = manager(events)
+    m.frames[n] = {"claim": "C-1", "file": "f", "peer": PEER, "state": "responding", "ms": 530,
+                   "rlsu_latest": end + 1.012, "rlsu_end": end}
+    sent = len(e.client.lines)
+    s.blocks(0.9, floor)
+    for line in e.client.lines[sent:]:
+        if line.startswith("RLSU_CLEAR "):
+            m.on_line(line)
+    go = m.rlsu_ready(n, "C-1")
+    return go, e, m, events, end
+
+
+class ReplyKeysInItsSlot(unittest.TestCase):
+    def test_a_floor_risen_4_5_db_still_keys_the_reply_in_its_slot(self):
+        # 2026-12-07: the noise rose over the threshold measured earlier; every block of the traffic listen read busy,
+        # no RLSU_CLEAR said clear, and gale-key refused the reply at its PTT deadline. The standard keys it.
+        go, e, m, events, end = run_reply(self, NOISE + 4.5)
+        self.assertTrue(go, "the reply's go at its slot, though the listen read busy")
+        listen = m.rlsu_listen(e.frame["number"])
+        self.assertFalse(listen["clear"])
+        self.assertEqual(listen["max_dbfs"], NOISE + 4.5)
+
+    def test_floors_3_to_5_db_over_the_measured_noise_each_key_in_the_slot(self):
+        # Block levels wander round the floor: every third block 1.2 dB over it, the others 0.8 dB under.
+        for rise in (3.0, 4.0, 5.0):
+            with self.subTest(rise=rise):
+                go, e, m, _events, _end = run_reply(self, lambda i: NOISE + rise + (1.2 if i % 3 == 0 else -0.8))
+                self.assertTrue(go)
+                self.assertFalse(m.rlsu_listen(e.frame["number"])["clear"], "the listen read busy")
+
+    def test_a_quiet_listen_keys_the_reply_too(self):
+        go, e, m, _events, _end = run_reply(self, NOISE)
+        self.assertTrue(go)
+        self.assertTrue(m.rlsu_listen(e.frame["number"])["clear"])
+
+    def test_the_go_still_ends_with_the_slot(self):
+        go, e, m, _events, end = run_reply(self, NOISE + 4.5)
+        m.frames[e.frame["number"]]["rlsu_latest"] = time.time() - 0.001
+        self.assertIsNone(m.rlsu_ready(e.frame["number"], "C-1"), "past its latest start, no go")
+
+    def test_no_go_without_the_claim_or_the_grant(self):
+        go, e, m, _events, _end = run_reply(self, NOISE + 4.5)
+        n = e.frame["number"]
+        self.assertIsNone(m.rlsu_ready(n, "C-other"))
+        m.r.grants = {}
+        self.assertIsNone(m.rlsu_ready(n, "C-1"))
+
+    def test_an_unprepared_reply_is_ordered_at_its_time_over_a_busy_listen(self):
+        e = endpoint(self, prepare=False, lead_ms=100.0)
+        # The call ends 0.5 s before now: its order is due at 0.82 s (REPLY_S less the lead).
+        s = Stream(e, time.time() - 0.5 - 3.04)
+        s.blocks(2.0, NOISE)
+        end = s.call()
+        s.blocks(0.5, NOISE + 4.5)
+        self.assertIsNone(e.frame, "not ordered before REPLY_S less the lead")
+        order_at = end + ale_rlsu.REPLY_S - 0.1
+        time.sleep(max(0.0, order_at - time.time()) + 0.005)
+        s.blocks(0.04, NOISE + 4.5)
+        self.assertLess(time.time(), end + ale_rlsu.REPLY_MAX_S - 0.1, "still inside the window to order it")
+        self.assertIsNotNone(e.frame, "ordered at its time, the listen busy throughout")
+        self.assertEqual(e.frame["state"], "responding")
+
+    def test_the_caller_still_listens_before_its_call(self):
+        # §C.5.2.4.2.1: listen before a scanning call. A busy channel holds the call.
+        e = endpoint(self)
+        s = Stream(e, time.time() - 3.0)
+        e.command(f"LINK {PEER}")
+        s.blocks(2.4, NOISE + 4.5)
+        self.assertIsNone(e.frame, "no call over a busy channel")
+        s.blocks(2.4, NOISE)
+        self.assertIsNotNone(e.frame)
+        self.assertEqual(e.frame["state"], "calling")
+
+
+class TheListenIsLogged(unittest.TestCase):
+    def test_rlsu_clear_carries_the_listen_s_span_its_highest_block_and_the_threshold(self):
+        go, e, m, events, end = run_reply(self, lambda i: NOISE + (6.0 if i == 10 else 0.0))
+        lines = [ln for ln in e.client.lines if ln.startswith("RLSU_CLEAR ")]
+        self.assertTrue(lines)
+        self.assertRegex(lines[-1], r"^RLSU_CLEAR \d+ until=\d+\.\d{6} quiet_since=(-|\d+\.\d{6}) "
+                                    r"quiet_end=(-|\d+\.\d{6}) max_dbfs=(-|-?\d+\.\d) busy_dbfs=-?\d+\.\d$")
+        listen = m.rlsu_listen(e.frame["number"])
+        self.assertEqual(listen["max_dbfs"], NOISE + 6.0, "the 0.44 s block over the threshold")
+        self.assertEqual(listen["busy_dbfs"], BUSY)
+        self.assertFalse(listen["clear"], "a block over the threshold 0.44 s after the end: no clear from 0.08 s")
+        self.assertAlmostEqual(listen["quiet_since_ms"], 440.0, delta=0.2)
+        self.assertAlmostEqual(listen["quiet_end_ms"], 880.0, delta=0.2)
+        self.assertIsNone(listen["until_ms"])
+
+    def test_the_highest_block_counts_only_from_the_call_s_end_to_0_9_s_after(self):
+        e = endpoint(self)
+        s = Stream(e, 1000.0)
+        s.blocks(1.0, NOISE + 30)          # the call itself
+        end = s.at()
+        s.blocks(0.48, NOISE)
+        s.blocks(0.04, NOISE + 3)          # inside
+        s.blocks(0.40, NOISE)
+        s.blocks(0.04, NOISE + 9)          # 0.92 s after: outside
+        self.assertEqual(e.listen_max(end), NOISE + 3)
+        self.assertEqual(e.listen_max(end - 0.02), NOISE + 3, "the block holding the call's end is the call's")
+        self.assertIsNone(e.listen_max(s.at() + 1.0), "no block heard: none")
+        self.assertIn("max_dbfs=-", e.listen_line(s.at() + 1.0, s.at() + 1.0))
+
+    def test_the_controller_logs_the_first_listen_and_each_change_of_its_verdict(self):
+        go, e, m, events, end = run_reply(self, NOISE)
+        listens = [kw for ev, kw in events if ev == "ale-rlsu-listen"]
+        self.assertGreaterEqual(len(listens), 2, "busy while the listen ran, then clear")
+        self.assertFalse(listens[0]["clear"])
+        for a, b in zip(listens, listens[1:]):
+            self.assertNotEqual(a["clear"], b["clear"], "one line per change, not per RLSU_CLEAR")
+        self.assertTrue(listens[-1]["clear"])
+        self.assertGreater(listens[-1]["until_ms"], 800)
+        self.assertEqual(listens[-1]["frame"], e.frame["number"])
+
+    def test_the_go_logs_what_the_listen_read_once(self):
+        go, e, m, events, end = run_reply(self, NOISE + 4.5)
+        m.rlsu_ready(e.frame["number"], "C-1")
+        ready = [kw for ev, kw in events if ev == "ale-rlsu-ready"]
+        self.assertEqual(len(ready), 1)
+        self.assertEqual(ready[0]["clear"], False)
+        self.assertEqual(ready[0]["max_dbfs"], NOISE + 4.5)
+        self.assertEqual(ready[0]["busy_dbfs"], BUSY)
+        self.assertIn("quiet_since_ms", ready[0])
+        self.assertIn("quiet_end_ms", ready[0])
+
+    def test_a_go_with_no_rlsu_clear_logs_its_absence(self):
+        events = []
+        m = manager(events)
+        m.frames["5"] = {"claim": "C-1", "rlsu_latest": time.time() + 0.5, "rlsu_end": time.time() - 0.5}
+        self.assertTrue(m.rlsu_ready("5", "C-1"))
+        self.assertEqual(events, [("ale-rlsu-ready", {"frame": "5", "rlsu_clear": "absent"})])
+        self.assertEqual(m.rlsu_listen("5"), {"rlsu_clear": "absent"})
+        self.assertIsNone(m.rlsu_listen("6"))
+
+    def test_a_malformed_rlsu_clear_is_not_taken(self):
+        events = []
+        m = manager(events)
+        m.frames["5"] = {"claim": "C-1", "rlsu_latest": time.time() + 0.5, "rlsu_end": 100.0}
+        m.on_line("RLSU_CLEAR 5 until=1.0")
+        m.on_line("RLSU_CLEAR 5 until=x quiet_since=- quiet_end=- max_dbfs=- busy_dbfs=-46.0")
+        self.assertEqual(events, [])
+        m.on_line("RLSU_CLEAR 5 until=0.000000 quiet_since=- quiet_end=- max_dbfs=- busy_dbfs=-46.0")
+        self.assertEqual(events, [("ale-rlsu-listen", {"frame": "5", "clear": False, "until_ms": None,
+                                                       "quiet_since_ms": None, "quiet_end_ms": None,
+                                                       "max_dbfs": None, "busy_dbfs": -46.0})])
+
+
+if __name__ == "__main__":
+    unittest.main()

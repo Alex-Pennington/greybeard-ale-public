@@ -1,7 +1,7 @@
 // W2 walk against the stub core: RESENDS in the Station layer, by keyboard and by mouse. Every
 // change is a question answered by a trusted keyboard y; s and A are traffic.
 import { expect, test, type Page } from '@playwright/test';
-import { expectFrame, openStub, selected, stubCalls, yes } from './helpers';
+import { expectFrame, openStub, selected, stubCalls, yes, openByRail } from './helpers';
 import { expectEntry, expectHolds, literal, pattern, upTo, words } from './sheet';
 
 /** The confirm panel's line that shows entry `tag`. */
@@ -73,7 +73,7 @@ test('RESENDS: A names exactly which requests and the room; the y sends those by
 test('RESENDS by mouse: d drops after a y; w and the net box hold s for the slot; EMCON refuses NOW', async ({ page }) => {
   await openStub(page, '&resends=1');
   await page.getByTestId('fkey-F8').click();
-  await page.getByTestId('rail-RESENDS').click();
+  await openByRail(page, 'RESENDS');
   await page.getByTestId('resends-row-2').click();
   await page.getByTestId('action-d').click();
   await yes(page, { id: 'resends-acts.drop-title', slots: { row: rowWords('tape PRAC1', '4', 'AAM494') } });

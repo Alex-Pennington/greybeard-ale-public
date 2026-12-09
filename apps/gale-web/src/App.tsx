@@ -6,6 +6,7 @@ import { FrameContext, type Action, type FrameCtx, type Keypress } from './state
 import { frameReducer, initialFrame, type FrameAction, type FrameState } from './state/frame';
 import { Confirmer, type ConfirmSpec, type OpenConfirm } from './confirm/controller';
 import { Question } from './confirm/ConfirmPanel';
+import { withBarEnd } from './frame/bar-end';
 import { ActionBar, FKeyBar, HelpLine, KeyRail, StatusStrip, TitleBar } from './frame/parts';
 import { Screen } from './screens/index';
 import { frameKey, installDevtoolsGuard } from './keys';
@@ -17,9 +18,13 @@ import { unknownCmd } from './screens/rxlog/rx';
 import { RX_BACKOFF_MS } from './screens/rxlog/poll';
 
 import { HEALTH_POLL_MS, SCANNER_POLL_MS, SERVICES_POLL_MS, STATUS_POLL_MS } from './frame/polls';
-import { applyLook, t, tt } from './sheet';
+import { applyLook, applyScreenRow, lang, SCREEN_PROFILE_KEY, t, tt } from './sheet';
+import { settingValue } from './core/scanner';
 
 export { STATUS_POLL_MS };
+
+/** How often the screen-profile row is read again, so a change of profile or language shows without a restart. */
+export const SCREEN_ROW_POLL_MS = 10_000;
 
 /** Frame actions that change the screen or layer: none of them acts under an open question. */
 const NAVIGATION = new Set<FrameAction['type']>(['open', 'back', 'main', 'guide', 'layer', 'keys']);
@@ -68,7 +73,9 @@ export function App({ transport, initial }: { transport: Transport; initial?: Pa
   // that changes nothing still makes React render App, hand the screen a new context, and so
   // round again (W1: "Maximum update depth exceeded" in the browser).
   const shownRef = useRef<Action[]>(actions);
-  const setActions = useCallback((a: Action[]) => {
+  const setActions = useCallback((raw: Action[]) => {
+    // The sheet's bar-end entries (q Start) after the screen's own, off MAIN (frame/bar-end.ts).
+    const a = withBarEnd(raw, stateRef.current.screen, stateRef.current.setup, () => rawDispatch({ type: 'main' }));
     actionsRef.current = a;
     const old = shownRef.current;
     const same = old.length === a.length && old.every((x, i) => x.key === a[i].key && x.label === a[i].label && x.help === a[i].help && x.show === a[i].show && x.bar === a[i].bar && x.unavailable === a[i].unavailable);
@@ -180,12 +187,37 @@ export function App({ transport, initial }: { transport: Transport; initial?: Pa
     hadNoData.current = noData !== null;
   }, [noData, dispatch, confirmer]);
 
+  // The core's screen-profile row names the profile and the language the screens draw (#166, Task 4.1). main.tsx
+  // read it before the first paint; here it is read again, and a change draws the frame afresh in the new words.
+  const [sheetKey, setSheetKey] = useState(0);
+  useEffect(() => {
+    let live = true;
+    const read = async () => {
+      if (transport.state !== 'up') return;
+      try {
+        const r = await api.settings_list();
+        if (!live || !r.ok) return;
+        const v = settingValue(r, SCREEN_PROFILE_KEY);
+        if (v !== undefined && applyScreenRow(v)) setSheetKey((k) => k + 1);
+      } catch {
+        // a core that does not answer settings_list leaves the screens as they are
+      }
+    };
+    void read();
+    const id = setInterval(() => void read(), SCREEN_ROW_POLL_MS);
+    return () => {
+      live = false;
+      clearInterval(id);
+    };
+  }, [api, transport, state.link]);
+
   // Theme and text size on the root element; the theme's colours and font are the sheet's look.
   useEffect(() => {
     document.documentElement.dataset.theme = state.theme;
+    document.documentElement.lang = lang();
     applyLook(state.theme);
     document.documentElement.style.setProperty('--scale', String(state.scale / 100));
-  }, [state.theme, state.scale]);
+  }, [state.theme, state.scale, sheetKey]);
 
   const guardCtx = useCallback((): GuardCtx => {
     const s = stateRef.current;
@@ -341,7 +373,7 @@ export function App({ transport, initial }: { transport: Transport; initial?: Pa
 
   return (
     <FrameContext.Provider value={ctx}>
-      <div className={css.frame} data-testid="frame" data-link={state.link}>
+      <div key={sheetKey} className={css.frame} data-testid="frame" data-link={state.link}>
         {state.link === 'down' && (
           // The counter on the strip can sit off the right edge at 1280 px; this band cannot.
           // Not dismissable: it goes when the link comes back.

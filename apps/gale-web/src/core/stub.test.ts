@@ -317,6 +317,12 @@ describe('the stub follows the core: a send carries its own service', () => {
     expect(await withYes(() => r.api.key_confirm({ prepare_id: String(p.prepare_id), confirm: 'Y' }))).toMatchObject({ ok: true, kind: 'standing', mode: 'routing', service: 'mars', on: true });
   });
 
+  it('a box with no station call refuses settings_list, as the real core does at first start', async () => {
+    const r = rig();
+    r.core.setupNeeded = true;
+    expect(await r.api.settings_list()).toMatchObject({ ok: false });
+  });
+
   it('no station-wide transmit service and no world: no tx-world or world row, none in the keying file; the services row in their place', async () => {
     const r = rig();
     const rows = (await r.api.settings_list({ all: true })).settings as Record<string, unknown>[];
@@ -326,7 +332,7 @@ describe('the stub follows the core: a send carries its own service', () => {
     expect((await withYes(() => r.api.settings_set({ key: 'tx-world', value: 'mars', confirm: 'Y' }))).ok).toBe(false);
     expect((await withYes(() => r.api.settings_set({ key: 'world', value: 'amateur', confirm: 'Y' }))).ok).toBe(false);
     const keying = (await r.api.keying_settings()).keying as Record<string, unknown>;
-    expect(Object.keys(keying).sort()).toEqual(['cat_ptt', 'engineering_readouts', 'ptt_line', 'station', 'updated_at', 'version']);
+    expect(Object.keys(keying).sort()).toEqual(['cat_ptt', 'engineering_readouts', 'ptt_line', 'screen_profile', 'station', 'updated_at', 'version']);
   });
 
   it('a service turned off: listed, worked false, every send of it refused before anything is written; on again, it goes', async () => {

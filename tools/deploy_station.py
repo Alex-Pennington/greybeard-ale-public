@@ -326,11 +326,11 @@ def parse_map(text, home, name="map"):
         if word == "key":
             # key RUNNING KEY VALUE: one `KEY = VALUE` setting --fresh makes in a station's own key = value file
             # (a local line's, such as gale-rx.conf), so a fresh station has it without a hand edit. VALUE is a
-            # path (~/ is the station user's home) or a word, never a station value: a station value is a bare
+            # path (~/ is the station user's home, %t/ the station user's runtime directory, which --fresh fills in) or a word, never a station value: a station value is a bare
             # file. Only --fresh writes it, keeping the old file; deploy and verify never read it (the manifest
             # records the local file's hash after the write).
             if len(f) != 4 or not re.fullmatch(r"[a-z][a-z0-9-]*", f[2]) or \
-                    not re.fullmatch(r"[A-Za-z0-9_./:@~-]+", f[3]) or "=" in f[3]:
+                    not re.fullmatch(r"(%t/)?[A-Za-z0-9_./:@~-]+", f[3]) or "=" in f[3]:
                 raise MapError(f"{where}: 'key RUNNING-PATH KEY VALUE' (KEY lower case; VALUE one word or path)")
             path = running(f[1], where)
             value = os.path.normpath(expand(f[3], home)) if f[3].startswith("~/") else f[3]
@@ -489,7 +489,7 @@ def parse_map(text, home, name="map"):
     return {"station": station, "repos": repos, "entries": entries, "makes": makes, "retired": retired,
             "enabled": enabled, "keys": keys, "remote_keys": remote_keys,
             "units": list(merged.values()), "present": present, "remotes": remotes, "clears": clears,
-            "packages": packages, "service_checks": service_checks}
+            "packages": packages, "service_checks": service_checks, "home": home}
 
 
 # ---- remote hosts ---------------------------------------------------------------------------
@@ -1850,6 +1850,32 @@ def npm_inputs(files, root, src):
     return out
 
 
+PRIVATE_DIRS = (".local/share/greybeard-ale/private",
+                ".local/share/greybeard-ale/private/rx-sched",
+                ".local/share/greybeard-ale/private/stations")
+
+
+def tighten_private(home, dry, out):
+    """The station user's private data folders (the ones install_rx_sched.sh, gale_rx.py and station_char.py create
+    owner-only when new) end 0700 when they exist looser: a folder made before those fixes stays open otherwise
+    (issue #134). Only the folders' own mode changes, by chmod: no file or folder inside is touched, none is
+    created, moved or deleted, and a symlink is left alone. Returns the folders it changed (or would)."""
+    done = []
+    for rel in PRIVATE_DIRS:
+        d = os.path.join(home, rel)
+        try:
+            st = os.lstat(d)
+        except OSError:
+            continue
+        if not stat.S_ISDIR(st.st_mode) or stat.S_IMODE(st.st_mode) == 0o700:
+            continue
+        done.append(d)
+        print(f"{'WOULD TIGHTEN' if dry else 'TIGHTENED'} {d} from {stat.S_IMODE(st.st_mode):04o} to 0700", file=out)
+        if not dry:
+            os.chmod(d, 0o700)
+    return done
+
+
 def deploy(m, map_text, map_name, manifest_path, checkouts, dry, out, payloads=None):
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     refused = []
@@ -2037,6 +2063,9 @@ def deploy(m, map_text, map_name, manifest_path, checkouts, dry, out, payloads=N
         if os.path.isdir(root):
             run_cmd(sudo + ["mv", "-T", root, f"{root}.bak-deploy-{stamp}"])
         run_cmd(sudo + ["mv", "-T", new, root])
+
+    # the private data folders, owner-only (0700), when they exist looser
+    tighten_private(m["home"], dry, out)
 
     # unit files that changed: systemd reads them again (it never starts or enables anything here)
     reload = sorted({scope for c in changed for scope, d in UNIT_DIRS(os.path.expanduser("~"))

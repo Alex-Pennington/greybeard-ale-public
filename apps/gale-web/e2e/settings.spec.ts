@@ -267,6 +267,6 @@ test('KEYS: the pasted key tape is masked on screen and never in the question or
     label: words('act.keys.compliance', { label: CNSA_NO }), added: 1 });
   await expectHolds(help(page), 'act.keys.loaded', { tape: upTo(tape, '{already}').replace(/, $/, '') });
   await expect(page.getByTestId('keys-tape')).toContainText(`PRACX01${words('keys.key-beside', { beside: `PRACX-NET, ${CNSA_NO}` })}`);
-  await expectEntry(page.getByTestId('keys-now'), 'keys-now', { keys: `PRA01${words('keys.key-beside', { beside: `PRACTICE-NET, ${CNSA_NO}` })}` });
+  await expectEntry(page.getByTestId('keys-now'), 'keys-now', { keys: `PRAC1${words('keys.key-beside', { beside: `PRACTICE-NET, ${CNSA_NO}` })}` });
   expect(await page.locator('body').innerText()).not.toMatch(/MADEUPKEYMATERIAL/);
 });

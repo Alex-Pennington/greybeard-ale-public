@@ -395,6 +395,7 @@ export interface Message {
   body: string;
   last_error?: string;
   waiting_for_link?: boolean;
+  held_for_gap_s?: number;
   receipted?: boolean;
   receipt?: Receipt | null;
   receipt_for?: string;
@@ -443,6 +444,7 @@ export interface InboxRow {
   receipt_for?: string;
   receipted?: boolean;
   receipt?: Receipt | null;
+  heard?: DecodeHeard;
 }
 
 export interface Event {
@@ -463,6 +465,16 @@ export interface Props {
   interleave: string;
   checksum: string;
   props_note: string;
+}
+
+/** A modem decode row's heard block (api.md, heard): waveform, mode, channel label and radio name from its reception block (empty when none), the burst's size in bytes, and whether every byte is text. Never a frequency. */
+export interface DecodeHeard {
+  waveform: string;
+  mode: string;
+  channel: string;
+  radio: string;
+  bytes: number;
+  text: boolean;
 }
 
 /** How a received burst was heard (api.md, reception). Its keys come from the station controller's report; never a frequency. */

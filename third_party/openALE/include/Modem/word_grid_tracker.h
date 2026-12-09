@@ -171,6 +171,9 @@ private:
     WordCallback word_cb_;
     bool         grid_locked_   = false;
     uint32_t     grid_anchor_   = 0;
+    bool         anchor_aqc_part2_ = false;
+    bool         anchor_aqc_command_intro_ = false;
+    unsigned     aqc_command_words_left_ = 0;
     // greybeard-ale: the grid was cold-locked by a word that needed Golay
     // corrections; a clean decode inside its min-spacing window may take it over.
     bool         anchor_weak_   = false;

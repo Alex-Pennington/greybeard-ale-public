@@ -117,7 +117,7 @@ def write_sheet_tree(root, new_text=None):
 def findings(out):
     """naming.json's findings with line anchors and the profile list taken out. A word screens.ts reads
     from the sheet is cited at its sheet line, so a citation's file is taken out with its line."""
-    with open(os.path.join(out, "naming.json")) as f:
+    with open(os.path.join(out, "naming.full.json")) as f:
         d = json.load(f)
     d.pop("profiles", None)
     d.pop("by_profile", None)
@@ -154,7 +154,7 @@ def misplaced(src, out):
     """The citations of naming.json in out whose line does not hold the string's first characters. A
     source line is read as the audit reads it, with the sheet's words put back where the code reads
     them (tools/ui_audit/sheet.py keeps the line of each call); a sheet line is read as written."""
-    with open(os.path.join(out, "naming.json")) as f:
+    with open(os.path.join(out, "naming.full.json")) as f:
         d = json.load(f)
     names = sheetmod.profiles(src)
     runs = [(names[0], d)] + [(p, dp) for p, dp in d.get("by_profile", {}).items()]
@@ -249,7 +249,7 @@ class NamingAudit(unittest.TestCase):
         md = open(os.path.join(out, "naming.md")).read()
         self.assertIn("they differ, so each profile's findings follow in turn", md)
         self.assertIn("# Profile new", md)
-        with open(os.path.join(out, "naming.json")) as f:
+        with open(os.path.join(out, "naming.full.json")) as f:
             d = json.load(f)
         self.assertIn("new", d["by_profile"])
         self.assertNotEqual(d["screen_names"], d["by_profile"]["new"]["screen_names"])
@@ -270,7 +270,7 @@ class NamingAudit(unittest.TestCase):
         out = os.path.join(self.root, "out")
         self.assertEqual(run(self.src, out).returncode, 0)
         self.assertEqual(misplaced(self.src, out), [])
-        with open(os.path.join(out, "naming.json")) as f:
+        with open(os.path.join(out, "naming.full.json")) as f:
             d = json.load(f)
         rs = [h["where"] for f in d["features"] if f["id"] == "radio-silence" for n in f["names"] for h in n["hits"]]
         self.assertEqual(rs, ["apps/gale-web/src/screens/Settings.tsx:7"])  # the JSX text two apostrophes below
@@ -285,8 +285,12 @@ class NamingAudit(unittest.TestCase):
         self.assertIn("sheets/classic/frame.json:", md)
 
     def test_real_tree_cites_the_right_lines(self):
-        """Every line the checked-in findings cite holds its string."""
-        self.assertEqual(misplaced(os.path.join(REPO, "apps", "gale-web", "src"), os.path.join(REPO, "docs", "ui-review")), [])
+        """Every line the findings cite holds its string. The hits are in the full file, which is not checked in:
+        a fresh run on the real source writes it beside the scratch output."""
+        src = os.path.join(REPO, "apps", "gale-web", "src")
+        out = os.path.join(self.root, "real")
+        self.assertEqual(run(src, out).returncode, 0)
+        self.assertEqual(misplaced(src, out), [])
 
     def test_real_tree_is_current(self):
         """The checked-in findings match a fresh run on the real UI source."""

@@ -12,6 +12,7 @@ import type { RadioState } from '../../frame/radio-state';
 import { agoText, clockText, compactSignalQualityText, heardText, signalQualityText, sinadText } from '../radio/common';
 import { hideFreqs } from '../../core/paths';
 import { decodeSource } from '../check';
+import { heardOf, type Heard } from '../decode';
 import { t } from '../../sheet';
 
 const unk = (): string => t('compose-unknown');
@@ -189,6 +190,10 @@ export interface ReceivedRow {
   what: string;
   source: string; // AMD, MSG, or the in box's word for a modem decode (decodeSource())
   id: string;
+  /** A modem decode's heard block (the core's list row), null for any other row or a core that sends none. */
+  heard: Heard | null;
+  /** The row's service as the core names it, '' for none. */
+  service: string;
 }
 
 /** The core's DDDHHMM received DTG as Unix seconds in the current UTC year, else 0. */
@@ -208,7 +213,7 @@ export function receivedRows(feed: CoreReply | null, inbox: CoreReply | null, no
     const o = obj(t);
     if (!o) continue;
     for (const [n, a] of arr(o.amd).entries()) {
-      out.push({ t: Number(o.start ?? 0), from: String(o.caller || unk()), what: String(a), source: 'AMD', id: `amd-${String(o.start)}-${n}` });
+      out.push({ t: Number(o.start ?? 0), from: String(o.caller || unk()), what: String(a), source: 'AMD', id: `amd-${String(o.start)}-${n}`, heard: null, service: '' });
     }
   }
   const year = new Date(now * 1000).getUTCFullYear();
@@ -221,6 +226,7 @@ export function receivedRows(feed: CoreReply | null, inbox: CoreReply | null, no
     out.push({
       t: at, from: String(o.from || unk()), what: unverified ? t('main-received-nocheck', { id }) : `${String(o.prec || '')} ${String(o.type || t('main-received-message'))} ${id}`.trim(),
       source: unverified ? decodeSource() : 'MSG', id,
+      heard: unverified ? heardOf(o) : null, service: String(o.service ?? o.world ?? ''),
     });
   }
   return out.sort((a, b) => b.t - a.t).slice(0, max);

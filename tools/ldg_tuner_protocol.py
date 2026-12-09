@@ -10,8 +10,9 @@ docs/ldg-tuner.md section 1, "The RF path protocol".
 The tuner's ports on Gangleri: ANT1 the dummy load, ANT2 the MFJ-1708SDR and then the fan dipole.
 
   0 preconditions (exit 2, before anything switches or keys)
-      the channels      both are amateur USB channels in the station's channel table (gale-rx's
-                        channels reply); named by label only, never by dial
+      the channels      both are USB channels in the station's channel table (gale-rx's channels
+                        reply) of the station's Step 0 service (the one table with
+                        keying.step0_bench, services.step0_service); named by label only, never by dial
       the S-meter       gale-rx answers rx_status (a fresh E7 read on its own loop); an older
                         gale-rx without it is refused here
       the read-only walk  tools/ldg_tuner_walk.py passes: 59, 64, ANT1 (10) confirmed by reply 4
@@ -70,10 +71,10 @@ sys.path.insert(0, HERE)
 import ldg_tuner as lt  # noqa: E402
 import ldg_tuner_walk as rw  # noqa: E402
 import ldg_tune_walk as tw  # noqa: E402
+import services  # noqa: E402  (the one loader of the service tables)
 
 OPS = lt.OPS
 EXIT_OK, EXIT_FAIL, EXIT_REFUSED, EXIT_HUNG, EXIT_PTT = 0, 1, 2, 3, 5
-SERVICE = "amateur"
 STEP = "bench"
 DEFAULT_CHANNELS = ("03DALE", "14BALE")
 DEFAULT_CONTROL_SOCKET = "/run/gale-rx/control.sock"
@@ -253,12 +254,12 @@ class GaleRx:
     def status(self):
         return self.ask({"cmd": "status"})
 
-    def claim(self, channel, hold_s):
-        return self.ask({"cmd": "claim", "service": SERVICE, "channel": channel, "kind": "operator",
+    def claim(self, channel, hold_s, service):
+        return self.ask({"cmd": "claim", "service": service, "channel": channel, "kind": "operator",
                          "hold_s": hold_s, "owner": "tuner-protocol"})
 
-    def tune(self, claim, channel, timeout):
-        return self.ask({"cmd": "tune", "claim": claim, "service": SERVICE, "channel": channel}, timeout)
+    def tune(self, claim, channel, timeout, service):
+        return self.ask({"cmd": "tune", "claim": claim, "service": service, "channel": channel}, timeout)
 
     def release(self, claim):
         return self.ask({"cmd": "release", "claim": claim})
@@ -268,8 +269,8 @@ class PrepSession(tw.StepSession):
     """The core's step session, with the bench step's channel named (docs/station-controller.md,
     "Local requests: the steps": step_prepare's optional channel)."""
 
-    def prepare_on(self, channel):
-        return tw._lines_call(self.f, {"cmd": "step_prepare", "step": STEP, "service": SERVICE, "channel": channel})
+    def prepare_on(self, channel, service):
+        return tw._lines_call(self.f, {"cmd": "step_prepare", "step": STEP, "service": service, "channel": channel})
 
 
 # ---- the record -------------------------------------------------------------------------------------
@@ -339,8 +340,11 @@ class Stop(Exception):
 
 class Protocol:
     def __init__(self, *, channels, tuner, ctl, core, gale_key, walk_fn, out=sys.stdout, limits=None,
-                 record=None, rsp2=None, clock=time.monotonic, sleep=time.sleep, install_signals=True):
+                 record=None, rsp2=None, clock=time.monotonic, sleep=time.sleep, install_signals=True,
+                 services_dir=None, owner_uid=0):
         self.channels = list(channels)
+        self.services_dir, self.owner_uid = services_dir, owner_uid  # the service tables (tw.bench_service)
+        self.service = None  # the station's Step 0 service, read from its table in the preconditions
         self.tn, self.ctl, self.core, self.gk = tuner, ctl, core, gale_key
         self.walk_fn = walk_fn
         self.out = out
@@ -447,7 +451,7 @@ class Protocol:
         deadline = self.clock() + self.lim.claim_wait_s
         while True:
             try:
-                r = self.ctl.claim(channel, self.lim.claim_hold_s)
+                r = self.ctl.claim(channel, self.lim.claim_hold_s, self.service)
             except CtlError as e:
                 self._refuse("claim", str(e))
             if not r.get("ok"):
@@ -461,7 +465,7 @@ class Protocol:
         c = r["claim"]
         self.claims.append(c)
         try:
-            t = self.ctl.tune(c, channel, self.lim.tune_timeout_s)
+            t = self.ctl.tune(c, channel, self.lim.tune_timeout_s, self.service)
         except CtlError as e:
             self._refuse("tune", str(e))
         if not t.get("ok"):
@@ -528,15 +532,19 @@ class Protocol:
     # -- 0. preconditions
     def _preconditions(self):
         try:
+            self.service = tw.bench_service(self.services_dir, self.owner_uid)
+        except services.ServiceError as e:
+            self._refuse("channels", f"the service tables: {e}")
+        try:
             ch = self.ctl.channels()
         except CtlError as e:
             self._refuse("channels", str(e))
         rows = ch.get("channels") if isinstance(ch.get("channels"), list) else []
         for label in self.channels:
             row = next((r for r in rows if r.get("label") == label), None)
-            if row is None or row.get("service") != SERVICE or row.get("mode") != "USB":
-                self._refuse("channels", f"{label} is not an {SERVICE} USB channel in the station's channel table")
-        self.rep("PASS", "pre", "channels", f"{', '.join(self.channels)}: {SERVICE} USB channels in the "
+            if row is None or row.get("service") != self.service or row.get("mode") != "USB":
+                self._refuse("channels", f"{label} is not an {self.service} USB channel in the station's channel table")
+        self.rep("PASS", "pre", "channels", f"{', '.join(self.channels)}: {self.service} USB channels in the "
                  "station's channel table")
         try:
             s = self.ctl.rx_status()
@@ -781,7 +789,7 @@ class Protocol:
             stop_before("idle", f"forward {fwd:.2f} W, reflected {ref:.2f} W: RF is on before the key")
         try:
             self.session = self.core.session()
-            prep = self.session.prepare_on(ch)
+            prep = self.session.prepare_on(ch, self.service)
         except (OSError, ValueError) as e:
             stop_before("bench prepare", f"the core did not answer ({type(e).__name__})")
         self._prepare_id = (prep or {}).get("prepare_id") if isinstance(prep, dict) else None
@@ -791,12 +799,12 @@ class Protocol:
         except (OSError, ValueError):
             steps_now = None
         try:
-            tw.open_tx_gate(prep, steps_now, lim.tone_s)  # Option A's gate; no gate reaches the tuner
+            tw.open_tx_gate(prep, steps_now, lim.tone_s, service=self.service)  # Option A's gate; no gate reaches the tuner
         except tw.GateRefused as e:
             stop_before("bench prepare", str(e))
         if prep["confirm"].get("channel") != ch:
             stop_before("bench prepare", f"the prepare is not for {ch}")
-        self.rep("PASS", step, f"{name}: bench prepare", f"the bench step for {SERVICE} on {ch}, 1000 Hz for "
+        self.rep("PASS", step, f"{name}: bench prepare", f"the bench step for {self.service} on {ch}, 1000 Hz for "
                  f"{lim.tone_s:g} s at the panel's power, DUMMY LOAD confirmed")
         wait = prepared_at + lim.arm_s - self.clock()
         if wait > 0:
@@ -959,7 +967,7 @@ def parse_args(argv):
     ap.add_argument("--conf", default=os.path.join(lt.REPO, "local", "tuner", "ldg-tuner.conf"),
                     help="the ldg-tuner configuration (docs/ldg-tuner.md section 6)")
     ap.add_argument("--channels", default=",".join(DEFAULT_CHANNELS),
-                    help="two amateur channel labels from the station's channel table (default %(default)s)")
+                    help="two channel labels of the station's Step 0 service from its channel table (default %(default)s)")
     ap.add_argument("--core-api", default=tw.DEFAULT_CORE_API, help="the core's local API (default %(default)s)")
     ap.add_argument("--control-socket", default=DEFAULT_CONTROL_SOCKET,
                     help="gale-rx's control socket (default %(default)s)")

@@ -600,9 +600,9 @@ class StationRun(CorePair):
         self.assertTrue(os.path.isdir(os.path.join(self.tmp, "store", "core", "core-backups", "20261130T000002Z-fresh",
                                                    "db-dir")))
 
-    def test_a_records_breach_is_logged_and_does_not_fail_the_run(self):
-        # a store record shrinks during the run (a live writer the measure cannot explain); the breach is a
-        # log line and T2 sets the exit (Alex, 2026-11-30)
+    def test_a_records_breach_fails_the_run(self):
+        # a store record shrinks during the run (a live writer the measure cannot explain): the station records
+        # are the one protected thing, so the breach is logged and the run fails (exit 1), with nothing undone
         p = self.payload("20261130T000004Z")
         h = self.host(p)
         keep = os.path.join(self.tmp, "store", "other", "keep.txt")
@@ -614,10 +614,12 @@ class StationRun(CorePair):
 
         h.step = step
         rc, out = self.run_station(p, h)
-        self.assertEqual(rc, 0, out)
+        self.assertEqual(rc, 1, out)
         self.assertIn(f"RECORDS BREACH store: shrank: {keep}", out)
         self.assertIn("RECORDS BREACHED", out)
+        self.assertIn("FAILED records: 1 breach(es) of the station records during the run", out)
         self.assertIn("DUMMY LOAD confirmed", out)
+        self.assertTrue(os.path.exists(keep), "nothing is deleted")
 
 
 
@@ -630,6 +632,18 @@ class Keys(unittest.TestCase):
         self.assertTrue(got.startswith(text))
         self.assertEqual(fs.conf_keys(got), {"cat-port": "/dev/x", "audio-source": "rtp:a:b:lo", "ale-link": "/bin/ale-link"})
         self.assertEqual(fs.with_keys(got, {"ale-link": "/bin/ale-link"}), got)  # a second run changes nothing
+
+    def test_a_percent_t_value_is_the_station_users_runtime_dir(self):
+        old = os.environ.get("XDG_RUNTIME_DIR")
+        try:
+            os.environ["XDG_RUNTIME_DIR"] = "/run/user/77"
+            self.assertEqual(fs.runtime_value("%t/ale-scan.lag.json"), "/run/user/77/ale-scan.lag.json")
+            del os.environ["XDG_RUNTIME_DIR"]
+            self.assertEqual(fs.runtime_value("%t/x.json"), f"/run/user/{os.getuid()}/x.json")
+        finally:
+            if old is not None:
+                os.environ["XDG_RUNTIME_DIR"] = old
+        self.assertEqual(fs.runtime_value("/bin/ale-link"), "/bin/ale-link")
 
     def test_a_key_set_already_takes_the_value_in_its_first_line_and_later_lines_go(self):
         text = "ALE-LINK = /old  # was\ndecode = yes\nale-link=/older\n"
@@ -1213,6 +1227,25 @@ class StaleUnits(StationRun):
         self.assertFalse(os.path.exists(os.path.join(self.st, "local", "scan", "wwv-defer-once")), "no skip asked")
         self.assertNotIn("WARNING ale-scan.service", out, "nothing of it changed: no warning")
         self.assertIn("RECORDS held", out)
+
+    def test_the_scanner_whose_drop_in_changed_is_restarted(self):
+        """#10: the deploy copied the scanner's lag drop-in (ale-scan.service.d/60-greybeard-scan-lag.conf) and left
+        the scanner running without it, so T2's verify named it stale. A changed file of the scanner's own drop-in
+        directory restarts it, as a changed build or launcher does."""
+        self.built_before()
+        self.wwv_already_off()
+        me, group = pwd.getpwuid(os.getuid()).pw_name, grp.getgrgid(os.getgid()).gr_name
+        dropin = os.path.join(self.tmp, "run", "ale-scan.service.d", "60-greybeard-scan-lag.conf")
+        line = (f"copy {dropin} greybeard-ale:deploy/units/gale-roundtrip-start.path {me}:{group} 0644\n" +  # a tracked file stands in
+                self.SCAN_LINE.replace("greybeard-ale:tools/deploy_station.py\n",
+                                       f"greybeard-ale:tools/deploy_station.py {dropin}\n"))
+        rc, out, h, restarts = self.scan_run("20261130T000031Z", line=line)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(restarts.count("ale-scan.service"), 1, restarts)
+        self.assertIn("scanner ale-scan.service: restarted: its drop-in changed (", out)
+        self.assertIn(".service.d/60-greybeard-scan-lag.conf)", out)
+        self.assertNotIn("WARNING ale-scan.service", out)
+        self.assertNotIn("RECORDS BREACH", out)
 
     def test_wwv_turned_off_restarts_the_scanner_once_and_the_file_stays(self):
         """Alex, 2026-12-01: "The wwv needs to be disabled while we proof the rest of the system": the first --fresh
@@ -1809,6 +1842,23 @@ class StoreBreaches(unittest.TestCase):
                                  f"by rename (tools/ale_health.py, ale-health.timer)"])
         os.unlink(health)
         self.assertIn(f"gone: {health}", fs.store_breaches(before, root, []), "gone is still a breach")
+
+    def test_the_scanner_s_write_probe_is_not_a_record(self):
+        """scripts/ale_scan_gangleri.sh clears a leftover .ale-scan-probe.* when it restarts (2026-12-08)."""
+        root = tempfile.mkdtemp(prefix="fresh-store.", dir=os.environ.get("TMPDIR") or None)
+        self.addCleanup(shutil.rmtree, root, True)
+        d = os.path.join(root, "greybeard-ale", "gangleri", "scan-log")
+        os.makedirs(d)
+        probe, link, other = (os.path.join(d, n) for n in (".ale-scan-probe.967315", ".ale-scan-probe.967315.l", "scan.log"))
+        for p in (probe, link, other):
+            put(p, "w", "x\n")
+        before = fs.measure_store(root, [])
+        self.assertEqual(sorted(before), [other])
+        os.unlink(probe)
+        os.unlink(link)
+        self.assertEqual(fs.store_breaches(before, root, []), [])
+        os.unlink(other)
+        self.assertEqual(fs.store_breaches(before, root, []), [f"gone: {other}"])
 
 
 class S5066Address(unittest.TestCase):

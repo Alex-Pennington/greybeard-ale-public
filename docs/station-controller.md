@@ -109,6 +109,7 @@ with the reason.
 | `driver`, `ptt` | Departure: no MIB column. Which program drives the radio (`gale-rx` by CAT, `ale-scan`), and which program keys it (`gale-key`). Any number of rows may have driver `gale-rx`, and at most one of them transmits, because gale-key keys one radio. That one is the radio the receive schedule drives; with none that transmits, the first by name |
 | `driver_file` | Departure: no MIB column. For a row with driver `gale-rx`, the name of its data file in `radios/` beside the table (below, "Radio drivers"); `null` for every other row. The row's `modes` must all be in the data file |
 | `recordings_dir` | Departure: no MIB column. Optional. The folder under `STORE/greybeard-ale/TERMINAL/` that holds this radio's recordings (below, "Each radio's recordings folder"). One folder name: lower-case letters, digits, `_` and `-`, at most 32, starting with a letter or digit. Absent reads as `rx897`, the folder every station used before the column existed |
+| `sdrInput` | Departure: local physical input selector, optional on the receive-only `ale-scan` row. Use `H`, `A`, `B` or `C` as supported by the receiver model. When omitted, the receiver uses its model default. The scanner launcher passes it as `--antenna`. The engineering recorder uses it unless an explicit input is supplied. An invalid value or an input the receiver does not support is refused |
 | `radioActiveAntenna` | `radioActiveAntenna`, an `antennaIndex` in `antennaTable` |
 | `radioScanSet` | `radioScanSet`. The MIB's value is a list of `hfChannelSetTable` indices. Ours is text naming the scan sets, because the scan plans are the services' |
 | `antennaTable` | `antennaTable`, with `antennaIndex`, `antennaModel` and `antennaMode` (`RxOnly`, `TxOnly`, `RxTx`). `antennaType`, `antennaPolar`, `antennaMaxPower` and `antennaAzimuth` are left out: nothing reads them |
@@ -511,6 +512,15 @@ was on before. It is the only writer of that file. With no list yet, every servi
   the scanner already runs it and no other plan it ordered is still pending: the scanner reports
   the plan it runs until it swaps between visits, so an off then an on within one cycle is
   ordered again, and never left on the plan of the off.
+- **A service the scanner was not started with.** The launcher starts ale-scan with `--services`, the services
+  worked when it starts. ale-scan refuses a plan that names any other ("service S is not one this scanner was
+  started with (--services)", `src/ale_scan.cpp` `load_plan`), because no service is scanned without its own
+  folders. A table installed while the scanner runs is such a service. When the scanner refuses a plan for this
+  reason, the controller keeps the list and restarts the scanner (`systemctl --user restart ale-scan.service`,
+  `tools/scan_driver.py`). The launcher then builds the same scan set from the tables and the list, with the new
+  service's folders, and `services_on` answers that the scanner is restarted. Every refused plan is logged as
+  `scan-plan-refused` with the scanner's reason (`error`), and the restart as `scanner-restart`. Any other refusal
+  puts the list back as it was.
 - A service whose table says `worked: false` can never be turned on.
 - The list always names at least one service with channels: the scanner has no empty plan. An
   order that would leave none is refused: "at least one service must be scanned".

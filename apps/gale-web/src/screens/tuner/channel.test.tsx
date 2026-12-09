@@ -3,6 +3,7 @@
 // (tuner_channel, tuner_pre_tx, tuner_post_tx) are sent here as the core's forwarder would, on the
 // stub tuner itself: no key sends them, and the client cannot. Display only. No text on the
 // screen carries a frequency.
+import { t as expectedSheetText } from '../../sheet';
 import { cleanup, fireEvent, render, screen, waitFor as rtlWaitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../../App';
@@ -40,11 +41,22 @@ const core7 = (core: StubCore, cmd: string, args?: Record<string, number>) => co
 const named = (core: StubCore, rx: 1 | 2, tx: 1 | 2) => core7(core, 'tuner_channel', { freq_hz: LOWER_BOUND_HZ, ant_rx: rx, ant_tx: tx });
 const operatorCalls = (core: StubCore) => core.calls.filter((c) => String(c.cmd).startsWith('tuner_') && c.cmd !== 'tuner_status');
 
+const antennaLine = (port: number | string, by: string) =>
+  sheetT('tuner.ch.antenna', { port, by: sheetT(`tuner.port-by.${by}`) });
+const channelLine = (port: number, recalled: boolean) => sheetT('tuner.ch.line', {
+  rx: 1, tx: 2, port, recalled: recalled ? sheetT('tuner.ch.recalled', { port }) : sheetT('tuner.ch.not-recalled'),
+});
+const overrideLine = (reason: 'transmit' | 'override') =>
+  sheetT('tuner.ch.override', { words: sheetT(`tuner.override.${reason}`, { rx: 1 }) });
+const pendingLine = (since: unknown) => sheetT('tuner.ch.pending', {
+  port: 2, role: sheetT('tuner.ch.role-tx'), since: String(since).slice(11, 19) + 'Z',
+});
+
 describe('TUNER channel view', () => {
   it('rev 3 with no channel named: the port and who set it, and "none named yet"', async () => {
     setup();
-    await waitFor(() => expect(pane()).toMatch(/Antenna {2}-, set by: unknown \(none sent since open, or the tuner said another\)/));
-    expect(pane()).toMatch(/Channel antennas: none named yet \(the core names them on a channel change\)/);
+    await waitFor(() => expect(pane()).toContain(antennaLine('-', 'unknown')));
+    expect(pane()).toContain(expectedSheetText('tuner.ch.none'));
     expect(body()).not.toMatch(/refused-antenna/);
   });
 
@@ -52,9 +64,9 @@ describe('TUNER channel view', () => {
     const core = new StubCore();
     expect(named(core, 1, 2).ok).toBe(true);
     setup(core);
-    await waitFor(() => expect(pane()).toMatch(/Channel antennas: RX 1 \/ TX 2 {3}tuner on antenna 1 {3}recalled on 1/));
-    expect(pane()).toMatch(/Antenna {2}1, set by the core's channel change \(tuner_channel, ant_rx\)/);
-    expect(body()).toMatch(/tuner not on ant_tx \(2\): tune and store are refused \(refused-antenna\)/);
+    await waitFor(() => expect(pane()).toContain(channelLine(1, true)));
+    expect(pane()).toContain(antennaLine(1, 'channel'));
+    expect(body()).toContain(sheetT('tuner.blocks.not-on-tx', { tx: 2 }));
     expect(screenText()).not.toMatch(/hz|freq|1800000|1\.8/i);
   });
 
@@ -63,11 +75,11 @@ describe('TUNER channel view', () => {
     named(core, 1, 2);
     expect(core7(core, 'tuner_pre_tx').result).toMatchObject({ antenna: 2, role: 'ant_tx', switched: true });
     setup(core);
-    await waitFor(() => expect(pane()).toMatch(/Antenna {2}2, set by the core before a transmit \(tuner_pre_tx, ant_tx\)/));
-    expect(pane()).toMatch(/on ant_tx for a transmit: the core's tuner_post_tx puts ant_rx \(1\) back/);
+    await waitFor(() => expect(pane()).toContain(antennaLine(2, 'pre_tx')));
+    expect(pane()).toContain(overrideLine('transmit'));
     expect(body()).not.toMatch(/refused-antenna/);
     expect(core7(core, 'tuner_post_tx').ok).toBe(true);
-    await waitFor(() => expect(pane()).toMatch(/Antenna {2}1, set by the core after a transmit \(tuner_post_tx, ant_rx\)/));
+    await waitFor(() => expect(pane()).toContain(antennaLine(1, 'post_tx')));
     expect(pane()).not.toMatch(/pending|override|for a transmit/);
   });
 
@@ -82,8 +94,7 @@ describe('TUNER channel view', () => {
     core7(core, 'tuner_post_tx'); // a retry keeps the first try's time
     expect((core.tuner.block().channel as Record<string, unknown>).post_tx_pending_since).toBe(first);
     setup(core);
-    await waitFor(() => expect(pane()).toMatch(/RX on antenna 2 \(ant_tx\): return to ant_rx pending since \d\d:\d\d:\d\dZ/));
-    expect(pane()).toContain(`pending since ${String(first).slice(11, 19)}Z`);
+    await waitFor(() => expect(pane()).toContain(pendingLine(first)));
     expect(body()).toMatch(/Error {4}last: refused-keyed: simulated: keyed; ant1 refused/);
     core.tuner.keyed = false;
     expect(core7(core, 'tuner_post_tx').ok).toBe(true);
@@ -95,14 +106,14 @@ describe('TUNER channel view', () => {
     const core = new StubCore();
     named(core, 1, 2);
     setup(core);
-    await waitFor(() => expect(pane()).toMatch(/recalled on 1/));
+    await waitFor(() => expect(pane()).toContain(sheetT('tuner.ch.recalled', { port: 1 })));
     key('2');
-    await waitFor(() => expect(help()).toBe("antenna 2: done; it isn't this channel's ant_rx (1), so the next channel change puts ant_rx back"));
-    await waitFor(() => expect(pane()).toMatch(/Antenna {2}2, set by the operator \(tuner_antenna: keys 1 and 2\)/));
-    expect(pane()).toMatch(/RX 1 \/ TX 2 {3}tuner on antenna 2 {3}not recalled there yet/);
-    expect(pane()).toMatch(/an override: the next channel change puts ant_rx \(1\) back/);
+    await waitFor(() => expect(help()).toBe(sheetT('tuner.antenna.override', { what: sheetT('tuner.what.antenna', { port: 2 }), rx: 1 })));
+    await waitFor(() => expect(pane()).toContain(antennaLine(2, 'operator')));
+    expect(pane()).toContain(channelLine(2, false));
+    expect(pane()).toContain(overrideLine('override'));
     key('1');
-    await waitFor(() => expect(help()).toBe('antenna 1: done'));
+    await waitFor(() => expect(help()).toBe(sheetT('tuner.done', { what: sheetT('tuner.what.antenna', { port: 1 }) })));
     expect(operatorCalls(core)).toEqual([{ cmd: 'tuner_antenna', port: 2 }, { cmd: 'tuner_antenna', port: 1 }]);
   });
 
@@ -112,26 +123,29 @@ describe('TUNER channel view', () => {
     named(core, 1, 2);
     core7(core, 'tuner_pre_tx');
     setup(core);
-    await waitFor(() => expect(pane()).toMatch(/Channel antennas: RX 1 \/ TX 2 {3}tuner on antenna 2 {3}recalled on 2/));
+    await waitFor(() => expect(pane()).toContain(channelLine(2, true)));
     expect(pane()).not.toMatch(/^Antenna /m);
     expect(pane()).not.toMatch(/set by/);
-    expect(pane()).toMatch(/on ant_tx for a transmit/);
+    expect(pane()).toContain(overrideLine('transmit'));
   });
 
   it('a daemon before rev 2: the rule is not served, and says which revision it is', async () => {
     const core = new StubCore();
     core.tuner.contractRev = null;
     setup(core);
-    await waitFor(() => expect(pane()).toBe('Channel antennas: the per-channel antenna rule is not served: this tuner daemon is contract_rev 1 (absent), and rule 7 needs 2'));
+    await waitFor(() => expect(pane()).toBe(sheetT('tuner.ch.no-rule7', { why: sheetT('tuner.no-rule7', { rev: sheetT('tuner.ch.rev-absent') }) })));
   });
 
   it('forward power read (fwd_w): relays refused now, and a relay key gets the tuner\'s refusal', async () => {
     const core = new StubCore();
     core.tuner.fwdW = 3;
     setup(core);
-    await waitFor(() => expect(body()).toMatch(/Relays \(r b 1 2\)\s*refused now: the tuner reads forward power \(3\.00 W at \d\d:\d\d:\d\dZ\): RF is on/));
+    const rfLine = sheetT('tuner.line.relays.rf', { w: '3.00', at: '\u0000' });
+    const timePattern = rfLine.split('\u0000').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\d{2}:\\d{2}:\\d{2}Z');
+    await waitFor(() => expect(body()).toContain(sheetT('tuner.line.relays-head')));
+    expect(body()).toMatch(new RegExp(timePattern));
     key('1');
-    await waitFor(() => expect(help()).toBe('antenna 1 refused: refused-keyed: the tuner reads forward power (3.00 W): RF is on; ant1 refused'));
+    await waitFor(() => expect(help()).toBe(sheetT('tuner.what-refused', { what: sheetT('tuner.what.antenna', { port: 1 }), why: 'refused-keyed: the tuner reads forward power (3.00 W): RF is on; ant1 refused' })));
   });
 
   it('a refusal the rev 2 daemon added shows in plain words beside its own text', async () => {
@@ -141,7 +155,7 @@ describe('TUNER channel view', () => {
     expect((core.tuner.request({ cmd: 'tuner_store' }).error as unknown as { code: string }).code).toBe('refused-antenna');
     setup(core);
     await waitFor(() => expect(body()).toMatch(/Error {4}last: refused-antenna: store goes on the channel's ant_tx \(2\)/));
-    expect(body()).toMatch(/not on this channel's TX antenna: tune and store go only on ant_tx/);
+    expect(body()).toContain(expectedSheetText('tuner.plain.refused-antenna'));
   });
 
   it('s: the question names the channel\'s ant_tx, read afresh in its check', async () => {
@@ -150,7 +164,7 @@ describe('TUNER channel view', () => {
     await screen.findByTestId('tuner-channel');
     named(core, 1, 2); // named after the screen was drawn
     key('s');
-    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toMatch(/a store goes on this channel's ant_tx \(2\), and the daemon refuses it on any other port\./));
+    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(sheetT('tuner.store.line4', { tx: 2 })));
     fireEvent.keyDown(screen.getByTestId('confirm'), { key: 'n' });
     expect(operatorCalls(core)).toEqual([]);
   });
@@ -160,9 +174,9 @@ describe('TUNER channel view', () => {
     named(core, 1, 2);
     core.training = true;
     setup(core);
-    await waitFor(() => expect(pane()).toMatch(/RX 1 \/ TX 2/));
+    await waitFor(() => expect(pane()).toContain(channelLine(1, true)));
     key('2');
-    await waitFor(() => expect(help()?.startsWith(`antenna 2: ${sheetT('tuner.training')}`)).toBe(true));
+    await waitFor(() => expect(help()).toBe(sheetT('tuner.what-why', { what: sheetT('tuner.what.antenna', { port: 2 }), why: sheetT('tuner.training') })));
     expect(operatorCalls(core)).toEqual([]);
     expect(core.tuner.relays.antenna).toBe(1);
   });
@@ -202,10 +216,10 @@ describe('channel helpers (gale-term tuner_rule7, tuner_rev3, tuner_override_wor
   it('override words: none on ant_rx; a transmit only on ant_tx by pre_tx (rev 3) or with its recall (rev 2)', () => {
     const ch = { ant_rx: 1 as const, ant_tx: 2 as const, recalled_on: 2 as const };
     expect(overrideWords(ch, 1, 'channel')).toBeNull();
-    expect(overrideWords(ch, 2, 'pre_tx')).toMatch(/^on ant_tx for a transmit/);
-    expect(overrideWords(ch, 2, 'operator')).toMatch(/^an override/);
-    expect(overrideWords(ch, 2, null)).toMatch(/^on ant_tx for a transmit/);
-    expect(overrideWords({ ...ch, recalled_on: null }, 2, null)).toMatch(/^an override/);
+    expect(overrideWords(ch, 2, 'pre_tx')).toBe(sheetT('tuner.override.transmit', { rx: 1 }));
+    expect(overrideWords(ch, 2, 'operator')).toBe(sheetT('tuner.override.override', { rx: 1 }));
+    expect(overrideWords(ch, 2, null)).toBe(sheetT('tuner.override.transmit', { rx: 1 }));
+    expect(overrideWords({ ...ch, recalled_on: null }, 2, null)).toBe(sheetT('tuner.override.override', { rx: 1 }));
     expect(channelLines(null)).toEqual([]);
   });
 });

@@ -4,7 +4,8 @@
 
   python3 -I tests/test_tester_scan.py [-v]
 
-No station and no real private dir. The page is served in-process on 127.0.0.1 with an ephemeral port. The station
+No station and no real private dir. The page is served in-process on 127.0.0.1 (it listens on 0.0.0.0 on the
+station) with an ephemeral port. The station
 is a scratch home under this checkout's .t/: a fake ssh runs each remote command there with bash (HOME set to it),
 and a fake scp copies into it; a fake crontab keeps the crontab in a file there. run.sh is the real one, started and
 stopped by tester_scan's own commands; on PATH, a python3 wrapper stands in for the page (a sleep that holds the
@@ -16,6 +17,8 @@ import json
 import os
 import re
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -50,6 +53,9 @@ while argv[i] == "-o":
     i += 2
 if argv[i] != os.environ["FAKE_ALIAS"] or len(argv) != i + 2:
     sys.exit(254)
+if argv[i + 1] == "uname -m":
+    print(os.environ.get("FAKE_ARCH", "aarch64"))
+    sys.exit(0)
 sys.exit(subprocess.run(["bash", "-c", argv[i + 1]], cwd=os.environ["FAKE_HOME"],
                         env=dict(os.environ, HOME=os.environ["FAKE_HOME"])).returncode)
 """
@@ -101,10 +107,10 @@ exec "%s" "$@"
 HAND_RUNNER = '#!/bin/bash\n# Keeps ale-scan scanning HFN on this RTL-SDR and logging, for marscom (Tyr, Alex 2026-12-05).\n# Started by cron @reboot and by hand; one copy only. Restarts the scanner 30 s after it stops.\n# The log is text only (frames and the scanner\'s own lines); at 50 MB it moves to ale-scan.log.1.\ncd "$HOME/ale-scan" || exit 1\nexec 9>run.lock\nflock -n 9 || exit 0\nwhile true; do\n    if [ -f ale-scan.log ] && [ "$(stat -c %s ale-scan.log)" -gt 52428800 ]; then\n        mv -f ale-scan.log ale-scan.log.1\n    fi\n    printf \'%s run.sh: ale-scan starting\\n\' "$(date -u +%FT%TZ)" >> ale-scan.log\n    ./ale-scan --source rtlsdr --plan hfn-rtlsdr >> ale-scan.log 2>&1\n    rc=$?\n    printf \'%s run.sh: ale-scan exited %s; restarting in 30 s\\n\' "$(date -u +%FT%TZ)" "$rc" >> ale-scan.log\n    sleep 30\ndone\n'
 
 
-def aarch64_elf(path):
+def aarch64_elf(path, machine=183):
     head = bytearray(64)
     head[:7] = b"\x7fELF\x02\x01\x01"
-    head[18:20] = (183).to_bytes(2, "little")
+    head[18:20] = machine.to_bytes(2, "little")
     with open(path, "wb") as f:
         f.write(bytes(head))
     os.chmod(path, 0o755)
@@ -143,13 +149,13 @@ def write(path, text, mode=0o644):
 # ---------------------------------------------------------------- the page
 
 class Page(unittest.TestCase):
-    """view.py served in-process on 127.0.0.1, an ephemeral port, its log a scratch file."""
+    """view.py served in-process on 127.0.0.1 (0.0.0.0 on the station), an ephemeral port, its log a scratch file."""
 
     def setUp(self):
         os.makedirs(SCRATCH, exist_ok=True)
         self.tmp = tempfile.TemporaryDirectory(dir=SCRATCH, prefix="tester-scan-view-")
         self.log = os.path.join(self.tmp.name, "ale-scan.log")
-        self.srv = view.make_server(port=0, log=self.log)
+        self.srv = view.make_server(host="127.0.0.1", port=0, log=self.log)
         self.port = self.srv.server_address[1]
         self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
         self.thread.start()
@@ -173,13 +179,96 @@ class Page(unittest.TestCase):
         with open(self.log, mode) as f:
             f.write("".join(x + "\n" for x in lines))
 
-    def test_binds_127_0_0_1_only(self):
-        self.assertEqual(self.srv.server_address[0], "127.0.0.1")
-        self.assertEqual(self.srv.socket.getsockname()[0], "127.0.0.1")
-        self.assertEqual((view.HOST, view.PORT, ts.PORT), ("127.0.0.1", 8731, 8731))
-        for other in ("0.0.0.0", "", "localhost", "::", "::1", "192.0.2.5", "127.0.0.2"):
+    def test_listens_on_every_ipv4_address(self):
+        self.assertEqual((view.HOST, view.PORT, ts.PORT), ("0.0.0.0", 8731, 8731))
+        srv = view.make_server(port=0, log=self.log)
+        try:
+            self.assertEqual(srv.socket.getsockname()[0], "0.0.0.0")
+        finally:
+            srv.server_close()
+        for other in ("", "localhost", "::", "::1", "192.0.2.5", "127.0.0.2", "100.98.0.1"):
             with self.assertRaises(ValueError, msg=other):
                 view.make_server(host=other, port=0, log=self.log)
+
+    def test_clients_on_loopback_and_the_private_lan_only(self):
+        for addr in ("127.0.0.1", "127.1.2.3", "10.0.0.1", "10.255.255.254", "172.16.0.1", "172.31.255.254",
+                     "192.168.0.1", "192.168.1.50", "169.254.10.20"):
+            self.assertTrue(view.client_allowed(addr), addr)
+        for addr in ("100.98.0.1", "100.98.0.7", "100.64.0.1", "100.127.255.254", "8.8.8.8", "1.1.1.1",
+                     "172.15.255.255", "172.32.0.1", "192.169.0.1", "11.0.0.1", "192.0.2.5", "198.51.100.1",
+                     "203.0.113.1", "198.18.0.1", "0.0.0.0", "240.0.0.1", "255.255.255.255", "224.0.0.1",
+                     "::1", "fe80::1", "fd00::1", "::ffff:192.168.1.5", "", "localhost", "192.168.1", None):
+            self.assertFalse(view.client_allowed(addr), addr)
+
+    def test_a_refused_client_is_dropped_before_its_request(self):
+        with unittest.mock.patch.object(view, "client_allowed", return_value=False) as allowed:
+            with self.assertRaises((http.client.RemoteDisconnected, ConnectionError)):
+                self.get("/healthz")
+        allowed.assert_called_with("127.0.0.1")
+        self.assertEqual(self.get("/healthz")[0::2], (200, "ok\n"))
+
+    def test_host_rule(self):
+        addrs = {"127.0.0.1", "192.168.1.20", "100.98.0.7"}
+        for host in ("127.0.0.1:8731", "localhost:8731", "LocalHost:8731", "tester-pi:8731", "TESTER-PI:8731",
+                     "tester-pi.local:8731", "Tester-Pi.LOCAL:8731", "192.168.1.20:8731"):
+            self.assertTrue(view.host_allowed(host, "Tester-Pi", addrs), host)
+        for host in ("evil.example:8731", "EVIL.example:8731", "tester-pi.evil.example:8731",
+                     "tester-pi.local.evil:8731", "evil.local:8731", "192.168.1.21:8731", "10.0.0.1:8731",
+                     "0.0.0.0:8731", "127.0.0.2:8731",
+                     "tester-pi:80", "tester-pi", "127.0.0.1", "localhost", "127.0.0.1:80", "127.0.0.1:08731",
+                     "127.0.0.1:8731:8731", ":8731", "[::1]:8731", "192.168.001.20:8731", "", None):
+            self.assertFalse(view.host_allowed(host, "Tester-Pi", addrs), host)
+        self.assertFalse(view.host_allowed(":8731", "", addrs))
+        self.assertFalse(view.host_allowed(".local:8731", "", addrs))
+        self.assertTrue(view.host_allowed("localhost:8731", "", set()))
+
+    def test_this_machines_addresses_from_fib_trie(self):
+        trie = """Main:
+  +-- 0.0.0.0/0 3 0 5
+     |-- 0.0.0.0
+        /0 universe UNICAST
+     +-- 127.0.0.0/8 2 0 2
+        +-- 127.0.0.0/31 1 0 0
+           |-- 127.0.0.0
+              /8 host LOCAL
+           |-- 127.0.0.1
+              /32 host LOCAL
+        |-- 127.255.255.255
+           /32 link BROADCAST
+     |-- 100.98.0.7
+        /32 host LOCAL
+     +-- 192.168.1.0/24 2 0 2
+        |-- 192.168.1.0
+           /24 link UNICAST
+        |-- 192.168.1.20
+           /32 host LOCAL
+        |-- 192.168.1.255
+           /32 link BROADCAST
+Local:
+  +-- 0.0.0.0/0 3 0 5
+     |-- 192.168.1.20
+        /32 host LOCAL
+"""
+        self.assertEqual(view.parse_fib_trie(trie), {"127.0.0.1", "100.98.0.7", "192.168.1.20"})
+        self.assertEqual(view.local_addresses(os.path.join(self.tmp.name, "none")), set())
+        path = os.path.join(self.tmp.name, "fib_trie")
+        with open(path, "w") as f:
+            f.write(trie)
+        self.assertEqual(view.local_addresses(path), {"127.0.0.1", "100.98.0.7", "192.168.1.20"})
+
+    def test_host_read_at_request_time(self):
+        self.log_lines("2026-12-05T10:00:00Z run.sh: ale-scan starting")
+        with unittest.mock.patch.object(view.socket, "gethostname", return_value="Tester-Pi"), \
+                unittest.mock.patch.object(view, "local_addresses", return_value={"127.0.0.1", "192.168.1.20"}):
+            for host in ("tester-pi:8731", "tester-pi.local:8731", "192.168.1.20:8731"):
+                self.assertEqual(self.get("/", host=host)[0], 200, host)
+            self.assertEqual(self.get("/", host="192.168.1.21:8731")[0], 404)
+        with unittest.mock.patch.object(view.socket, "gethostname", return_value="other-pi"), \
+                unittest.mock.patch.object(view, "local_addresses", return_value={"127.0.0.1", "192.168.1.21"}):
+            self.assertEqual(self.get("/", host="192.168.1.20:8731")[0], 404)
+            self.assertEqual(self.get("/", host="tester-pi.local:8731")[0], 404)
+            self.assertEqual(self.get("/", host="192.168.1.21:8731")[0], 200)
+            self.assertEqual(self.get("/", host="other-pi.local:8731")[0], 200)
 
     def test_takes_no_arguments(self):
         for argv in (["--port", "80"], ["0.0.0.0"], ["8731"]):
@@ -199,9 +288,13 @@ class Page(unittest.TestCase):
 
     def test_another_host_header_is_404(self):
         self.log_lines("2026-12-05T10:00:00Z run.sh: ale-scan starting")
-        for host in ("evil.example:8731", "127.0.0.1", "127.0.0.1:80", "", "localhost"):
+        for host in ("evil.example:8731", "rebind.attacker.example:8731", "127.0.0.1", "127.0.0.1:80", "",
+                     "localhost"):
             self.assertEqual(self.get("/", host=host)[0], 404, host)
         self.assertEqual(self.get("/", host="localhost:8731")[0], 200)
+        self.assertEqual(self.get("/", host=f"{socket.gethostname().upper()}.local:8731")[0], 200)
+        for addr in sorted(view.local_addresses()):
+            self.assertEqual(self.get("/", host=f"{addr}:8731")[0], 200, addr)
 
     def test_scanning_and_since_from_the_runners_line(self):
         self.log_lines("2026-12-05T09:00:00Z run.sh: ale-scan starting",
@@ -377,16 +470,33 @@ class Station(unittest.TestCase):
         self.assertEqual(status(["--private-root", self.root, "--testers-root", troot, "status", LABEL]),
                          (0, [f"{LABEL}: installed no"]))
 
+    def test_install_on_x86_copies_the_matching_binary(self):
+        x86 = os.path.join(self.tmp.name, "x86")
+        os.mkdir(x86)
+        aarch64_elf(os.path.join(x86, "ale-scan"), machine=62)
+        rc, lines = self.tool("install", LABEL, FAKE_ARCH="x86_64", GALE_X86_OUT=x86)
+        self.assertEqual(rc, 0, lines)
+        copied = [call for call in self.calls() if call[0] == "scp"][0]
+        self.assertIn(os.path.join(x86, "ale-scan"), copied)
+        self.assertNotIn(os.path.join(self.pi, "ale-scan"), copied)
+
+    def test_install_refuses_arm_binary_for_x86_before_stopping(self):
+        rc, lines = self.tool("install", LABEL, FAKE_ARCH="x86_64", GALE_X86_OUT=self.pi)
+        self.assertEqual(rc, 2)
+        self.assertIn("is not an x86-64 ELF", lines[-1])
+        self.assertEqual(self.calls(), [self.SSH + [ALIAS, sc.SCAN_ARCH_PROBE]])
+
     def test_install_runs_these_steps_with_the_host_literal(self):
         rc, lines = self.tool("install", LABEL)
         self.assertEqual(rc, 0, lines)
         calls = self.calls()
         self.assertEqual(calls, [
+            self.SSH + [ALIAS, sc.SCAN_ARCH_PROBE],
             self.SSH + [ALIAS, ts.STOP],
             self.SSH + [ALIAS, ts.PREP],
             ["scp", "-q", "-p", *self.SSH[1:], os.path.join(self.pi, "ale-scan"),
              os.path.join(REPO, "plans", "amateur", "hfn-rtlsdr"), RUN_SH,
-             os.path.join(REPO, "deploy", "tester-scan", "view.py"), f"{ALIAS}:ale-scan/"],
+             ts.LOG_WRITER, os.path.join(REPO, "deploy", "tester-scan", "view.py"), f"{ALIAS}:ale-scan/"],
             self.SSH + [ALIAS, ts.CRON],
             self.SSH + [ALIAS, ts.START],
         ])
@@ -394,12 +504,14 @@ class Station(unittest.TestCase):
             self.assertEqual(sum(a == ALIAS or a.startswith(ALIAS + ":") for a in c), 1, c)
             self.assertFalse([a for a in c[-1:] if ALIAS in a and c[0] == "ssh"], c)  # not inside a remote command
         self.assertEqual(lines, [f"{LABEL}: not installed",
-                                 f"{LABEL}: copied ale-scan, hfn-rtlsdr, run.sh and view.py to ~/ale-scan",
+                                 f"{LABEL}: copied ale-scan, hfn-rtlsdr, run.sh, rotate_log.py and view.py to ~/ale-scan",
                                  f"{LABEL}: crontab @reboot line set",
-                                 f"{LABEL}: started; the page is http://127.0.0.1:8731/ in the station's own browser"])
+                                 f"{LABEL}: started; the page is http://<the station's LAN address>:8731/ or "
+                                 "http://<hostname>.local:8731/ from the tester's home network, "
+                                 "http://127.0.0.1:8731/ on the station"])
         d = os.path.join(self.home, "ale-scan")
         self.assertEqual(sorted(x for x in os.listdir(d) if not x.endswith((".log", ".lock"))),
-                         ["ale-scan", "hfn-rtlsdr", "run.sh", "view.py"])
+                         ["ale-scan", "hfn-rtlsdr", "rotate_log.py", "run.sh", "view.py"])
         for x in ("run.sh", "ale-scan"):
             self.assertTrue(os.access(os.path.join(d, x), os.X_OK), x)
         self.assertEqual(self.crontab(), ts.CRON_LINE + "\n")
@@ -480,7 +592,7 @@ class Station(unittest.TestCase):
         self.tool("stop", LABEL)
         self.assertEqual(self.tool("status", LABEL)[1][1], f"{LABEL}: running no")
 
-    def test_refusals_before_any_ssh(self):
+    def test_refusals_before_any_remote_change(self):
         os.unlink(os.path.join(self.pi, "ale-scan"))
         rc, lines = self.tool("install", LABEL)
         self.assertEqual(rc, 2)
@@ -498,7 +610,7 @@ class Station(unittest.TestCase):
             self.assertEqual(rc, 2)
             self.assertIn("access.ssh_host is unknown", lines[0])
         self.assertEqual(self.tool("status", "no-such")[0], 2)
-        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.calls(), [self.SSH + [ALIAS, sc.SCAN_ARCH_PROBE]] * 2)
 
     def test_unreachable_is_refused(self):
         for cmd in ("install", "status", "stop", "start"):
@@ -531,6 +643,43 @@ class Host(unittest.TestCase):
 
 
 class Runner(unittest.TestCase):
+    def test_rotates_while_the_scanner_is_still_running(self):
+        with tempfile.TemporaryDirectory() as home:
+            scan = os.path.join(home, "ale-scan")
+            os.mkdir(scan)
+            shutil.copy(RUN_SH, scan)
+            logger = os.path.join(REPO, "deploy", "tester-scan", "rotate_log.py")
+            shutil.copy(logger, scan)
+            write(os.path.join(scan, "view.py"), "import time; time.sleep(30)\n")
+            write(os.path.join(scan, "ale-scan"),
+                  "#!/bin/sh\nprintf '%2048s\\n' bench-frame\nprintf '%s\\n' still-scanning\nexec sleep 30\n",
+                  0o755)
+            log = os.path.join(scan, "ale-scan.log")
+            with open(log, "wb") as f:
+                f.truncate(50 * 1024 * 1024 - 1024)
+            with subprocess.Popen([os.path.join(scan, "run.sh")], env={**os.environ, "HOME": home},
+                                  start_new_session=True, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL) as proc:
+                try:
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline:
+                        if os.path.isfile(log + ".1") and "still-scanning" in view.tail(log):
+                            break
+                        time.sleep(0.05)
+                    self.assertTrue(os.path.isfile(log + ".1"), "no rotation during the live scan")
+                    self.assertIn("still-scanning", view.tail(log))
+                    self.assertEqual(view.LogState(log).update()[0][1], "ale-scan starting")
+                    self.assertLessEqual(os.path.getsize(log), 50 * 1024 * 1024)
+                    self.assertLessEqual(os.path.getsize(log + ".1"), 50 * 1024 * 1024)
+                    self.assertIsNone(proc.poll())
+                finally:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                    proc.wait(timeout=5)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and not any("run.sh: stopped" in line for line in view.tail(log)):
+                time.sleep(0.05)
+            self.assertTrue(any("run.sh: stopped" in line for line in view.tail(log)))
+
     def test_bash_parses_it(self):
         p = subprocess.run(["bash", "-n", RUN_SH], capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -544,7 +693,7 @@ class Runner(unittest.TestCase):
     def test_it_is_executable_and_runs_the_hfn_plan_on_the_rtl_sdr(self):
         self.assertTrue(os.access(RUN_SH, os.X_OK))
         text = read(RUN_SH)
-        self.assertIn("./ale-scan --source rtlsdr --plan hfn-rtlsdr >> ale-scan.log 2>&1 &", text)
+        self.assertIn("./ale-scan --source rtlsdr --plan hfn-rtlsdr >&8 2>&1 &", text)
         self.assertIn("python3 -I view.py", text)
         self.assertIn("flock -n 9 || exit 0", text)
 

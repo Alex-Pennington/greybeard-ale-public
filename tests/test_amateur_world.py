@@ -98,6 +98,16 @@ def plan_lines(path):
         return [l.strip() for l in f if l.strip() and not l.startswith("#")]
 
 
+def chan_labels(path):
+    """{dial Hz: the chan line's label} of a plan, None where the line gives "-"."""
+    out = {}
+    for l in plan_lines(path):
+        w = l.split()
+        if w[0] == "chan":
+            out[int(float(w[1]))] = None if w[2] == "-" else w[2]
+    return out
+
+
 class Plan(unittest.TestCase):
     def make(self, *extra):
         d = scratch("hfn_plan.")
@@ -884,6 +894,8 @@ class Scanner(unittest.TestCase):
         words = [json.loads(l) for l in r.stdout.splitlines()]
         self.assertGreater(len(words), 3, r.stderr)
         self.assertTrue(all(w["service"] == w["world"] == "amateur" and abs(w["khz"] - 7102) < 0.001 for w in words))
+        # Each word names its channel by the chan line's label (docs/station-controller.md, "What a row holds").
+        self.assertEqual({w.get("label") for w in words}, {chan_labels(HFN)[7102000]}, words)
 
     def both_plans(self, record_mars=False, record_ham=False):
         """Two world-both plans of one-world windows: the merged plan (MARS windows first, a
@@ -929,6 +941,12 @@ class Scanner(unittest.TestCase):
             by.setdefault(round(w["khz"], 3), set()).add(w["service"])
         self.assertEqual(by.get(4100.0), {"mars"}, words)
         self.assertEqual(by.get(3596.0), {"amateur"}, words)
+        # The label is the merged plan's chan line's, whichever service; a "-" line gives none.
+        labels = chan_labels(merged)
+        self.assertTrue(words)
+        for w in words:
+            self.assertEqual(w.get("label"), labels.get(round(w["khz"] * 1000)), w)
+        self.assertIsNotNone(labels.get(3596000))
 
     def free_port(self):
         s = socket.socket()
@@ -1055,7 +1073,8 @@ class Scanner(unittest.TestCase):
             self.assertEqual((st["world"], st["services"]), ("amateur", ["amateur"]))
             self.assertEqual(st["own"], ["N0CALL"])
             self.assertFalse(st["listen_only"])
-            self.assertEqual(st["cycle_s"], 8.0)
+            dwell = next(float(line.split()[1]) for line in plan_lines(plan) if line.startswith("dwell "))
+            self.assertAlmostEqual(st["cycle_s"], len(windows(plan)) * dwell, delta=0.05)
             self.assertFalse(st["cycle_long"])
             self.assertFalse(st["trim_available"])
             self.assertEqual(st["trimmable_channels"], 9)
@@ -1201,7 +1220,9 @@ class Scanner(unittest.TestCase):
         # A plan of world both whose cycle runs over 15 s: the HFN windows at a 4 s dwell, and a
         # made-up MARS channel in a window of its own.
         with open(HFN) as f:
-            text = f.read().replace("service amateur", "services amateur mars").replace("dwell 2.0", "dwell 4.0")
+            text = f.read().replace("service amateur", "services amateur mars")
+        text, dwell_lines = re.subn(r"^dwell[ \t]+[^\n]+", "dwell 4.0", text, flags=re.MULTILINE)
+        self.assertEqual(dwell_lines, 1)
         merged = os.path.join(self.d, "long.plan")
         write(merged, text + "window 9120000 9100000\nchan 9100000 - mars\ntrimmable amateur\n")
         sock = os.path.join(self.d, "ctl2.sock")

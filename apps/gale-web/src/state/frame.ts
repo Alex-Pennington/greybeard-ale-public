@@ -35,7 +35,7 @@ export const SCALE_MAX = 200;
 export const SCALE_STEP = 10;
 
 /**
- * What MSG-COMPOSE opens with: a reply (To set to the sender) or a draft (COMTRAFSUM, W2).
+ * What MSG-COMPOSE opens with: a reply (To set to the sender) or a draft (COMTRAFICSUM, W2).
  * Only what the member fills in, plus the template and precedence a draft names.
  */
 export interface Draft {

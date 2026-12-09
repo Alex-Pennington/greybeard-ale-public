@@ -1,12 +1,13 @@
 # MIL-STD-188-110D Appendix A: the LAN interface (`m110_lan`)
 
-`m110_lan` puts the Appendix A LAN interface in front of this repo's 110A modem. A DTE drives
-it over the TCP data socket (A.5.1) or over the UDP data socket (A.5.2). There is no radio:
+`m110_lan` puts the Appendix A LAN interface in front of this repo's 110A modem and its
+Appendix D (110D) modem. A DTE drives it over the TCP data socket (A.5.1) or over the UDP data socket (A.5.2). There is no radio:
 transmit audio goes to a WAV file or to stdout, and receive audio comes from a file or stdin.
 
 Source: `m110_lan/main.cpp` (the server) and `m110_lan/appa_proto.h` (packets, CRC, FEC).
 Tests: `test/lan/test_appa_proto.cpp` (ctest `test_appa_proto`), `test/lan/appa_dte.py`
-(ctest `appa_lan_dte`), `test/lan/appa_rx_stream.py` (ctest `appa_rx_stream`, the receiver
+(ctest `appa_lan_dte`), `test/lan/appa_110d.py` (ctest `appa_lan_110d`, the 110D waveforms
+below), `test/lan/appa_rx_stream.py` (ctest `appa_rx_stream`, the receiver
 against real-time audio) and `test/lan/appa_m75.py` (ctest `appa_lan_75`, 75S and 75L both ways
 and the TCP chunk framing of every mode). The last two need numpy and are skipped without it.
 
@@ -29,7 +30,8 @@ build/bin/m110_lan --mode 600S --tx-out tx_%d.wav --rx-in -      # receive audio
 
 | Option | Meaning |
 |---|---|
-| `--mode M` | Transmit waveform: 75S 75L 150S 150L 300S 300L 600S 600L 1200S 1200L 2400S 2400L 4800S. The default is 600S. The receiver reads each burst's mode from its preamble whatever `--mode` says. The 75 bps finder, which reaches below 0 dB, runs only with `--mode 75S` or `75L` (see "The modem behind the interface"). |
+| `--mode M` | Transmit waveform: 75S 75L 150S 150L 300S 300L 600S 600L 1200S 1200L 2400S 2400L 4800S, or a 110D waveform `D<wid><U\|S\|M\|L>` (see "110D waveforms"). The default is 600S. The 110A receiver reads each burst's mode from its preamble whatever `--mode` says. The 75 bps finder, which reaches below 0 dB, runs only with `--mode 75S` or `75L`, and the 110D receiver only with a 110D `--mode` (see "The modem behind the interface" and "110D waveforms"). |
+| `--mode-file PATH` | Optional local file containing one transmit mode. Read at startup and on SIGHUP. |
 | `--tx-out FILE\|-` | Transmit audio. A file gets one WAV per transmission (`%d` in the name numbers them, and without it each transmission overwrites the last). `-` writes raw s16le 48 kHz mono to stdout. |
 | `--tx-format wav\|raw` | The default is `wav` for a file and `raw` for stdout. |
 | `--rx-in FILE\|-` | Receive audio: a 16-bit mono 48 kHz WAV, or raw s16le 48 kHz. `-` reads stdin. A regular file is read once a DTE is connected; a pipe or other stream is read from the start, and a burst that ends with no DTE is dropped. |
@@ -45,14 +47,29 @@ build/bin/m110_lan --mode 600S --tx-out tx_%d.wav --rx-in -      # receive audio
 | `--rx-squelch X` | Accepted and has no effect: bursts are found by their preamble, not by level. |
 | `--tx-lead S`, `--tx-tail S` | Silence before and after each transmission (default 0.5 s and 1.0 s). |
 | `--tx-queue BYTES` | Transmit queue size (default 1 MiB). |
+| `--rx-queue BYTES` | UDP receive capacity in decoded bytes awaiting delivery, per reception (default 1 MiB). |
 | `--min-latency MS`, `--max-latency MS` | The Initial Setup socket latency fields (default 100 and 5000). |
 | `--verbose` | Log each accepted connection with its handshake age. |
 
 Logs go to stderr. The 110A decoder prints to stdout, so fd 1 is pointed at stderr at
 startup. Audio for `--tx-out -` goes to a copy of the original stdout, so its bytes stay clean.
 
-Transmit audio is scaled to 0.2136 RMS (7000/32768, the level `modem_tx_wav` uses). It is
-written whole and then renamed, so a reader never sees half a file.
+File output is scaled to 0.2136 RMS (7000/32768, the level `modem_tx_wav` uses) and renamed
+after the full burst is written. Raw stdout uses the encoder’s reference amplitude and
+writes 48 kHz PCM as the burst progresses.
+
+### Reload the transmit mode
+
+With `--mode-file`, replace the file atomically with a single supported mode and send the
+modem process SIGHUP. An invalid file leaves the current mode and session in service. The file
+controls transmit mode. Receiver acquisition uses the startup `--mode`.
+
+| Change while connected | Appendix A | Behavior | Evidence |
+|---|---|---|---|
+| TCP | A.5.1.2.4, A.5.1.2.1 | Clears queued transmit data and closes the established socket. The next handshake advertises the updated rate and blocking factor. | DTE reconfigure regression |
+| UDP | A.5.2.6.4 | Flushes queued transmit data, announces a new session ID and reports the updated rate and blocking factor. | DTE reconfigure regression |
+
+An existing burst already being written completes before reload takes effect.
 
 ### The UDP control connection
 
@@ -83,6 +100,45 @@ it from the Transmit Setup packet of the connection handshake: Tx rate 75, Tx bl
 (75S) or 360 (75L) (measured, `appa_lan_75` phase `tx75`). A DTE that waits for a rate
 command of its own, or sends one, will not get one. Received bursts are reported at the rate
 their preamble names, whatever `--mode` is.
+
+## 110D waveforms
+
+`--mode D<wid><U|S|M|L>` selects a MIL-STD-188-110D Appendix D waveform at 3 kHz: the WID (0-13,
+Table D-XV) and the interleaver (U ultra-short, S short, M medium, L long, Table D-XVI). `D3S`
+is WID 3 with the short interleaver; `D12L` is WID 12 with the long one. The pairs Appendix D
+does not define at 3 kHz (WID 0 has no ultra-short) and anything above 13 are refused. `--mode-file` takes the same names.
+Measured (`appa_lan_110d`): two `m110_lan`, a DTE on each, the first one's transmit WAV the
+second's receive input, offline. Every modulation (Walsh WID 0, BPSK 1 and 3, QPSK 6, 8PSK 7,
+16-QAM 8, 32-QAM 9, 64-QAM 10, 256-QAM 12) with a short interleaver, and a long one for WID
+0, 3, 6, 7 and 10: the message arrives exact, FIRST to LAST, with CARRIER DETECTED before it and
+NO CARRIER after, and Transmit Setup and Carrier Detect carry the rate and blocking factor below.
+
+| Field | A.5.1.1.8, A.5.1.1.9, A.5.2.4.1 | Value for a 110D waveform |
+|---|---|---|
+| Tx / Rx data rate | "obtained from the waveform configuration" | Table D-XLIX, 3 kHz: the WID's user data rate (`m110d::wid_data_rate`): 75, 150, 300, 600, 1200, 1600, 3200, 4800, 6400, 8000, 9600, 12000, 16000 bit/s for WID 0-12, 2400 for WID 13 |
+| Tx / Rx blocking factor | same | the interleaver's input bits, Table D-XVII (`interleaver_params().input_bits`): the user bits one interleaver block carries, e.g. WID 3 short 256, long 4096; WID 10 short 4608, long 73728 |
+| Transmit | A.5.1.2.5 | The whole message is encoded at the end of the transfer (`m110d::tx_audio`, `docs/110d-appd-tx.md`: the preamble, the data with its EOM, zero fill to the block), as for 110A to a WAV. Default message framing: 3 super-frames, 4 TLC blocks, EOM on. Not live: `--tx-out -` writes the whole burst at once, as raw s16le, not at sample-clock pace |
+| Receive | A.5.1.2.6 | `m110d::StreamRx` (`appd_stream.h`) reads the same audio the 110A scanner does. It takes a transmission whose preamble reads (valid down-count, WID with a good checksum) and decodes it with `AppDRx`. |
+
+Where Appendix A is silent for 110D, and what is decided here:
+
+| Question | Decision | Status |
+|---|---|---|
+| How the DTE chooses a 110D waveform | It does not, as for 110A (A.5.1.2.1 items 1-2): `--mode`. | The standard |
+| Blocking factor for 110D | The interleaver's input bits (Table D-XVII). The 110A rule (rate times the interleaver span, Table XII) does not fit 110D, where the span depends on the WID; Table D-XVII gives the bits directly. | Inferred |
+| Data rate field for WID 13 (2400 bit/s) | 2400, Table D-XLIX | The standard |
+| A blocking factor over one packet (4072 bytes, 32576 bits): D7L is 36864 bits, D10L 73728, D12L 163840 | The Carrier Detect and Transmit Setup packets carry the interleaver's bits. A TCP delivery halves the chunk until a packet fits in 4072 bytes, and sends that many packets per interleaver block, paced at the air rate. | Measured for D10L (`appa_lan_110d`: 13824 bytes in six packets of at most 2304) |
+| When CARRIER DETECTED is raised for a 110D reception | When the transmission is decoded, not at its preamble: the 110D receiver hands over a complete transmission, as the 75 bps path does for a whole-burst decode. The data then goes at the air rate (without `--rx-fast`), so a DTE sees the first packet after the decode and the rest paced. A 110D reception's carrier therefore comes later than a 110A one's. | Inferred |
+| A transmission with no EOM | Not delivered (its length is not known; the bytes after the last real one are zero fill). It is logged. `m110_lan` always sends the EOM. | Inferred |
+| Quality of a 110D reception | Not reported; the receiver gives no quality score the 110A gate could use, so `--rx-low-quality` has no effect on 110D and the rx verdict is 1 (accepted) when the EOM was found and data came, 3 (decode failed) otherwise. | Inferred |
+| 110D receive CPU | The detector runs a preamble search on every second of audio. Idle on noise, one core: 2.3% with a 110A `--mode`, 20.8% with a 110D `--mode` (one core = 100%). So the 110D receiver runs only when `--mode` (or the `--mode-file` at startup) is a 110D waveform, as the 75 bps finder does for 75 bps. A modem configured for 110A does not receive 110D. | Measured (30 s of white noise, `/proc` user plus system time) |
+| Which waveform the receiver takes | Any 110D waveform its preamble names, whatever `--mode` says (the second modem in `appa_lan_110d` is `D3S` and receives every case). | Measured |
+| Receive audio from a 110D burst on the 110A scanner | The 110A scanner and the 110D receiver run on the same audio. The test cases show one reception, not two: the 110A correlator does not take a 110D preamble. | Measured (one CARRIER DETECTED per case) |
+
+Not built for 110D: the K=9 code, the optional EOT marker and bandwidths above 3 kHz
+(`docs/110d-appd-tx.md`). 110D has no streaming transmit here (a DTE that waits for the
+modem's FIFO to pace its data over live audio gets the whole-burst behaviour above), and the
+110D receiver needs the whole transmission before it delivers.
 
 ## Ownership: one DTE (A.4.1)
 
@@ -130,28 +186,28 @@ or `test_appa_proto`.
 | Unique packet ID per Data Transfer packet | A.5.1.1.5.2 | 12-byte counter from the modem; the DTE's ID is echoed in NACKs | Measured |
 | Tx_Data_NAK: 04, cause, NACKed ID | A.5.1.1.6, Figure A-4 | Yes | Measured |
 | NACK cause 0 not armed, 2 missing first, 3 multiple first | Table A-IV | Yes | Measured |
-| NACK cause 1 transmit underrun | Table A-IV | Never sent: the critical-bytes mechanism is off (see below) | Not applicable |
+| NACK cause 1 transmit underrun | Table A-IV | Sent for a late packet during forced drain in live mode | TCP raw-audio regression |
 | Tx_Status: 05, state, FIFO space, fill, critical ms, critical bytes | A.5.1.1.7, Figure A-5 | Yes | Measured |
-| States FLUSHED 1 to DRAINING FORCED 6 | Table A-V | 1-5 reached. 6 only after an undecodable UDP set; on TCP, 6 needs an underrun, which never happens | Measured (1-5) |
+| States FLUSHED 1 to DRAINING FORCED 6 | Table A-V | All six states are exercised | DTE suite and TCP raw-audio regression |
 | Carrier Detect: 08, state, Rx rate, Rx blocking factor | A.5.1.1.8, Figure A-6, Table A-VI | Yes | Measured |
 | Transmit Setup: 09, Tx rate, Tx blocking factor | A.5.1.1.9, Figure A-7 | Yes, from `--mode` | Measured (600S: 600, 360; 75S: 75, 45; 75L: 75, 360) |
-| Initial Setup: 0A, RTT, min/max latency, sync flag, async fields | A.5.1.1.10, Figure A-8, Tables A-VII to A-IX | RTT measured over the probe. Sync flag 0 (async), 8 data bits, 1 stop, no parity, DATA ONLY | Measured |
+| Initial Setup: 0A, RTT, min/max latency, sync flag, async fields | A.5.1.1.10, Figure A-8, Tables A-VII to A-IX | RTT measured over the probe. Advertises the selected socket mode and its serial settings. Default is async 8N1 DATA ONLY | Measured |
 | Initial connection: CONNECT both ways, ACK both ways, 3 s limits, version check | A.5.1.2.1 | Yes | Measured (3 s silent DTE; version 11) |
 | CONNECTION_PROBE with a 6 s limit, then Initial Setup, Transmit Setup, Tx Status FLUSHED, Carrier Detect | A.5.1.2.1 | Yes, in that order | Measured (6 s limit and order) |
-| RTT above the maximum socket latency drops the connection | A.5.1.1.10 ("may") | Yes | Inferred (not tested) |
+| RTT above the maximum socket latency drops the connection | A.5.1.1.10 ("may") | Yes | Measured (TCP delayed probe, `appa_lan_dte`) |
 | Keep-alive after 2 s with nothing sent | A.5.1.2.2 | Yes | Measured |
 | 30 s with no DATA packet closes the connection | A.5.1.2.2 | Yes | Measured (closes at 30.0 s) |
 | A bad CRC is dropped silently | A.5.1.2.3 | Yes; the parser resynchronises on the next preamble | Measured (header and payload CRC) |
 | Protocol error gives ERROR and close | A.5.1.2.3 | Yes; ERROR carries no payload | Measured |
 | Transmitter: ARM, pre-fill, START, DRAINING_OK on LAST, FLUSHED when done | A.5.1.2.5, Figure A-9 | Yes | Measured |
-| Status at least every 2 s in STARTED or DRAINING | A.5.1.2.5 step 8 | Every 1 s, and on every queue change | Inferred (not timed) |
-| No insert while free space is below the maximum packet data; the DTE's socket blocks | A.5.1.2.5 step 10 | The reader thread stops reading until space frees | Inferred (not tested) |
+| Status at least every 2 s in STARTED or DRAINING | A.5.1.2.5 step 8 | Every 1 s, and on every queue change | Measured (TCP status gaps in both states, `appa_lan_dte`) |
+| No insert while free space is below the maximum packet data; the DTE's socket blocks | A.5.1.2.5 step 10 | The reader thread stops reading until space frees | Measured (one byte free and DTE write stalls, `appa_lan_dte`) |
 | Receiver: CARRIER DETECTED, data in blocking-factor chunks, NO CARRIER | A.5.1.2.6, Figure A-10 | Yes; a chunk that is not a whole number of bytes: see "Blocking factor" | Measured (`appa_lan_dte`; `appa_lan_75` at 75S, 75L, 150S, 300S and 600S to 4800S) |
 | ABORT_RECEPTION: a LAST packet, then NO CARRIER | A.5.1.2.6 step 6 | LAST with no data | Measured |
 | Half duplex, transmitter master | A.5.1.2.7.1 | `--duplex half-tx` | Measured |
 | Half duplex, receiver master | A.5.1.2.7.2 | `--duplex half-rx` | Measured |
-| Synchronous socket mode | A.5.1.2.8.1 | Not offered | See "Not implemented" |
-| Async standard mode (start/stop/parity over the air) | A.5.1.2.8.2.1 | Not offered | See "Not implemented" |
+| Synchronous socket mode | A.5.1.2.8.1 | DTE supplies byte-aligned data. Receive delivery waits for the complete burst | TCP audio loopback |
+| Async standard mode (start/stop/parity over the air) | A.5.1.2.8.2.1 | Configured start, stop and parity bits are added on TX and checked on RX | TCP 8E1 audio loopback and framing unit tests |
 | Async data-only mode | A.5.1.2.8.2.2 | The only mode offered | Measured (as reported) |
 | Configuration change while connected | A.5.1.2.4 | Configuration is fixed at startup | Not applicable |
 
@@ -163,31 +219,31 @@ or `test_appa_proto`.
 | Packet: 4-byte header, payload, CRC over header and payload, at most 1226 bytes | A.5.2.2, Figure A-11 | Yes | Measured |
 | Header: version 1 (4 bits), type (4 bits), session (24 bits); only version 1 processed | A.5.2.3, Figure A-12 | Version in the high nibble | Measured (version 2 ignored) |
 | Types 1-8 | Table A-X | All. A DTE-to-modem packet of a modem-only type is ignored | Measured (1-8) |
-| Session ID | A.5.2.3 | Adopted from the DTE's packets; a new one resynchronises | Inferred (see ambiguities) |
+| Session ID | A.5.2.3 | Adopted from the DTE's packets; a new one resynchronises | Measured (status IDs and discarding queued data on a new session, `appa_lan_dte`) |
 | Status Reply, 32 bytes, Figure A-13 fields | A.5.2.4.1 | Every field | Measured (sequence, transfer ID, reserved, error, status, dropped, rates, blocking factors) |
 | Status on change or every 500 ms; sequence modulo 65536 | A.5.2.4.1 | Yes | Measured (0.50-0.51 s) |
 | Error vector bit 4 NOT IN CONTROL | Figure A-14, Table A-XI | Yes | Measured |
-| Error vector bits 0-3 (TX/RX overrun and underrun) | Table A-XI | Never set: no real-time buffers to overrun | Not applicable |
+| Error vector bits 0-3 (TX/RX overrun and underrun) | Table A-XI | UDP FIFO overflow or starvation sets the corresponding error | UDP FIFO regressions |
 | Status vector: receiver state, carrier detect, transmitter state, in control | Figure A-15, Tables A-XII to A-XIV | Yes | Measured |
 | Packets Dropped | A.5.2.4.1 | Lost packets of the current inbound transfer | Measured (6 = 6) |
-| Jitter | A.5.2.4.1 | Standard deviation over 100 packets of arrival minus timestamp, in ms | Inferred (not tested) |
-| Transmit queue fill and space | A.5.2.4.1, A.5.2.6.5 step 5 | Queued bytes plus 1200 per undecoded set buffered | Inferred |
+| Jitter | A.5.2.4.1 | Standard deviation over 100 packets of signed arrival-minus-timestamp offsets, in ms | Measured (offsets on both sides of zero, `appa_lan_dte`) |
+| Transmit queue fill and space | A.5.2.4.1, A.5.2.6.5 step 5 | Queued and held decoded bytes, plus 1200 per undecoded set buffered | Measured (undecoded set and held decoded bytes, `appa_lan_dte`) |
 | Encoded Data (16 + data) / Enhanced Encoded Data (20 + data) | A.5.2.4.2, A.5.2.4.3, Figures A-16, A-18 | Both ways; the modem uses Enhanced for the first set | Measured |
-| Control vector: first set, last set, holdoff | Figure A-17, Table A-XV | Holdoff keeps the transmitter in QUEUEING | Measured (first and last); holdoff Inferred |
-| FEC type 1 and interleaver type 1 only | A.5.2.4.2 | Other types ignored | Measured (types sent); rejection Inferred |
-| Timestamp | A.5.2.4.2 | The appendix's code (see ambiguities) | Inferred |
+| Control vector: first set, last set, holdoff | Figure A-17, Table A-XV | Holdoff keeps the transmitter in QUEUEING | Measured (first, last, and holdoff release on a following packet, `appa_lan_dte`) |
+| FEC type 1 and interleaver type 1 only | A.5.2.4.2 | Other types ignored | Measured (accepted type and both type rejections, `appa_lan_dte`) |
+| Timestamp | A.5.2.4.2 | The appendix's code (see ambiguities) | Measured (outgoing microseconds within the hour against arrival, `appa_lan_dte`) |
 | Modem Command Request / Ack; ABORT RECEPTION 1; others ignored | A.5.2.4.4, A.5.2.4.5, Table A-XVI | Yes; a repeated sequence number is acked again and not re-run | Measured |
 | RS with erasures, GF(16) mod x^4+x+1, printed g(x) | A.5.2.5 | Yes | Measured (generator coefficients; every erasure pattern up to N-K) |
 | Interleaver: rows of nibbles, packets as columns | A.5.2.5, Tables A-XVIII to A-XX | Yes | Measured (the appendix's ABCD...P example, byte for byte) |
 | N, K by data rate | Table A-XVII | Modem to DTE: (6,2) up to 2400, (7,4) to 28800, (8,5) above. DTE to modem: any N, K the packets carry | Measured (6,2) |
 | L = min(ceil(B/(K*8)), 1200) * N | Figure A-22 | Yes | Measured (600S: 23 bytes per packet) |
 | EOM 4B 65 A5 B2 26 D2 D3 69, zero padding, removed on receipt | A.5.2.5.2 | Yes | Measured |
-| Ping every 5 s; 30 s without PING REPLY locks out data | A.5.2.6.2 | Yes | Measured (ping and reply); lockout Inferred |
+| Ping every 5 s; 30 s without PING REPLY locks out data | A.5.2.6.2 | Yes | Measured (ping, lockout, and recovery on reply, `appa_lan_dte`) |
 | Bad CRC, unknown type, wrong length or duplicate ignored; late packets discarded | A.5.2.6.3 | Yes | Measured (CRC, version) |
-| Undecodable set: end of message, DRAINING | A.5.2.6.3 | Data so far is transmitted, DRAINING_FORCED internally (DRAINING on the wire) | Inferred |
+| Undecodable set: end of message, DRAINING | A.5.2.6.3 | Data so far is transmitted, DRAINING_FORCED internally (DRAINING on the wire) | Measured (DRAINING, dropped count and audio output, `appa_lan_dte`) |
 | Transmitter states FLUSHED, QUEUEING, STARTED, DRAINING | A.5.2.6.5, Figure A-23 | Yes | Measured |
 | Receiver: carrier detect 1, Enhanced first set, last-set flag, carrier 0, FLUSHED | A.5.2.6.6, Figure A-24 | Yes | Measured |
-| Sync/async data socket modes | A.5.2.6.8 | As TCP: async data-only only | See "Not implemented" |
+| Sync/async data socket modes | A.5.2.6.8 | Uses the modem startup mode. Both endpoints must agree | TCP loopback covers the shared framing |
 
 Measured transfers (`appa_lan_dte`, 600S): 200 bytes sent with 6 of 30 packets withheld were
 recovered by the FEC, transmitted to a WAV and fed back. The same 200 bytes came back as 30
@@ -196,12 +252,12 @@ Enhanced/Encoded Data packets whose every codeword the test's own RS encoder con
 
 ## The modem behind the interface
 
-- **Transmit.** Data queued from the DTE is encoded by `ModemTX` once the message is complete:
-  LAST on TCP, or the last interleaver set on UDP. The audio is written then, and the
-  transmitter returns to FLUSHED. The transmitter does not run in real time, because there is
-  no radio to pace it. So FIFO Critical Milliseconds and Critical Bytes are 0, which turns off
-  the A.5.1.2.5 step 11 underrun mechanism, and the A.5.1.2.8 data-rate pacing obligation on
-  the DTE has no effect.
+- **Transmit.** With raw stdout, the modem emits the preamble on start, encodes each available
+  interleaver block, and writes PCM at 48 kHz in 20 ms slices. TCP reports the time to the next
+  shortage and the bytes needed for another block. A shortage before LAST moves the transmitter
+  to forced drain. For UDP, decoded RS sets feed the same transmitter. The receiver holds a
+  possible UDP EOM prefix across set boundaries. WAV output and explicit WAV stdout assemble
+  complete bursts for the existing file and spool consumers.
 - **Receive.** Three threads, so that nothing waits on a decode:
   - The **reader** reads the input 10 ms at a time into a queue. It blocks only on the input,
     so a decode never stops audio being read.
@@ -408,27 +464,21 @@ run.
 | Waveform | Why refused |
 |---|---|
 | 4800L | Not a 110A mode; `ModemTX` maps it to 4800S. |
-| 110D (Appendix C/D) waveforms | No 110D transmitter in this repo. See below for receive. |
+| 110D waveforms Appendix D does not define at 3 kHz (WID 0 ultra-short, WID above 13) | No interleaver table entry. |
+| 110D Appendix C waveforms, and the 110D bandwidths above 3 kHz | The repo has no Appendix C modem and the Appendix D transmitter and receiver are 3 kHz only (`docs/110d-appd-tx.md`). |
 
 On the wire, the appendix's own refusal mechanisms are used as written: NACK causes (Table
 A-IV), ERROR and close (A.5.1.2.3), ignored UDP packets and commands (A.5.2.4.4, A.5.2.6.3).
 
 ## Not implemented
 
-- **The 110D receiver.** `m110d::AppDRx` (`src/m110d/appd_rx.h`) is header-only and could be
-  called on each burst. It is left out because nothing here can verify it: the repo has no
-  110D transmitter for a loopback, and the 110D interop recordings `docs/110d-appd.md`
-  describes are not in the repo. A WID-to-data-rate table for the Rx Data Rate field would
-  also be needed.
-- **Synchronous socket mode and async standard mode** (A.5.1.2.8, A.5.2.6.8). The 110A path
-  takes bytes and returns bytes aligned from the start of the message, which is what DATA ONLY
-  MODE describes. That is the only mode offered, and the Initial Setup packet says so. Standard
-  mode would put start, stop and parity bits over the air. Synchronous mode makes the DTE align
-  bits itself. Neither is built.
-- **Transmit underrun** (NACK cause 1, DRAINING_FORCED on TCP, error vector bits 0-3). The
-  transmitter is not real time; see above.
-- **Configuration change during a connection** (A.5.1.2.4, A.5.2.6.4). Configuration is fixed
-  at startup.
+- **110D streaming transmit and early carrier.** A 110D transmission is encoded whole, and a
+  110D reception is delivered after it is decoded ("110D waveforms" above). Neither is paced as
+  Appendix A's FIFO model assumes.
+- **110D over UDP is not tested.** The same delivery code serves it (the Rx rate and blocking
+  factor come from the waveform, the FEC row from the rate), but `appa_lan_110d` runs TCP only.
+- **The 110D interop recordings** `docs/110d-appd.md` describes are not in the repo, so the
+  receive path here is tested against `m110d_tx` only, not against another transmitter.
 
 ## Ambiguities in Appendix A
 

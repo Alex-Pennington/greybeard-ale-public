@@ -275,13 +275,71 @@ def messages(out):
         yield kv, bytes.fromhex(hx.group(1).replace(' ', '')) if hx else b''
 
 
+EQ_HALF = 8      # equalizer taps either side of a symbol's sample, half a symbol apart (+-4 symbols)
+EQ_MIN_PER_TAP = 10  # training probes per tap a fit needs; with fewer, the samples are used as they are
+
+
+def frame_fit(c, ref, f, train, nf):
+    """Per frame, how well its training probes in c fit one complex gain: |sum z|^2 / (count x sum |z|^2), z the
+    probes against their reference (1 when they fit exactly, 1/count for noise); NaN for a frame without any."""
+    z = np.where(train, c * np.conj(ref), 0)
+    cnt = np.bincount(f, weights=train.astype(float), minlength=nf)
+    num = np.abs(np.bincount(f, weights=z.real, minlength=nf) + 1j * np.bincount(f, weights=z.imag, minlength=nf)) ** 2
+    den = cnt * np.bincount(f, weights=np.abs(z) ** 2, minlength=nf)
+    return np.where(cnt > 0, num / np.where(den > 0, den, 1.0), np.nan)
+
+
+def equalize(bb, pos, n, rot, isp, ref, f, train, fpb=None):
+    """The symbols at sample positions pos through a linear equalizer, fitted by least squares on the
+    probe symbols alone (train: the probes the fit may use), never on the data, so it vouches for no
+    decoded byte. It undoes the receive path's linear distortion: an SSB receiver's IF filter cuts the
+    signal's band edges (110A at 2400 Bd with RRC 0.35 spans about 180 to 3420 Hz) and its group delay
+    spreads each symbol into its neighbours. Unequalized, that inter-symbol interference counts as noise
+    in the window check (the noise power is read from the probes' residuals), so a clean signal read as
+    a low SNR at any SNR: 600S through a 600-2400 Hz passband read one-byte power 0.04 at 14 dB and at
+    30 dB, NOT VERIFIABLE. The receiver equalizes; the check did not.
+    Cross-fitted: the taps for the even frames are fitted on the odd frames' probes and the other way
+    round, so a probe is never judged by taps fitted to itself and the noise the probes show is honest
+    (a fit's own error only adds to it: the verdict errs toward NOT VERIFIABLE, never toward real).
+    One set of taps holds for the whole message, so it cannot follow a channel that changes within it (a
+    fading two-path channel, CCIR poor): there it adds error. So per interleaver block (fpb frames; the whole
+    message without fpb) the probes choose between the equalized symbols and the symbols as they are: the
+    ones whose frames' probes fit one gain better on average (frame_fit). The data never choose.
+    rot: the carrier's phase step per symbol, removed before the fit and put back after. Returns the
+    symbols at pos as they are when either fit has under EQ_MIN_PER_TAP training probes per tap."""
+    taps = np.arange(-EQ_HALF, EQ_HALF + 1) * (SPS // 2)
+    spin = np.exp(-1j * rot * n)
+    x = bb[np.clip(pos[:, None] + taps[None, :], 0, len(bb) - 1)] * spin[:, None]
+    raw = x[:, EQ_HALF]
+    out = raw.copy()
+    par = f % 2
+    for p in (0, 1):
+        t = train & (par != p)
+        if t.sum() < EQ_MIN_PER_TAP * len(taps):
+            return bb[np.clip(pos, 0, len(bb) - 1)]
+        w = np.linalg.lstsq(x[t], ref[t], rcond=None)[0]
+        out[par == p] = x[par == p] @ w
+    nf = int(f[-1]) + 1 if len(f) else 0
+    fit_eq, fit_raw = frame_fit(out, ref, f, train, nf), frame_fit(raw, ref, f, train, nf)
+    span = fpb or max(nf, 1)
+    for b0 in range(0, nf, span):
+        e, r = fit_eq[b0:b0 + span], fit_raw[b0:b0 + span]
+        if not np.any(np.isfinite(e)) or not np.nanmean(e) > np.nanmean(r):
+            sel = (f >= b0) & (f < b0 + span)
+            out[sel] = raw[sel]
+    return out / spin
+
+
 def frame_agreement(bb, d0, tb, t0, rate, nf, off, soft=False, fpb=None):
     """Per frame: (probe symbols decided right, data symbols equal to the re-encoded ones),
-    each out of the frame's probe and data symbol counts. fpb: frames per interleaver block."""
+    each out of the frame's probe and data symbol counts. fpb: frames per interleaver block.
+    The received symbols go through equalize() first, fitted on the probes (a block's last TAIL
+    frames, whose probes are D1/D2 and not the scrambler's, left out of the fit)."""
     u, k = FRAME[rate]
     n = np.arange(nf * (u + k))
     f = n // (u + k)
-    r = bb[np.clip(d0 + n * SPS + off[f], 0, len(bb) - 1)]
+    pos = d0 + n * SPS + off[f]
+    r = bb[np.clip(pos, 0, len(bb) - 1)]
     t = tb[np.clip(t0 + n * SPS, 0, len(tb) - 1)]
     isp = (n % (u + k)) >= u
     scr = SCR[n % 160]
@@ -289,7 +347,10 @@ def frame_agreement(bb, d0, tb, t0, rate, nf, off, soft=False, fpb=None):
     z = r * np.conj(ref)
     zs = np.where(isp, z, 0).reshape(nf, -1).sum(1)
     # the carrier offset, from the probes' phase step frame to frame (unambiguous to +-30 Hz)
-    z = z * np.exp(-1j * np.angle(np.sum(zs[1:] * np.conj(zs[:-1]))) / (u + k) * n)
+    rot = np.angle(np.sum(zs[1:] * np.conj(zs[:-1]))) / (u + k)
+    train = isp if not fpb else isp & (f % fpb < fpb - TAIL)
+    r = equalize(bb, pos, n, rot, isp, ref, f, train, fpb)
+    z = r * np.conj(ref) * np.exp(-1j * rot * n)
     zs = np.where(isp, z, 0).reshape(nf, -1).sum(1)
     r = z * ref
     # Phase references, none holding the symbol it phases. A frame's data lie between the probes of the

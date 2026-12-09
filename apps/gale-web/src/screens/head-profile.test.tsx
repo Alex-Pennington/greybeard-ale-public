@@ -37,13 +37,15 @@ function setup(profile: Profile, initial: Partial<FrameState> = {}) {
 const key = (k: string) => fireEvent.keyDown(window, { key: k });
 const text = (id: string) => screen.getByTestId(id).textContent ?? '';
 
+const noScannerReason = "no scanner is fitted: the station controller's radio table has no receiver that scans";
+
 describe.each<Profile>(['default', 'head'])('RADIO, profile %s', (profile) => {
   it('draws one row per radios[] entry with the core\'s role, and the scanner part only with a scanner', async () => {
     setup(profile, { screen: 'RADIO' });
     if (profile === 'head') {
       await waitFor(() => expect(text('radio-radio-draws857-name')).toBe('DRAWS857 (transmit and receive; keyed by draws-send)'));
       expect(screen.getAllByTestId(/^radio-radio-[a-z0-9]+$/)).toHaveLength(1);
-      expect(text('radio-no-scanner')).toMatch(/^no scanner is fitted/);
+      expect(text('radio-no-scanner')).toBe(t('radio-no-scanner', { why: noScannerReason }));
       for (const k of ['h', 'H', 'r', 'c', 'T']) expect(screen.queryByTestId(`action-${k}`)).toBeNull();
       expect(screen.getByTestId('action-g')).toBeTruthy();
       for (const t of ['radio-view', 'radio-state', 'radio-receivers', 'radio-not-served', 'radio-error']) expect(screen.queryByTestId(t)).toBeNull();
@@ -66,7 +68,7 @@ describe.each<Profile>(['default', 'head'])('TUNER, profile %s', (profile) => {
       await waitFor(() => expect(screen.queryByTestId('rail-TUNER')).toBeNull());
       cleanup();
       setup(profile, { screen: 'TUNER' });
-      await waitFor(() => expect(text('tuner-not-fitted')).toMatch(/^no tuner is fitted/));
+      await waitFor(() => expect(text('tuner-not-fitted')).toBe(t('tuner-not-fitted', { why: 'no tuner is fitted: no tuner socket is set' })));
       for (const k of ['r', 'b', '1', '2', 's', 't']) expect(screen.queryByTestId(`action-${k}`)).toBeNull();
       expect(screen.queryByTestId('tuner-body')).toBeNull();
     } else {
@@ -94,7 +96,7 @@ describe.each<Profile>(['default', 'head'])('STATION and SETTINGS keying, profil
       expect(text('settings-rows')).not.toMatch(/PTT line|Key by CAT command/);
     } else {
       expect(text('settings-rows')).toMatch(/PTT line/);
-      expect(text('settings-rows')).toMatch(/Key by CAT command/);
+      expect(text('settings-rows')).toContain('Key by CAT command');
       expect(screen.queryByTestId('settings-keying')).toBeNull();
     }
   });
@@ -150,7 +152,7 @@ describe.each<Profile>(['default', 'head'])('HEALTH and DETAILS, profile %s', (p
     await waitFor(() => expect(screen.getByTestId('health-check')).toBeTruthy());
     const rows = ['health-clock', 'health-wwv', 'health-gps', 'health-engine', 'health-scanlog', 'health-scanner'];
     if (profile === 'head') {
-      await waitFor(() => expect(screen.getByTestId('health-no-scanner').textContent).toMatch(/no scanner is fitted/));
+      await waitFor(() => expect(text('health-no-scanner-value')).toBe(noScannerReason));
       for (const r of rows) expect(screen.queryByTestId(r)).toBeNull();
       expect(text('health-table')).not.toMatch(/no data|no clock\.json|no gps status/i);
       expect(screen.getByTestId('health-radios')).toBeTruthy();
@@ -232,10 +234,10 @@ describe('core 23c80d4 shapes, both profiles', () => {
     expect(h.store).toBeUndefined();
     expect((await makeApi(new StubTransport(stub('head'), 0)).station_health()).clock).toMatchObject({ fitted: false, wwv: { fitted: false }, gps: { fitted: false } });
   });
-  it('SETTINGS reads the data store from store_why when no store block is there', async () => {
-    setup('default', { screen: 'SETTINGS' });
-    await waitFor(() => expect(text('screen-SETTINGS')).toMatch(/Data store/));
-    await waitFor(() => expect(text('screen-SETTINGS')).toMatch(/not set: no store-root is set/));
+  it('DETAILS reads the data store from store_why when no store block is there (the new profile moved the table off SETTINGS)', async () => {
+    setup('default', { screen: 'DETAILS' });
+    await waitFor(() => expect(text('screen-DETAILS')).toMatch(/Data store/));
+    await waitFor(() => expect(text('screen-DETAILS')).toMatch(/not set: no store-root is set/));
   });
 });
 

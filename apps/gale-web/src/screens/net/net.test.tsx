@@ -29,6 +29,7 @@ it('hands the recorded call-up id to the existing y controller and stops at key_
   const transport: Transport = {
     state: 'up', onState: () => () => undefined, close: () => undefined,
     async request({ expect_store, ...request }) {
+      if (request.cmd === 'settings_list') return { ok: false, error: 'not in this recording' };
       calls.push(request);
       if (request.cmd === 'key_prepare') return new Promise<CoreReply>(() => {});
       const [reply] = matchingReplies(pairs, request);

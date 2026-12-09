@@ -19,6 +19,8 @@ async function openChat(page: Page, handoff: boolean, plain = false, missingRead
   await page.routeWebSocket('ws://127.0.0.1:4101/ws', (socket) => {
     socket.onMessage((message) => {
       const { rid, expect_store, ...request } = JSON.parse(String(message)) as CoreRequest;
+      // The screen-profile row is read by the app, not by this recording: the core has none to give (#166).
+      if (request.cmd === 'settings_list') return void socket.send(JSON.stringify({ ok: false, error: 'not in this recording', rid }));
       calls.push(request);
       // Stop at the existing y controller's hand-off. No prepare reply is fabricated.
       if (handoff && request.cmd === 'key_prepare') return;

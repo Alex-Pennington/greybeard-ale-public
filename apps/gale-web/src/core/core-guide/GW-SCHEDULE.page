@@ -3,7 +3,11 @@ PAGE GW-SCHEDULE
 TITLE Net schedule
 KIND screen
 SCREENS GW-SCHEDULE SCHEDULE
-HELP ? guide
+HELP a add  Enter edit  Del remove  g read again  ? guide
+KEY a Adds a schedule entry.
+KEY Enter Edits the selected entry.
+KEY Del Asks to remove the selected entry.
+KEY g Reads the schedule again.
 SEE GW-CHANNELS GW-BOOK FORM-SCHEDULE
 BEGIN_TEXT
 When each of your nets meets: its name, the days, the start time (Zulu),
@@ -11,7 +15,12 @@ how long it runs, the channel by its plan label, net control and the
 roster. You set all of it here; nothing about the schedule is kept from
 you.
 
-A sitting opens on time with its roster, on its own channel. While it is
+Use DAILY, WEEKDAYS, WEEKENDS or a comma-separated list of days.
+1SAT means the first Saturday. LSUN means the last Sunday.
+
+Choose By itself to open a sitting automatically at its start. Choose
+By hand to open it from Net. The Now column shows upcoming before
+its start, due when it has started without opening, or open. While it is
 open, a station heard on that channel is checked in by itself. A station
 heard on another channel, after the sitting ends, or a station of another
 service than the net's is never checked in.
@@ -21,6 +30,7 @@ is kept in the station's private channel plan.
 END
 BEGIN_EXAMPLE
 A net that meets Tuesdays at 0100Z for 60 minutes on channel QXA, with
-three stations on its roster. At 0100Z the sitting opens; STA-B is heard
+three stations on its roster. If set to open by itself, it opens at
+0100Z. STA-B is heard
 on QXA at 0104Z and checked in.
 END

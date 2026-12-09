@@ -524,7 +524,7 @@ class E7(T):
         pad = np.zeros(int(0.2 * AUDIO))
         wav_x = np.concatenate([pad, sent, pad])
 
-        def build(scratch, mode, payload, run=None):
+        def build(scratch, mode, payload, service, run=None):
             p = os.path.join(scratch, f"burst-{mode}.wav")
             gale_key.write_wav(p, np.round(wav_x * 32767).astype(np.int16), AUDIO)
             return p
@@ -534,7 +534,7 @@ class E7(T):
         rx = rx + 0.002 * self.rng.standard_normal(rx.size)
         self.iq = to_iq(rx, self.rng)
         with unittest.mock.patch.object(ed, "gale_tx_wav", build), \
-                unittest.mock.patch.object(s0, "station_facts", lambda: {"payload_modes": ["600S"]}):
+                unittest.mock.patch.object(s0, "station_facts", lambda **kw: {"service": "amateur", "payload_modes": ["600S"]}):
             rc = self.choice(ed.c_e7)
         self.assertEqual(rc, 0, self.text())
         rec = self.records()[-1]
@@ -544,7 +544,7 @@ class E7(T):
         self.assertEqual(self.captures_left(), [])
 
     def test_a_mode_the_table_does_not_list_is_refused(self):
-        with unittest.mock.patch.object(s0, "station_facts", lambda: {"payload_modes": ["600S"]}):
+        with unittest.mock.patch.object(s0, "station_facts", lambda **kw: {"service": "amateur", "payload_modes": ["600S"]}):
             self.assertEqual(self.choice(ed.c_e7, mode="4800S"), 2)
         self.assertEqual(self.keys, [])
 
@@ -651,6 +651,18 @@ class E10(T):
         self.assertLessEqual(rec["sdr_onset_dbfs"], -8)
         self.assertIn("the received level follows the drive", self.text())
 
+    def test_flat_top_reports_the_first_compressed_step(self):
+        top = {-12: 51.0, -10: 53.5, -8: 54.2, -6: 54.2}
+        self.stairs_capture(lambda level: top.get(level, 51.0 + 1.10 * (level + 12)) - 64)
+        self.assertEqual(self.choice(ed.c_e10), 0, self.text())
+        self.assertEqual(self.records()[-1]["sdr_onset_dbfs"], -8)
+
+    def test_bad_interior_stair_suppresses_the_onset_report(self):
+        self.stairs_capture(lambda level: (6.8 if level == -28 else min(level + 58, 52)) - 64)
+        self.assertEqual(self.choice(ed.c_e10), 1)
+        self.assertIn("out of line with its neighbours", self.records()[-1]["reason"])
+        self.assertNotIn("MEASURED ALC onset", self.text())
+
     def test_follows_drive(self):
         self.assertAlmostEqual(ed.follows_drive([-30, -28, -26], [-50, -48, -46]), 1.0)
         with self.assertRaisesRegex(ed.Failed, "does not follow the drive"):
@@ -675,7 +687,7 @@ class E11(T):
         super().setUp()
         self.iq = to_iq(0.001 * self.rng.standard_normal(2 * AUDIO), self.rng)
 
-        def build(scratch, mode, payload, run=None):
+        def build(scratch, mode, payload, service, run=None):
             p = os.path.join(scratch, f"burst-{mode}.wav")
             gale_key.write_wav(p, np.round(burst(1.0) * 32767).astype(np.int16), AUDIO)
             return p
@@ -685,7 +697,7 @@ class E11(T):
             mode = os.path.basename(wav)[3:-4]
             return {"messages": self.decodes.get(mode, [])}
         for target, name, v in ((ed, "gale_tx_wav", build), (s0, "station_facts",
-                                                            lambda: {"payload_modes": ["75S", "600S", "1200S"]}),
+                                                            lambda **kw: {"service": "amateur", "payload_modes": ["75S", "600S", "1200S"]}),
                                 (ed, "M110A_RX", sys.executable)):
             p = unittest.mock.patch.object(target, name, v)
             p.start()
@@ -750,7 +762,23 @@ class FakePort:
         self.rts = self.dtr = False
 
 
+class StationTables(unittest.TestCase):
+    def test_keyer_reads_the_same_configured_tables_as_channel_selection(self):
+        conf = {"services-dir": "services-fixture", "channels-dir": "channels-fixture"}
+        session = types.SimpleNamespace(station="gangleri")
+        with unittest.mock.patch.object(ed.eng_gates, "Gangleri") as station:
+            ed.make_station(session, conf)
+        station.assert_called_once_with(session, services_dir="services-fixture",
+                                        channels_dir="channels-fixture", owner_uid=0)
+
+
 class Walks(T):
+    def setUp(self):
+        super().setUp()
+        patch = unittest.mock.patch.object(ed, "bench_service", return_value="amateur")
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_gale_key_s_status_from_the_guard_s_port(self):
         port = FakePort()
         gk = ed.DirectGaleKey(self.s, port)
@@ -769,13 +797,13 @@ class Walks(T):
     def test_the_bench_step_prepares_checks_and_keys_with_no_capture(self):
         import ldg_tune_walk
         gk = ed.DirectGaleKey(self.s, FakePort())
-        core = ed.DirectCore(self.s, gk, station=types.SimpleNamespace(dummy_load=lambda: None))
+        core = ed.DirectCore(self.s, gk, station=types.SimpleNamespace(dummy_load=lambda: None, services_dir=None, owner_uid=os.getuid()))
         core.label, core.dial_hz = "TEST2B", 14_070_000
         self.assertEqual(core.steps()["steps"]["dummy_load"], {"ok": True})
         sess = core.session()
         self.assertFalse(sess.prepare("tune", "amateur")["ok"])
         prep = sess.prepare("bench", "amateur")
-        gate = ldg_tune_walk.open_tx_gate(prep, core.steps(), core.tone_s)
+        gate = ldg_tune_walk.open_tx_gate(prep, core.steps(), core.tone_s, service="amateur")
         self.assertTrue(gate)
         self.assertEqual(self.recorders, [], "e13 takes no capture: the walk reads the tuner and the meter")
         r = sess.confirm(prep["prepare_id"], "y")
@@ -789,7 +817,7 @@ class Walks(T):
 
     def test_a_gate_that_does_not_hold_refuses_the_prepare(self):
         gk = ed.DirectGaleKey(self.s, FakePort())
-        core = ed.DirectCore(self.s, gk, station=types.SimpleNamespace(dummy_load=lambda: None))
+        core = ed.DirectCore(self.s, gk, station=types.SimpleNamespace(dummy_load=lambda: None, services_dir=None, owner_uid=os.getuid()))
         core.label, core.dial_hz = "TEST2B", 14_070_000
         with unittest.mock.patch.object(ed.eng_gates, "check", lambda *a: (2, "the hourly key cap is reached")):
             p = core.session().prepare("bench", "amateur")
@@ -854,11 +882,12 @@ class E15(T):
         self.s.station = "har"
         keyed = []
         st = types.SimpleNamespace(tx_max_s=120.0, last={"tx": {"ptt_on": "2026-01-01T00:00:10.000Z"}},
-                                   max_key_s=lambda table: 30.0)
+                                   max_key_s=lambda table: 30.0, services_dir=None, channels_dir=None,
+                                   owner_uid=os.getuid())
         with unittest.mock.patch.object(ed, "station_cat", lambda: ({}, {}, "x", self.row)), \
                 unittest.mock.patch.object(ed, "read_dial", lambda c, r: 1), \
                 unittest.mock.patch.object(ed, "channel_at", lambda c, hz: ("TEST2B", 1)), \
-                unittest.mock.patch.object(ed.eng_gates, "amateur_gate", lambda label: ({"service": "amateur"}, {})), \
+                unittest.mock.patch.object(ed.eng_gates, "bench_gate", lambda *args: ({"service": "amateur"}, {})), \
                 unittest.mock.patch.object(ed.eng_gates, "key", lambda *a: keyed.append(a[1:3]) or (0, "played")), \
                 unittest.mock.patch.object(ed, "chrony_offset", lambda: 0.001):
             rc = ed.c_e15_send(self.s, None, stdin=Pipe("go"), station=st)
@@ -883,11 +912,12 @@ class E15(T):
         self.s.station = "gangleri"
         keyed = []
         st = types.SimpleNamespace(last={"t_on": T0 + 12.0, "t_off": T0 + 32.0, "keyed_s": 20.0},
-                                   max_key_s=lambda table: 30.0)
+                                   max_key_s=lambda table: 30.0, services_dir=None, channels_dir=None,
+                                   owner_uid=os.getuid())
         with unittest.mock.patch.object(ed, "station_cat", lambda: ({}, {}, "x", self.row)), \
                 unittest.mock.patch.object(ed, "read_dial", lambda c, r: 1), \
                 unittest.mock.patch.object(ed, "channel_at", lambda c, hz: ("TEST2B", 1)), \
-                unittest.mock.patch.object(ed.eng_gates, "amateur_gate", lambda label: ({"service": "amateur"}, {})), \
+                unittest.mock.patch.object(ed.eng_gates, "bench_gate", lambda *args: ({"service": "amateur"}, {})), \
                 unittest.mock.patch.object(ed.eng_gates, "key", lambda *a: keyed.append(a[1:3]) or (0, "played")), \
                 unittest.mock.patch.object(ed, "chrony_offset", lambda: 0.001):
             rc = ed.c_e15_send(self.s, None, stdin=Pipe("go"), station=st)
@@ -969,9 +999,10 @@ class E15Own(T):
         self.last = {"tx": {"play_start": "2027-01-15T08:00:12.000Z", "ptt_off": "2027-01-15T08:00:31.000Z"}}
         self.seen = []
         import iq_leak
-        st = types.SimpleNamespace(tx_max_s=120.0, last=None, max_key_s=lambda table: 30.0)
+        st = types.SimpleNamespace(tx_max_s=120.0, last=None, max_key_s=lambda table: 30.0,
+                                   services_dir=None, channels_dir=None, owner_uid=None)
         for target, name, value in ((ed, "make_station", lambda *a, **k: st),
-                                    (ed.eng_gates, "amateur_gate", lambda label: ({"service": "amateur"}, {})),
+                                    (ed.eng_gates, "bench_gate", lambda *_: ({}, {})),
                                     (iq_leak, "main", lambda argv: self.seen.append(argv) or 0),
                                     (sys.modules[__name__], "T0", ed.parse_pi_utc("2027-01-15T08:00:00.000Z"))):
             p = unittest.mock.patch.object(target, name, value)
@@ -1217,12 +1248,12 @@ class Argv(unittest.TestCase):
             raise gale_tx.Refused("parsed only")
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(ed.Driver):
-                ed.gale_tx_wav(d, "600S", b"x", run=lambda argv, **kw: built.append(argv) or
+                ed.gale_tx_wav(d, "600S", b"x", "drill", run=lambda argv, **kw: built.append(argv) or
                                types.SimpleNamespace(returncode=1))
         with unittest.mock.patch.object(gale_tx, "build", build), \
                 unittest.mock.patch("sys.stderr", io.StringIO()):
             self.assertEqual(gale_tx.main(built[0][3:]), 2)
-        self.assertEqual((got[0].mode, got[0].level_dbfs), ("600S", -6.0))
+        self.assertEqual((got[0].mode, got[0].level_dbfs, got[0].service), ("600S", -6.0, "drill"))
 
 
 if __name__ == "__main__":

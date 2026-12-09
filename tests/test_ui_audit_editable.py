@@ -47,7 +47,7 @@ class EditableAudit(unittest.TestCase):
     def test_runs_and_writes_both_files(self):
         r = run(os.path.join(TMP, "a"))
         self.assertEqual(r.returncode, 0, r.stderr)
-        rep = json.loads(self.read(os.path.join(TMP, "a"), "editable.json"))
+        rep = json.loads(self.read(os.path.join(TMP, "a"), "editable.full.json"))
         self.assertGreater(len(rep["rows"]), 20)
         self.assertEqual(rep["audit"], "editable-vs-readonly")
         for row in rep["rows"]:
@@ -72,7 +72,7 @@ class EditableAudit(unittest.TestCase):
     def test_known_rule_hits(self):
         """A fixed BBS-SETUP row is found and ranked high; a SETTINGS read-only row carries a standard basis."""
         run(os.path.join(TMP, "d"))
-        rows = json.loads(self.read(os.path.join(TMP, "d"), "editable.json"))["rows"]
+        rows = json.loads(self.read(os.path.join(TMP, "d"), "editable.full.json"))["rows"]
         fixed = [r for r in rows if r["kind"] == "FIELD_FIXED"]
         self.assertTrue(fixed)
         self.assertTrue(all(r["severity"] == "high" for r in fixed))
@@ -84,9 +84,9 @@ class EditableAudit(unittest.TestCase):
         are read (Machine call's help holds an apostrophe, so the sheet puts it back in double quotes),
         each by its row text, and none is high."""
         run(os.path.join(TMP, "e"))
-        rep = json.loads(self.read(os.path.join(TMP, "e"), "editable.json"))
+        rep = json.loads(self.read(os.path.join(TMP, "e"), "editable.full.json"))
         fixed = [r for r in rep["by_profile"]["new"]["rows"] if r["kind"] == "FIELD_FIXED"]
-        with open(os.path.join(REPO, "apps", "gale-web", "sheets", "new", "bbs.json"), encoding="utf-8") as f:
+        with open(os.path.join(REPO, "apps", "gale-web", "lang", "en", "new", "bbs.json"), encoding="utf-8") as f:
             words = json.load(f)["text"]
         labels = [words["bbs-field.%s" % k].strip() for k in ("machine_call", "zee_limit", "remote_sync", "duplicates")]
         self.assertEqual(sorted(r["label"].strip() for r in fixed), sorted(labels))
@@ -100,7 +100,7 @@ class EditableAudit(unittest.TestCase):
         """CALLS' INCOMING line is a live reading of the call heard, in both profiles; SETTINGS' Incoming
         row stays a setting. With it, the new profile has no high row."""
         run(os.path.join(TMP, "f"))
-        rep = json.loads(self.read(os.path.join(TMP, "f"), "editable.json"))
+        rep = json.loads(self.read(os.path.join(TMP, "f"), "editable.full.json"))
         for prof, rows in (("classic", rep["rows"]), ("new", rep["by_profile"]["new"]["rows"])):
             inc = [r for r in rows if r["path"].endswith("screens/radio/Calls.tsx") and r["label"].strip() == "INCOMING"]
             self.assertEqual(len(inc), 1, prof)

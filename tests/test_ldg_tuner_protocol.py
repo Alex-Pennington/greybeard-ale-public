@@ -164,9 +164,16 @@ class FakeGaleRx:
         self.srv.close()
 
 
+def _scratch_base():
+    """The worktree's .t/tmp (or $TMPDIR when set), never the system temp folder."""
+    base = os.environ.get("TMPDIR") or os.path.join(REPO, ".t", "tmp")
+    os.makedirs(base, exist_ok=True)
+    return base
+
+
 class Base(unittest.TestCase):
     def setUp(self):
-        self.d = tempfile.mkdtemp(prefix="tp-")
+        self.d = tempfile.mkdtemp(prefix="tp-", dir=_scratch_base())
         self.addCleanup(shutil.rmtree, self.d, True)
         self.ev = twt.Events()
         self.carrier = sim.Carrier()
@@ -201,7 +208,8 @@ class Base(unittest.TestCase):
         code = tp.protocol(channels=CH, tuner=tp.TunerSide(lambda: self.line, probe, timing),
                            ctl=tp.GaleRx(self.rx.path, 2.0),
                            core=core, gale_key=tw.GaleKey(self.gk.status_path, self.gk.unkey_path, 1.0),
-                           walk_fn=walk_fn, out=out, limits=lim or limits(), record=tp.Record(self.rec_path))
+                           walk_fn=walk_fn, out=out, limits=lim or limits(), record=tp.Record(self.rec_path),
+                           services_dir=twt.shipped_services(self.d), owner_uid=os.getuid())
         self.out = out.getvalue()
         return code
 
@@ -323,11 +331,28 @@ class Exits(Base):
         out = io.StringIO()
         self.assertEqual(tp.main(["--channels", "03DALE"], out=out), tp.EXIT_REFUSED)
         p = tp.Protocol(channels=("03DALE", "07XALE"), tuner=None, ctl=tp.GaleRx(self.rx.path), core=None,
-                        gale_key=None, walk_fn=None, out=io.StringIO(), limits=limits())
+                        gale_key=None, walk_fn=None, out=io.StringIO(), limits=limits(),
+                        services_dir=twt.shipped_services(self.d), owner_uid=os.getuid())
         with self.assertRaises(tp.Stop) as e:
             p._preconditions()
         self.assertEqual(e.exception.code, tp.EXIT_REFUSED)
         self.assertIn("07XALE is not an amateur USB channel", p.out.getvalue())
+
+    def test_no_service_opted_in_is_refused_before_the_channels(self):
+        """The channels' service is the one table with keying.step0_bench: with none, the protocol
+        refuses before it asks gale-rx anything."""
+        self.station()
+        empty = os.path.join(self.d, "no-tables")
+        os.makedirs(empty)
+        os.chmod(empty, 0o755)
+        p = tp.Protocol(channels=("03DALE", "14BALE"), tuner=None, ctl=tp.GaleRx(self.rx.path), core=None,
+                        gale_key=None, walk_fn=None, out=io.StringIO(), limits=limits(),
+                        services_dir=empty, owner_uid=os.getuid())
+        with self.assertRaises(tp.Stop) as e:
+            p._preconditions()
+        self.assertEqual(e.exception.code, tp.EXIT_REFUSED)
+        self.assertIn("FAIL pre channels: the service tables", p.out.getvalue())
+        self.assertNotIn("channels", self.ev.what("ctl"))
 
     def test_baseline_too_high(self):
         self.station(smeter=lambda ch, ant, n2: 4 if ant == 1 else 8)

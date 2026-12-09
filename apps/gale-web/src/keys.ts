@@ -102,14 +102,15 @@ export function frameKey(e: KeyIn, c: KeyCtx): KeyCmd {
     return { kind: 'none' };
   }
   // MAIN's screen letters are its action keys too: the settle check comes before them.
-  if (c.screen === 'MAIN' && !e.ctrlKey && !e.altKey && !e.metaKey && c.sinceQuestionMs !== undefined && c.sinceQuestionMs < QUESTION_SETTLE_MS
+  if (c.screen === 'MAIN' && !c.escClosesBox && !e.ctrlKey && !e.altKey && !e.metaKey && c.sinceQuestionMs !== undefined && c.sinceQuestionMs < QUESTION_SETTLE_MS
     && SCREENS.some((x) => x.key === e.key)) return { kind: 'block' };
   if (c.actionKeys.includes(name)) return { kind: 'action', key: name };
   if (e.ctrlKey || e.altKey || e.metaKey) return { kind: 'none' };
   if (e.key === 'Escape') return { kind: 'back' };
   if (e.key === '?') return { kind: 'guide' };
   if (e.key === 'q') return { kind: 'main' };
-  if (c.screen === 'MAIN' && e.key.length === 1) {
+  // An open box on MAIN (the decode's details) takes the letters: no screen opens under it.
+  if (c.screen === 'MAIN' && e.key.length === 1 && !c.escClosesBox) {
     const id = screenForLetter(e.key, c.layer);
     if (id) return { kind: 'open', screen: id };
     const s = SCREENS.find((x) => x.key === e.key);

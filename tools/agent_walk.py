@@ -11,9 +11,11 @@ exact strings too. If it cannot read them, it stops.
 The tiers (ROADMAP 4.1 rule 9, the appliance test protocol). The round trip is apps/gale-web/e2e-roundtrip:
 
     agent_walk.py t0 [--summary-dir DIR]
-        the static checks: core-api.json, testids, tsc, vite build, vitest and this runner's tests
-        (npm ci first when apps/gale-web has no node_modules)
-    agent_walk.py t1 [--payload-modes | --standing-routing | --emcon | --idle-cpu] [--core BIN] [--services-from DIR] [--modem-bin DIR] [--use-running] [--no-build]
+        the static checks: core-api.json, testids, tsc, vite build, vitest, this runner's tests and the
+        no-service-names check (npm ci first when apps/gale-web has no node_modules); then the stub e2e specs
+        (apps/gale-web/e2e, playwright.config.ts: the dev server's stub core and the built app), with the
+        Playwright browser T1 uses (tools/t1_inputs.py: .t/pw, installed there when it is not)
+    agent_walk.py t1 [--payload-modes | --standing-routing | --emcon | --idle-cpu | --aqc] [--core BIN] [--services-from DIR] [--modem-bin DIR] [--use-running] [--no-build]
                      [--summary-dir DIR]
         no flag needed: first it finds or makes every input (tools/t1_inputs.py): gale-web's
         node_modules, the Playwright browser (.t/pw), the appliance-core binary and its services
@@ -31,6 +33,7 @@ The tiers (ROADMAP 4.1 rule 9, the appliance test protocol). The round trip is a
         and the end on both MAINs. Then the reply-windows stand: the same stations with the 5066 air on the Appendix A
         transmitters' simulated audio, its round trip, then the live ALE and 5066 reply windows, A calls B and
         B calls A. --use-running runs neither stand: the reply-windows stand is then a failed step, and T1 exits 1.
+        Then the payload-mode case (run_payload_mode_phase) on its own self-receive stand; --use-running skips it.
         --payload-modes runs the payload-mode case alone instead of the phases.
         GALE_T1_RLSU=1 runs the fixed-channel RLSU and ARQ case on the simulated audio stand.
         --standing-routing runs the standing-grant and automatic traffic cases on the simulated-air stand.
@@ -38,7 +41,9 @@ The tiers (ROADMAP 4.1 rule 9, the appliance test protocol). The round trip is a
         grants given on its page with their own y, SETTINGS e and y, every grant gone in the core, at the station
         controller and at gale-key, and on screen; e and y again, and none back. The reply-windows stand runs it
         after the stage 5 step.
-        Run it under the t1 ports lock. SIGINT and SIGTERM stop the pair and every stand unit
+        Two T1 runs on one host take turns: the run holds an exclusive flock on
+        ~/.local/state/greybeard-ale/t1-ports.lock from stand-up to teardown (not the builds), and says when it waits.
+        SIGINT and SIGTERM stop the pair and every stand unit
     agent_walk.py t2 [--station gangleri|har] [--set NAME=VALUE]... [--summary-dir DIR] [--stem last|preflight]
         read only, Gangleri and Har: deploy verify (deploy_station.sh --verify) and the named
         preflight checks; keys nothing, touches no screen. --station: that station's checks alone, and
@@ -59,6 +64,9 @@ The tiers (ROADMAP 4.1 rule 9, the appliance test protocol). The round trip is a
     Exit 0 pass, 1 fail, 2 the command line is wrong or the run refused, 3 driver error.
 """
 import calendar
+import contextlib
+import fcntl
+import hashlib
 import json
 import os
 import re
@@ -521,16 +529,161 @@ def kiosk_check_open(path, tries=None, backoff_s=None, timeout=8, sleep=time.sle
             raise
 
 
+# ---- the kiosk's screen, by tag (docs/ui-review/PLAN.md, design point 9) ---------------------------------------
+# A walk finds an element by its data-testid, checks what it shows by its data-text-id (the sheet entry it draws, or
+# "core" for the core's own text) and reads values from the entry's slots and from the core's API, never from the
+# visible words: a wording change in a sheet then breaks no walk. Where an element draws no one entry (a line joined
+# from several, or words that two entries share), its words are read by the entry's own words in the sheet, in any
+# profile (tools/gale_sheet.py), never from words written here. The core's own text is read as the core sent it.
+_HERE = os.path.dirname(os.path.abspath(__file__))  # python3 -I leaves the script's directory off sys.path
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import gale_sheet as _sheet  # noqa: E402  (tools/gale_sheet.py: the words a kiosk draws, per profile)
+
+TAGS_HEAD = '[tags]'
+
+
+def screen_tags(text):
+    """The tagged elements TEXT_JS lists under [tags], in the page's order: each a dict with 'tid' (data-testid, or
+    ''), 'id' (data-text-id, or ''), 'in' (the nearest testid around it), 'row' and 'rid' (the testid and data-id of
+    the list row it is in, or ''), 'sel' (in the selected row), 'st' (its data-state: a code the screen sets for
+    agents, such as the state word's or a row's core state, or '') and 'text' (its words, white space as drawn)."""
+    lines = text.split('\n')
+    if TAGS_HEAD not in lines:
+        return []
+    out = []
+    for x in lines[lines.index(TAGS_HEAD) + 1:]:
+        if not x.startswith('  {'):
+            break
+        try:
+            e = json.loads(x[2:])
+        except ValueError:
+            continue
+        out.append({'tid': e.get('t') or '', 'id': e.get('x') or '', 'in': e.get('in') or '', 'row': e.get('row') or '',
+                    'rid': e.get('rid') if isinstance(e.get('rid'), str) else '', 'sel': e.get('sel') is True,
+                    'st': e.get('st') or '', 'text': e.get('s') or ''})
+    return out
+
+
+def tags_text(elements):
+    """The [tags] section as TEXT_JS writes it, for elements given as screen_tags returns them (a key left out is
+    empty): what a stand-in for a screen appends to its text."""
+    out = [TAGS_HEAD]
+    for e in elements:
+        out.append('  ' + json.dumps({'t': e.get('tid', ''), 'x': e.get('id', ''), 'in': e.get('in', ''),
+                                      'row': e.get('row', ''), 'rid': e.get('rid'), 'st': e.get('st'),
+                                      'sel': bool(e.get('sel')), 's': e.get('text', '')}))
+    return '\n'.join(out) + '\n'
+
+
+def tagged(text, tid=None, inside=None, row=None):
+    """The tagged elements of the screen with that testid (a str, or a tuple of them), inside that testid, in that
+    row's testid."""
+    want = (tid,) if isinstance(tid, str) else tid
+    return [e for e in screen_tags(text) if (want is None or e['tid'] in want) and (inside is None or e['in'] == inside)
+            and (row is None or e['row'] == row)]
+
+
+def first_text(text, tid):
+    """The words of the first element with that testid, or None."""
+    return next((e['text'] for e in tagged(text, tid)), None)
+
+
+def shows(el, tag, slots=None, full=True, search=False):
+    """The slots of sheet entry `tag` an element shows: a dict (never empty), or None when it shows another. An element
+    that names no entry (data-text-id) shows it when its words are the entry's in some profile, with the slots given
+    (a regex source each, as gale_sheet.regex takes them). An element that names the entry shows it when its words
+    are, too; when its words are no profile's words for it at all (a sheet newer than this tree's), it shows it by
+    its tag alone, and the slots are unread: {'_by_tag': True}. An element that names another entry does not."""
+    if el is None:
+        return None
+    if el['id'] and el['id'] != tag:
+        return None
+    text = el['text'].strip()
+    got = _sheet.match(tag, text, slots, full=full, search=search)
+    if got is not None:
+        return got
+    if el['id'] == tag and (not slots or _sheet.match(tag, text, None, full=full, search=search) is None):
+        return {'_by_tag': True}
+    return None
+
+
+def shows_any(el, tags, **kw):
+    """(tag, slots) of the first of `tags` the element shows (shows), or (None, None)."""
+    for tag in tags:
+        got = shows(el, tag, **kw)
+        if got is not None:
+            return tag, got
+    return None, None
+
+
+def find_shown(text, tag, tid=None, slots=None, **kw):
+    """(element, slots) of the first element of the screen (with testid tid, when given) that shows `tag`, or
+    (None, None)."""
+    for e in tagged(text, tid):
+        got = shows(e, tag, slots, **kw)
+        if got is not None:
+            return e, got
+    return None, None
+
+
+def sheet_words(tag, slots=None):
+    """The words of entry `tag` in each profile, slots filled: for a step that types or names them."""
+    return _sheet.words_all(tag, slots)
+
+
+def is_words(s, tag, slots=None):
+    """Whether `s` is entry `tag`'s words in some profile, its slots filled as given."""
+    return (s or '').strip() in sheet_words(tag, slots)
+
+
+LAYERS = {'layer.operate': 'Operate', 'layer.station': 'Station setup'}  # this walker's names for the two layers
+
+
 def kiosk_state(text):
-    """(screen id, layer) of a gale-web screen's text: its first line, and Operate or Station setup."""
-    first = next((l.strip() for l in text.splitlines() if l.strip()), '')
-    layer = ('Station setup' if re.search(r'^Station setup$', text, re.M)
-             else 'Operate' if re.search(r'^Operate$', text, re.M) else '?')
-    return first, layer
+    """(screen id, layer) of a gale-web screen: the frame's screen-id, and 'Operate' or 'Station setup' by the entry
+    the layer badge draws (frame/parts.tsx TitleBar: layer.operate, layer.station); '?' when neither."""
+    sid = (first_text(text, 'screen-id') or '').strip()
+    badge = next(iter(tagged(text, 'layer')), None)
+    layer = next((name for tag, name in LAYERS.items() if shows(badge, tag) is not None), '?')
+    return sid, layer
+
+
+def on_screen(sid, layer=None):
+    """A wait's test: the kiosk shows screen `sid` (its screen-id), in `layer` when given."""
+    return lambda t: kiosk_state(t)[0] == sid and (layer is None or kiosk_state(t)[1] == layer)
+
+
+def in_layer(layer):
+    """A wait's test: the layer badge reads `layer` ('Operate' or 'Station setup')."""
+    return lambda t: kiosk_state(t)[1] == layer
+
+
+def question_open(text):
+    """Whether a question is open: the question's No (confirm/ConfirmPanel.tsx confirm-no) is on the screen."""
+    return bool(tagged(text, 'confirm-no'))
+
+
+def question_shows(text, asks):
+    """Whether the open question is `asks`: a (tag, slots) pair, its confirm-question showing that entry with those
+    slots; or a str, the core's own question (a step's, as the core words it), held in the question's words."""
+    if not question_open(text):
+        return False
+    q = next(iter(tagged(text, 'confirm-question')), None)
+    if q is None:
+        return False
+    if isinstance(asks, str):
+        return asks in q['text']
+    tag, slots = asks
+    return shows(q, tag, {k: re.escape(str(v)) for k, v in (slots or {}).items()}) is not None
+
+
+def question_lines(text):
+    """The open question's lines (confirm-line elements)."""
+    return tagged(text, 'confirm-line')
 
 
 HOME_CAP_S = 60
-QUESTION_OPEN = re.compile(r'^N No \(default\)$', re.M)
 
 
 def go_home(drv, cap_s=HOME_CAP_S):
@@ -547,7 +700,7 @@ def go_home(drv, cap_s=HOME_CAP_S):
     text = drv.do({'op': 'peek'})['text']
     while True:
         sid, layer = kiosk_state(text)
-        if QUESTION_OPEN.search(text):
+        if question_open(text):
             k = 'Escape'
         elif sid != 'MAIN':
             k = 'F10'
@@ -564,7 +717,11 @@ def go_home(drv, cap_s=HOME_CAP_S):
 
 
 # ---- the kiosk's screen as text ----------------------------------------------------------------
-# The page's text, then each visible field's value (innerText leaves field values out).
+# The page's text, then each visible field's value (innerText leaves field values out), the selected rows, and
+# under [tags] each tagged element on the screen, one JSON line each (screen_tags): its data-testid (t), its
+# data-text-id (x), the testid around it (in), the list row it is in (row, rid: its testid and data-id), its
+# data-state (st), whether that row is selected (sel), and its words (s). An element is listed when it names an entry, when it has a testid and no
+# tagged element inside it, and when it is a list row.
 TEXT_JS = '''(() => { const R = document.querySelector(__SCOPE__); if (!R) return "";
   let t = R.innerText;
   const f = [...R.querySelectorAll("input, textarea, select")].filter(e => e.offsetParent !== null);
@@ -575,6 +732,16 @@ TEXT_JS = '''(() => { const R = document.querySelector(__SCOPE__); if (!R) retur
   const sel = [...R.querySelectorAll('[aria-selected="true"], tr, li')].filter(e =>
     e.getAttribute("aria-selected") === "true" || /sel/i.test(String(e.className)));
   if (sel.length) t += "\\n[selected]\\n" + sel.map(e => "  " + e.innerText.replace(/\\s+/g, " ").slice(0, 140)).join("\\n");
+  const T = "[data-testid], [data-text-id]";
+  const tags = [...R.querySelectorAll(T)].filter(e => e.getClientRects().length > 0
+    && (e.hasAttribute("data-text-id") || e.hasAttribute("data-id") || !e.querySelector(T))).map(e => {
+    const up = e.parentElement && e.parentElement.closest("[data-testid]");
+    const row = e.closest("tr[data-testid], li[data-testid], [role=row][data-testid]");
+    return "  " + JSON.stringify({ t: e.getAttribute("data-testid") || "", x: e.getAttribute("data-text-id") || "",
+      in: up ? up.getAttribute("data-testid") : "", row: row ? row.getAttribute("data-testid") : "",
+      rid: row && row.hasAttribute("data-id") ? row.getAttribute("data-id") : null,
+      st: e.getAttribute("data-state"), sel: !!e.closest('[aria-selected="true"]'), s: e.innerText }); });
+  if (tags.length) t += "\\n[tags]\\n" + tags.join("\\n");
   return t; })()'''
 
 
@@ -1238,6 +1405,11 @@ def write_summary(s, d, stem):
 # (docs/appa-tx.md); T0 runs that test's DTE cases, which need no modem.
 # Both write <summary dir>/last.json and last.txt, the one before kept as prev.json, as T2 and T3 do.
 
+UI_AUDITS = ('vocab', 'naming', 'editable', 'keymap', 'simplecase')
+UI_AUDIT_TESTS = ('tests/test_ui_audit_vocab.py', 'tests/test_ui_audit_naming.py', 'tests/test_ui_audit_editable.py',
+                  'tests/test_ui_keymap.py', 'tools/ui_audit/test_simplecase.py')
+
+T0_STE_LABEL = 'STE check (warnings only): tools/ste_check.py'
 T0_CHECKS = (
     ('core-api.json: gale-web\'s copy and its .gen.ts', ['node', 'scripts/core-api.mjs', 'check'], GALE_WEB),
     ('testids: testid.gen.ts current, every test names an id the app draws', ['node', 'scripts/gen-testids.mjs', 'check'], GALE_WEB),
@@ -1247,9 +1419,28 @@ T0_CHECKS = (
     ('unit tests: vitest', ['npx', 'vitest', 'run'], GALE_WEB),
     ('runner tests: tests/test_agent_walk_run.py', [sys.executable, '-I', 'tests/test_agent_walk_run.py'], REPO),
     ('T2 and T3 tests: tests/test_agent_walk_tiers.py', [sys.executable, '-I', 'tests/test_agent_walk_tiers.py'], REPO),
+    ('ALE leg tests: tests/test_ale_leg.py', [sys.executable, '-I', 'tests/test_ale_leg.py'], REPO),
+    # The station maps' file lists against git ls-files, so a spec added to e2e-roundtrip/ cannot drift out of one.
+    ('deploy station tests: tests/test_deploy_station.py', [sys.executable, '-I', 'tests/test_deploy_station.py'], REPO),
     # The Appendix A transmit DTE against a fake modem; T1 runs it again with the loopback (docs/appa-tx.md).
     ('Appendix A transmit: tests/test_appa_tx.py (the DTE, no modem)', [sys.executable, '-I', 'tests/test_appa_tx.py'], REPO),
+    # New code names no service: a service's name and rules live in its table (docs/services.md).
+    ('service names: tests/test_no_service_names.py', [sys.executable, '-I', 'tests/test_no_service_names.py'], REPO),
+    # The UI review's audits: each one's committed docs/ui-review output against a fresh run (offline, deterministic;
+    # the core spec is read at the ref the committed output records). The walk's record is checked by the stub e2e step.
+    *[(f'ui audit: tools/ui_audit/{n}.py --check', [sys.executable, '-I', f'tools/ui_audit/{n}.py', '--check'], REPO)
+      for n in UI_AUDITS],
+    ('ui audit tests: tests/test_ui_audit_*.py, tests/test_ui_keymap.py, tools/ui_audit/test_simplecase.py',
+     ['bash', '-c', 'set -e; for t in "$@"; do "$0" -I "$t"; done', sys.executable, *UI_AUDIT_TESTS], REPO),
+    # The STE words (#165): the checker's own tests, then the check itself. It reports warnings and never fails T0
+    # (tools/ste_check.py); its summary lines go in the step's evidence.
+    ('STE check tests: tests/test_ste_check.py', [sys.executable, '-I', 'tests/test_ste_check.py'], REPO),
+    (T0_STE_LABEL, [sys.executable, '-I', 'tools/ste_check.py'], REPO),
 )
+# After T0_CHECKS: the stub e2e specs (apps/gale-web/e2e, playwright.config.ts), with T1's browser (t1_inputs, use_running:
+# the gale-web dependencies and the Playwright browser only). Its two web servers take ports 5173 and 4173.
+T0_E2E = 'stub e2e: playwright test (apps/gale-web/e2e)'
+T0_E2E_TIMEOUT_S = 1200
 T1_APPA_TX = 'Appendix A transmit loopback: tests/test_appa_tx.py --modem-bin'
 RT_A, RT_B = 'AAM491', 'AAM492'        # made-up calls of the pair (the core's own test fixtures use them)
 RT_PORTS = {'a_web': 4101, 'b_web': 4102, 'a_api': 4110, 'b_api': 4111}
@@ -1315,6 +1506,8 @@ def _check(label, argv, cwd, rundir, env=None, timeout=1800):
     # The first line that names what failed (vitest's FAIL, a test's FAIL:, an error), else the last line.
     first = next((x.strip() for x in lines if re.match(r'\s*(FAIL\b|×|ERROR|Error|error[: ]|AssertionError|Traceback)', x)), None)
     tail = [mask(x) for x in ([first] if first else []) + lines[-12:]] if code else []
+    if label == T0_STE_LABEL and code == 0:
+        tail = [mask(x) for x in lines if x.startswith('ste check')]    # the warning counts of each language and profile
     return {'line': None, 'kind': 'check', 'label': label, 'result': 'pass' if code == 0 else 'fail',
             'seconds': round(time.time() - t0, 1), 'evidence': tail + [f'log: {log}']}
 
@@ -1347,11 +1540,38 @@ def run_t0(summary_dir=None, out=print):
                                         'last_event': st['evidence'][-1]}
         if st['result'] == 'fail' and label == T0_NPM_CI[0]:
             break       # without node_modules every npx step below would fetch some other package
+    if not any(x['result'] == 'fail' and x['label'] == T0_NPM_CI[0] for x in steps):
+        st = run_t0_e2e(rundir, out)
+        steps.append(st)
+        out(f'{st["result"].upper():4} {T0_E2E} ({st["seconds"]:.0f} s)')
+        if st['result'] == 'fail' and not summary['first_failure']:
+            summary['first_failure'] = {'phase': 'T0', 'walk': None, 'step': T0_E2E,
+                                        'reason': (st['evidence'][0] if len(st['evidence']) > 1 else 'failed'),
+                                        'last_event': st['evidence'][-1]}
     steps.append({'line': None, 'kind': 'check', 'label': 'lint: gale-web has no lint config (no eslint), so none runs',
                   'result': 'skip', 'seconds': 0, 'evidence': []})
     summary['phases'].append({'name': 'T0', 'result': 'fail' if any(x['result'] == 'fail' for x in steps) else 'pass',
                               'seconds': round(time.time() - started, 1), 'steps': steps})
     return _tier_end(summary, summary_dir, started, out)
+
+
+def run_t0_e2e(rundir, out=print):
+    """T0's stub e2e step: the browser T1 uses (t1_inputs.resolve, use_running: no core, no modem), then every spec of
+    apps/gale-web/e2e. A browser that cannot be had fails the step, naming why."""
+    import t1_inputs
+    t0 = time.time()
+    try:
+        got = t1_inputs.resolve(use_running=True, logdir=rundir, out=lambda *_: None)
+    except t1_inputs.InputsMissing as e:
+        return {'line': None, 'kind': 'check', 'label': T0_E2E, 'result': 'fail', 'seconds': round(time.time() - t0, 1),
+                'evidence': [mask(f'no Playwright browser: {e}'), f'log: {rundir}']}
+    # GALE_TASK_WALK_CHECK: the task walk writes its record under local/ui-audit/walk/ and fails on any byte that differs
+    # from docs/ui-review/walk-tasks.*; TMPDIR keeps the browser's scratch under local/, never /tmp.
+    tmp = os.path.join(REPO, 'local', 'tmp')
+    os.makedirs(tmp, exist_ok=True)
+    env = dict(os.environ, **got['env'], GALE_TASK_WALK_CHECK='1', TMPDIR=tmp)
+    return _check(T0_E2E, ['npx', 'playwright', 'test', '--output', os.path.join(rundir, 'e2e')], GALE_WEB, rundir,
+                  env=env, timeout=T0_E2E_TIMEOUT_S)
 
 
 def _api_up(port, timeout=30):
@@ -1444,6 +1664,40 @@ class interrupts_raise:
     def __exit__(self, *exc):
         for s, h in self.prev.items():
             signal.signal(s, h)
+        return False
+
+
+T1_LOCK = os.path.join(os.path.expanduser('~'), '.local', 'state', 'greybeard-ale', 't1-ports.lock')
+
+
+class t1_ports_lock:
+    """An exclusive flock on T1_LOCK for the length of the block: the stands use fixed ports, so two T1 runs
+    on one host take turns. Says so once when it has to wait. The lock goes when the block ends, however it
+    ends, and with the process if it dies."""
+
+    def __init__(self, out=print):
+        self.out = out
+        self.fd = None
+
+    def __enter__(self):
+        os.makedirs(os.path.dirname(T1_LOCK), exist_ok=True)
+        self.fd = os.open(T1_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                self.out(f'waiting for the T1 ports lock ({T1_LOCK}): another T1 run holds the stand')
+                fcntl.flock(self.fd, fcntl.LOCK_EX)
+        except BaseException:
+            os.close(self.fd)
+            self.fd = None
+            raise
+        return self
+
+    def __exit__(self, *exc):
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
         return False
 
 
@@ -1600,6 +1854,7 @@ def run_stand_phase(summary, rundir, core_bin, modem_bin, out=print, extra_env=N
         if not reply_windows:
             run_ale_case(summary, rundir, stand, env, rt_out, out)
             run_arq_case(summary, rundir, stand, env, out)
+            run_multi_service_case(summary, rundir, stand, env, out)
         elif not any(step['result'] == 'fail' for step in steps) and not _failed_since(summary, n0):
             if not standing_only:
                 for reverse in (False, True):
@@ -1772,6 +2027,18 @@ def run_ale_case(summary, rundir, stand, env, rt_out, out=print):
         return record(label, all(seen[k][0] == want[k] for k in want), t0,
                       [f"{k}'s SETTINGS: ALE answers {seen[k][0]} (want {want[k]}; pressed {' '.join(seen[k][1])})" for k in sorted(want)])
 
+    def link_read(when):
+        """UI review Phase 3, Task 3.1 (E2): at each station, status.link and ale_calls read back to back (link_sources).
+        Measured, never a gate: only a read that fails is a failure."""
+        t0, ev, ok = time.time(), [], True
+        label = f"{when}: status.link and ale_calls read at the same moment on both stations (measured; never a gate)"
+        for key in ('B', 'A'):
+            got = walked(label, t0, lambda key=key: link_sources(pages[key]))
+            if got is None:
+                return False
+            ev += [f"{key}: {x}" for x in got[1]]
+        return record(label, ok, t0, ev)
+
     def main_reads(label, state):
         """MAIN on B and on A, read only (main_link_check): the link to the other station reads `state`. False
         (recorded) when either does not."""
@@ -1807,6 +2074,16 @@ def run_ale_case(summary, rundir, stand, env, rt_out, out=print):
         # (choice 6, 2026-12-01: Gangleri's kiosk drew none, and no walk had read it end to end).
         if not settings_read("SETTINGS reads ALE answers off on B and on A (the ALE leg's first read)", {'B': 'off', 'A': 'off'}):
             return
+        # 0b. UI review Phase 3, Task 3.2 (E5): a made-up key tape current today, loaded at A, then rally_status.keys_now and
+        # keys_list read, then the tape wiped. Measured, never a gate (the answer decides the KEYS screen's fix).
+        t0 = time.time()
+        got = walked("a made-up key tape current today, loaded at A: rally_status.keys_now and keys_list read (measured; "
+                     "never a gate)", t0, lambda: key_tape_reads(A))
+        if got is None:
+            return
+        if not record("a made-up key tape current today, loaded at A: rally_status.keys_now and keys_list read (measured; "
+                      "never a gate)", got[0], t0, got[1]):
+            return
         # 1. A's ALE answers off: B's call fails, A's BOOK shows the call it did not answer and why, A keyed nothing.
         t0 = time.time()
         b_log = b.p('priv', 'gale-rx.log')
@@ -1820,7 +2097,8 @@ def run_ale_case(summary, rundir, stand, env, rt_out, out=print):
         if read is None:
             return
         b_lines = read[0]
-        shown = [x for x in b_lines if x.startswith(f'ALE call from {a_addr}: not answered: ') and 'no standing grant for ale' in x]
+        # A's line for the call it did not answer (ale.answer-refused), with the controller's why as the core words it.
+        shown = [x for x in book_answers(b_lines, a_addr, ('refused',)) if 'no standing grant for ale' in str(x.slots.get('why'))]
         refused = [e for e in _log_events(b_log, n0) if e.get('event') == 'ale-frame-refused'
                    and 'no standing grant for ale' in str(e.get('why'))]
         b_keyed = ale_frames(b.p('aplay.jsonl'), t0)
@@ -1861,13 +2139,13 @@ def run_ale_case(summary, rundir, stand, env, rt_out, out=print):
         read = walked(label, t0, lambda: A.walk(lambda d: ale_book_read(A, d)))
         if read is None:
             return
-        linked_b = [x for x in read[0] if x.startswith(f'Linked to {a_addr} (it called this station)')]
+        linked_b = book_links(read[0], to=a_addr, role='called')
         if not record(label, state == 'linked' and bool(linked_b), t0,
                       [f"B's BOOK: {line} (pressed {' '.join(keys)})",
                        f"A's BOOK: {linked_b[0] if linked_b else 'no link to B: ' + ('; '.join(read[0]) or 'no ALE line')}"]):
             return
         # A's answer, phase by phase, as A's BOOK shows it (docs/ale-link.md, "The answer's timing"): measured, never a gate.
-        answer_b = next((x for x in read[0] if x.startswith(f'ALE call from {a_addr}: answered')), '')
+        answer_b = next(iter(book_answers(read[0], a_addr, ('linked', 'failed'))), '')
         record("A's answer, phase by phase, as A's BOOK shows it (measured; never a gate)", True, t0,
                [f"A's BOOK: {x}" for x in answer_measure_lines(answer_b)])
         answered = [e for e in _log_events(b_log, nb) if e.get('event') == 'ale-frame-done' and e.get('state') == 'responding'
@@ -1905,6 +2183,7 @@ def run_ale_case(summary, rundir, stand, env, rt_out, out=print):
         # 3b. MAIN on both pages shows the link up, read while the send rides it (so the reads cost the link none of its
         # Twa before the send): B's "this station called", A's "it called this station", with the channel and service
         # ale_calls confirms (docs/ale-link.md, "MAIN's link line"; MIL-STD-188-141B A.5.5.3.4; JITC Subtest 35).
+        link_read("link up")
         main_reads("MAIN shows the link up on both: B's reads A (this station called), A's reads B (it called this "
                    "station); ale_calls confirms each", 'up')
         sender.join(STAND_PW_TIMEOUT_MS / 1000 + 180)
@@ -1926,7 +2205,7 @@ def run_ale_case(summary, rundir, stand, env, rt_out, out=print):
         if read is None:
             return
         twas = ale_frames(a.p('aplay.jsonl'), t0)
-        still = [x for x in read[0] if x.startswith('Linked to ')]
+        still = book_links(read[0])
         cores = [ale_calls_read(x).get('linked') for x in (B, A)]
         record(label, not still and bool(twas) and cores == [[], []], t0,
                [f"B's BOOK: {got[0]} (pressed {' '.join(got[1])})", f"B keyed {len(twas)} frame(s) after the end",
@@ -1941,6 +2220,7 @@ def run_ale_case(summary, rundir, stand, env, rt_out, out=print):
                "flowed, and B's r ended it", lived > rt_stand.CLAIM_MAX_S and not cut, t0,
                [f"up {lived:.0f} s from B's BOOK reading it linked to B's r",
                 f"claims released for hold_s: {len(cut)}" + (f" ({cut[0].get('event')}: {cut[0].get('why')})" if cut else "")])
+        link_read("link ended")
         # 6. MAIN on both pages shows the end: B's TWAS ended it at both (MIL-STD-188-141B A.5.5.3.5; JITC Subtest 35).
         main_reads("MAIN shows the link ended on both: B's reads A (this station called), A's reads B (it called this "
                    "station); ale_calls confirms each", 'ended')
@@ -2123,6 +2403,38 @@ def run_emcon_step_case(summary, rundir, stand, env, out=print):
             p.close()
         if any(st_['result'] == 'fail' for st_ in steps):
             phase['result'] = 'fail'
+        phase['seconds'] = round(time.time() - started, 1)
+
+
+# The stand's multi-service case (tests/rt_stand.py SERVICES), its name the tables' display_names.
+T1_MULTI_SERVICE_CASE = 'T1 {names}: each service sends and receipts from its own address, and a send crossing services is refused'
+
+
+def run_multi_service_case(summary, rundir, stand, env, out=print):
+    """T1's multi-service case (tests/rt_stand.py multi_service_case) on the controller stand, last, as one phase:
+    each PASS or FAIL line a step. The services and their names come from the stand's tables."""
+    import rt_stand
+    steps, started = [], time.time()
+    phase = {'name': T1_MULTI_SERVICE_CASE.format(names=', '.join(rt_stand.display_name(sv) for sv in rt_stand.SERVICES)),
+             'result': 'pass', 'seconds': 0, 'steps': steps}
+    summary['phases'].append(phase)
+
+    def line(text):
+        text = mask(str(text))
+        out(text)
+        for word, ok in (('PASS ', True), ('FAIL ', False)):
+            if text.startswith(word):
+                steps.append(_step_rec(text[len(word):][:200], ok, 0, [text]))
+                if not ok and not summary['first_failure']:
+                    summary['first_failure'] = {'phase': phase['name'], 'walk': None, 'step': text[len(word):][:200],
+                                                'reason': text[:300], 'last_event': None}
+    try:
+        rt_stand.multi_service_case(stand, env, rundir, GALE_WEB, line,
+                                    lambda x, sv: service_address(lambda req: x.api(**req), sv)[0] or None)
+    except (RuntimeError, OSError, ValueError, KeyError) as e:
+        line(f"FAIL the multi-service case on the stand: {type(e).__name__}: {e}")
+    finally:
+        phase['result'] = 'fail' if any(st_['result'] == 'fail' for st_ in steps) or not steps else 'pass'
         phase['seconds'] = round(time.time() - started, 1)
 
 
@@ -2797,22 +3109,436 @@ def run_idle_cpu_phase(summary, rundir, core_bin, modem_bin, extra_env):
         phase['seconds'] = round(time.monotonic() - started, 1)
 
 
+# T1's AQC stand (issues #155 and #154): the controller stand again, its stations given AQC addresses (six characters,
+# MIL-STD-188-141B Appendix A, A.4.5.2) and, in the stand's copies of the tables, a follow-on net (the park channel
+# calls, an eligible data row carries the traffic; docs/ale-follow-on-channel.md, "Channel table") and the follow-on
+# reply mode. B works the service with AQC from its start, A without it until the AQC case turns it on: AQC is the
+# service table's option (aqc-ale beside ale among its waveforms, docs/ale-aqc.md), in each station's own copy.
+# The operator's acts go by each core's line API (the y dialogs: step_prepare, standing_prepare, ale_call_prepare, each
+# confirmed on its own connection); the message on the follow-on channel is sent and receipted from the pages
+# (Playwright). What each station did is read from its controller's status: its links, its radio's channel, its claim,
+# its grants; the radio's dial from the stand's dial file (the fake radio's, or the fake Pi's), which the stand's air
+# keys by.
+#   The AQC case (#155):
+#   1. A, with no AQC, places a baseline 2G call to B, which works AQC: both ends link, with no AQC resource at
+#      either (A.4.5.1: an AQC station "shall always be listening for the baseline ALE call"); A releases it;
+#   2. A turned to AQC places an AQC call to B: both ends link, each with the AQC resource agreed; A releases it.
+#   The follow-on case (#154), once each way: B (the radio head) calls A, then A calls B (the radio head called):
+#   1. the called station holds ale and ale_follow_on, each granted by the operator's y;
+#   2. the caller calls with follow_on data: the link goes through moving at the caller, and both controllers' links
+#      then name the traffic channel;
+#   3. each radio is on the traffic channel, as its controller holds it and as its dial reads; the called station's
+#      by name (Codex's open item on #154: the called side's radio on the follow-on channel);
+#   4. the caller's page sends to the called station on the link and it is receipted; each message rode the link on
+#      the traffic channel;
+#   5. the caller releases the link: neither controller holds a link or a claim, and each radio is back on the channel
+#      it rested on before the call, as its controller holds it and as its dial reads.
+T1_AQC_STAND = 'AQC stand'
+AQC_LINK_S = 120          # a call's cap: from the y to both ends linked
+AQC_END_S = 90            # a release's cap: from the release to both ends at rest
+FOLLOW_ON_S = 150         # the follow-on exchange's cap: from the y to both ends linked on the traffic channel
+
+
+def run_aqc_phase(summary, rundir, core_bin, modem_bin, out=print, extra_env=None):
+    """The AQC stand up, its AQC case and its follow-on case both ways, the stand down (as run_stand_phase)."""
+    sys.path.insert(0, os.path.join(REPO, 'tests'))
+    import rt_stand
+    started, steps = time.time(), []
+    phase = {'name': f'{T1_AQC_STAND} (real core, gale-rx, gale-key, live-110a, ale-link with AQC, the 5066 node on '
+                     'the Appendix A transmitters; the air simulated audio)',
+             'result': 'pass', 'seconds': 0, 'steps': steps}
+    summary['phases'].append(phase)
+    n0 = len(summary['phases'])
+    stand, ran = None, False
+
+    def fail(label, why, t0):
+        steps.append(_step_rec(label, False, time.time() - t0, [mask(why)[-1500:]]))
+        if not summary['first_failure']:
+            summary['first_failure'] = {'phase': T1_AQC_STAND, 'walk': None, 'step': label,
+                                        'reason': mask(why).splitlines()[0][:300], 'last_event': None}
+    t0 = time.time()
+    try:
+        if not modem_bin:
+            fail('stand up', 'no modem programs', t0)
+            return
+        try:
+            # arq_audio: the 5066 node's bursts go on the radio's own air, which is channel-aware, as the reply-windows
+            # stand's do, so the traffic on the follow-on channel is heard only on its dial
+            stand = rt_stand.Stand(core_bin, modem_bin, os.path.join(GALE_WEB, 'dist'), out=out, aqc=True, arq_audio=True)
+            stand.up()
+        except rt_stand.StandError as e:
+            fail('stand up', str(e), t0)
+            return
+        calling, traffic = rt_stand.follow_on_labels()
+        steps.append(_step_rec('stand up', True, time.time() - t0,
+                               [f'stand {stand.root}, units {stand.units.prefix}*',
+                                f'follow-on net {rt_stand.FOLLOW_ON_NET}: calling {calling}, {rt_stand.FOLLOW_ON_ROLE} {traffic}']))
+        a, b = stand.st
+        env = dict(os.environ, **(extra_env or {}), GALE_RT_SEND='ui', GALE_RT_RECEIPT='ui', GALE_RT_BOOK='1',
+                   GALE_RT_SERVICE=rt_stand.SERVICE, GALE_RT_WAIT_MS=str(STAND_WAIT_MS))
+        for k in ('GALE_A_RELAY', 'GALE_B_RELAY'):
+            env.pop(k, None)
+        run_aqc_case(summary, rundir, stand, out)
+        for caller, called in ((b, a), (a, b)):
+            run_follow_on_case(summary, rundir, stand, env, caller, called, calling, traffic, out)
+        ran = True
+    finally:
+        if stand:
+            t1 = time.time()
+            stand.close()
+            left = stand.units.active()
+            steps.append(_step_rec('stand down: every unit stopped', not left, time.time() - t1,
+                                   [f'still active: {", ".join(left)}'] if left else [f'none of {stand.units.prefix}* active']))
+            logs = os.path.join(rundir, 'aqc-stand-logs')
+            try:
+                shutil.copytree(stand.logdir, logs, dirs_exist_ok=True)
+                for x in stand.st:
+                    for f in ('priv/gale-rx.log', 'aplay.jsonl', 'air-status.json'):
+                        if os.path.exists(x.p(f)):
+                            shutil.copy(x.p(f), os.path.join(logs, f'{x.k}-{os.path.basename(f)}'))
+            except OSError:
+                pass
+            if ran and not left and not any(s['result'] == 'fail' for s in steps) and not _failed_since(summary, n0):
+                stand.remove()
+        phase['seconds'] = round(time.time() - started, 1)
+        phase['result'] = 'fail' if any(s['result'] == 'fail' for s in steps) else 'pass'
+        out(f'{T1_AQC_STAND} phase: {phase["result"].upper()} in {phase["seconds"]:.0f} s (wall)')
+
+
+class _AqcCase:
+    """One phase of the AQC stand: its steps, and the reads both of its cases make."""
+
+    def __init__(self, summary, name, out, stand=None):
+        import rt_stand
+        self.rt, self.summary, self.out, self.stand = rt_stand, summary, out, stand
+        self.steps, self.started = [], time.time()
+        self.phase = {'name': name, 'result': 'pass', 'seconds': 0, 'steps': self.steps}
+        summary['phases'].append(self.phase)
+
+    def record(self, label, ok, t0, evidence):
+        self.steps.append(_step_rec(label, bool(ok), time.time() - t0, [mask(str(x)) for x in evidence]))
+        if not ok and not self.summary['first_failure']:
+            self.summary['first_failure'] = {'phase': self.phase['name'], 'walk': None, 'step': label,
+                                             'reason': mask(str(evidence[0]) if evidence else 'failed')[:300],
+                                             'last_event': None}
+        return bool(ok)
+
+    def end(self):
+        self.phase['seconds'] = round(time.time() - self.started, 1)
+        self.phase['result'] = 'fail' if any(s['result'] == 'fail' for s in self.steps) or not self.steps else 'pass'
+        self.out(f'{self.phase["name"]}: {self.phase["result"].upper()} in {self.phase["seconds"]:.0f} s (wall)')
+
+    @staticmethod
+    def wait_for(fn, cap_s):
+        end = time.time() + cap_s
+        while time.time() < end:
+            try:
+                if fn():
+                    return True
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+            time.sleep(0.5)
+        return False
+
+    @staticmethod
+    def status(x):
+        return x.ctl({'cmd': 'status'})
+
+    def radio(self, x):
+        """x's ALE radio as its controller reports it: {radioChannel, service, claim, ...}."""
+        st = self.status(x)
+        name = (st.get('ale') or {}).get('radio')
+        return next((r for r in st.get('radios') or [] if r.get('radio') == name), {})
+
+    def links(self, x, peer):
+        return [e for e in self.status(x).get('linked') or [] if e.get('to') == peer]
+
+    def addr(self, x):
+        return self.rt.address(x.s)
+
+    def dial_on(self, x, label):
+        """True when x's radio's dial (the stand's dial file) is the dial of x's channel row `label`; never says
+        either dial."""
+        with open(x.p('etc', 'channels', f'{self.rt.SERVICE}.json'), encoding='utf-8') as f:
+            rows = {r['label']: r['dial_hz'] for r in json.load(f)['channels']}
+        with open(x.p('dial'), encoding='utf-8') as f:
+            return int(f.read().strip()) == rows.get(label)
+
+    def air(self, x, label, since, until):
+        """What x keyed onto the stand's air between since and until (time.time()), from its air record
+        (tests/rt_air.py: each burst named with the dial x's radio was on): (heard on label's dial, heard on another
+        dial, not heard). Counts only, never a dial."""
+        with open(x.p('etc', 'channels', f'{self.rt.SERVICE}.json'), encoding='utf-8') as f:
+            want = next(r['dial_hz'] for r in json.load(f)['channels'] if r['label'] == label)
+        on = other = lost = 0
+        for e in _log_events(os.path.join(self.stand.logdir, f'{x.k}-air.log'), 0):
+            name = str(e.get('file') or '')
+            if e.get('event') != 'rt-air-burst' or not name:
+                continue
+            stamp, _, dial = name[:-4].partition('-')
+            if not stamp.isdigit() or not since <= int(stamp) / 1e9 <= until:
+                continue
+            if e.get('heard') is False:
+                lost += 1
+            elif dial.isdigit() and int(dial) == want:
+                on += 1
+            else:
+                other += 1
+        return on, other, lost
+
+    def grants(self, x):
+        return {g.get('mode') for g in self.status(x).get('grants') or [] if g.get('service') == self.rt.SERVICE}
+
+    def grant_ale(self, x):
+        """ALE ANSWER granted at x by the operator's step (step_prepare, its typed answer, y). (ok, evidence)."""
+        if 'ale' in self.grants(x):
+            return True, 'already granted'
+        line = self.rt.Line(x.s['api'])
+        try:
+            p = line(cmd='step_prepare', step='ale_answer', service=self.rt.SERVICE)
+            if not p.get('ok'):
+                return False, f"step_prepare: {p.get('error')}"
+            time.sleep(0.6)
+            r = line(cmd='step_confirm', prepare_id=p['prepare_id'], answer=(p.get('confirm') or {}).get('phrase'),
+                     confirm='Y')
+        finally:
+            line.close()
+        ok = r.get('ok') and self.wait_for(lambda: 'ale' in self.grants(x), 15)
+        return ok, f"step_confirm: {r.get('error') or 'ok'}; controller grants: {sorted(self.grants(x))}"
+
+    def grant_follow_on(self, x):
+        """The follow-on reply grant at x by the operator's y (standing_prepare, key_confirm). (ok, evidence)."""
+        import services as service_rules
+        mode = service_rules.ALE_FOLLOW_ON_MODE
+        if mode in self.grants(x):
+            return True, 'already granted'
+        line = self.rt.Line(x.s['api'])
+        try:
+            p = line(cmd='standing_prepare', mode=mode, service=self.rt.SERVICE)
+            if not p.get('ok'):
+                return False, f"standing_prepare {mode}: {p.get('error')}"
+            time.sleep(0.6)
+            r = line(cmd='key_confirm', prepare_id=p['prepare_id'], confirm='Y')
+        finally:
+            line.close()
+        ok = r.get('ok') and self.wait_for(lambda: mode in self.grants(x), 15)
+        return ok, f"key_confirm {mode}: {r.get('error') or 'ok'}; controller grants: {sorted(self.grants(x))}"
+
+    def call(self, x, to, follow_on=None):
+        """The operator's ALE call from x to `to` (ale_call_prepare, y). (claim or None, evidence)."""
+        line = self.rt.Line(x.s['api'])
+        try:
+            req = {'cmd': 'ale_call_prepare', 'service': self.rt.SERVICE, 'to': to}
+            if follow_on:
+                req['follow_on'] = follow_on
+            p = line(**req)
+            if not p.get('ok'):
+                return None, f"ale_call_prepare: {p.get('error')}"
+            time.sleep(0.6)
+            r = line(cmd='ale_call_confirm', prepare_id=p['prepare_id'], confirm='Y')
+        finally:
+            line.close()
+        if not r.get('ok'):
+            return None, f"ale_call_confirm: {r.get('error')}"
+        return r.get('claim'), f"claim {r.get('claim')} on {r.get('channel')}" + (f", follow_on {follow_on}" if follow_on else '')
+
+    def release(self, x, claim):
+        r = self.rt.api_call(x.s['api'], {'cmd': 'ale_call_release', 'claim': claim})
+        return f"ale_call_release: {'ok' if r.get('ok') else r.get('error')}"
+
+    def at_rest(self, x, rest):
+        """x holds no link and no claim, and its radio is back on `rest`, as its controller holds it and its dial reads."""
+        r = self.radio(x)
+        return (not self.status(x).get('linked') and not r.get('claim') and r.get('radioChannel') == rest
+                and self.dial_on(x, rest))
+
+    def rest_text(self, x, rest):
+        r = self.radio(x)
+        return (f"{x.k.upper()}: links {[e.get('to') for e in self.status(x).get('linked') or []]}, claim "
+                f"{(r.get('claim') or {}).get('claim') if r.get('claim') else None}, radio on {r.get('radioChannel')} "
+                f"(rest {rest}), dial on {rest}: {self.dial_on(x, rest)}")
+
+
+def run_aqc_case(summary, rundir, stand, out=print):
+    """The AQC case (above): A calls B by baseline 2G, then by AQC; each linked at both ends, then released."""
+    a, b = stand.st
+    case = _AqcCase(summary, f'{T1_AQC_STAND}: AQC-ALE (#155), A calls B, baseline 2G then AQC', out)
+    try:
+        t0 = time.time()
+        ok, said = case.grant_ale(b)
+        if not case.record("B's ALE ANSWER granted by the operator's step", ok, t0, [said]):
+            return
+        rest = {x.k: case.radio(x).get('radioChannel') for x in (a, b)}
+        for aqc in (False, True):
+            t0 = time.time()
+            if aqc:
+                try:
+                    a.set_aqc(True)
+                except case.rt.StandError as e:
+                    case.record("A turned to AQC (aqc-ale in its service table, its controller restarted)", False, t0, [str(e)])
+                    return
+                case.record("A turned to AQC (aqc-ale in its service table, its controller restarted)", True, t0, ['ready'])
+                t0 = time.time()
+            kind = 'AQC' if aqc else 'baseline 2G'
+            label = (f"A calls B by {kind}: both ends linked, " +
+                     ("each with the AQC resource agreed" if aqc else "with no AQC resource at either (A.4.5.1)"))
+            claim, said = case.call(a, case.addr(b))
+            if claim is None:
+                case.record(label, False, t0, [said])
+                return
+
+            def linked():
+                return case.links(a, case.addr(b)) and case.links(b, case.addr(a))
+            up = case.wait_for(linked, AQC_LINK_S)
+            la, lb = case.links(a, case.addr(b)), case.links(b, case.addr(a))
+            res = [e.get('aqc_resource') for e in la + lb]
+            want = bool(up) and [e.get('role') for e in la + lb] == ['caller', 'called'] and (
+                all(isinstance(x, int) for x in res) and len(set(res)) == 1 if aqc else res == [None, None])
+            ok = case.record(label, want, t0,
+                             [said, f"A's links to B: {[(e.get('role'), e.get('channel'), e.get('aqc_resource')) for e in la]}",
+                              f"B's links to A: {[(e.get('role'), e.get('channel'), e.get('aqc_resource')) for e in lb]}",
+                              f"B's last outcomes: {[(e.get('role'), e.get('result'), e.get('why')) for e in (case.status(b).get('ale') or {}).get('last', [])[:3]]}"])
+            t0 = time.time()
+            said = case.release(a, claim)
+            back = case.wait_for(lambda: all(case.at_rest(x, rest[x.k]) for x in (a, b)), AQC_END_S)
+            if not case.record(f"A releases the {kind} link: neither end holds it, each radio at rest", back, t0,
+                               [said] + [case.rest_text(x, rest[x.k]) for x in (a, b)]) or not ok:
+                return
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        case.record('the AQC case', False, time.time(), [f'{type(e).__name__}: {e}'])
+    finally:
+        case.end()
+
+
+def run_follow_on_case(summary, rundir, stand, env, caller, called, calling, traffic, out=print):
+    """The follow-on case (above), caller calling called."""
+    x, y = caller, called
+    X, Y = x.k.upper(), y.k.upper()
+    head = 'the radio head' if y.head else 'gale-key'
+    case = _AqcCase(summary, f'{T1_AQC_STAND}: follow-on channel (#154), {X} calls {Y} ({head} called)', out, stand)
+    claim = None
+    try:
+        t0 = time.time()
+        for z in (x, y):
+            if not z.aqc:
+                try:
+                    z.set_aqc(True)
+                except case.rt.StandError as e:
+                    case.record(f'{z.k.upper()} works the service with AQC', False, t0, [str(e)])
+                    return
+        rest = {z.k: case.radio(z).get('radioChannel') for z in (x, y)}
+        oks = [case.grant_ale(y), case.grant_follow_on(y)]
+        if not case.record(f"{Y}'s ALE ANSWER and follow-on reply grants, each by the operator's y", all(o for o, _ in oks), t0,
+                           [s for _, s in oks]):
+            return
+        if not case.record(f'both rest on the calling channel {calling} before the call', all(rest[k] == calling for k in rest),
+                           t0, [f'{k.upper()} on {v}' for k, v in sorted(rest.items())]):
+            return
+        # The core sends only to a station in its BOOK under a service (the Send form: "pick its service under To
+        # first"), and the follow-on exchange's message is the page's own send: each station books the other.
+        booked = [(z.k.upper(), case.rt.api_call(z.s['api'], {'cmd': 'book_put', 'name': case.addr(w), 'call': case.addr(w),
+                                                              'kind': 'station', 'service': case.rt.SERVICE}))
+                  for z, w in ((x, y), (y, x))]
+        if not case.record("each station books the other under the service (book_put)", all(r.get('ok') for _, r in booked), t0,
+                           [f"{k}: {'booked' if r.get('ok') else r.get('error') or 'core refused'}" for k, r in booked]):
+            return
+        go = os.path.join(rundir, f'follow-on-go-{x.k}')
+        box = {}
+        pw_env = dict(env, GALE_RT_OUT=os.path.join(rundir, f'follow-on-{x.k}'), GALE_RT_ALE_GO=go,
+                      GALE_A=x.call, GALE_A_ADDR=case.addr(x), GALE_A_URL=f'http://127.0.0.1:{x.s["web"]}',
+                      GALE_A_API=str(x.s['api']), GALE_B=y.call, GALE_B_ADDR=case.addr(y),
+                      GALE_B_URL=f'http://127.0.0.1:{y.s["web"]}', GALE_B_API=str(y.s['api']))
+        sender = threading.Thread(target=lambda: box.update(pw=_check(
+            f'playwright AQC stand: {X} sends to {Y} on the follow-on channel',
+            ['npx', 'playwright', 'test', '-c', 'playwright.roundtrip.config.ts', '--grep', ALE_SEND_TEST,
+             '--timeout', str(STAND_PW_TIMEOUT_MS)], GALE_WEB, rundir, env=pw_env,
+            timeout=STAND_PW_TIMEOUT_MS // 1000 + 120)), daemon=True)
+        sender.start()
+        logs = {z.k: (z.p('priv', 'gale-rx.log'), _log_len(z.p('priv', 'gale-rx.log'))) for z in (x, y)}
+        # 2. the call with follow_on data; the move; both links name the traffic channel
+        t0 = time.time()
+        label = f"{X} calls {Y} with follow_on {case.rt.FOLLOW_ON_ROLE}: both links move to {traffic}"
+        claim, said = case.call(x, case.addr(y), follow_on=case.rt.FOLLOW_ON_ROLE)
+        if claim is None:
+            case.record(label, False, t0, [said])
+            return
+        seen_moving = []
+
+        def moved():
+            if any(e.get('result') == 'moving' for e in (case.status(x).get('ale') or {}).get('last') or []):
+                seen_moving.append(True)
+            lx, ly = case.links(x, case.addr(y)), case.links(y, case.addr(x))
+            return lx and ly and all(e.get('channel') == traffic for e in lx + ly)
+        up = case.wait_for(moved, FOLLOW_ON_S)
+        lx, ly = case.links(x, case.addr(y)), case.links(y, case.addr(x))
+        last = lambda z: [(e.get('role'), e.get('result'), e.get('why')) for e in (case.status(z).get('ale') or {}).get('last', [])[:4]]
+        if not case.record(label, up and seen_moving, t0,
+                           [said, f"{X}'s links: {[(e.get('role'), e.get('channel')) for e in lx]}",
+                            f"{Y}'s links: {[(e.get('role'), e.get('channel')) for e in ly]}",
+                            f"{X} went through moving: {bool(seen_moving)}",
+                            f"{X}'s last outcomes: {last(x)}", f"{Y}'s last outcomes: {last(y)}"]):
+            return
+        # 3. both radios on the traffic channel, the called station's by name
+        for z, who in ((y, f'the called station {Y} ({head})'), (x, f'the caller {X}')):
+            t0 = time.time()
+            r = case.radio(z)
+            case.record(f"{who}: its radio on the follow-on channel {traffic}, as its controller holds it and its dial reads",
+                        r.get('radioChannel') == traffic and r.get('service') == case.rt.SERVICE and case.dial_on(z, traffic),
+                        t0, [f"controller: radio on {r.get('radioChannel')} in {r.get('service')}",
+                             f"dial on {traffic}: {case.dial_on(z, traffic)}"])
+        # 4. traffic on the follow-on channel: delivered and receipted (the pages), and every burst of it on the air
+        # on the traffic channel's dial, heard there by the other station (the stand's channel-aware air)
+        t0 = time.time()
+        with open(go, 'w') as f:
+            f.write(f'{time.time()}\n')
+        sender.join(STAND_PW_TIMEOUT_MS / 1000 + 180)
+        t1 = time.time()
+        pw = box.get('pw') or {'result': 'fail', 'seconds': 0, 'evidence': ['did not end']}
+        air = {z.k: case.air(z, traffic, t0, t1) for z in (x, y)}
+        how = {k: sorted({e.get('event') for e in _log_events(path, n)
+                          if e.get('event') in ('send-rides-link', 'arq-submitted')}) for k, (path, n) in logs.items()}
+        case.record(f"{X}'s message to {Y} and {Y}'s receipt, delivered on the link, every burst of it on {traffic}",
+                    pw['result'] == 'pass' and all(on > 0 and not other and not lost for on, other, lost in air.values()),
+                    t0, [f"playwright: {pw['result']} ({(pw.get('evidence') or [''])[-1]})"] +
+                    [f"{k.upper()} keyed {on} burst(s) heard on {traffic}, {other} heard on another dial, {lost} not heard; "
+                     f"its controller: {', '.join(how[k]) or 'no send event'}" for k, (on, other, lost) in sorted(air.items())])
+        # 5. the release: both at rest on the channel each rested on
+        t0 = time.time()
+        said = case.release(x, claim)
+        back = case.wait_for(lambda: all(case.at_rest(z, rest[z.k]) for z in (x, y)), AQC_END_S)
+        if back:
+            claim = None
+        case.record(f"{X} releases the link: neither holds a link or a claim, each radio back on {calling}", back, t0,
+                    [said] + [case.rest_text(z, rest[z.k]) for z in (x, y)])
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        case.record('the follow-on case', False, time.time(), [f'{type(e).__name__}: {e}'])
+    finally:
+        if claim:
+            try:
+                case.release(x, claim)
+                case.wait_for(lambda: not case.status(x).get('linked') and not case.status(y).get('linked'), AQC_END_S)
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+        case.end()
+
+
 def run_t1(core_bin=None, services_from=None, use_running=False, build=True, summary_dir=None, out=print,
-           modem_bin=None, payload_modes=False, standing_routing=False, emcon=False, idle_cpu=False):
+           modem_bin=None, payload_modes=False, standing_routing=False, emcon=False, idle_cpu=False, aqc=False):
     """T1: the round trip on a real core --loopback-pair (screens read, sends by the line API), then on
     the controller stand (screens send and receipt), then the reply-windows stand (the live ALE and 5066
-    reply windows, both ways). First every input is given, kept or made (tools/t1_inputs.py). With
+    reply windows, both ways), then the payload-mode case on its own self-receive stand. First every input is given, kept or made (tools/t1_inputs.py). With
     --use-running the two stands cannot run; the reply-windows stand is then a failed step, so T1 never passes
-    without it. 0 pass, 1 fail, 2 bad arguments or an input that cannot be made (all of them named at once),
+    without it. Then the AQC stand (run_aqc_phase; --aqc: it alone). 0 pass, 1 fail, 2 bad arguments or an input that cannot be made (all of them named at once),
     3 driver or interrupted. SIGINT and SIGTERM stop whatever it started before it returns."""
     rlsu = os.environ.get('GALE_T1_RLSU') == '1'
-    if sum((payload_modes, standing_routing, rlsu, emcon, idle_cpu)) > 1:
-        raise WalkError('choose one T1 case: --payload-modes, --standing-routing, --emcon, --idle-cpu or GALE_T1_RLSU=1')
-    if (payload_modes or standing_routing or rlsu or emcon or idle_cpu) and use_running:
+    if sum((payload_modes, standing_routing, rlsu, emcon, idle_cpu, aqc)) > 1:
+        raise WalkError('choose one T1 case: --payload-modes, --standing-routing, --emcon, --idle-cpu, --aqc or GALE_T1_RLSU=1')
+    if (payload_modes or standing_routing or rlsu or emcon or idle_cpu or aqc) and use_running:
         raise WalkError('the selected T1 case requires its own controller stand')
     summary_dir = summary_dir or os.path.join(REPO, 'local', 'test-results', 'T1')
     summary = _tier_summary('T1', 'T1 standing routing' if standing_routing else 'T1 EMCON revokes every grant' if emcon
-                            else 'T1 idle CPU notice' if idle_cpu else 'T1 round trip (e2e-roundtrip)')
+                            else 'T1 idle CPU notice' if idle_cpu else 'T1 AQC stand' if aqc
+                            else 'T1 round trip (e2e-roundtrip)')
     rundir = os.path.join(summary_dir, 'runs', summary['run_id'])
     os.makedirs(rundir, exist_ok=True)
     summary['logs'] = [rundir]
@@ -2832,9 +3558,9 @@ def run_t1(core_bin=None, services_from=None, use_running=False, build=True, sum
     if not use_running:
         service = pair_service(services_from)
     interrupted = None
-    with interrupts_raise():
+    with interrupts_raise(), contextlib.ExitStack() as hold:
         try:
-            if not (standing_routing or emcon or idle_cpu):
+            if not (standing_routing or emcon or idle_cpu or aqc):
                 run_appa_tx_phase(summary, rundir, modem_bin, out)
             if build:
                 st = _check('build: npm run build (the dist the pair serves)', ['npm', 'run', 'build'], GALE_WEB, rundir)
@@ -2843,6 +3569,7 @@ def run_t1(core_bin=None, services_from=None, use_running=False, build=True, sum
                     summary['first_failure'] = {'phase': 'build', 'walk': None, 'step': st['label'],
                                                 'reason': 'the build failed', 'last_event': st['evidence'][-1]}
                     return _tier_end(summary, summary_dir, started, out)
+            hold.enter_context(t1_ports_lock(out))     # the stand, not the build: builds run in parallel
             if idle_cpu:
                 run_idle_cpu_phase(summary, rundir, core_bin, modem_bin, pw_env)
                 return _tier_end(summary, summary_dir, started, out)
@@ -2859,6 +3586,9 @@ def run_t1(core_bin=None, services_from=None, use_running=False, build=True, sum
                 return _tier_end(summary, summary_dir, started, out)
             if emcon:
                 run_stand_phase(summary, rundir, core_bin, modem_bin, out, pw_env, emcon_only=True)
+                return _tier_end(summary, summary_dir, started, out)
+            if aqc:
+                run_aqc_phase(summary, rundir, core_bin, modem_bin, out, pw_env)
                 return _tier_end(summary, summary_dir, started, out)
             proc, scratch = None, None
             try:
@@ -2887,9 +3617,14 @@ def run_t1(core_bin=None, services_from=None, use_running=False, build=True, sum
                 summary['phases'].append({'name': 'controller stand', 'result': 'skip', 'seconds': 0, 'steps': [skip]})
                 run_reply_windows_not_run(summary, '--use-running drives cores started elsewhere, and the reply '
                                                    'windows need T1\'s own stand')
+                skip = _step_rec('not run: --use-running drives cores started elsewhere', True, 0, [])
+                skip['result'] = 'skip'
+                summary['phases'].append({'name': 'T1 payload modes', 'result': 'skip', 'seconds': 0, 'steps': [skip]})
             else:
                 run_stand_phase(summary, rundir, core_bin, modem_bin, out, pw_env)
                 run_stand_phase(summary, rundir, core_bin, modem_bin, out, pw_env, reply_windows=True)
+                run_aqc_phase(summary, rundir, core_bin, modem_bin, out, pw_env)
+                run_payload_mode_phase(summary, rundir, core_bin, modem_bin, out, pw_env)
         except _Interrupted as e:
             interrupted = str(e)
             summary['first_failure'] = summary['first_failure'] or {'phase': 'T1', 'walk': None, 'step': None,
@@ -3060,14 +3795,14 @@ def kiosk_home(io, out=print):
 # run's service alone, so its transmitter parks on that service's send channel (stage 3 item 14: the park
 # holds until ALE, stage 4); its RESTORE (stage3-services-restore.walk) put back what SETUP read, and read it
 # back. Both went from MAIN, Operate: F8 (Station setup), F10 (MAIN), x (SETTINGS), s (the services editor),
-# Home and Space on each row to change, Ctrl+Enter, the question "Set it?" naming what turns off or on, a y
+# Home and Space on each row to change, Ctrl+Enter, the question (act.set.ask) naming what turns off or on, a y
 # after the question's arming time, then F10 and F8 back to MAIN, Operate. Nothing here names a service: the
-# rows are the core's services_list, each found on the screen by its table's display_name.
-EDITOR_HEAD = r'^Service\tNow\tPicked'                  # Services.tsx: the editor's column heads
-SET_QUESTION = r'^Set it\?$'                             # settings/acts.ts askServices: question
-PICKED, NOT_PICKED = '[x] work', '[ ] off'                # Services.tsx: the Picked column
+# rows are the core's services_list, each found on the screen by its row's data-id, the service.
+EDITOR_PICKED = 'services-col.picked'                     # Services.tsx: the editor's Picked column head
+SET_ASKS = ('act.set.ask', {})                            # settings/acts.ts askServices: the question
+TURNED = {'off': 'act.svc.turned-off', 'on': 'act.svc.turned-on'}  # askServices: its lines, {names}
+PICKED, NOT_PICKED = 'service-pick.work', 'service-pick.off'       # Services.tsx: the Picked cell's entries
 ARM_S = 0.6                                               # past confirm/protected.ts ARM_MS: a y sooner is dropped
-QUESTION_NO = 'N No (default)'
 
 
 def service_rows(io):
@@ -3084,7 +3819,12 @@ def selected_lines(text):
     lines = text.split('\n')
     if '[selected]' not in lines:
         return []
-    return [x for x in lines[lines.index('[selected]') + 1:] if x.startswith('  ')]
+    out = []
+    for x in lines[lines.index('[selected]') + 1:]:
+        if not x.startswith('  '):
+            break
+        out.append(x)
+    return out
 
 
 def _wait_screen(drv, ok, cap_s, what):
@@ -3094,16 +3834,35 @@ def _wait_screen(drv, ok, cap_s, what):
         if ok(text):
             return text
         if time.time() > end:
-            first = next((x for x in text.splitlines() if x.strip()), '')
-            raise DriverError(mask(f'{what}: not within {cap_s} s; the screen shows {first[:80]!r}'))
+            sid, layer = kiosk_state(text)
+            raise DriverError(mask(f'{what}: not within {cap_s} s; the screen shows {sid or "no screen id"} ({layer})'))
 
 
-def _wait_rx(drv, rx, cap_s):
-    return _wait_screen(drv, lambda t: re.search(rx, t, re.M), cap_s, f'/{rx}/')
+def editor_open(text):
+    """The services editor is open: its Picked column head (services-col.picked) is on the screen."""
+    return find_shown(text, EDITOR_PICKED, tid='msg-list-head')[0] is not None
 
 
-def _row_is(name, picked):
-    return lambda t: any(x.startswith(f'  {name} ') and picked in x for x in selected_lines(t))
+def service_picked(text, service):
+    """The Picked cell of the selected services row whose data-id is `service`: PICKED, NOT_PICKED, '' when it
+    shows neither, or None when that row is not the selected one."""
+    cells = [e for e in tagged(text, 'service-pick') if e['sel'] and e['rid'] == service]
+    if not cells:
+        return None
+    return next((tag for tag in (PICKED, NOT_PICKED) if shows(cells[0], tag) is not None), '')
+
+
+def _row_is(service, picked):
+    return lambda t: service_picked(t, service) == picked if picked else service_picked(t, service) is not None
+
+
+def told_names(text, which):
+    """The names the open question's line TURNED[which] names, as its {names} slot lists them; [] when no line says."""
+    for e in question_lines(text):
+        got = shows(e, TURNED[which])
+        if got:
+            return [x for x in got['names'].split(', ') if x]
+    return []
 
 
 def pick_services(io, drv, want, only_off=False):
@@ -3128,38 +3887,38 @@ def pick_services(io, drv, want, only_off=False):
         drv.do({'op': 'keys', 'keys': [k]})
         keys.append(k)
     # As the walks began (wait 20 /^MAIN$/): from MAIN, Operate, or nothing is pressed.
-    _wait_screen(drv, lambda t: kiosk_state(t) == ('MAIN', 'Operate'), 20, 'the kiosk on MAIN, Operate')
-    for k, rx in (('F8', r'^Station setup$'), ('F10', r'^MAIN$'), ('x', r'^SETTINGS$'), ('s', EDITOR_HEAD)):
+    _wait_screen(drv, on_screen('MAIN', 'Operate'), 20, 'the kiosk on MAIN, Operate')
+    for k, ok, what in (('F8', in_layer('Station setup'), 'Station setup'), ('F10', on_screen('MAIN'), 'MAIN'),
+                        ('x', on_screen('SETTINGS'), 'SETTINGS'), ('s', editor_open, 'the services editor')):
         press(k)
-        _wait_rx(drv, rx, 10)
+        _wait_screen(drv, ok, 10, what)
     for s, n in flips:
         was, becomes = (PICKED, NOT_PICKED) if s in now else (NOT_PICKED, PICKED)
         press('Home')
         for _ in range(len(rows)):
-            if _row_is(n, '')(drv.do({'op': 'peek'})['text']):
+            if _row_is(s, '')(drv.do({'op': 'peek'})['text']):
                 break
             press('ArrowDown')
-        _wait_screen(drv, _row_is(n, was), 5, mask(f'the row {n}, {was}'))
+        _wait_screen(drv, _row_is(s, was), 5, mask(f'the row {n}, {was}'))
         press('Space')
-        _wait_screen(drv, _row_is(n, becomes), 5, mask(f'the row {n}, {becomes}'))
+        _wait_screen(drv, _row_is(s, becomes), 5, mask(f'the row {n}, {becomes}'))
     press('Ctrl+Enter')
-    text = _wait_rx(drv, SET_QUESTION, 15)
+    text = _wait_screen(drv, lambda t: question_shows(t, SET_ASKS), 15, f'the question {SET_ASKS[0]}')
     # The y only on the question that names exactly what this changes; anything else: no y, a failure.
-    told = {'off': re.search(r'^Turned off: (.*?)\. ', text, re.M), 'on': re.search(r'^Turned on: (.*?)\. ', text, re.M)}
     for k, names in (('off', off), ('on', on)):
-        got = told[k].group(1).split(', ') if told[k] else []
+        got = told_names(text, k)
         if sorted(got) != sorted(names):
             raise DriverError(mask(f'the question turns {k} {", ".join(got) or "nothing"}, not {", ".join(names) or "nothing"}: no y'))
     time.sleep(ARM_S)
     press('y')
-    _wait_screen(drv, lambda t: not re.search(SET_QUESTION, t, re.M), 15, 'the question to close after y')
+    _wait_screen(drv, lambda t: not question_open(t), 15, 'the question to close after y')
     got = set((services_now(io) or '').split())
     if got != set(want):
         raise DriverError(mask(f'{io.station}: the services read back {" ".join(sorted(got))}, not {" ".join(sorted(want))}'))
-    for k, rx in (('F10', r'^MAIN$'), ('F8', r'^Operate$')):
+    for k, ok, what in (('F10', on_screen('MAIN'), 'MAIN'), ('F8', in_layer('Operate'), 'Operate')):
         press(k)
-        _wait_rx(drv, rx, 10)
-    if QUESTION_NO in drv.do({'op': 'peek'})['text']:
+        _wait_screen(drv, ok, 10, what)
+    if question_open(drv.do({'op': 'peek'})['text']):
         raise DriverError('a question is still open on the kiosk')
     return keys
 
@@ -3195,49 +3954,47 @@ def services_now(io):
 # Alex, 2026-11-30: "The ALE leg is a walk, the same way --fresh walks SETTINGS > STEPS > DUMMY LOAD: the walk drives
 # the gale-web kiosk keys to grant ALE ANSWER in STEPS, place the ALE call from the screen, and read the result
 # from the screen text. No direct API or socket calls for the act under test; API reads only where a walk step
-# checks what the screen showed." So every act below is a key, every result is read from the screen's text, and
-# the core is read (never asked to act) only to confirm what a screen showed:
-#   SETTINGS (F8, F10, x): its "ALE answers: ON|off" line, shown only where the ALE ANSWER row applies
-#     (parity/Settings.tsx aleOffered);
-#   SETTINGS > STEPS (p): the ALE ANSWER row (core/steps.ts STEP_LABEL), Enter, the controller's question, its
-#     typed answer ALE ANSWER, Enter, then y after the question's arming time (confirm/protected.ts);
+# checks what the screen showed." So every act below is a key, every result is read from the screen, by tag (the
+# screen block above), and the core is read (never asked to act) only to confirm what a screen showed:
+#   SETTINGS (F8, F10, x): its ALE answers line (settings-ale: settings-ale.on or .off), shown only where the ALE
+#     ANSWER row applies (parity/Settings.tsx aleOffered);
+#   SETTINGS > STEPS (p): the ALE ANSWER row (data-id ale_answer), Enter, the controller's question, its typed
+#     answer ALE ANSWER, Enter, then y after the question's arming time (confirm/protected.ts);
 #   SETTINGS > BOOK (b): the called station's row, l (the ALE call: one question, then y), and the ALE panel's
-#     line for that call (core/ale.ts callLine), read until it links or fails; r ends it (one question, then y).
+#     line for that call (book-ale-call: core/ale.ts callLine), read until it links or fails; r ends it (one
+#     question, then y).
 # Each walk starts from home and leaves the kiosk home whatever happens (_walk).
-_HERE = os.path.dirname(os.path.abspath(__file__))  # python3 -I leaves the script's directory off sys.path
-if _HERE not in sys.path:
-    sys.path.insert(0, _HERE)
-import gale_sheet as _sheet  # noqa: E402  (tools/gale_sheet.py: the words a kiosk draws, per profile)
-# The line's ON and OFF words as each profile draws them (settings-ale.on / .off; Task 1.8 made off OFF in new),
-# so the line reads on a kiosk in either profile.
-ALE_PROFILES = sorted(d for d in os.listdir(os.path.join(_sheet.WEB, 'sheets')) if os.path.isdir(os.path.join(_sheet.WEB, 'sheets', d)))
-ALE_ON = sorted({_sheet.words('settings-ale.on', profile=p) for p in ALE_PROFILES})
-ALE_OFF = sorted({_sheet.words('settings-ale.off', profile=p) for p in ALE_PROFILES})
-ALE_LINE = re.compile(r'^ALE answers: (%s) \(' % '|'.join(map(re.escape, ALE_ON + ALE_OFF)), re.M)  # parity/Settings.tsx settings-ale
-ALE_ROW_LABEL = 'ALE answers granted (ALE ANSWER)'               # core/steps.ts STEP_LABEL.ale_answer
-ALE_STEPS_ROW = re.compile(r'^.*\bALE ANSWER\b.*$', re.M)
-ALE_ROW_GRANTED = re.compile(r'^(NEXT: )?granted\b')              # the row's State (core/steps.ts stateText)
+ALE_ROW = 'ale_answer'                                           # the STEPS row's data-id: the core's step
+DUMMY_ROW = 'dummy_load'
+# The core's own words for the ALE ANSWER step, as its station controller words them (gale_rx.py step_prepare): the
+# question and the typed answer it asks. Core text, not the sheet's; a language change in gale-web leaves them.
 ALE_ANSWER_TYPED = 'ALE ANSWER'                                  # the controller's typed answer
 ALE_ANSWER_ASKS = "Answer ALE calls to this station's own address"  # the controller's question
-ALE_STEP_DONE = re.compile(r'^ALE answers granted \(ALE ANSWER\): (done|not done: .*|does not apply here: .*)$', re.M)
-BOOK_HEAD = r'^Station book \(BOOK\)$'                           # settings/Book.tsx h1
-ALE_PANEL = re.compile(r'^(ALE link control: .*|No ALE link control: (.*))$', re.M)
-ALE_PLACED = re.compile(r'^ALE call to (\S+): (placed, .*|not placed: .*)$', re.M)   # core/ale.ts aleResult
-ALE_END_SAID = re.compile(r'^ALE link to (\S+): (ended|ending: .*|not ended: .*)$', re.M)
-# The caller's call line: where the called station's reply started, beside Twr (core/ale.ts replyText; docs/ale-link.md,
-# "The reply's start"), or the line's words for none (core/ale.ts NO_REPLY_START).
-REPLY_START = re.compile(r'; reply started (-?\d+(?:\.\d+)?) ms after the call \(Twr (\d+(?:\.\d+)?|\?)(?: ms)?'
-                         r'(?:; (reads early by at most (\d+(?:\.\d+)?) ms|may read early, not bounded))?'
-                         r'(?:; measured late: ([^;)]*))?'
-                         r'(?:; not counted: ([^)]*))?\)')
-NO_REPLY_START = 'reply start: not given by the station controller'
-# The late terms the controller measured, as the call line names them (core/ale.ts MEASURED_TX_START, MEASURED_RX_PATH):
-# the reply's start reads late by each, and the verdict takes off only these (docs/ale-link.md, "The reply's start").
-MEASURED_TERMS = {"the call's player start-up to its sound card's start": 'tx_start',
-                  'the receive path from its capture to ale-link': 'rx_path'}
+# The ALE ANSWER step's result on the help line (core/steps.ts stepResult; Steps.tsx steps-say.*), by its entry:
+# done, not done, or does not apply here. Each names the step by its label ({name} or {label}).
+STEP_RESULTS = {'step.done': 'done', 'step.not-done-why': 'not done', 'steps-say.no-ale': 'not done',
+                'steps-say.no-service': 'not done', 'steps-say.training': 'not done',
+                'steps-say.no-apply': 'does not apply here'}
+STEP_STATE_GRANTED, STEP_NOT_HERE, STATE_NEXT = 'step.state-granted', 'step.not-here', 'steps-col.state-next'
+# The ALE call's result on the help line (core/ale.ts aleResult; BOOK's refusals), and the end's (Book.tsx askAleEnd).
+PLACED_TAGS = ('ale.placed-calling', 'ale.placed-waiting')
+NOT_PLACED_TAGS = ('ale.not-placed', 'book-ale-call.no-service', 'book-ale-call.refused-why', 'confirm.ale-not-placed-lost')
+ENDED_TAGS = ('book-ale-end.ended', 'book-ale-end.ending')
+NOT_ENDED_TAGS = ('book-ale-end.failed',)
+# BOOK's line for a call placed here (core/ale.ts callLine), by its entry: the call's state.
+CALL_STATES = (('ale.call-linked', 'linked'), ('ale.call-calling', 'calling'), ('ale.call-waiting-why', 'waiting'),
+               ('ale.call-waiting', 'waiting'), ('ale.call-failed', 'failed'), ('ale.call-ended-why', 'ended'),
+               ('ale.call-ended', 'ended'))
+# BOOK's line for a call to this station (core/ale.ts answerLine), by its entry: what became of it.
+ANSWER_RESULTS = (('ale.answer-refused', 'refused'), ('ale.answer-linked', 'linked'), ('ale.answer-failed', 'failed'),
+                  ('ale.answer-ended-why', 'ended'), ('ale.answer-ended', 'ended'))
+# The late terms the controller measured, by the entry that names each on the call line (core/ale.ts measuredTxStart,
+# measuredRxPath): the reply's start reads late by each, and the verdict takes off only these (docs/ale-link.md, "The
+# reply's start").
+MEASURED_TAGS = {'ale.measured-tx-start': 'tx_start', 'ale.measured-rx-path': 'rx_path'}
+# This walker's own words for each measured term in what it writes (measured_text); not read from any screen.
 MEASURED_WORDS = {'tx_start': "the call's player start-up", 'rx_path': 'the receive path'}
-# The called station's answer line (core/ale.ts answerLine, answerTiming; docs/ale-link.md, "The answer's timing").
-ANSWER_TIMING = '; the answer: '
+NUM = r'-?\d+(?:\.\d+)?'
 # T1's stand: how far A's BOOK value may lie from the stand's air records, once the measured start-up of A's player
 # (tx_start: its aplay record's end less gale-key's played_end) is taken off (docs/ale-link.md, "The reply's start",
 # "On the T1 stand"). Early: the decoder's half-symbol alignment, the one early term. Late: the air's 10 ms blocks (a
@@ -3252,11 +4009,26 @@ ROW_PRESSES = 64   # ArrowDown presses at most, looking for a row
 BOOK_READ_S = 2.5  # BOOK reads ale_calls every 2 s (settings/Book.tsx ALE_POLL_MS): one read past it
 # MAIN's ALE link line (screens/main/link.ts linkRows; docs/ale-link.md, "MAIN's link line"): MIL-STD-188-141B Appendix A,
 # A.5.5.3.4, the operator alerted on the link at both ends; A.5.5.3.5, its end. JITC's 141B conformance test procedure,
-# Subtest 35 (Table C-35.1 steps 5 and 6, references 135 and 136).
-MAIN_LINK = re.compile(r'^ALE link (up|ended|failed): (\S+) \((this station called|it called this station)\) on (\S+) \((\S+)\)'
-                       r'(?: (?:since|at) (\S+))?(?:: (.*))?$')
+# Subtest 35 (Table C-35.1 steps 5 and 6, references 135 and 136). Each line is its own element: main-ale-up,
+# main-ale-calling, main-ale-end, main-ale-none. The new profile keeps the link on the status strip only (st-link, read
+# from ale_calls) and MAIN's Call panel shows the last call (main-last-call: the peer, the role, the channel and the end);
+# docs/ui-review/PLAN.md, Phase 7, MAIN B. The strip's own link is the controller's view there; in classic it is
+# status.link's, so classic's MAIN lines are read as before and the strip is read only beside a last-call line.
+MAIN_LINK_TIDS = ('main-ale-up', 'main-ale-calling', 'main-ale-end', 'main-ale-none', 'main-last-call', 'st-link')
+# The roles this walker names (main_link_walk's role), each by the entry MAIN's line draws for it (main-ale-role.*).
+ROLES = {'this station called': 'main-ale-role.caller', 'it called this station': 'main-ale-role.called'}
 MAIN_LINK_S = 15   # MAIN reads ale_calls every 2 s (Main.tsx MAIN_ALE_MS): a change shows within this
 MAIN_END_S = 45    # the called end: the caller's TWAS ends it at once, else its own Twa (30 s, ale-link --twa-ms)
+
+
+class Shown(str):
+    """A line the screen shows, as its words, with what was read of it by tag: tid (its testid), tag (the sheet entry
+    it shows, or None), what (the entry's meaning here: a call's state, an answer's result, 'link'), slots."""
+
+    def __new__(cls, text, tid='', tag=None, what=None, slots=None):
+        s = super().__new__(cls, text)
+        s.tid, s.tag, s.what, s.slots = tid, tag, what, dict(slots or {})
+        return s
 
 
 class NoKeyPath(Exception):
@@ -3283,12 +4055,82 @@ def ale_calls_read(io):
     return r
 
 
+def link_sources(io):
+    """UI review Phase 3, Task 3.1 (E2): the core's three answers to "linked", read back to back, read only:
+    status.link (greybeard-ale's scanner link state, from the core's --link-socket), status.linked (the controller's
+    list as the core's status carries it, when it does) and ale_calls.linked (the station controller's own view).
+    Returns (agree, lines): agree is whether the peers each names are the same set; lines are the evidence."""
+    st = io.api({'cmd': 'status'})
+    if not st.get('ok'):
+        raise DriverError(f'{io.station}: status did not answer ok ({mask(str(st.get("error")))})')
+    calls = ale_calls_read(io)
+    link = st.get('link')
+    link_up = None
+    if isinstance(link, dict):
+        link_up = sorted(str(x.get('station')) for x in link.get('stations') or [] if x.get('up'))
+    top = st.get('linked')
+    top_up = sorted(str(x.get('to') or x.get('station') or x) for x in top) if isinstance(top, list) else None
+    ale_up = sorted(str(x.get('to')) for x in calls.get('linked') or [])
+    lines = [f"status.link: {'null' if link is None else 'reachable ' + str(link.get('reachable')) + ', source ' + repr(link.get('source')) + ', links_reported ' + str(link.get('links_reported')) + ', up ' + str(link_up)}",
+             f"status.linked: {'absent' if top is None else top_up}",
+             f"ale_calls.linked: {ale_up} (roles {sorted(str(x.get('role')) for x in calls.get('linked') or [])})"]
+    agree = link_up == ale_up
+    lines.append(f"status.link and ale_calls.linked {'agree' if agree else 'DISAGREE'}")
+    return agree, lines
+
+
+def made_up_key_tape(net, tape, now):
+    """A made-up plain key tape (pna-aes, version 1, the core's keys.cpp format_tape) current today: three daily keys
+    from 00:00Z today. The secrets are hashes of a fixed phrase: no real key material, the same on every run."""
+    def tt(t):
+        return time.strftime('%Y%m%d%H%M', time.gmtime(t)) + 'Z'
+    day = now - now % 86400
+    body = ('PNA KEY TAPE 1\n# Key tape for one net. Handle it like the keys it holds: copy it only to the\n'
+            '# stations of this net, and destroy every copy when its last key has ended.\n'
+            f'net {net}\ntape {tape}\nmade {tt(now - now % 60)}\nperiod-hours 24\n# COMPLIANCE:CNSA 2.0 COMPLIANT\n')
+    for i in range(3):
+        ind = f'{tape}{i + 1:02d}'
+        secret = hashlib.sha256(f'greybeard-ale T1 made-up key {ind}'.encode()).hexdigest()
+        body += f'key {ind} {tt(day + i * 86400)} {tt(day + (i + 1) * 86400)} {secret}\n'
+    return body + 'end ' + hashlib.sha256(body.encode()).hexdigest() + '\n'
+
+
+def key_tape_reads(io, now=None):
+    """UI review Phase 3, Task 3.2 (E5): load a made-up tape current today, read rally_status.keys_now and keys_list
+    (no key material in either), then wipe the tape. Returns (ok, lines): ok is that the calls answered; whether the
+    key came into keys_now is the measurement, never a gate."""
+    now = int(now or time.time())
+    tape = 'TQZ'
+    imp = io.api({'cmd': 'key_import', 'text': made_up_key_tape('T1 MADE-UP NET', tape, now)})
+    lines = [f"key_import: ok {imp.get('ok')}, added {imp.get('added')}, already {imp.get('already')}, expired "
+             f"{imp.get('expired')}, compliance {imp.get('compliance')!r}" + ('' if imp.get('ok') else f", error {imp.get('error')}")]
+    try:
+        if not imp.get('ok'):
+            return False, lines
+        keys = io.api({'cmd': 'keys_list'})
+        rally = io.api({'cmd': 'rally_status'})
+        if not (keys.get('ok') and rally.get('ok')):
+            return False, lines + [f"keys_list ok {keys.get('ok')}, rally_status ok {rally.get('ok')}"]
+        for k in keys.get('keys') or []:
+            lines.append(f"keys_list: {k.get('indicator')} net {k.get('net')!r} state {k.get('state')!r} from/until "
+                         f"{k.get('from')}/{k.get('until')} usable {k.get('usable')}")
+        now_ind = [k.get('indicator') for k in rally.get('keys_now') or []]
+        lines.append(f"rally_status.keys_now: {now_ind} (at {time.strftime('%Y-%m-%d %H:%MZ', time.gmtime(now))}; the made-up "
+                     f"tape's key for today is {tape}01)")
+        lines.append(f"{tape}01 {'is' if tape + '01' in now_ind else 'is NOT'} in keys_now")
+        return True, lines
+    finally:
+        z = io.api({'cmd': 'key_zeroize', 'which': tape})
+        lines.append(f"key_zeroize {tape}: ok {z.get('ok')}, zeroized {z.get('zeroized')}")
+
+
 def _to_settings(drv, press):
     """From MAIN, Operate to SETTINGS, as pick_services goes: F8, F10, x."""
-    _wait_screen(drv, lambda t: kiosk_state(t) == ('MAIN', 'Operate'), 20, 'the kiosk on MAIN, Operate')
-    for k, rx in (('F8', r'^Station setup$'), ('F10', r'^MAIN$'), ('x', r'^SETTINGS$')):
+    _wait_screen(drv, on_screen('MAIN', 'Operate'), 20, 'the kiosk on MAIN, Operate')
+    for k, ok, what in (('F8', in_layer('Station setup'), 'Station setup'), ('F10', on_screen('MAIN'), 'MAIN'),
+                        ('x', on_screen('SETTINGS'), 'SETTINGS')):
         press(k)
-        _wait_rx(drv, rx, 10)
+        _wait_screen(drv, ok, 10, what)
 
 
 def _walk(drv, steps):
@@ -3321,8 +4163,50 @@ def keep_screen(e, drv):
             pass
 
 
+
+
+def help_line(text):
+    """The help line's element (frame/parts.tsx HelpLine: help-line), or None while a question hides it."""
+    return next(iter(tagged(text, 'help-line')), None)
+
+
+_REFUSALS = {}
+
+
+def refusal_tags():
+    """The confirmer's refusal entries (confirm/controller.ts): every entry whose words open with its {refused} slot,
+    the refused act's own words, in any profile."""
+    key = _sheet.WEB
+    if key not in _REFUSALS:
+        _REFUSALS[key] = sorted({tag for p in _sheet.profiles() for tag, w in _sheet.text_table(p).items()
+                                 if w.startswith('{refused}')})
+    return _REFUSALS[key]
+
+
+def refused_by(el, refused_tag, slots=None):
+    """Whether the element shows the confirmer's refusal of an act whose refused words are entry `refused_tag`: one
+    of refusal_tags() with that entry, its slots as given (a value, or a callable giving a regex source per profile),
+    in its {refused} slot, read from the line's start."""
+    sl = {k: (v if callable(v) else re.escape(str(v))) for k, v in (slots or {}).items()}
+    sub = {'refused': lambda p: _sheet.regex(refused_tag, p, sl)}
+    return any(shows(el, tag, sub, full=False) for tag in refusal_tags())
+
+
+def _select_where(drv, press, ok, what):
+    """Home, then ArrowDown until the selected row (a tagged element in the selected row) satisfies ok(element);
+    the screen's text. None found: a DriverError."""
+    press('Home')
+    for _ in range(ROW_PRESSES):
+        text = drv.do({'op': 'text', 'wait': 0.4})['text']
+        if any(ok(e) for e in screen_tags(text) if e['sel']):
+            return text
+        press('ArrowDown')
+    raise DriverError(mask(f'no row {what} on the screen after {ROW_PRESSES} rows'))
+
+
 def _select_row(drv, press, has, what):
-    """Home, then ArrowDown until a selected row satisfies has(line); the line. None found: a DriverError."""
+    """Home, then ArrowDown until a selected row's text (a value it holds: an id, an address) satisfies has(line);
+    the line. None found: a DriverError."""
     press('Home')
     for _ in range(ROW_PRESSES):
         text = drv.do({'op': 'text', 'wait': 0.4})['text']
@@ -3334,10 +4218,22 @@ def _select_row(drv, press, has, what):
 
 
 def _answer_y(drv, press, question):
-    """The question open (its text matches question), then the keyboard y after the arming time."""
-    _wait_screen(drv, lambda t: question in t and QUESTION_OPEN.search(t), ALE_STEP_S, mask(f'the question "{question}"'))
+    """The question open (question_shows: an entry and its slots, or the core's own words), then the keyboard y after
+    the arming time."""
+    what = question if isinstance(question, str) else question[0]
+    _wait_screen(drv, lambda t: question_shows(t, question), ALE_STEP_S, mask(f'the question "{what}"'))
     time.sleep(ARM_S)
     press('y')
+
+
+def ale_line(text):
+    """SETTINGS' ALE answers line (parity/Settings.tsx settings-ale), by the entry its state word draws: 'ON'
+    (settings-ale.on), 'off' (settings-ale.off), or None when the screen shows no such line."""
+    for e in tagged(text, inside='settings-ale'):
+        for tag, got in (('settings-ale.on', 'ON'), ('settings-ale.off', 'off')):
+            if e['id'] == tag:
+                return got
+    return None
 
 
 def ale_answers_walk(io, drv):
@@ -3349,16 +4245,15 @@ def ale_answers_walk(io, drv):
         end = time.time() + ALE_LINE_S
         while True:
             text = drv.do({'op': 'text', 'wait': 1})['text']
-            if ALE_LINE.search(text) or time.time() > end:
+            if ale_line(text) or time.time() > end:
                 break
-        m = ALE_LINE.search(text)
-        if not m:
+        got = ale_line(text)
+        if not got:
             row = ale_row(io)
             if row.get('applies') is False:
                 raise NotApplicable(mask(str(row.get('why') or 'not applicable')))
             raise DriverError(mask(f'{io.station}: SETTINGS shows no ALE answers line, and steps reads the ALE ANSWER '
                                    f'row as applying ({row.get("why") or "no reason"})'))
-        got = 'ON' if m.group(1) in ALE_ON else 'off'   # the sheet's words, returned as this walk's 'ON' or 'off'
         if got == 'ON' and ale_row(io).get('ok') is not True:
             raise DriverError(mask(f'{io.station}: SETTINGS reads ALE answers ON, and steps does not read ALE ANSWER '
                                    f'as granted'))
@@ -3366,145 +4261,246 @@ def ale_answers_walk(io, drv):
     return _walk(drv, steps)
 
 
+def has_row(text, rid):
+    """Whether a list row whose data-id is rid is on the screen."""
+    return any(e['rid'] == rid and e['row'] for e in screen_tags(text))
+
+
+def step_state(text, rid):
+    """The State a STEPS row (data-id rid) shows, by its entry (core/steps.ts stateText, Steps.tsx steps-col.state-next):
+    'granted' (step.state-granted), 'not here' (step.not-here), 'other', or None when the row is not shown."""
+    cells = [e for e in screen_tags(text) if e['rid'] == rid and e['row'] and e['tid'] == 'msg-list-cell']
+    if not cells:
+        return None
+    for c in cells:
+        for tag, got in ((STEP_STATE_GRANTED, 'granted'), (STEP_NOT_HERE, 'not here')):
+            if shows(c, tag) is not None:
+                return got
+            nxt = shows(c, STATE_NEXT)
+            if nxt and is_words(nxt.get('state'), tag):
+                return got
+    return 'other'
+
+
+def step_label_re(step):
+    """A regex source for {name}/{label}: the step's label as each profile draws it (step.label.<step>)."""
+    return lambda p: re.escape(_sheet.words(f'step.label.{step}', profile=p))
+
+
+def step_result(text, step=ALE_ROW):
+    """The step's result on the help line, by its entry (STEP_RESULTS, or the confirmer's refusal of the step's
+    question, steps-spec.refused), naming the step by its label: ('done' | 'not done' | 'does not apply here', the
+    line), or None."""
+    h = help_line(text)
+    if h is None:
+        return None
+    label = step_label_re(step)
+    for tag, got in STEP_RESULTS.items():
+        if shows(h, tag, {'name': label, 'label': label}):
+            return got, h['text']
+    if refused_by(h, 'steps-spec.refused', {'label': label}):
+        return 'not done', h['text']
+    return None
+
+
 def ale_steps_walk(io, drv):
     """ALE ANSWER granted in STEPS, as --fresh walks DUMMY LOAD (Alex, 2026-11-30: "it should grant ale like we
-    grant dummy load"): SETTINGS > STEPS (p), the ALE ANSWER row (Home, ArrowDown), Enter, the controller's
-    question, the typed answer ALE ANSWER and Enter, then y; the screen's line says done, the row reads granted,
-    and steps confirms it. A row already granted: nothing is pressed on it. Returns ('granted' or 'already',
-    the keys pressed). A row that does not apply: NotApplicable with the row's why. Any other failure, STEPS
-    with no such row among them: a DriverError naming what the screen showed."""
+    grant dummy load"): SETTINGS > STEPS (p), the ALE ANSWER row (Home, ArrowDown to data-id ale_answer), Enter, the
+    controller's question, the typed answer ALE ANSWER and Enter, then y; the screen's line says done, the row reads
+    granted, and steps confirms it. A row already granted: nothing is pressed on it. Returns ('granted' or
+    'already', the keys pressed). A row that does not apply: NotApplicable with the row's why. Any other failure,
+    STEPS with no such row among them: a DriverError naming what the screen showed."""
     def steps(press):
         _to_settings(drv, press)
         press('p')
-        _wait_rx(drv, r'^STEPS$', 10)
-        text = _wait_screen(drv, lambda t: 'Dummy load confirmed (DUMMY LOAD)' in t, STEPS_ROWS_S, 'the STEPS rows')
-        if not ALE_STEPS_ROW.search(text):
+        _wait_screen(drv, on_screen('STEPS'), 10, 'STEPS')
+        text = _wait_screen(drv, lambda t: has_row(t, DUMMY_ROW), STEPS_ROWS_S, 'the STEPS rows')
+        if not has_row(text, ALE_ROW):
             raise DriverError('STEPS shows no ALE ANSWER row (a gale-web older than the row)')
-        row = _select_row(drv, press, lambda x: ALE_ROW_LABEL in x, 'ALE ANSWER')
-        if 'does not apply here' in row:
+        text = _select_where(drv, press, lambda e: e['rid'] == ALE_ROW, 'ALE ANSWER')
+        state = step_state(text, ALE_ROW)
+        if state == 'not here':
             raise NotApplicable(mask(str(ale_row(io).get('why') or 'not applicable')))
-        if ALE_ROW_GRANTED.match(row.split(ALE_ROW_LABEL, 1)[1].strip()):
+        if state == 'granted':
             if ale_row(io).get('ok') is not True:
                 raise DriverError(mask(f'{io.station}: STEPS reads ALE ANSWER granted, and steps does not'))
             return 'already'
         press('Enter')
-        _wait_screen(drv, lambda t: ALE_ANSWER_ASKS in t or ALE_STEP_DONE.search(t), ALE_STEP_S,
+        _wait_screen(drv, lambda t: question_shows(t, ALE_ANSWER_ASKS) or step_result(t), ALE_STEP_S,
                      'the ALE ANSWER question')
-        said = ALE_STEP_DONE.search(drv.do({'op': 'peek'})['text'])
+        said = step_result(drv.do({'op': 'peek'})['text'])
         if said:  # refused before any question: the screen's line says why
-            raise DriverError(mask(f'STEPS: {said.group(0)}'))
+            raise DriverError(mask(f'STEPS: {said[1]}'))
         press(f'text:{ALE_ANSWER_TYPED}')
         press('Enter')
         _answer_y(drv, press, ALE_ANSWER_ASKS)
-        text = _wait_screen(drv, lambda t: ALE_STEP_DONE.search(t) and not QUESTION_OPEN.search(t), ALE_STEP_S,
+        text = _wait_screen(drv, lambda t: step_result(t) and not question_open(t), ALE_STEP_S,
                             'the ALE ANSWER step\'s result line')
-        said = ALE_STEP_DONE.search(text).group(1)
-        if said != 'done':
-            raise DriverError(mask(f'STEPS: ALE answers granted (ALE ANSWER): {said}'))
-        _wait_screen(drv, lambda t: any(ALE_ROW_LABEL in x and ALE_ROW_GRANTED.match(x.split(ALE_ROW_LABEL, 1)[1].strip())
-                                        for x in t.splitlines()), 15, 'the ALE ANSWER row to read granted')
+        said = step_result(text)
+        if said[0] != 'done':
+            raise DriverError(mask(f'STEPS: {said[1]}'))
+        _wait_screen(drv, lambda t: step_state(t, ALE_ROW) == 'granted', 15, 'the ALE ANSWER row to read granted')
         if ale_row(io).get('ok') is not True:
             raise DriverError(mask(f'{io.station}: STEPS said ALE ANSWER done, and steps does not read it granted'))
         return 'granted'
     return _walk(drv, steps)
 
 
+def ale_panel(text):
+    """BOOK's ALE panel (Book.tsx book-ale): ('control', None) when it shows a station's ALE link control,
+    ('none', why) when it shows none (book-ale-control.none), ('unread', the line) when the calls cannot be read
+    (book-ale-why), or None while it shows nothing yet."""
+    c = next(iter(tagged(text, 'book-ale-control')), None)
+    if c is not None:
+        none = shows(c, 'book-ale-control.none')
+        if none is not None:
+            return 'none', none.get('why') or c['text']
+        return 'control', None
+    w = next(iter(tagged(text, 'book-ale-why')), None)
+    return ('unread', w['text']) if w is not None else None
+
+
 def _to_book(drv, press):
-    """From home to SETTINGS > BOOK (b), and its ALE panel read: (the panel's line, its why when no ALE link control)."""
+    """From home to SETTINGS > BOOK (b), and its ALE panel read: (the screen's text, its why when no ALE link control)."""
     _to_settings(drv, press)
     press('b')
-    _wait_rx(drv, BOOK_HEAD, 10)
-    text = _wait_screen(drv, lambda t: ALE_PANEL.search(t) or 'ALE calls: ' in t, 15, 'BOOK\'s ALE panel')
-    m = ALE_PANEL.search(text)
-    if not m:
-        raise DriverError(mask(f'BOOK: {next(x for x in text.splitlines() if x.startswith("ALE calls: "))}'))
-    return text, m.group(2)
+    _wait_screen(drv, on_screen('BOOK'), 10, 'BOOK')
+    text = _wait_screen(drv, ale_panel, 15, 'BOOK\'s ALE panel')
+    kind, why = ale_panel(text)
+    if kind == 'unread':
+        raise DriverError(mask(f'BOOK: {why}'))
+    return text, why if kind == 'none' else None
+
+
+def _head(to):
+    """A call line's {head} (core/ale.ts callLine): ale.call-head-placed, to `to` (any address when None), its
+    placed time a group, 'at'."""
+    addr = re.escape(to) if to is not None else r'\S+'
+    return lambda p: _sheet.regex('ale.call-head-placed', p, {'to': f'(?P<to>{addr})', 'at': r'(?P<at>\S+)'})
+
+
+def call_line(el_or_text, to=None):
+    """A BOOK call line (book-ale-call; core/ale.ts callLine) read by its entry: a Shown with what (the call's state:
+    linked, calling, waiting, failed or ended), slots (to, at: when it was placed, ...), or None when it is not a line
+    for a call to `to` placed here."""
+    el = el_or_text if isinstance(el_or_text, dict) else {'id': '', 'text': el_or_text, 'tid': 'book-ale-call'}
+    for tag, state in CALL_STATES:
+        got = shows(el, tag, {'head': _head(to)})
+        if got:
+            return Shown(el['text'], el.get('tid', ''), tag, state, got)
+    return None
 
 
 def _call_lines(text, to):
-    """BOOK's lines for calls placed to `to`, newest first: [(placed, state and why)] (core/ale.ts callLine)."""
-    return re.findall(rf'^ALE call to {re.escape(to)} \(placed (\S+)\): (.*)$', text, re.M)
+    """BOOK's lines for calls placed to `to`, newest first: [Shown] with .what its state and .slots['at'] when placed."""
+    return [x for x in (call_line(e, to) for e in tagged(text, 'book-ale-call')) if x is not None]
 
 
-# BOOK l's pick of channel (gale-web screens/settings/Book.tsx PICK_DEFAULT): its first row, the call where it would
-# go without a pick (the controller's send channel). Alex, 2026-12-01: "BOOK picks the channel".
-PICK_DEFAULT = "the radio's channel, as now"
-PICK_PANEL = 'The channel for the ALE call'
+def ale_placed(text, to):
+    """The ALE call's result on the help line: ('placed', line) (ale.placed-calling, ale.placed-waiting), ('not
+    placed', line) (ale.not-placed, BOOK's refusals and the confirmer's of the call), or None."""
+    h = help_line(text)
+    if h is None:
+        return None
+    slots = {'to': re.escape(to)}
+    if any(shows(h, tag, slots) for tag in PLACED_TAGS):
+        return 'placed', h['text']
+    if any(shows(h, tag, slots) for tag in NOT_PLACED_TAGS) or refused_by(h, 'book-ale-call.not-placed', {'to': to}):
+        return 'not placed', h['text']
+    return None
 
 
 def ale_call_walk(io, drv, to, cap_s=None, channel=None):
     """The ALE call to the address `to`, placed from this kiosk (drv): SETTINGS > BOOK (b), the row that holds
     `to` (Home, ArrowDown), l, the pick of channel (BOOK picks the channel: Home, then ArrowDown to the row of
-    `channel`, or the first row, the radio's channel as now, when none is given; Enter), the question "Place an
-    ALE call to <to>?", then y; the screen says placed, and the
-    ALE panel's line for this call is read until it is linked or failed (or cap_s passes). Returns (('linked' or
-    'failed', the screen's line), the keys pressed). The core's ale_calls is read to confirm the line. No ALE link
-    control on this station: NotApplicable with the panel's why. Refused before or after the y: a DriverError
-    with the screen's words. cap_s: ALE_CALL_S when not given."""
+    `channel`, or the first row, the radio's channel as now, when none is given; Enter), the question
+    book-ale-call.ask naming `to`, then y; the screen says placed, and the ALE panel's line for this call is read
+    until it is linked or failed (or cap_s passes). Returns (('linked' or 'failed', the screen's line), the keys
+    pressed). The core's ale_calls is read to confirm the line. No ALE link control on this station: NotApplicable
+    with the panel's why. Refused before or after the y: a DriverError with the screen's words. cap_s: ALE_CALL_S
+    when not given."""
     cap_s = cap_s or ALE_CALL_S
+    question = ('book-ale-call.ask', {'to': to})
 
     def steps(press):
         text, none = _to_book(drv, press)
         if none is not None:
             raise NotApplicable(mask(none))
-        before = {p for p, _ in _call_lines(text, to)}
+        before = {x.slots.get('at') for x in _call_lines(text, to)}
         _select_row(drv, press, lambda x: f' {to} ' in f' {x} ', f'holding {to}')
         press('l')
-        text = _wait_screen(drv, lambda t: PICK_PANEL in t or re.search(r'^ALE call(?: to \S+)?: not placed: ', t, re.M),
-                            ALE_STEP_S, 'the pick of channel')
-        if PICK_PANEL in text:
-            want = channel or PICK_DEFAULT
-            _select_row(drv, press, lambda x: (x.strip() == want) if channel else (PICK_DEFAULT in x),
-                        f'for the channel {want}')
+        text = _wait_screen(drv, lambda t: tagged(t, 'book-ale-pick-title') or question_shows(t, question)
+                            or ale_placed(t, to), ALE_STEP_S, 'the pick of channel')
+        if tagged(text, 'book-ale-pick-title'):   # the pick's panel (Book.tsx book-ale-pick) is open
+            want = channel or ''   # the first row, the radio's channel as now, has the data-id ''
+            _select_where(drv, press, lambda e: e['row'].startswith('book-ale-pick-list-row-') and e['rid'] == want,
+                          f'for the channel {channel or "as now"}')
             press('Enter')
-        question = f'Place an ALE call to {to}?'
-        text = _wait_screen(drv, lambda t: question in t or re.search(rf'^ALE call(?: to {re.escape(to)})?: not placed: ', t, re.M),
-                            ALE_STEP_S, mask(f'the question "{question}"'))
-        refused = re.search(r'^ALE call(?: to \S+)?: not placed: .*$', text, re.M)
-        if refused and question not in text:
-            raise DriverError(mask(f'BOOK: {refused.group(0)}'))
+        text = _wait_screen(drv, lambda t: question_shows(t, question) or ale_placed(t, to), ALE_STEP_S,
+                            mask(f'the question {question[0]} ({to})'))
+        if not question_shows(text, question):
+            raise DriverError(mask(f'BOOK: {ale_placed(text, to)[1]}'))
         _answer_y(drv, press, question)
-        text = _wait_screen(drv, lambda t: ALE_PLACED.search(t) and not QUESTION_OPEN.search(t), ALE_STEP_S,
+        text = _wait_screen(drv, lambda t: ale_placed(t, to) and not question_open(t), ALE_STEP_S,
                             'the ALE call\'s result line')
-        said = ALE_PLACED.search(text).group(0)
-        if ': not placed: ' in said:
-            raise DriverError(mask(f'BOOK: {said}'))
+        said = ale_placed(text, to)
+        if said[0] != 'placed':
+            raise DriverError(mask(f'BOOK: {said[1]}'))
 
         def done(t):
-            new = [(p, s) for p, s in _call_lines(t, to) if p not in before]
-            return new and re.match(r'(linked|failed|ended)\b', new[0][1])
+            new = [x for x in _call_lines(t, to) if x.slots.get('at') not in before]
+            return new and new[0].what in ('linked', 'failed', 'ended')
         try:
             text = _wait_screen(drv, done, cap_s, mask(f'the call to {to} to link or fail'))
         except DriverError:
-            last = [(p, s) for p, s in _call_lines(drv.do({'op': 'peek'})['text'], to) if p not in before]
+            last = [x for x in _call_lines(drv.do({'op': 'peek'})['text'], to) if x.slots.get('at') not in before]
             raise DriverError(mask(f'BOOK: the call to {to} did not link or fail in {cap_s} s: '
-                                   f'{last[0][1] if last else "no line for it"}')) from None
-        placed, line = next((p, s) for p, s in _call_lines(text, to) if p not in before)
-        state = line.split(':', 1)[0].split()[0]
+                                   f'{last[0] if last else "no line for it"}')) from None
+        line = next(x for x in _call_lines(text, to) if x.slots.get('at') not in before)
+        state = line.what
         # The core's read, to confirm what the screen showed.
         got = next((c for c in ale_calls_read(io).get('calls') or [] if c.get('to') == to), {})
         if got.get('state') != state:
             raise DriverError(mask(f'BOOK reads the call {state}, and ale_calls reads it {got.get("state")}'))
-
-        return state, f'ALE call to {to} (placed {placed}): {line}'
+        return state, line
     return _walk(drv, steps)
 
 
+def _reply_slots():
+    """ale.reply's slots as regex sources, each profile's own (core/ale.ts replyText): ms, twr (None for '?'),
+    early (None for a start that may read early unbounded), late (the measured late terms), not (the terms not
+    counted)."""
+    def opt(tag, slots):
+        return lambda p: '(?:%s)?' % _sheet.regex(tag, p, slots)
+    return {
+        'ms': f'(?P<ms>{NUM})',
+        'twr': lambda p: '(?:%s|%s)' % (_sheet.regex('ale.ms', p, {'ms': f'(?P<twr>{NUM})'}), _sheet.regex('ale.unknown', p)),
+        'early': lambda p: '(?:%s|%s)' % (_sheet.regex('ale.early-by', p, {'ms': f'(?P<early>{NUM})'}),
+                                          _sheet.regex('ale.early-unbounded', p)),
+        'late': opt('ale.measured-late', {'late': r'(?P<late>[^;)]*)'}),
+        'not': opt('ale.not-counted', {'not': r'(?P<not>[^)]*)'}),
+    }
+
+
 def reply_start(line):
-    """The reply's start a BOOK call line shows: {'ms', 'twr' (None when the line shows '?'), 'early', 'measured'
-    ({term: ms} for the late terms the controller measured, MEASURED_TERMS), 'not' (the words of the terms not
-    counted)}, or None when the line shows none."""
-    m = REPLY_START.search(line or '')
+    """The reply's start a BOOK call line shows (its ale.reply part): {'ms', 'twr' (None when the line shows the
+    unknown word), 'early', 'measured' ({term: ms} for the late terms the controller measured, MEASURED_TAGS), 'not'
+    (the words of the terms not counted)}, or None when the line shows none."""
+    m = _sheet.match('ale.reply', line or '', _reply_slots(), full=False, search=True)
     if not m:
         return None
+    p = m['_profile']
     measured = {}
-    for item in (m.group(5) or '').split(', '):
-        x = re.fullmatch(r'(.+) (\d+(?:\.\d+)?) ms', item.strip())
-        if x and x.group(1) in MEASURED_TERMS:
-            measured[MEASURED_TERMS[x.group(1)]] = float(x.group(2))
-    return {'ms': float(m.group(1)), 'twr': None if m.group(2) == '?' else float(m.group(2)),
-            'early': float(m.group(4)) if m.group(4) else None, 'measured': measured,
-            'not': [x.strip() for x in (m.group(6) or '').split(',') if x.strip()]}
+    for item in (m.get('late') or '').split(', '):
+        x = _sheet.match('ale.measured-term', item.strip(), {'ms': f'(?P<ms>{NUM})'})
+        if not x:
+            continue
+        for tag, key in MEASURED_TAGS.items():
+            if x['words'] == _sheet.words(tag, profile=p):
+                measured[key] = float(x['ms'])
+    return {'ms': float(m['ms']), 'twr': float(m['twr']) if m.get('twr') else None,
+            'early': float(m['early']) if m.get('early') else None, 'measured': measured,
+            'not': [x.strip() for x in (m.get('not') or '').split(',') if x.strip()]}
 
 
 def measured_text(measured):
@@ -3519,7 +4515,7 @@ def reply_verdict(line):
     fails; a line that shows none fails, naming what is missing."""
     r = reply_start(line)
     if r is None:
-        said = NO_REPLY_START if NO_REPLY_START in (line or '') else 'no reply start on the line'
+        said = next((w for w in sheet_words('ale.no-reply-start') if w in (line or '')), 'no reply start on the line')
         return False, f'the call line shows no reply start ({said}), so the reply window (Twr) is not proven'
     if r['twr'] is None:
         return False, f"the call line shows the reply start, {r['ms']:.1f} ms, and no Twr beside it"
@@ -3546,27 +4542,41 @@ def reply_verdict(line):
                   f"spare){not_counted}")
 
 
+
+def _answer_tail(line):
+    """The {tail} of a BOOK answer line (core/ale.ts answerLine), its answer's timing after the code's '; ', or ''."""
+    el = {'id': '', 'text': line or '', 'tid': 'book-ale-answer'}
+    for tag, _what in ANSWER_RESULTS:
+        got = shows(el, tag)
+        if got and got.get('tail'):
+            return got['tail'][2:] if got['tail'].startswith('; ') else got['tail']
+    return ''
+
+
 def answer_timing(line):
-    """The called station's answer as its BOOK line shows it (core/ale.ts answerTiming): {'phases': [(words, ms)],
-    each from the phase before, 'sum_ms', 'sum_to', 'rx_ms', 'not'}, or None when the line shows none."""
-    i = (line or '').find(ANSWER_TIMING)
-    if i < 0:
+    """The called station's answer as its BOOK line shows it (core/ale.ts answerTiming), read by the sheet's entries:
+    {'phases': [(words, ms)], each from the phase before, 'sum_ms', 'sum_to', 'rx_ms', 'not'}, or None when the line
+    shows none."""
+    tail = _answer_tail(line)
+    parts = tail.split('; ') if tail else []
+    head = _sheet.match('ale.answer', parts[0]) if parts else None
+    if head is None:
         return None
     out = {'phases': [], 'sum_ms': None, 'sum_to': None, 'rx_ms': None, 'not': None}
-    parts = line[i + len(ANSWER_TIMING):].split('; ')
-    for item in parts[0].split(', '):
-        m = re.fullmatch(r'(.+) \+(\d+(?:\.\d+)?) ms', item)
+    for item in head['phases'].split(', '):
+        m = _sheet.match('ale.phase', item, {'ms': f'(?P<ms>{NUM})'})
         if m:
-            out['phases'].append((m.group(1), float(m.group(2))))
+            out['phases'].append((m['words'], float(m['ms'])))
     for part in parts[1:]:
-        m = re.fullmatch(r"(\d+(?:\.\d+)?) ms from the call's decoded end to (.+)", part)
+        m = _sheet.match('ale.answer-sum', part, {'ms': f'(?P<ms>{NUM})'})
         if m:
-            out['sum_ms'], out['sum_to'] = float(m.group(1)), m.group(2)
-        m = re.fullmatch(r"the call's end decoded late by the receive path, at least (\d+(?:\.\d+)?) ms \(.*\)", part)
+            out['sum_ms'], out['sum_to'] = float(m['ms']), m['to']
+        m = _sheet.match('ale.answer-rx', part, {'ms': f'(?P<ms>{NUM})'})
         if m:
-            out['rx_ms'] = float(m.group(1))
-        if part.startswith('not counted: '):
-            out['not'] = part[len('not counted: '):]
+            out['rx_ms'] = float(m['ms'])
+        m = _sheet.match('ale.answer-not-counted', part)
+        if m:
+            out['not'] = m['what']
     return out
 
 
@@ -3613,61 +4623,177 @@ def reply_confirmed(io, to, line):
     return f"BOOK shows the reply start {shown['ms']:.1f} ms, and ale_calls reads {got.get('reply_ms')}"
 
 
+
+def book_line(el):
+    """One line of BOOK's ALE panel read by its entry: a Shown with what 'call' (a call placed here: .slots['state']
+    its state; core/ale.ts callLine), 'link' (book-ale-link: .slots to, role 'called' or 'placed', channel, service)
+    or 'answer' (a call to this station: .slots result, from, why; core/ale.ts answerLine); None for another line."""
+    if el['tid'] == 'book-ale-call':
+        c = call_line(el)
+        return Shown(el['text'], el['tid'], c.tag, 'call', dict(c.slots, state=c.what)) if c else None
+    if el['tid'] == 'book-ale-link':
+        got = shows(el, 'book-ale-link', {'to': r'(?P<to>\S+)', 'channel': r'(?P<channel>\S+)', 'service': r'(?P<service>\S+)'})
+        if got is None:
+            return None
+        role = next((r for r, tag in (('called', 'book-ale-link.called'), ('placed', 'book-ale-link.placed'))
+                     if is_words(got.get('role'), tag)), None)
+        return Shown(el['text'], el['tid'], 'book-ale-link', 'link', dict(got, role=role))
+    if el['tid'] == 'book-ale-answer':
+        for tag, result in ANSWER_RESULTS:
+            got = shows(el, tag, {'from': r'(?P<from>\S+)'})
+            if got:
+                return Shown(el['text'], el['tid'], tag, 'answer', dict(got, result=result))
+    return None
+
+
+def book_links(lines, to=None, role=None):
+    """BOOK's link lines among lines (ale_book_read), to `to` and in `role` ('called' or 'placed') when given."""
+    return [x for x in lines if getattr(x, 'what', None) == 'link' and (to is None or x.slots.get('to') == to)
+            and (role is None or x.slots.get('role') == role)]
+
+
+def book_answers(lines, frm=None, results=None):
+    """BOOK's lines for calls to this station among lines, from `frm` and with a result in `results` when given."""
+    return [x for x in lines if getattr(x, 'what', None) == 'answer' and (frm is None or x.slots.get('from') == frm)
+            and (results is None or x.slots.get('result') in results)]
+
+
 def ale_book_read(io, drv):
-    """BOOK's ALE panel on this kiosk, read only: (its lines, the keys pressed). The lines are every
-    'ALE call ...' and 'Linked to ...' line the panel shows (core/ale.ts callLine, answerLine)."""
+    """BOOK's ALE panel on this kiosk, read only: (its lines, the keys pressed). The lines are each call, link and
+    answer line the panel shows (book-ale-call, book-ale-link, book-ale-answer), as Shown (book_line)."""
     def steps(press):
         text, none = _to_book(drv, press)
         if none is not None:
             raise NotApplicable(mask(none))
         time.sleep(BOOK_READ_S)  # BOOK reads ale_calls every 2 s: one fresh read
         text = drv.do({'op': 'text', 'wait': 1})['text']
-        return [x for x in text.splitlines() if re.match(r'^(ALE call (to|from) |Linked to )', x)]
+        lines = [book_line(e) for e in tagged(text, ('book-ale-call', 'book-ale-link', 'book-ale-answer'))]
+        return [x for x in lines if x is not None]
     return _walk(drv, steps)
 
 
+def ale_end_said(text, to):
+    """The end's result on the help line: ('ended', line) (book-ale-end.ended or .ending), ('not ended', line)
+    (book-ale-end.failed, or the confirmer's refusal of the end), or None."""
+    h = help_line(text)
+    if h is None:
+        return None
+    slots = {'to': re.escape(to)}
+    if any(shows(h, tag, slots) for tag in ENDED_TAGS):
+        return 'ended', h['text']
+    if any(shows(h, tag, slots) for tag in NOT_ENDED_TAGS) or refused_by(h, 'book-ale-end.not-ended', {'to': to}):
+        return 'not ended', h['text']
+    return None
+
+
 def ale_end_walk(io, drv, to):
-    """The call placed here to `to` ended from BOOK: r, the question "End the ALE link to <to>?", then y; the
+    """The call placed here to `to` ended from BOOK: r, the question book-ale-end.ask naming `to`, then y; the
     screen says ended (or ending, the TWAS under way), and the panel shows no link to `to`. Returns (the screen's
     line, the keys pressed)."""
+    question = ('book-ale-end.ask', {'to': to})
+
     def steps(press):
         _to_book(drv, press)
         press('r')
-        question = f'End the ALE link to {to}?'
-        text = _wait_screen(drv, lambda t: question in t or 'nothing to end' in t, ALE_STEP_S, mask(f'the question "{question}"'))
-        if question not in text:
-            raise DriverError('BOOK: no ALE call placed here is up: nothing to end')
+        text = _wait_screen(drv, lambda t: question_shows(t, question) or shows(help_line(t), 'book-say.no-call'),
+                            ALE_STEP_S, mask(f'the question {question[0]} ({to})'))
+        if not question_shows(text, question):
+            raise DriverError(f'BOOK: {help_line(text)["text"]}')
         _answer_y(drv, press, question)
-        text = _wait_screen(drv, lambda t: ALE_END_SAID.search(t) and not QUESTION_OPEN.search(t), ALE_STEP_S,
+        text = _wait_screen(drv, lambda t: ale_end_said(t, to) and not question_open(t), ALE_STEP_S,
                             'the end of the link\'s result line')
-        said = ALE_END_SAID.search(text).group(0)
-        if ': not ended: ' in said:
-            raise DriverError(mask(f'BOOK: {said}'))
-        _wait_screen(drv, lambda t: not re.search(rf'^Linked to {re.escape(to)} ', t, re.M), ALE_CALL_S, mask(f'the link to {to} to end'))
-        return said
+        said = ale_end_said(text, to)
+        if said[0] != 'ended':
+            raise DriverError(mask(f'BOOK: {said[1]}'))
+        _wait_screen(drv, lambda t: not book_links([book_line(e) for e in tagged(t, 'book-ale-link')], to=to),
+                     ALE_CALL_S, mask(f'the link to {to} to end'))
+        return said[1]
     return _walk(drv, steps)
 
 
 def main_link_lines(text):
-    """MAIN's ALE link lines in a screen's text (screens/main/link.ts): every line that starts 'ALE link' or 'ALE calling'."""
-    return [x for x in text.splitlines() if re.match(r'^ALE (link\b|calling )', x)]
+    """MAIN's ALE link lines (screens/main/link.ts linkRows): the words of each main-ale-up, main-ale-calling,
+    main-ale-end and main-ale-none element."""
+    return [e['text'] for e in tagged(text, MAIN_LINK_TIDS)]
+
+
+def _one_of(tags, name):
+    """A regex source for a slot that is one of `tags`' words in that profile, as the named group `name`."""
+    return lambda p: '(?P<%s>%s)' % (name, '|'.join(re.escape(_sheet.words(t, profile=p)) for t in tags))
+
+
+def _opt(tag, slots):
+    return lambda p: '(?:%s)?' % _sheet.regex(tag, p, slots)
+
+
+def main_link(el):
+    """One MAIN link line read by its entry (screens/main/link.ts): {'state' ('up', 'ended' or 'failed'), 'peer',
+    'role' (this walker's name of it, ROLES), 'channel', 'service', 'time', 'why'}, or None for another line."""
+    where = lambda p: _sheet.regex('main-ale-where', p, {'channel': r'(?P<channel>\S+)', 'service': r'(?P<service>\S+)'})  # noqa: E731
+    role = _one_of(list(ROLES.values()), 'role')
+    if el['tid'] == 'main-ale-up':
+        tag, state_of = 'main-ale-up', None
+        got = shows(el, tag, {'lead': _one_of(['main-ale-up.lead'], 'lead'), 'peer': r'(?P<peer>\S+)', 'role': role,
+                              'where': where, 'since': _opt('main-ale-up.since', {'time': r'(?P<time>\S+)'})})
+    elif el['tid'] == 'main-ale-end':
+        tag = 'main-ale-end'
+        got = shows(el, tag, {'lead': _one_of(['main-ale-end.lead-ended', 'main-ale-end.lead-failed'], 'lead'),
+                              'peer': r'(?P<peer>\S+)', 'role': role, 'where': where,
+                              'at': _opt('main-ale-end.at', {'time': r'(?P<time>\S+)'}),
+                              'why': _opt('main-ale-why', {'why': r'(?P<why>.*)'})})
+        state_of = 'main-ale-end.lead-ended'
+    elif el['tid'] == 'main-last-call':
+        # MAIN B: "Last call: <peer> (<role>) <where> at <time>: <why>". The line does not say whether the call ended or
+        # failed (ale_calls does: main_link_confirmed), so its state is 'last'.
+        got = shows(el, 'main-last-call', {'peer': r'(?P<peer>\S+)', 'role': role, 'where': where,
+                                           'at': _opt('main-ale-end.at', {'time': r'(?P<time>\S+)'}),
+                                           'why': _opt('main-ale-why', {'why': r'(?P<why>.*)'})})
+        if not got or 'peer' not in got:
+            return None
+        p = got['_profile']
+        who = next((name for name, t in ROLES.items() if got['role'] == _sheet.words(t, profile=p)), None)
+        return {'state': 'last', 'peer': got['peer'], 'role': who, 'channel': got['channel'], 'service': got['service'],
+                'time': got.get('time') or '', 'why': got.get('why') or ''}
+    elif el['tid'] == 'st-link':
+        # MAIN B's strip: "linked <peer>, <peer>". It names no role, channel or service.
+        got = shows(el, 'strip.linked', {'stations': r'(?P<stations>.+)'})
+        if not got or 'stations' not in got:
+            return None
+        return {'state': 'up', 'peer': None, 'peers': [x.strip() for x in got['stations'].split(',')], 'role': None,
+                'channel': None, 'service': None, 'time': '', 'why': ''}
+    else:
+        return None
+    if not got or 'peer' not in got:
+        return None
+    p = got['_profile']
+    state = 'up' if state_of is None else 'ended' if got['lead'] == _sheet.words(state_of, profile=p) else 'failed'
+    who = next((name for name, t in ROLES.items() if got['role'] == _sheet.words(t, profile=p)), None)
+    return {'state': state, 'peer': got['peer'], 'role': who, 'channel': got['channel'], 'service': got['service'],
+            'time': got.get('time') or '', 'why': got.get('why') or ''}
 
 
 def main_link_walk(io, drv, state, peer, role, cap_s=MAIN_LINK_S):
     """MAIN on this kiosk, read only: its ALE link line for `peer`, waited on until it reads `state` ('up', 'ended' or
-    'failed') with `role` ('this station called' or 'it called this station'). Returns ({'state', 'peer', 'role',
-    'channel', 'service', 'time', 'why'} as MAIN showed it, the line, the keys pressed). Not shown within cap_s: a
-    DriverError naming the link lines MAIN shows."""
+    'failed') with `role` ('this station called' or 'it called this station': ROLES). Returns ({'state', 'peer',
+    'role', 'channel', 'service', 'time', 'why'} as MAIN showed it, the line, the keys pressed). Not shown within
+    cap_s: a DriverError naming the link lines MAIN shows."""
     def find(text):
-        for x in main_link_lines(text):
-            m = MAIN_LINK.match(x)
-            if m and m.group(1) == state and m.group(2) == peer and m.group(3) == role:
-                return {'state': m.group(1), 'peer': m.group(2), 'role': m.group(3), 'channel': m.group(4),
-                        'service': m.group(5), 'time': m.group(6) or '', 'why': m.group(7) or ''}, x
+        links = [(main_link(e), e['text']) for e in tagged(text, MAIN_LINK_TIDS)]
+        links = [(g, x) for g, x in links if g]
+        if any(g['state'] == 'last' for g, _ in links):
+            # MAIN B: the strip answers "linked" (from ale_calls); the last-call line gives the call's end, once the strip
+            # no longer lists the peer.
+            on_strip = any(peer in g['peers'] for g, _ in links if g['state'] == 'up' and g['role'] is None)
+            if state == 'up':
+                return next(((dict(g, peer=peer, role=role), x) for g, x in links if g['state'] == 'up' and g['role'] is None and peer in g['peers']), None)
+            return next(((dict(g, state=state), x) for g, x in links if g['state'] == 'last' and g['peer'] == peer and g['role'] == role and not on_strip), None)
+        for got, x in links:
+            if got['state'] == state and got['peer'] == peer and got['role'] == role and got['role'] is not None:
+                return got, x
         return None
 
     def steps(press):
-        _wait_screen(drv, lambda t: kiosk_state(t) == ('MAIN', 'Operate'), 20, 'the kiosk on MAIN, Operate')
+        _wait_screen(drv, on_screen('MAIN', 'Operate'), 20, 'the kiosk on MAIN, Operate')
         try:
             text = _wait_screen(drv, lambda t: find(t) is not None, cap_s, mask(f'MAIN: ALE link {state}: {peer} ({role})'))
         except DriverError:
@@ -3688,6 +4814,9 @@ def main_link_confirmed(io, shown):
     role = 'caller' if shown['role'] == 'this station called' else 'called'
     linked = [x for x in r.get('linked') or [] if x.get('to') == shown['peer'] and x.get('role') == role]
     if shown['state'] == 'up':
+        # MAIN B's strip names the peer only: the link is then confirmed by the peer and the role, not a channel.
+        if shown['channel'] is None:
+            return None if linked else f"the strip shows {shown['peer']} linked, and ale_calls' links read {r.get('linked') or []}"
         if not any(x.get('channel') == shown['channel'] and x.get('service') == shown['service'] for x in linked):
             return f"MAIN shows the link up on {shown['channel']} ({shown['service']}), and ale_calls' links read {linked}"
         return None
@@ -4488,7 +5617,7 @@ def main_tier(tier, rest):
     core_bin, services_from, use_running, build, summary_dir, stem, variables = None, None, False, True, None, 'last', {}
     station = None
     modem_bin = None
-    payload_modes = standing_routing = emcon = idle_cpu = False
+    payload_modes = standing_routing = emcon = idle_cpu = aqc = False
     while rest:
         a = rest.pop(0)
         try:
@@ -4508,6 +5637,8 @@ def main_tier(tier, rest):
                 emcon = True
             elif a == '--idle-cpu' and tier == 't1':
                 idle_cpu = True
+            elif a == '--aqc' and tier == 't1':
+                aqc = True
             elif a == '--modem-bin' and tier == 't1':
                 modem_bin = rest.pop(0)
             elif a == '--set' and tier in ('t2', 't3'):
@@ -4537,7 +5668,8 @@ def main_tier(tier, rest):
     if tier == 't3':
         return run_t3(variables, summary_dir)
     return run_t1(core_bin, services_from, use_running, build, summary_dir, modem_bin=modem_bin,
-                  payload_modes=payload_modes, standing_routing=standing_routing, emcon=emcon, idle_cpu=idle_cpu)
+                  payload_modes=payload_modes, standing_routing=standing_routing, emcon=emcon, idle_cpu=idle_cpu,
+                  aqc=aqc)
 
 
 def main(argv):

@@ -4,6 +4,8 @@ The station software of **MARSCOM APP**, the Modular Amateur Radio Station Commu
 
 **Start here: [marscom.app](https://marscom.app)** · Project index: [mars-suite](https://github.com/Alex-Pennington/mars-suite) · Questions and problems: [mars-suite issues](https://github.com/Alex-Pennington/mars-suite/issues)
 
+**About this repository.** [greybeard-ale-public](https://github.com/Alex-Pennington/greybeard-ale-public) is a snapshot of private development. The code is developed in a private repository and copied here from time to time, one commit per snapshot, without the private history. Development moves to this public repository at the first release.
+
 ---
 
 ## What it is

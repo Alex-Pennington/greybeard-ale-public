@@ -99,8 +99,10 @@ bool ALEDecoder::decode(const uint8_t* symbols_49,
                         uint8_t* unanimous_votes_out,
                         GolayMode golay_mode,
                         const float* pw,
-                        SoftQuality* soft_out)
+                        SoftQuality* soft_out,
+                        bool (*alternate_word)(uint32_t))
 {
+    out.alternate_format = false;
     // greybeard-ale: per on-air bit, max-log likelihood from the 8 tone powers of its
     // symbol, (max over tones with the bit 1 - max over tones with it 0), scaled by the
     // word's noise power: the mean of the 7 losing tones over the 49 symbols.
@@ -258,7 +260,11 @@ bool ALEDecoder::decode(const uint8_t* symbols_49,
     // parse_from_bits validates each of the 3 characters against the word's
     // ASCII subset (Basic 38 for address words, Expanded 64 for DATA/REP).
     WordParser parser;
-    return parser.parse_from_bits(word24, out);
+    if (parser.parse_from_bits(word24, out)) return true;
+    if (!alternate_word || !alternate_word(word24)) return false;
+    out.alternate_format = true;
+    out.valid = true;
+    return true;
 }
 
 } // namespace ale

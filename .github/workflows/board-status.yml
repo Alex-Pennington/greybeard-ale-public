@@ -5,7 +5,7 @@
 # Needs the repo secret MARS_BOARD_TOKEN: a classic personal access token
 # with the "project" scope, owned by Alex-Pennington.
 #
-# pull_request_target is used so the secret is available on PRs from forks.
+# pull_request is used so the secret is available on PRs from forks.
 # This workflow never checks out or runs PR code; it reads only the event's
 # action, merged flag and node id.
 name: Board status
@@ -13,7 +13,7 @@ name: Board status
 on:
   issues:
     types: [opened, assigned, closed, reopened]
-  pull_request_target:
+  pull_request:
     types: [opened, ready_for_review, closed, reopened]
 
 permissions: {}
@@ -47,10 +47,10 @@ jobs:
             issues/assigned)                       STATUS="In Progress" ;;
             issues/closed)                         STATUS="Done" ;;
             issues/reopened)                       STATUS="Todo" ;;
-            pull_request_target/opened)            STATUS="In Progress" ;;
-            pull_request_target/ready_for_review)  STATUS="In Review" ;;
-            pull_request_target/closed)            STATUS="Done" ;;  # merged or not
-            pull_request_target/reopened)          STATUS="Todo" ;;
+            pull_request/opened)            STATUS="In Progress" ;;
+            pull_request/ready_for_review)  STATUS="In Review" ;;
+            pull_request/closed)            STATUS="Done" ;;  # merged or not
+            pull_request/reopened)          STATUS="Todo" ;;
             *) echo "No rule for ${EVENT}/${ACTION}"; exit 0 ;;
           esac
           echo "${EVENT}/${ACTION} (merged=${MERGED:-n/a}) -> ${STATUS}"

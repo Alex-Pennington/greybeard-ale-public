@@ -35,6 +35,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           ACTION: ${{ github.event.action }}
           MERGED: ${{ github.event.pull_request.merged }}
+          FIRST_ASSIGNEE: ${{ github.event.issue.assignees[0].login }}
           CONTENT_ID: ${{ github.event.issue.node_id || github.event.pull_request.node_id }}
           OWNER: Alex-Pennington
           PROJECT_NUMBER: 2
@@ -46,7 +47,9 @@ jobs:
           fi
 
           case "${EVENT}/${ACTION}" in
-            issues/opened)                         STATUS="Todo" ;;
+            # An issue created with an assignee fires "opened" and "assigned"
+            # together; either run may finish last, so both must say In Progress.
+            issues/opened)                         if [ -n "${FIRST_ASSIGNEE}" ]; then STATUS="In Progress"; else STATUS="Todo"; fi ;;
             issues/assigned)                       STATUS="In Progress" ;;
             issues/closed)                         STATUS="Done" ;;
             issues/reopened)                       STATUS="Todo" ;;

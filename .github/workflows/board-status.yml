@@ -75,10 +75,22 @@ jobs:
           fi
 
           # Adding is idempotent: an item already on the board returns its id.
-          ITEM_ID=$(gh api graphql \
-            -f query='mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}' \
+          IFS=$'\t' read -r ITEM_ID CURRENT < <(gh api graphql \
+            -f query='mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}' \
             -f p="${PROJECT_ID}" -f c="${CONTENT_ID}" \
-            --jq '.data.addProjectV2ItemById.item.id')
+            --jq '.data.addProjectV2ItemById.item | [.id, (.fieldValueByName.name // "")] | @tsv')
+
+          if [ -z "${ITEM_ID:-}" ]; then
+            echo "::error::Could not add the item to the board."
+            exit 1
+          fi
+
+          # An issue created from the board already sits in the column it was
+          # made in; "opened" must not drag it back. Only a new card gets a Status.
+          if [ "${EVENT}/${ACTION}" = "issues/opened" ] && [ -n "${CURRENT:-}" ]; then
+            echo "Board item ${ITEM_ID} already has Status = ${CURRENT}; left as is"
+            exit 0
+          fi
 
           gh api graphql \
             -f query='mutation($p:ID!,$i:ID!,$f:ID!,$o:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{singleSelectOptionId:$o}}){projectV2Item{id}}}' \

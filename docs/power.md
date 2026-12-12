@@ -127,7 +127,7 @@ Proposed, for Alex to accept or change:
 | gale-key unkey socket | Cuts a key in progress; sets no hold, so the next key order is accepted | `tools/gale_key.py:3164-3223` |
 | appliance-core | Never keys, so cannot unkey. Writes every change as it goes; no flush step needed | `phoenix_nest_mars src/core.cpp:163-168`, `src/store.cpp:62` |
 | EMCON | Blocks keys, but stays on through a reboot and cancels standing grants. Not fit as a shutdown step | `tools/gale_key.py:2443`; `phoenix_nest_mars src/core.cpp:36, 1841-1843` |
-| Unit order | gale-key is `After=gale-rx`, so it stops first; nothing orders the core after gale-key or gale-rx, so they stop together | `scripts/install_gale_key.sh:246-247`, `scripts/install_core.sh` |
+| Unit order | gale-key is `After=gale-rx`, so it stops first; nothing orders the core after gale-key or gale-rx, so they stop together | `scripts/install_gale_key.sh:223`, `scripts/install_core.sh` |
 | s5066-node | Sends link-break frames for up to 3 s on stop. Whether they go out or are refused during shutdown: unchecked | `src/s5066_node.cpp:463-473` |
 
 Other facts read on 2026-12-12:

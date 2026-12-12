@@ -82,7 +82,8 @@ SCHEMA = {
 # Columns a table may leave out. A value present is checked; null is not a value.
 OPTIONAL = ("originator_prefix", "channel_designator", "payload_modes", "voice_modes", "step0_bench")
 VOICE_MODES = ("codec2-700c", "melpe-600", "melpe-1200", "melpe-2400")
-_PAYLOAD_MODE_RE = re.compile(r"(?:75|150|300|600|1200|2400)[SL]|4800S")
+_PAYLOAD_MODE_RE = re.compile(r"(?:75|150|300|600|1200|2400)[SL]|4800S|D(?:0[SML]|(?:[1-9]|1[0-3])[USML])"
+                              r"|C(?:(?:3200|4800|6400|8000|9600)(?:US|VS|S|M|L|VL)|12800US)")
 _PREFIX_RE = re.compile(r"[A-Z0-9-]+( [A-Z0-9-]+)*\Z")
 _DESIGNATOR_RE = re.compile(r"[A-Z]{3}\Z")
 
@@ -317,7 +318,21 @@ def load_all(directory=None, owner_uid=0, caller=None, quiet=False):
 def step0_service(directory=None, owner_uid=0):
     """Return the single trusted service explicitly enabled for Step 0."""
     tables = load_all(directory, owner_uid=owner_uid, caller="step0", quiet=True)
-    selected = [table for table in tables.values() if table["keying"].get("step0_bench") is True]
+    return _select_step0(tables.values())
+
+
+def step0_plan(directory):
+    """Select the Step 0 service from checkout plans for local mode selection."""
+    try:
+        tables = [_parse(path.read_bytes(), path.stem, "step0")
+                  for path in directory.glob("*.json") if not path.name.startswith(".")]
+    except (OSError, Refused) as e:
+        raise ServiceError(f"cannot read Step 0 planning tables: {e}") from None
+    return _select_step0(tables)
+
+
+def _select_step0(tables):
+    selected = [table for table in tables if table["keying"].get("step0_bench") is True]
     if len(selected) != 1:
         raise ServiceError("Step 0 requires exactly one service table with keying.step0_bench enabled")
     table = selected[0]

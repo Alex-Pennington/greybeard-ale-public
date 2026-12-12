@@ -4,7 +4,7 @@ For later inclusion. Given by Alex on 2026-11-29, to be added to the repo as it 
 opcodes this repo sends from it are BB, the EEPROM read, for the front end (the section "The front
 end" after the paste), and BD, the TX metering read, for the drive level (the section "The TX
 meters"). Everything in the paste is unverified on Gangleri's FT-897D and Har's
-FT-857D until tested, as the text itself says. The text between the rules is his paste, unchanged.
+FT-857D until tested (opcode 10 and BD are read on the FT-897D in "Opcode 10 and BD on the FT-897D"), as the text itself says. The text between the rules is his paste, unchanged.
 
 Related in this repo: `docs/cat-hamlib.md` (Hamlib already sends `BB`, the EEPROM read, when it opens
 the FT-897D) and `docs/m8-dummy-load.md:43` (the documented `F7` read).
@@ -65,8 +65,8 @@ KY4OLB / AAM402
 
 ## The front end: IPO, ATT, AGC and NB in the EEPROM (issue #116)
 
-What the station reads, read only, with Read EEPROM (BB). Nothing here writes the EEPROM: BC and BE
-are in no allow-list. The map comes from three sources. They agree on IPO, ATT, NB and the VFO, and
+What the station reads, with Read EEPROM (BB), and sets, with the radio's EEPROM write (BC), at the
+addresses below only ("Setting the front end"). BE is in no allow-list. The map comes from three sources. They agree on IPO, ATT, NB and the VFO, and
 disagree on the AGC codes. Every reading below was confirmed on both stations' radios only where
 the text says so.
 
@@ -123,6 +123,65 @@ the VFO that 0068 names, when 0068 says VFO and not memory.
 **Checked on both radios (2026-12-04):** 0078 read A0 on both, which is USER-U, the DIG MODE both
 stations run. Each active record's mode byte decodes as DIG, the mode both stations run. Both
 checks match the layout above.
+
+### Setting the front end
+
+Alex, 2026-12-03 (#116): "Read, and set by BC". `tools/frontend_set.py` reads the pairs below, writes only
+the pair that differs, with just the front-end bits changed and the neighbour byte as read (no checksum),
+and reads every written pair again. A pair that is writable and still differs after the re-read fails
+the run. BC is allowed at 006A, 00A8 and the IPO/ATT byte of each band record of VFO A and VFO B, and
+nowhere else (`radio_drivers.FRONTEND_MASKS`). BE is in no frame.
+
+**The no-08 rule stays.** No frame carries byte 08 (PTT on) in any position, so a pair is safe to send
+even if the radio and the controller lose frame alignment (`radio_drivers.PTT_ON`). A pair whose
+neighbour byte is 08 cannot be written: Har's 7 MHz record holds one. The set does not write it, prints a WARN naming the
+band, the setting and the panel key (`WARN 7M IPO (0110): ... set it with the radio's panel IPO key`),
+and the run passes and the schedule goes on.
+
+**Whether the radio applies a BC write live (measured 2026-12-09).** Gangleri's FT-897D, on the dummy
+load, in the engineering take-over, receive only. The witness is the receive audio's level from the
+sound card, in dBFS, because the S-meter reads 0 on a dummy load. The protocol repeats its baseline and
+alternates, so a floor that drifts cannot pass for a result: three baselines on the 14 MHz record's
+band; three hops away and back with no write; three times ATT written into that record while the radio
+sat on the band, then the original written back; three times a hop away, ATT written into that record
+while the radio was off the band, a hop back, then the same with the original. The first run of this
+measurement (the same day) moved the floor by 4 dB with no way to tell the write from the drift, which
+is why the controls exist.
+
+| Phase (three each) | Level, dBFS |
+|---|---|
+| baseline, no write | -33.5, -33.5, -33.5 |
+| hop away and back, no write | -33.3, -33.4, -33.5 |
+| ATT written, radio on the band | -38.1, -38.1, -38.0 |
+| original written back, radio on the band | -33.2, -33.3, -33.2 |
+| ATT written while off the band, hop back | -33.5, -33.3, -33.6 |
+| original written while off the band, hop back | -33.3, -33.4, -33.6 |
+
+The no-write noise is 0.24 dB; the write moves the floor by 4.6 dB, and the original brings it back.
+**Result: the radio applies a BC write live, to the band it sits on, and does not load a record it was
+written off-band when it is tuned there by CAT.** The route is "live". A record written
+off-band is held in the EEPROM; whether the radio uses it when a panel band key loads that record was not measured. Neither route was
+witnessed on Har's FT-857D: the S-meter reads 0 on its dummy load, and the take-over session on Har has no
+audio group (`tools/eng_takeover.py` AUDIO_GROUPS names Gangleri's only), so its receive audio cannot be
+recorded there. Har's write path was exercised for the acknowledgement byte (below) and its EEPROM compared
+before and after.
+
+**The FT-857D acknowledges a BC with one byte (0x00),** read on Har through rigctld on the Pi. Sent as
+`\send_raw 0`, the byte stays in the line and the next BB read comes back one byte off (a pair read as 0048
+came back 0000, then 4800) until a read takes the byte. Sent as `\send_raw 1`, rigctld reads it and the
+reads after are aligned (0048 three times). The unit's write (`radio_head.EEPROM_WRITE_PI_PROG`) sends `\send_raw 1` and
+fails if the acknowledgement is not read. The direct CAT driver reads and drops the byte.
+
+**The values, the same on both radios (`frontend_set.FRONT_END`).** IPO 0 (preamp in), ATT 0, NB 0 and AGC
+on (00A8 bit 5). ATT off, because an attenuator costs sensitivity on weak data signals, and NB off, because a noise
+blanker distorts data modems. On 2026-12-09 both radios already held these in every pair BC may write (the check
+listed no write), so the set wrote nothing; Har's 7 MHz pair is the WARN above. AGC mode (006A bits 1-0) is read only
+and reported: the sources disagree on its codes (the table above), and 141B 5.4.3.3 asks, for data
+service, an attack time of at most 10 ms and a release time of at most 25 ms, which FAST is the nearest of
+the radio's settings to. Nothing shows that FAST meets those times, and which code is FAST is
+open until a panel look settles it, so the station does not write it. IPO was not chosen by a band-noise
+measurement: that needs ANT2 in a receive-only step with IPO on and off on each band the channels use,
+and the dummy load measures no band noise.
 
 ### The receive filters
 
@@ -206,6 +265,57 @@ the same way, and SWR should read 0.
 
 **The numbers are bar counts.** No source gives a table to watts or to an SWR ratio for these radios.
 Hamlib's tables are for the 5 W FT-817 [10].
+
+## Opcode 10 and BD on the FT-897D (issue #88)
+
+Read on Gangleri's FT-897D into the dummy load, through gale-rx's `tx_read` request (the only CAT
+writer: no serial port was opened beside it), under the station lock. The request reads 10, F7 and BD
+in that order, each on its own, so a silent opcode does not hide the others
+(`radio_drivers.Yaesu5.read_tx_probe`). Frames are `00 00 00 00 10`, `00 00 00 00 F7` and
+`00 00 00 00 BD`, literals in `tools/radio_drivers.py`; the 0xBE guard (`tools/cat_guard.py`) refuses
+a frame holding 0xBE in any position before the allow-list sees it, and BC and BE are in no allow-list.
+The keyed reads came from the bench key (`tools/bench_steps.py bench`): the 1000 Hz tone for 5 s into
+the dummy load at the radio's own power setting, which no step here changed. 5 reads on receive, 13
+across one bench key (4 of them keyed).
+
+| Read | Receive | Keyed |
+|---|---|---|
+| `10` (TX keyed state) | no byte, in every read | no byte, in every read |
+| `F7` (TX status) | `ff` | `02`: transmitting (bit 7 clear), PO 2, HI SWR off |
+| `BD` (TX metering) | one byte, `ff` | two bytes, `20 00` |
+
+- **Opcode 10 is not answered by the FT-897D.** The read timed out with no byte, receive and keyed,
+  and nothing was left on the port behind it. The paste gives `00` and `F0` for the FT-817. It is not
+  usable here, and `tx_read` answers `keyed: null` with an empty `keyed_hex`.
+- **F7's PTT bit works on the FT-897D** as the FT-857D's Note 4 gives it: `ff` (every bit set)
+  unkeyed, bit 7 clear while transmitting. The polarity is read here, not assumed. PO 2 on a
+  1000 Hz DIG tone into the dummy load, HI SWR off.
+- **BD reads `ff` on receive, one byte**, not the `00` the paste gives. Har's FT-857D read `ff` too.
+  Keyed it is two bytes, `20 00`: byte 1's high nibble is 2, equal to F7's PO, and every other nibble
+  is 0. This matches the FT-857D's recording (byte 1 high follows PO).
+- **The BD layout is not settled by this recording.** SWR (Hamlib's byte 2 high, the paste's byte 1
+  low), ALC and MOD all read 0 in the four keyed reads, so both layouts decode alike. A read at a
+  drive that moves ALC would tell them apart. SWR 0 on a dummy load is as either layout expects.
+- Each `tx_read` takes about 1 s, almost all of it the wait on opcode 10's silence.
+
+### Proposal: the radio's own keyed state (not built)
+
+Nothing here is built into the station's timing or its checks. Issue #88 asks for a proposal if
+opcode 10 proves reliable. It did not: it never answered. What the recording supports instead:
+
+- **Own-TX timing and the clear-channel check could use F7's PTT bit in place of opcode 10.** F7 is
+  documented, answered every read, and its bit 7 went from set to clear at the key and back at the
+  unkey. Its edges are the radio's own view of its transmitter, which is what a reading from decoder
+  stamps and audio start-up estimates. The limit is the poll: a read is one short CAT exchange, and it has to share the port with the controller's
+  other reads. A usable edge needs an F7-only request, so opcode 10's timeout is not paid on every
+  read, and an accuracy measurement against gale-key's own key and unkey stamps before any timing
+  figure is trusted. Neither is built.
+- **BD and F7 power could feed T2's dummy-load check.** F7's PO (a bar count, 0 to 15) and BD's
+  PWR nibble agreed (2 and 2) on the keyed reads, and SWR read 0 into the dummy load. They are bar
+  counts with no table to watts (above), so the check they allow is "the radio reports power and no
+  high SWR while keyed into the load", not a measurement. That is a check of the dummy load's
+  presence by the radio itself, beside the confirmation the operator gives. It needs the BD layout
+  settled (above) before its SWR nibble is used. Neither is built.
 
 ### References
 

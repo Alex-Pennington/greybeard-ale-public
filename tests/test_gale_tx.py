@@ -15,8 +15,13 @@ import json
 import os
 import shutil
 import sys
+import subprocess
 import tempfile
 import unittest
+import wave
+from unittest.mock import patch
+
+import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -62,6 +67,86 @@ class World(unittest.TestCase):
             gale_tx.main(["--waveform", "110a", "--mode", "600S", "--in", self.inp, "--out", self.out, *extra])
         self.assertFalse(os.path.exists(self.out))
         return e.exception.code
+
+    def test_appendix_d_mode_and_explicit_options_render_the_same_wav(self):
+        def backend(cmd):
+            self.assertEqual(cmd[1:5], ["--wid", "7", "--interleaver", "us"])
+            with open(cmd[6], "rb") as f:
+                self.assertEqual(f.read(), b"FAKE PAYLOAD")
+            with wave.open(cmd[-1], "wb") as w:
+                w.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+                w.writeframes(b"\x00\x10" * 48000)
+
+        with patch.object(gale_tx, "need"), patch.object(gale_tx, "run", side_effect=backend):
+            named = self.run_tx("--waveform", "110d", "--mode", "D7U")
+            explicit = self.run_tx("--waveform", "110d", "--mode=", "--wid", "7", "--interleaver", "U")
+        for rc, out, err in (named, explicit):
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(json.loads(out)["mode"], "D7U")
+        self.assertEqual(json.loads(named[1])["sha256"], json.loads(explicit[1])["sha256"])
+        with wave.open(self.out) as w:
+            self.assertEqual((w.getframerate(), w.getnchannels(), w.getsampwidth()), (8000, 1, 2))
+
+    def test_appendix_d_refuses_invalid_modes_and_its_eom(self):
+        for mode in ("D0U", "D14S", "D07S"):
+            rc, _, err = self.run_tx("--waveform", "110d", "--mode", mode)
+            self.assertEqual(rc, 2)
+            self.assertIn("WID 0..13", err)
+        with open(self.inp, "wb") as f:
+            f.write(bytes.fromhex("4b65a5b2"))
+        rc, _, err = self.run_tx("--waveform", "110d", "--mode", "D7S")
+        self.assertEqual(rc, 2)
+        self.assertIn("110D EOM", err)
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_appendix_c_checks_mode_and_lsb_first_eom(self):
+        rc, _, err = self.run_tx("--waveform", "110b-appc", "--mode", "C12800L")
+        self.assertEqual(rc, 2)
+        self.assertIn("12800 only US", err)
+        with open(self.inp, "wb") as f:
+            f.write(gale_tx.EOM)
+        rc, _, err = self.run_tx("--waveform", "110b-appc", "--mode", "C12800U")
+        self.assertEqual(rc, 2)
+        self.assertIn("110B-APPC EOM", err)
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_appendix_c_requests_one_agc_block(self):
+        def backend(cmd):
+            self.assertIn("--agc", cmd)
+            self.assertEqual(cmd[cmd.index("--agc") + 1], "1")
+            with wave.open(cmd[cmd.index("--out") + 1], "wb") as w:
+                w.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+                w.writeframes(b"\x00\x10" * 48000)
+
+        with patch.object(gale_tx, "need"), patch.object(gale_tx, "run", side_effect=backend):
+            rc, _, err = self.run_tx("--waveform", "110b-appc", "--mode", "C3200L")
+        self.assertEqual(rc, 0, err)
+
+    @unittest.skipUnless(os.environ.get("GALE_APPC_TX") and os.environ.get("GALE_APPC_RX"),
+                         "set GALE_APPC_TX and GALE_APPC_RX for the real Appendix C loopback")
+    def test_appendix_c_wav_loopback_all_modes(self):
+        modes = [f"{rate}{il}" for rate in (3200, 4800, 6400, 8000, 9600)
+                 for il in ("US", "VS", "S", "M", "L", "VL")] + ["12800US"]
+        for mode in modes:
+            with self.subTest(mode=mode):
+                requested = "C12800U" if mode == "12800US" else "C" + mode
+                rc, out, err = self.run_tx("--waveform", "110b-appc", "--mode", requested,
+                                           "--carrier", "1875", "--level-dbfs", "-9")
+                self.assertEqual(rc, 0, err)
+                self.assertEqual(json.loads(out)["mode"], requested)
+                with wave.open(self.out) as w:
+                    self.assertEqual((w.getframerate(), w.getnchannels(), w.getsampwidth()), (8000, 1, 2))
+                    pcm = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2")
+                self.assertEqual(np.max(np.abs(pcm)), round(32767 * 10 ** (-9 / 20)))
+                self.assertFalse(pcm[:1600].any())
+                self.assertFalse(pcm[-1600:].any())
+                result = subprocess.run([os.environ["GALE_APPC_RX"], "--out-dir", self.d, self.out],
+                                        check=True, capture_output=True, text=True)
+                burst = next(json.loads(line) for line in result.stdout.splitlines() if '"type":"burst"' in line)
+                self.assertEqual((burst["mode"], burst["variant"], burst["eom"], burst["clean"]),
+                                 (mode, 0, True, True))
+                with open(burst["payload_file"], "rb") as f:
+                    self.assertEqual(f.read(), b"FAKE PAYLOAD")
 
     def test_tx_world_is_retired(self):
         """#18 section 2: the station-wide transmit world retires; a send carries its own service."""

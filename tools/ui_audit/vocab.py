@@ -653,7 +653,9 @@ S = {
     "5066a": "STANAG 5066 v1.2 Annex A (SIS)",
     "5066c": "STANAG 5066 v1.2 Annex C (Data Link)",
     "nisp": "NISP Baseline 16 Catalogue (5 SEP 2024)",
-    "am6j": "AM 6 Net Plan Annex J, Message Procedures (MAR2016), FOUO",
+    "acp126": "ACP 126(C)",
+    "acp121": "ACP 121(I)",
+    "am6j": "FOUO, locator only: AM 6 Net Plan Annex J, Message Procedures (MAR2016)",
     "am6i": "AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019)",
     "am6np": "AM 6 Net Plan (final, 4 Jan 2021)",
     "mm": "Message Machine Operator Instruction Manual (GRSS, 2020), predecessor context only",
@@ -667,17 +669,17 @@ def ST(sid, term, rx, cite, note="", predecessor="", flags=0):
 STANDARD_TERMS = [
     ST("qsl", "QSL", r"\bQSL\b", f"not found in AM 6 Annex I or the Net Plan; {S['acp131']}, operating signals table, PDF p.35: 'QSL: Can you acknowledge receipt? / I am acknowledging receipt'",
        "The receipt a station sends back. Defined as an operating signal; MARSCOMAP uses it as the name of the receipt.", f"{S['mm']}: QSL response, PDF p.9"),
-    ST("dtg", "DTG", r"\bDTG\b|\bdate-time group\b", f"{S['am6j']}, J.1.3 The ACP Schematic, PDF p.6; {S['acp167']}, 'Date-time Group (DTG)', PDF p.89; {S['acp127']}, para 113, PDF p.14",
+    ST("dtg", "DTG", r"\bDTG\b|\bdate-time group\b", f"{S['acp127']}, para 113, PDF p.14 ('six digits followed by a zone suffix and the month expressed by the first three letters'); {S['acp127']}, Annex B, format line 5 'Precedence; Date-Time Group'; {S['acp167']}, 'Date-time Group (DTG)', PDF p.89; {S['am6j']}, J.1.3 The ACP Schematic, PDF p.6",
        "Six digits, a zone letter and a month. dtgText() in screens/msg/rows.ts draws DDHHMMZ with no month when the core gives no dtg (rows.ts, 'dtgText'): that differs from the standard form.", ""),
     ST("prec", "precedence (PREC, ROUTINE, PRIORITY, IMMEDIATE, FLASH)", r"\bPREC\b|\bprecedence\b|\b(ROUTINE|PRIORITY|IMMEDIATE|FLASH)\b",
-       f"{S['am6j']}, J.1.1 and J.1.3, PDF p.2 and p.6; {S['am6i']}, COMTRAFICSUM sets, PDF p.9 (precedence as RR, PP, OO); {S['acp127']}, Section VII para 150, PDF p.27 (four degrees, prosigns Z O P R); {S['acp167']}, 'Precedence Designations', PDF p.160",
+       f"{S['acp127']}, Section VII para 150, PDF p.27 (para 150b: FLASH Z, IMMEDIATE O, PRIORITY P, ROUTINE R); {S['acp127']}, Annex B, format line 5 'Precedence; Date-Time Group'; {S['am6i']}, COMTRAFICSUM sets, PDF p.9 (precedence as RR, PP, OO); {S['acp167']}, 'Precedence Designations', PDF p.160; {S['am6j']}, J.1.1 and J.1.3, PDF p.2 and p.6",
        "'Urgency' is not a standard word; the standard word is 'precedence', and the interface shows both ('Urgency (PREC)', 'Priority (P)')."),
     ST("emcon", "EMCON", r"\bEMCON\b", f"{S['acp167']}, 'Emission Control (EMCON)', PDF p.102; not found in AM 6 Annexes B (and Sup 3), C, G, I, the Net Plan (SEP 2019 and 4 Jan 2021), the TTP 60 m or the Region 4 appendix (Annexes D and E not read)",
        "ACP 167 defines EMCON as selective control of emissions and 'Radio Silence' (PDF p.170) as all or certain radio equipment kept inoperative; the status strip says both, 'radio silence ON (EMCON)'."),
     ST("radio-silence", "radio silence", r"\bradio silence\b", f"{S['acp167']}, 'Radio Silence', PDF p.170; not found in the AM 6 documents listed under EMCON"),
-    ST("ri", "routing indicator (RI)", r"\bRI\b|\brouting indicators?\b", f"{S['am6j']}, J.1.1, PDF p.2; {S['acp127']}, para 123, PDF p.15"),
-    ST("serial", "serial (station serial number)", r"\bserial\b", f"{S['am6j']}, J.1.3 The ACP Schematic, PDF p.6; {S['acp127']}, para 129 Station Serial Number, PDF p.16"),
-    ST("svc", "service message (SVC)", r"\bSVC\b|\bservice message\b", f"{S['am6j']}, J.1.4.4 Service Messages, PDF p.5; {S['acp127']}, para 125 Service Message, PDF p.16"),
+    ST("ri", "routing indicator (RI)", r"\bRI\b|\brouting indicators?\b", f"{S['acp127']}, para 123, PDF p.15; {S['acp127']}, para 204a (routing indicators 'selected from the ACP 117 series'); {S['am6j']}, J.1.1, PDF p.2"),
+    ST("serial", "serial (station serial number)", r"\bserial\b", f"{S['acp127']}, para 129 Station Serial Number, PDF p.16; {S['acp127']}, Annex B, format line 3 ('Routing indicator of station preparing message ... Station serial number'); {S['acp126']}, format line 3 ('Prosign DE; designation of station calling; transmission identification (station serial number)'); {S['am6j']}, J.1.3 The ACP Schematic, PDF p.6"),
+    ST("svc", "service message (SVC)", r"\bSVC\b|\bservice message\b", f"{S['acp127']}, para 125 Service Message, PDF p.16; {S['acp127']}, paras 404-407 (service messages); {S['am6j']}, J.1.4.4 Service Messages, PDF p.5"),
     ST("ale", "ALE and its states (available, linking, linked, scanning)", r"\bALE\b|\blinked\b|\blinking\b|\bno link\b|\bscanning\b",
        f"{S['141b']} Appendix A, A.3.1 Terms (Available, Linking, Linked states; a scanning controller scans in the available state and stops when linking), PDF p.55",
        "'Linked' is a defined state; the interface shows 'no link' for 'not in the linked state'."),
@@ -698,10 +700,10 @@ STANDARD_TERMS = [
        "AM 6 spells the message type COMTRAFICSUM; the interface says COMTRAFSUM. COMTRAFSTAT is not found in AM 6 Annex I or in the ACP texts. Both spellings come from the core's screen spec and the predecessor.",
        f"{S['mm']}: 'Generate COMTRAFSTAT', PDF p.34"),
     ST("aknldg", "acknowledge message (AKNLDG, ZEV)", r"\bAKNLDG\b|\bZEV\b|\backnowledge\b",
-       f"{S['am6i']}, ACKNOWLEDGE MESSAGE (AKNLDG), PDF p.5 ('acknowledge receipt of a message'); {S['am6j']}, J.2 Common operating signals used in the handling of messages, PDF p.9",
+       f"{S['acp131']}, ZEV 'Request you acknowledge message.'; {S['am6i']}, ACKNOWLEDGE MESSAGE (AKNLDG), PDF p.5 ('acknowledge receipt of a message'); {S['am6j']}, J.2 Common operating signals used in the handling of messages, PDF p.9",
        "In AM 6 an acknowledgement of a message is the AKNLDG message type; the interface's 'QSL receipt' is the ACP 131 operating signal. AM 6 Annex I does not use QSL."),
     ST("exercise", "exercise / training message (ZEU)", r"\bexercise\b|\bZEU\b",
-       f"{S['am6j']}, J.2 Common operating signals used in the handling of messages, PDF p.9; J.1.1.4 Exercise Messages and Notional Information, PDF p.2",
+       f"{S['acp131']}, ZEU 'Exercise (drill) message.'; {S['acp121']}, para 342a ('Exercise messages are identified by the word \"EXERCISE\" followed by the exercise identification'); {S['am6j']}, J.2 Common operating signals used in the handling of messages, PDF p.9; J.1.1.4 Exercise Messages and Notional Information, PDF p.2",
        "The interface says TRAINING and 'practice'; the standards say exercise."),
     ST("monthly-report", "monthly report", r"\bmonthly report\b|\bMONTHLY\b",
        f"{S['am6i']}, INDIVIDUAL MEMBER MONTHLY REPORT, PDF p.17",
@@ -1445,7 +1447,8 @@ def render_md(d, layer_of):
     w("")
     w(f"Source digest `{d['source_digest'][:16]}`; {d['strings']} operator-visible strings found.")
     w("")
-    w("Standards library read, AM 6 first (Alex, 2026-12-05: Annexes I and J and the Net Plan come before the generic ACPs): AM 6 Net Plan (4 Jan 2021) and Annex B (Sup 3), C, I (Message Forms and Text Message Formats), J; ACP 127(G), ACP 131(F), ACP 167(I), MIL-STD-188-141B, STANAG 5066 v1.2 (Annexes A, C), NISP Baseline 16 Catalogue (5 SEP 2024). "
+    w("Standards library read, AM 6 first (Alex, 2026-12-05: Annexes I and J and the Net Plan come before the generic ACPs): AM 6 Net Plan (4 Jan 2021) and Annex B (Sup 3), C, I (Message Forms and Text Message Formats), J; ACP 121(I), ACP 126(C), ACP 127(G), ACP 131(F), ACP 167(I), MIL-STD-188-141B, STANAG 5066 v1.2 (Annexes A, C), NISP Baseline 16 Catalogue (5 SEP 2024). "
+      "Where a public source supports a point it is cited first; the FOUO annexes are cited by locator only (title, section, page). "
       "Page numbers are PDF page indexes in the copies under `~/msc-handoff/standards`. "
       "The NISP names the standards that govern a terminal's HF link (AComP-5066, PDF p.51 and p.262) and messaging (STANAG 4406); "
       "it holds no operator-display vocabulary. The Message Machine manual (GRSS, 2020) is predecessor context only and is never the basis of a finding.")

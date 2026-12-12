@@ -127,12 +127,12 @@ def stream_bytes(path, sizes):
     raise ValueError(f"{path}: no data chunk")
 
 
-def run_one(rx, path, stdin=False, sizes="ff"):
+def run_one(rx, path, stdin=False, sizes="ff", timeout=600):
     if stdin:
-        p = subprocess.run([rx, "-"], input=stream_bytes(path, sizes), capture_output=True, timeout=600)
+        p = subprocess.run([rx, "-"], input=stream_bytes(path, sizes), capture_output=True, timeout=timeout)
         p.stdout = p.stdout.decode("utf-8", "replace")
     else:
-        p = subprocess.run([rx, path], capture_output=True, text=True, timeout=600)
+        p = subprocess.run([rx, path], capture_output=True, text=True, timeout=timeout)
     kv = {}
     for line in p.stdout.splitlines():
         k, _, v = line.partition("=")

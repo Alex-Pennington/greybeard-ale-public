@@ -31,10 +31,12 @@ runs under the t1 ports lock, which covers all of them. Each station works the t
 and ARS (tests/make_test_services.py writes them into tests/fixtures/test-services: one template, three sets of
 made-up values), each from a made-up address of its own; calls, addresses, labels and dials are all made up.
 """
+import contextlib
 import json
 import os
 import pathlib
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -49,6 +51,7 @@ sys.path.insert(0, HERE)
 
 import appa_tx  # noqa: E402
 import gale_key  # noqa: E402
+from test_slot import active_rt_units as active_units  # noqa: E402
 from test_gale_key import GUARD as KEY_GUARD  # noqa: E402
 from test_gale_rx import FAKE_ARECORD, GUARD as RX_GUARD, FakeFT897, ask_unix, write  # noqa: E402
 
@@ -113,6 +116,10 @@ S5066_STAND = {"s5066-data-rate": "1200", "s5066-max-segment": "64", "s5066-ack-
                "s5066-confirm-wait-ms": "60000", "s5066-link-timeout-ms": "60000"}
 # s5066-channel's air: 1200 bit/s, as a 110A burst at 1200 bps; the radio's turnarounds.
 CHANNEL_ARGS = ["--rate", "1200", "--delay-ms", "20", "--turnaround-ms", "200", "--rx-turnaround-ms", "200"]
+# LQA (docs/ale-link.md, "Individual LQA polling"): each controller polls when asked and ranks channels by measurements
+# this recent; on the stand that runs T1's LQA case (Stand(lqa=True)).
+LQA_STAND = {"ale-lqa-poll": "yes", "ale-lqa-max-age-s": "3600"}
+AIR_NOISE = "air-noise.json"  # the stand's noisy channels, {dial: noise peak} (tests/rt_air.py --noise-file)
 
 # The stand's aplay: tests/test_gale_key.py's fake, which also drops the burst into this station's air
 # spool (tests/rt_air.py sends it to the far station) and lasts as long as the burst, as a player does.
@@ -127,12 +134,16 @@ def log(d):
     except OSError:
         pass
 args = sys.argv[1:]
-log({"start": time.time(), "args": args})
+t_start = time.time()
 dur = 0.0
+try:  # its length goes with its start: gale-key kills the player at the audio's end, before "end" below is written
+    with wave.open(args[-1], "rb") as w:
+        dur = w.getnframes() / float(w.getframerate())
+except Exception:
+    pass
+log({"start": t_start, "args": args, "seconds": round(dur, 3)})
 try:
     wav = args[-1]
-    with wave.open(wav, "rb") as w:
-        dur = w.getnframes() / float(w.getframerate())
     n = time.time_ns()
     try:  # the dial this station's radio is on, in the burst's name: the air is channel-aware (rt_air.py)
         dial = "-" + open(os.environ["RT_AIR_DIAL"]).read().strip()
@@ -232,6 +243,13 @@ def aqc_stations():
                  for s in STATIONS)
 
 
+def groundzero_stations():
+    """STATIONS for the Ground Zero stand (issue #125): each station's call is its address in the MARS test service
+    (SECOND), so the station's keys, which are made for its call, sign what it sends in SECOND: a MARS station's
+    card, tape and traffic name one station. Its addresses in the other services stay as they are."""
+    return tuple(dict(s, call=s["identity"][SECOND]) for s in STATIONS)
+
+
 def follow_on_marked(rows, calling, traffic):
     """The channel rows with the follow-on net marked: calling on `calling`, FOLLOW_ON_ROLE on `traffic`."""
     out = []
@@ -299,6 +317,40 @@ def address(spec, service=SERVICE):
     return spec["identity"].get(service) or spec["call"]
 
 
+# amixer on the stand's CODEC (card 0): the two level controls of a USB codec, their percents kept in
+# $FAKE_AMIXER_STATE ({"Speaker": 49, "Mic": 47}), as `amixer -c N scontents` prints them and `sset NAME,0 P% DIRECTION`
+# sets them (tools/alsa_inventory.py reads and sets through it). The tests change the file to make the card forget.
+FAKE_AMIXER = """#!/usr/bin/env python3
+import json, os, sys
+state = os.environ["FAKE_AMIXER_STATE"]
+try:
+    lv = json.load(open(state))
+except (OSError, ValueError):
+    lv = {"Speaker": 49, "Mic": 47}
+a = sys.argv[1:]
+if a[:1] == ["-c"] and a[1] != "0":
+    sys.exit(1)
+if a[2:3] == ["scontents"]:
+    print("Simple mixer control 'Speaker',0")
+    print("  Capabilities: pvolume pswitch pswitch-joined")
+    print("  Playback channels: Front Left - Front Right")
+    print("  Limits: Playback 0 - 100")
+    for ch in ("Front Left", "Front Right"):
+        print(f"  {ch}: Playback {lv['Speaker']} [{lv['Speaker']}%] [on]")
+    print("Simple mixer control 'Mic',0")
+    print("  Capabilities: cvolume cswitch cswitch-joined")
+    print("  Capture channels: Mono")
+    print("  Limits: Capture 0 - 100")
+    print(f"  Mono: Capture {lv['Mic']} [{lv['Mic']}%] [on]")
+elif a[2:3] == ["sset"]:
+    name = a[3].split(",")[0]
+    lv[name] = int(a[4].rstrip("%"))
+    json.dump(lv, open(state, "w"))
+else:
+    sys.exit(1)
+"""
+
+
 class StandError(RuntimeError):
     """The stand did not come up; the message names what, with the tail of its logs."""
 
@@ -314,16 +366,24 @@ def systemd_user_ok():
         return False
 
 
-def active_units(prefix=UNIT_PREFIX):
-    """The names of this user's active (or activating) units whose name starts with prefix."""
-    r = subprocess.run(["systemctl", "--user", "list-units", "--all", "--plain", "--no-legend", "--type=service",
-                        f"{prefix}*"], capture_output=True, text=True, timeout=60)
-    out = []
-    for line in r.stdout.splitlines():
-        f = line.split()
-        if len(f) >= 3 and f[0].startswith(prefix) and f[2] in ("active", "activating", "reloading", "deactivating"):
-            out.append(f[0])
-    return out
+@contextlib.contextmanager
+def defer_interrupts():
+    """Finish a systemd transaction before agent_walk unwinds the stand."""
+    pending = []
+
+    def defer(signum, frame):
+        pending.append(signum)
+
+    previous = {}
+    try:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            previous[sig] = signal.signal(sig, defer)
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+        if pending:
+            signal.raise_signal(pending[0])
 
 
 class Units:
@@ -333,11 +393,15 @@ class Units:
         self.prefix = f"{UNIT_PREFIX}{tag}-"
         self.env, self.logdir, self.max_s = env, logdir, max_s
         self.names = []
+        self.closed = False
 
     def name(self, kind):
         return f"{self.prefix}{kind}.service"
 
+    @defer_interrupts()
     def start(self, kind, argv, cwd, env=None):
+        if self.closed:
+            raise StandError(f"stand {self.prefix} is closed")
         name = self.name(kind)
         log = os.path.join(self.logdir, f"{kind}.log")
         e = dict(self.env, **(env or {}))
@@ -350,14 +414,17 @@ class Units:
             raise StandError(f"systemd-run {name}: {(r.stderr or r.stdout).strip()}")
         return name
 
+    @defer_interrupts()
     def restart(self, kind):
         r = subprocess.run(["systemctl", "--user", "try-restart", self.name(kind)], capture_output=True, text=True,
                            timeout=120)
         if r.returncode != 0:
             raise StandError(f"try-restart {self.name(kind)}: {(r.stderr or r.stdout).strip()}")
 
+    @defer_interrupts()
     def stop_all(self):
         """Stop every unit started here, then any other of this tag still up. Never raises."""
+        self.closed = True
         for name in reversed(self.names):
             try:
                 subprocess.run(["systemctl", "--user", "stop", name], capture_output=True, timeout=60)
@@ -421,12 +488,16 @@ class Station:
     """One station's directories, files and programs, under root/<key>/."""
 
     def __init__(self, spec, root, peer, core_bin, modem_bin, web_root, units, arq_audio=False, rlsu_modems=None,
-                 aqc=None):
+                 aqc=None, lqa=False, encrypt_second=False):
         self.s, self.peer = spec, peer
+        # The Ground Zero stand: SECOND's table in this station's copy has messages.encryption on (codress allowed).
+        self.encrypt_second = encrypt_second
         # The AQC stand: None off; else whether this station works the service with AQC at start (its service
         # table's copy lists aqc-ale among its waveforms), its tables carrying the follow-on net and the follow-on
         # reply mode either way.
         self.aqc = aqc
+        self.lqa = lqa
+        self.noise_file = os.path.join(root, AIR_NOISE)
         self.k, self.call = spec["key"], spec["call"]
         self.d = os.path.join(root, self.k)
         self.core_bin, self.web_root, self.units = core_bin, web_root, units
@@ -462,7 +533,7 @@ class Station:
     def build(self):
         p = self.p
         for sub in ("run", "st/local", "db", "caps", "gk/state", "spool", "priv", "etc/services", "etc/channels", "etc/radios", "bin",
-                    "sched/net_plans", "asound/CODEC", "asound/FAKECARD", "air", "live", "logs"):
+                    "sched/net_plans", "air", "live", "logs"):
             os.makedirs(p(sub), exist_ok=True)
         for sub in ("priv", "run"):
             os.chmod(p(sub), 0o700)
@@ -494,6 +565,11 @@ class Station:
                 service_path.write_text(json.dumps(service_table))
                 chan_path.write_text(json.dumps(chan_table))
                 self.write_aqc_table()
+            if sv == SECOND and self.encrypt_second:
+                service_path = pathlib.Path(p("etc/services", f"{sv}.json"))
+                service_table = json.loads(service_path.read_text())
+                service_table["messages"]["encryption"] = True
+                service_path.write_text(json.dumps(service_table))
             if sv == SERVICE and self.voice_modes:
                 service_path = pathlib.Path(p("etc/services", f"{sv}.json"))
                 service_table = json.loads(service_path.read_text())
@@ -509,8 +585,18 @@ class Station:
         for n in os.listdir(os.path.join(REPO, "plans", "radios")):
             shutil.copyfile(os.path.join(REPO, "plans", "radios", n), p("etc", "radios", n))
             os.chmod(p("etc", "radios", n), 0o644)
-        write(p("asound/CODEC/id"), "CODEC\n", 0o644)
-        write(p("asound/FAKECARD/id"), "FAKECARD\n", 0o644)
+        # The cards as /proc/asound holds them: cardN directories (id, the PCM streams, usbid for a USB card) and each
+        # card's id a link to its directory. CODEC is a USB sound card with capture and playback; FAKECARD has no PCM.
+        for n, (card, streams, usb) in enumerate((("CODEC", ("pcm0c", "pcm0p"), True), ("FAKECARD", (), False))):
+            os.makedirs(p(f"asound/card{n}"), exist_ok=True)
+            write(p(f"asound/card{n}/id"), card + "\n", 0o644)
+            for stream in streams:
+                os.makedirs(p(f"asound/card{n}/{stream}"), exist_ok=True)
+            if usb:
+                write(p(f"asound/card{n}/usbid"), "0d8c:0014\n", 0o644)
+            if not os.path.lexists(p("asound", card)):
+                os.symlink(f"card{n}", p("asound", card))
+        write(p("bin/amixer"), FAKE_AMIXER, 0o755)
         write(p("bin/arecord"), FAKE_ARECORD, 0o755)
         write(p("bin/aplay"), AIR_APLAY, 0o755)
         write(p("rx_guard.py"), RX_GUARD, 0o644)
@@ -522,7 +608,7 @@ class Station:
         if self.head:
             self.build_pi()
         else:
-            self.radio = FakeFT897(freq=park_dial_hz(), mode=0x01)
+            self.radio = FakeFT897(freq=park_dial_hz(), mode=0x01, eeprom=front_end_image())
             self.keep_dial()
         self.plan = p("db", f"{self.call}.channels")
         write(p("gk/gale-key.conf"), "".join(f"{k} = {v}\n" for k, v in {
@@ -533,7 +619,7 @@ class Station:
             "controller-unit": self.units.name(self.kind("rx")), "approver-socket": p("gk/approve.sock")}.items()), 0o644)
         pathlib.Path(p("gk/ptt.fake")).touch()
         head = {"draws-upstream-env": p("pi/upstream.env"), "draws-send": p("bin/draws-send"),
-                "draws-ssh-hold": "yes"} if self.head else {"cat-port": self.radio.path, "cat-baud": "4800"}
+                "draws-ssh-hold": "yes", "frontend-set": "no"} if self.head else {"cat-port": self.radio.path, "cat-baud": "4800"}
         rlsu = {}
         if self.rlsu_modems:
             addresses = {address(station): index * 32 for index, station in enumerate(STATIONS)}
@@ -563,6 +649,7 @@ class Station:
             "s5066-node": self.s5066_node, "s5066-port": str(self.s["s5066"]),
             "s5066-channel-port": str(self.s["s5066rec"]), "s5066-air": f"channel:127.0.0.1:{self.s['chan']}",
             **S5066_STAND,
+            **(LQA_STAND if self.lqa else {}),
             **({"s5066-air": "radio", "s5066-data-rate": str(appa_tx.MODES["600S"][0]),
                 "appa-tx": f"127.0.0.1:{self.appa_port}", "appa-tx-spool": p("run", "appa.wav")}
                if self.arq_audio else {})}
@@ -577,7 +664,8 @@ class Station:
             self.seed_markers()
         self.env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "TMPDIR": self.d, "GALE_M110A_TX_FILE": self.tx_file,
-            "GALE_RX_ASOUND": p("asound"), "GALE_RX_ARECORD": p("bin/arecord"), "GALE_RX_WORK": p("work"),
+            "GALE_RX_ASOUND": p("asound"), "GALE_RX_AMIXER": p("bin/amixer"), "FAKE_AMIXER_STATE": p("amixer.json"),
+            "GALE_RX_ARECORD": p("bin/arecord"), "GALE_RX_WORK": p("work"),
             "FAKE_ARECORD_STATE": p("arecord.state"), "FAKE_ARECORD_LOG": p("arecord.jsonl"),
             "GALE_KEY_ASOUND": p("asound"), "GALE_KEY_APLAY": p("bin/aplay"), "FAKE_APLAY_LOG": p("aplay.jsonl"),
             "RT_AIR_SPOOL": p("air"), "RT_AIR_DIAL": p("dial"), "GALE_KEY_TEST_MARKER_UID": str(os.getuid()),
@@ -609,7 +697,8 @@ class Station:
         # Air goes to the other receiver, or to this one for the payload-mode walk.
         self.air_argv = [sys.executable, "-I", os.path.join(HERE, "rt_air.py"), "--spool", p("air"),
                          "--group", self.peer["group"], "--port", str(self.peer["rtp"]), "--status", p("air-status.json"),
-                         "--dial-file", os.path.join(os.path.dirname(self.d), self.peer["key"], "dial")]
+                         "--dial-file", os.path.join(os.path.dirname(self.d), self.peer["key"], "dial"),
+                         "--noise-file", self.noise_file]
 
     def write_rx_conf(self):
         """gale-rx.conf from rx_conf."""
@@ -707,6 +796,26 @@ class Station:
     def api(self, **req):
         return api_call(self.s["api"], req)
 
+    def set_park(self, label, service=SERVICE):
+        """The station parks on channel `label` of service: its service table's receive.park_channel, as the installer
+        writes the table, then its controller restarted (the tables are read at start) and ready again, ALE link
+        control running, the radio on that channel, and SIS served to the core. A stand without a scanner parks the
+        called station where the caller calls (docs/test-procedure.md, 4a)."""
+        path = self.p("etc/services", f"{service}.json")
+        table = json.load(open(path, encoding="utf-8"))
+        table["receive"]["park_channel"] = label
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(table, f, indent=2)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+        self.units.restart(self.kind("rx"))
+        self.ready("rx")
+        self.wait(lambda: self.ctl({"cmd": "status"})["send_channel"].get(service) == label, f"the park {label}")
+        self.wait(lambda: service in ((self.ctl({"cmd": "status"}).get("sis") or {}).get("sockets") or []),
+                  "SIS served to the core")
+        self.wait(lambda: self.ctl({"cmd": "status"})["ale"]["running"], "ale-link under the controller")
+
     def ctl(self, req):
         return ask_unix(self.ctl_sock, req)
 
@@ -744,15 +853,28 @@ class Station:
             self.radio = None
 
 
+def front_end_image():
+    """The stand radio's EEPROM, as an FT-897D reads on its panel after someone pressed IPO and ATT: VFO A in VFO mode on the
+    14 MHz record, NB on, AGC off, and IPO and ATT on in the 1.8 MHz and 14 MHz records, each with a neighbour byte that the
+    set must keep (issue #116; tools/frontend_set.py). {address: byte}."""
+    img = {0x0068: 0x80, 0x006A: 0x21, 0x006C: 0x05, 0x00A8: 0x00}
+    for i in range(16):
+        img[0x00BA + 28 * i + 3] = 0x41 + i   # the byte after each record's IPO/ATT byte
+    img[0x00BA + 2] = 0x30
+    img[0x00BA + 28 * 5 + 2] = 0x30 | 0x06
+    return img
+
+
 class Stand:
     """The two stations, brought up in the installer's order, each as the kiosk sets it up."""
 
     def __init__(self, core_bin, modem_bin, web_root, root=None, tag=None, out=print, self_copy=False, arq_audio=False, rlsu_modems=None,
-                 aqc=False):
-        """aqc: the AQC stand (AQC_CALLS, the follow-on net in the tables): B works the service with AQC from its start,
+                 aqc=False, lqa=False, groundzero=False):
+        """groundzero: the Ground Zero stand (issue #125): each call is its address in SECOND, whose table has encryption on.
+        aqc: the AQC stand (AQC_CALLS, the follow-on net in the tables): B works the service with AQC from its start,
         A without it until Station.set_aqc, so A's first call to B is a baseline 2G call."""
         self.out = out
-        self.specs = aqc_stations() if aqc else STATIONS
+        self.specs = aqc_stations() if aqc else groundzero_stations() if groundzero else STATIONS
         self.arq_audio = arq_audio
         base = os.environ.get("TMPDIR") or os.path.join(REPO, ".t")
         os.makedirs(base, exist_ok=True)
@@ -779,9 +901,10 @@ class Stand:
             raise StandError(f"no built gale-web at {web_root}")
         a, b = self.specs
         self.st = [Station(a, self.root, a if self_copy else b, core_bin, modem_bin, web_root, self.units, arq_audio, rlsu_modems,
-                           aqc=False if aqc else None),
+                           aqc=False if aqc else None, encrypt_second=groundzero, lqa=lqa),
                    Station(b, self.root, b if self_copy else a, core_bin, modem_bin, web_root, self.units, arq_audio, rlsu_modems,
-                           aqc=True if aqc else None)]
+                           aqc=True if aqc else None, encrypt_second=groundzero, lqa=lqa)]
+        self.noise_file = os.path.join(self.root, AIR_NOISE)
 
     @property
     def calls(self):
@@ -857,6 +980,25 @@ class Stand:
         self.out(f"stand up: {self.calls[0]} web {self.specs[0]['web']} api {self.specs[0]['api']}, "
                  f"{self.calls[1]} web {self.specs[1]['web']} api {self.specs[1]['api']}; units {self.units.prefix}*")
 
+    def set_noise(self, labels, peak, service=SERVICE):
+        """The channels `labels` of service made noisy on the stand's air (rt_air.py --noise-file): every burst keyed
+        on one of them is heard with uniform noise of that peak. No labels: the air is quiet again. The dials are read
+        from the channel table of record here, and kept only in the stand's own file."""
+        rows = json.load(open(SERVICE_FILES[service][1], encoding="utf-8"))["channels"]
+        dials = {str(r["dial_hz"]): int(peak) for r in rows if r["label"] in labels}
+        if len(dials) != len(set(labels)):
+            raise StandError(f"no channel of {service} for some of {sorted(labels)}")
+        if not dials:
+            try:
+                os.unlink(self.noise_file)
+            except FileNotFoundError:
+                pass
+            return
+        tmp = self.noise_file + ".tmp"
+        with open(tmp, "w", encoding="ascii") as f:
+            json.dump(dials, f)
+        os.replace(tmp, self.noise_file)
+
     def close(self):
         """Every unit stopped, the fake radios closed. Never raises; safe to call twice."""
         self.units.stop_all()
@@ -873,7 +1015,7 @@ def _port_free(port):
 
 
 def build_modem(out_dir, jobs=None):
-    """m110_lan and m110a_tx_file into out_dir/bin, from this tree's third_party/m110-modem (the way
+    """m110_lan, m110a_tx_file and the 110D m110d_tx, m110d_chan and m110d_rx into out_dir/bin, from this tree's third_party/m110-modem (the way
     scripts/rehearse_sis.sh builds m110a_tx_file), and the ALE and 5066 programs from this tree. Returns the bin directory."""
     src = os.path.join(REPO, "third_party", "m110-modem")
     b = os.path.join(out_dir, "modem")
@@ -892,10 +1034,17 @@ def build_modem(out_dir, jobs=None):
             if subprocess.run(argv, stdout=f, stderr=subprocess.STDOUT).returncode != 0:
                 raise StandError(f"the modem build failed: {log}")
         run(["cmake", "-S", src, "-B", b, "-DCMAKE_BUILD_TYPE=Release"])
-        run(["cmake", "--build", b, "--target", "m110a_modem", "m110_lan", "-j" + j])
+        # m110d_tx, m110d_chan and m110d_rx: T1's 110D WID 0 Poor gate (tests/test_m110d_wid0_poor.py, #23).
+        appd = ("m110d_tx", "m110d_chan", "m110d_rx")
+        run(["cmake", "--build", b, "--target", "m110a_modem", "m110_lan", *appd, "-j" + j])
         lib, lan = find("libm110a_modem.a"), find("m110_lan")
         if not lib or not lan:
             raise StandError(f"no {'libm110a_modem.a' if not lib else 'm110_lan'} after the build: {log}")
+        for n in appd:
+            built = find(n)
+            if not built:
+                raise StandError(f"no {n} after the build: {log}")
+            shutil.copy2(built, os.path.join(binp, n))
         run(["g++", "-std=c++17", "-O2", "-D_USE_MATH_DEFINES", "-I" + src, "-I" + os.path.join(src, "src"),
              os.path.join(TOOLS, "m110a_tx", "m110a_tx_file.cpp"), lib, "-lpthread", "-o", os.path.join(binp, "m110a_tx_file")])
     shutil.copy2(lan, os.path.join(binp, "m110_lan"))

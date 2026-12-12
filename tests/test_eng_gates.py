@@ -329,6 +329,11 @@ class Gangleri(Base):
         write_wav(self.wav, 29.5)
         self.assertIn("over the maximum key time 30 s", self.refused())
 
+    def test_max_key_s_off(self):
+        self.hc.max_key_s = None
+        write_wav(self.wav, 34)
+        self.assertEqual(eng_gates.check(self.station, self.wav, "TEST2B")[0], eng_gates.EXIT_OK)
+
     def test_the_hourly_cap_counts_every_key_up_in_the_keylog(self):
         log = gale_key.KeyLog(os.path.join(self.gk_state, gale_key.LOG_NAME))  # gale-key's own keys count
         self.hc.key_per_hour = 3
@@ -593,6 +598,12 @@ class Har(Base):
         self.assertIn("maximum key time 5 s", why)
         st.hc = types.SimpleNamespace(max_key_s=3.0)  # gale-key's host file, when there is one
         self.assertEqual(st.max_key_s({"keying": {"max_key_s": 30}}), 3.0)
+
+    def test_max_key_s_off_keeps_the_pi_limit(self):
+        gale_rx.ensure_private(self.pdir)
+        gale_rx.write_private(os.path.join(self.pdir, "gale-rx.conf"), "max-key-s = off\n")
+        st = eng_gates.Har(self.session, self.unit, 60, pdir=self.pdir, **self.common())
+        self.assertEqual(st.max_key_s({"keying": {"max_key_s": 30}}), 60)
 
     def test_the_unit_keys_cap_counts_only_the_services_own_keys(self):
         gale_rx.ensure_private(self.pdir)

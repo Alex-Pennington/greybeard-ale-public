@@ -57,7 +57,9 @@ DEFAULT_TIMEOUT_S = 60.0
 
 # 110A rate and blocking factor per mode, as Transmit Setup gives them (A.5.1.1.9; the blocking factor
 # is the rate times the interleaver span, 0.6 s short, 4.8 s long: m110_lan blocking_factor()).
-MODES = {"600S": (600, 360)}
+MODES = {f"{rate}{interleave}": (rate, rate * span // 10)
+         for rate in (75, 150, 300, 600, 1200, 2400)
+         for interleave, span in (("S", 6), ("L", 48))}
 # Silence before and after the burst: gale-tx's (--lead-ms and --tail-ms defaults, 200 ms each), so the
 # key times stay as they are. m110_lan's own defaults are 0.5 s and 1.0 s.
 TX_LEAD_S, TX_TAIL_S = 0.2, 0.2
@@ -70,7 +72,7 @@ def modem_argv(modem, port, spool, mode="600S"):
         raise AppaTxError(f"mode {mode}: the transmitter is built for {', '.join(MODES)} only")
     return [modem, "--mode", mode, "--bind", "127.0.0.1", "--port", str(port), "--rci-port", str(port + 1),
             "--udp-port", str(port + 2), "--tx-out", spool, "--tx-format", "wav",
-            "--tx-lead", f"{TX_LEAD_S:g}", "--tx-tail", f"{TX_TAIL_S:g}"]
+            "--local-tx-mode", "--tx-lead", f"{TX_LEAD_S:g}", "--tx-tail", f"{TX_TAIL_S:g}"]
 
 
 class AppaTxError(Exception):
@@ -148,18 +150,21 @@ class AppaTx:
         self.ids += 1
         return self.session + struct.pack("!Q", self.ids)           # A.5.1.1.5.2: 12 bytes, unique per packet
 
-    def send(self, updu, wav, timeout_s=DEFAULT_TIMEOUT_S):
+    def send(self, updu, wav, timeout_s=DEFAULT_TIMEOUT_S, mode=None):
         """updu's bytes as one transmission; its audio at wav. Returns a Transmission; raises AppaTxError."""
         if not updu:
             raise AppaTxError("nothing to send: the message is empty")
         if not self.lock.acquire(timeout=timeout_s):
             raise AppaTxError("the transmitter is busy with another transmission")
         try:
-            return self._send(bytes(updu), wav, self.clock() + timeout_s)
+            return self._send(bytes(updu), wav, self.clock() + timeout_s, mode)
         finally:
             self.lock.release()
 
-    def _send(self, updu, wav, deadline):
+    def _send(self, updu, wav, deadline, mode):
+        expected = mode or self.mode
+        if expected not in MODES:
+            raise AppaTxError(f"unsupported transmit mode {expected}")
         try:
             os.unlink(self.spool)                                    # never hand over an older transmission's audio
         except FileNotFoundError:
@@ -205,9 +210,19 @@ class AppaTx:
 
             hook = lambda: None  # noqa: E731
             pump(lambda: dte.up and st["setup"] is not None and st["state"] is not None, "the connection")
-            if st["setup"] != MODES[self.mode]:
+            if mode is not None:
+                while st["setup"] != MODES[expected]:
+                    st["setup"] = None
+                    # Local control on the loopback DTE, before arming the transmitter.
+                    dte.send(la.appa_packet(la.T_DATA, b"\x80" + expected.encode("ascii")))
+                    pump(lambda: st["setup"] is not None, "transmit mode confirmation")
+                    if st["setup"] != MODES[expected]:
+                        if self.clock() >= deadline:
+                            raise AppaTxError(f"the modem remained busy while selecting {expected}")
+                        time.sleep(0.05)
+            if st["setup"] != MODES[expected]:
                 raise AppaTxError(f"the transmitter is set for {st['setup'][0]} bps, blocking factor {st['setup'][1]}, "
-                                  f"not {self.mode}")
+                                  f"not {expected}")
             if st["state"] != S_FLUSHED:
                 raise AppaTxError(f"the transmitter is not idle (Tx state {st['state']})")
             st["state"] = None
@@ -256,8 +271,8 @@ class AppaTx:
             pass
         with open(wav, "rb") as f:
             digest = hashlib.sha256(f.read()).hexdigest()
-        rate, bf = MODES[self.mode]
-        return Transmission(wav, digest, len(x) / RATE, ready_utc, ready_mono, len(updu), rate, bf, self.mode)
+        rate, bf = MODES[expected]
+        return Transmission(wav, digest, len(x) / RATE, ready_utc, ready_mono, len(updu), rate, bf, expected)
 
 
 def endpoint(text):
@@ -273,14 +288,15 @@ _TX = {}
 
 def build_burst(updu, wav, conf):
     """gale-rx's BURST_BUILDER through the Appendix A transmitter: conf["appa-tx"] (127.0.0.1:PORT),
-    conf["appa-tx-spool"] (the unit's --tx-out file) and conf["waveform-mode"]. Raises AppaTxError."""
+    conf["appa-tx-spool"] (the unit's --tx-out file) and conf["waveform-mode"].
+    The controller can set "appa-tx-burst-mode" for one send. Raises AppaTxError."""
     key = (conf.get("appa-tx"), conf.get("appa-tx-spool"), conf.get("waveform-mode", "600S"))
     tx = _TX.get(key)
     if tx is None:
         if not key[1]:
             raise AppaTxError("no appa-tx-spool in gale-rx.conf: the transmitter's audio file is not known")
         tx = _TX[key] = AppaTx(endpoint(key[0]), os.path.expanduser(key[1]), key[2])
-    return tx.send(updu, wav, float(conf.get("appa-tx-timeout-s", DEFAULT_TIMEOUT_S)))
+    return tx.send(updu, wav, float(conf.get("appa-tx-timeout-s", DEFAULT_TIMEOUT_S)), mode=conf.get("appa-tx-burst-mode"))
 
 
 def main(argv=None):

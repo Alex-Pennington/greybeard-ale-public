@@ -19,6 +19,7 @@ Exit: 0 clean, 1 differences or a refused deploy, 2 bad arguments or an unreadab
 """
 
 import argparse
+import contextlib
 import base64
 import datetime
 import glob
@@ -35,6 +36,7 @@ import socket
 import stat
 import subprocess
 import tarfile
+import tempfile
 import time
 import sys
 import urllib.error
@@ -1876,7 +1878,61 @@ def tighten_private(home, dry, out):
     return done
 
 
-def deploy(m, map_text, map_name, manifest_path, checkouts, dry, out, payloads=None):
+@contextlib.contextmanager
+def fresh_builds(m, checkouts, dry):
+    """Build target commits off the live paths. Keep each stage on the checkout's filesystem."""
+    if dry:
+        yield checkouts
+        return
+    builds = dict(checkouts)
+    with contextlib.ExitStack() as stack:
+        for mk in applicable(m, checkouts).get("makes", []):
+            name = mk["repo"]
+            co = checkouts[name]
+            if builds[name] is co:
+                root = stack.enter_context(tempfile.TemporaryDirectory(
+                    prefix=".fresh-build-", dir=os.path.dirname(co.path)))
+                path = os.path.join(root, "checkout")
+                run_cmd(["git", "clone", "--quiet", "--shared", "--no-checkout", co.path, path])
+                run_cmd(["git", "-C", path, "checkout", "--quiet", "--detach", co.head])
+                builds[name] = Checkout(path)
+            # A conditional build can use a side-loaded source directory absent from Git.
+            if "when" in mk:
+                _, rel = mk["when"]
+                dest = os.path.join(builds[name].path, rel)
+                if not os.path.exists(dest):
+                    shutil.copytree(os.path.join(co.path, rel), dest, symlinks=True)
+        yield builds
+
+
+def publish_builds(m, checkouts, builds):
+    """Keep mapped outputs and npm dependencies at their normal paths for run-in-place and verify."""
+    outputs = {(e["repo"], e["src"]) for e in m["entries"] if e["kind"] in ("build", "tree")}
+    for mk in m.get("makes", []):
+        if mk["recipe"] == "npm":
+            outputs.add((mk["repo"], os.path.join(mk["args"][0], "node_modules")))
+    for name, rel in sorted(outputs):
+        if builds[name] is checkouts[name]:
+            continue
+        src = os.path.join(builds[name].path, rel)
+        dst = os.path.join(checkouts[name].path, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if os.path.isdir(src) and os.path.lexists(dst):
+            old = os.path.join(os.path.dirname(builds[name].path), "old", rel)
+            os.makedirs(os.path.dirname(old), exist_ok=True)
+            os.rename(dst, old)
+            try:
+                os.rename(src, dst)
+            except OSError:
+                os.rename(old, dst)
+                raise
+        else:
+            os.replace(src, dst)
+
+
+def deploy(m, map_text, map_name, manifest_path, checkouts, dry, out, payloads=None, *,
+           before_copy=None, after_copy=None, builds=None):
+    builds = builds or checkouts
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     refused = []
     m = applicable(m, checkouts, out)
@@ -1944,7 +2000,7 @@ def deploy(m, map_text, map_name, manifest_path, checkouts, dry, out, payloads=N
             installs.append((e, pin, data))
     for mk in m.get("makes", []):
         if mk.get("node"):
-            for p, why in node_problems(mk, checkouts, live=False):
+            for p, why in node_problems(mk, builds, live=False):
                 refused.append(f"{p}: {why}")
     if refused:
         for x in refused:
@@ -1963,11 +2019,11 @@ def deploy(m, map_text, map_name, manifest_path, checkouts, dry, out, payloads=N
     # 2. the build steps, in the checkout, before anything is copied
     made = []
     for mk in m.get("makes", []):
-        made.append(make_dirs(mk, checkouts)[1])
+        made.append(make_dirs(mk, builds)[1])
         if dry:
             print(f"WOULD BUILD {make_label(mk)}", file=out)
             continue
-        for argv, cwd in make_cmds(mk, checkouts):
+        for argv, cwd in make_cmds(mk, builds):
             r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
             if r.returncode != 0:
                 tail = "\n".join((r.stdout + r.stderr).strip().splitlines()[-15:])
@@ -1977,11 +2033,15 @@ def deploy(m, map_text, map_name, manifest_path, checkouts, dry, out, payloads=N
         print(f"BUILT {make_label(mk)}", file=out)
     if not dry:  # what a node line runs, as built: refused before anything is copied
         for mk in m.get("makes", []):
+            if mk["recipe"] == "npm" and builds is not checkouts:
+                modules = os.path.join(make_dirs(mk, builds)[0], "node_modules")
+                if not os.path.isdir(modules):
+                    refused.append(f"{modules}: missing after npm build")
             if mk.get("node"):
-                for p, why in node_problems(mk, checkouts):
+                for p, why in node_problems(mk, builds):
                     refused.append(f"{p}: {why}")
 
-    rows = plan(m, checkouts)
+    rows = plan(m, builds)
     for r in rows:
         if r["problem"] and dry and r["kind"] == "runtime":
             continue  # named above: WOULD INSTALL
@@ -2002,11 +2062,23 @@ def deploy(m, map_text, map_name, manifest_path, checkouts, dry, out, payloads=N
         if dry:
             print(f"WOULD CHECK service tables with {repo}:{src}", file=out)
             continue
-        binary = os.path.join(checkouts[repo].path, src)
+        binary = os.path.join(builds[repo].path, src)
         try:
-            r = subprocess.run([binary, "--check-services", directory], cwd=checkouts[repo].path,
-                               capture_output=True, text=True, timeout=30)
-        except (OSError, subprocess.TimeoutExpired) as ex:
+            with tempfile.TemporaryDirectory(prefix="deploy-services-") as staged:
+                for row in rows:
+                    if (row["kind"] not in ("copy", "build", "tree")
+                            or os.path.dirname(row["run"]) != directory):
+                        continue
+                    data = (checkouts[row["repo"]].blob(row["src"]) if row["kind"] == "copy"
+                            else read_bytes(row["source_path"]))
+                    if sha256_bytes(data) != row["want"]:
+                        print(f"REFUSED {row['run']}: the source changed while deploying", file=out)
+                        return 1
+                    install_bytes(os.path.join(staged, os.path.basename(row["run"])), data,
+                                  row["owner"], row["group"], row["mode"], None)
+                r = subprocess.run([binary, "--check-services", staged], cwd=builds[repo].path,
+                                   capture_output=True, text=True, timeout=30)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as ex:
             print(f"REFUSED service table check could not finish ({type(ex).__name__}); nothing was copied",
                   file=out)
             return 1
@@ -2016,6 +2088,15 @@ def deploy(m, map_text, map_name, manifest_path, checkouts, dry, out, payloads=N
                 print(f"  {line}", file=out)
             return 1
         print(f"CHECKED service tables with {repo}:{src}", file=out)
+
+    # --fresh fast-forwards the checkouts and stops the core only after every build and check passed.
+    if not dry and before_copy:
+        before_copy()
+        if builds is not checkouts:
+            publish_builds(m, checkouts, builds)
+            for row in rows:
+                if row["kind"] in ("build", "tree"):
+                    row["source_path"] = os.path.join(checkouts[row["repo"]].path, row["src"])
 
     # trees go whole: staged beside the running directory, then swapped in
     trees = {}
@@ -2063,6 +2144,10 @@ def deploy(m, map_text, map_name, manifest_path, checkouts, dry, out, payloads=N
         if os.path.isdir(root):
             run_cmd(sudo + ["mv", "-T", root, f"{root}.bak-deploy-{stamp}"])
         run_cmd(sudo + ["mv", "-T", new, root])
+
+    # --fresh installs bare files after the binaries, before units can start or the manifest reads their metadata.
+    if not dry and after_copy:
+        after_copy()
 
     # the private data folders, owner-only (0700), when they exist looser
     tighten_private(m["home"], dry, out)

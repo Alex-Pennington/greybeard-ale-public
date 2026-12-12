@@ -956,6 +956,25 @@ suite covers:
     at start, and that the last tuned setting is reset at the next power-up [4]; the bench has not
     confirmed it, so `port_by` still starts `"unknown"`.
 
+## 9a. The tuner primitive (#111)
+
+`tools/tuner_primitive.py` is one interface for a tuner (`TunerProvider`: `describe`, `select_port` with read-back,
+`bypass`, `tune`, `recall`, `read`, `idle`, `stop`), with two providers today: `LdgProvider` (the walk's `LdgTarget`
+plus the timed recall and the idle facts) and `SimProvider`. Every relay change is made with RF off, and the
+primitive never keys: `tune` takes the gate the station opened. Built for today's station (Alex, 2026-12-09, "Build
+for today's setup"): ANT1, the dummy load. ANT2 is listed as held in `describe()` and `select_port(2)` is refused,
+until the station is reconfigured. The provider's line allows the tune walk's commands plus 67, 65, 66, 8 and 9 for
+the recall, and never 11, 5, 58, 63, 46, 44 or 45.
+
+`scan_check` decides whether a tuner serves a scanning plan for a transceiver: the tuner's recall max plus the radio's
+tune order must fit in the service's Maximum Tune Time (MIL-STD-188-141B Annex B, TT1-8 in A.5.6.6.2.3), and every
+channel of the plan needs a stored match, because a recall that answers `none` would need a keyed full tune, which is
+never automatic. An unmeasured recall time, and a service with no Maximum Tune Time, refuse the check. The column is
+not in the service table's schema yet (`docs/services.md`), so the caller gives it.
+
+Tests: `tests/test_tuner_primitive.py`; T1 `agent_walk.py t1 --tuner`; choice `e6` runs `tuner_primitive.py live` on the
+LDG after the read-only walk, unkeyed.
+
 ## 10. Phases
 
 ### P1: wiring, levels and receive-only operation (no RF from the tuner side)

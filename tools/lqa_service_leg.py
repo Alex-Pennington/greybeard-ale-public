@@ -77,7 +77,7 @@ LIMIT = 1000          # heard_stations' most rows (the core's limit)
 SAME_S = 1.0          # two services' rows of one station this close are one transmission scored twice
 FRESH_S = 3 * 3600    # the run's service heard within this: choice 6's ALE leg keyed a call in it this run
 NOT_RUN = 4
-ONE_SERVICE = 5       # station_check: the core lists fewer than two services with a table
+ONE_SERVICE = 6       # station_check: the core lists fewer than two services with a table
 LEND_N = 2            # the run's service's channels the test service holds while it is on
 LQA_UNITS = ("ale-lqa.service",)   # the LQA writer: it follows each worked service's word log from its start
 HEARD_WAIT_S = 180    # the far station's call in CALLED's core (the LQA writer closes a transmission 5 s after it)
@@ -214,8 +214,8 @@ def run(ios, run_service, addrs, out=print, now=None, scans=None, call=None, sle
     if scans:
         left = ssl.cleanup(scans, out, sleep, clock)
         if any(left.values()):
-            out("FAIL a test service from an earlier run could not be removed: the step is not run")
-            return 1
+            return ssl.harness(out, ", ".join(st for st, v in left.items() if v),
+                               "a test service from an earlier run could not be removed: the step is not run")
     for st in PAIR:
         out(f"== {st}: LQA kept and reported per service")
         peer = next(p for p in PAIR if p != st)
@@ -233,8 +233,8 @@ def run(ios, run_service, addrs, out=print, now=None, scans=None, call=None, sle
         if r == NOT_RUN:
             continue
         ran.append(st)
-        rc = r or rc
-    if not ran:
+        rc = ssl.merge(rc, r)
+    if not ran and rc != ssl.HARNESS:
         out("FAIL no station's core reads an LQA database of two or more services: LQA by service was checked on none")
         return 1
     return rc
@@ -290,15 +290,14 @@ def with_lent_service(io, sc, run_service, peer_addr, out, call, sleep=time.slee
     try:
         cands = ts.test_candidates()
     except (OSError, ValueError, KeyError) as e:
-        out(f"FAIL {st}: no test service to install: {e}")
-        return 1
+        return ssl.harness(out, st, f"no test service to install: {e}")
     r = sc.test_service("install", candidates=cands, take_from={"service": run_service, "exclude": keep, "n": LEND_N},
                         install_user_units=list(LQA_UNITS))
     if not r.get("ok"):
-        out(f"FAIL {st}: the test service was not installed: {r.get('why')}")
+        rc = ssl.harness(out, st, f"the test service was not installed: {r.get('why')}")
         if r.get("touched") and not r.get("undone"):
-            return ssl.remove_test(sc, r.get("service"), v0, before_worked, out, sleep, clock) or 1
-        return 1
+            return ssl.merge(ssl.remove_test(sc, r.get("service"), v0, before_worked, out, sleep, clock), rc)
+        return rc
     svc, lent = r["service"], list(r.get("lent") or [])
     out(f"{st}: test service {svc} installed, receive and scan only, lent {len(lent)} {run_service} channel(s) "
         f"({', '.join(lent)}) ({r.get('why')})")
@@ -307,7 +306,7 @@ def with_lent_service(io, sc, run_service, peer_addr, out, call, sleep=time.slee
         rc = lent_check(io, sc, run_service, peer_addr, svc, lent, pick, before_worked, out, call, sleep, clock, wall,
                         answers)
     finally:
-        rc = ssl.remove_test(sc, svc, v0, before_worked, out, sleep, clock) or rc
+        rc = ssl.merge(rc, ssl.remove_test(sc, svc, v0, before_worked, out, sleep, clock))
     return rc
 
 
@@ -378,6 +377,8 @@ def call_and_read(io, run_service, peer_addr, pick, out, call, sleep, clock, wal
     except Exception as e:  # noqa: BLE001 - the call's walk failed; the restore still runs
         out(f"FAIL {CALLER}: the {run_service} call to {st}: {type(e).__name__}: {e}")
         return 1
+    if linked is None:   # the call did not link and that is link quality: the step logged it (#190); nothing to read
+        return crc
     if not linked:
         out(f"FAIL {CALLER}: the {run_service} call to {st} did not link: nothing to read")
         return 1
@@ -425,7 +426,8 @@ class KioskAnswers:
 
 def step_line(value):
     """The menu's step line for this step's exit (scripts/test-menu.sh leg_step reads the same words)."""
-    return {0: "exit 0", 1: "exit 1", 2: "refused (exit 2)", 3: "driver error (exit 3)"}.get(value, f"exit {value}")
+    return {0: "exit 0", 1: "exit 1", 2: "refused (exit 2)", 3: "driver error (exit 3)",
+            5: "harness fault (exit 5)"}.get(value, f"exit {value}")
 
 
 def main(argv=None):
@@ -458,6 +460,8 @@ def main(argv=None):
             d = os.path.join(base, st)
             os.makedirs(d, exist_ok=True)
             ios[st] = aw.StationIO(st, d, ctl=True)
+        import link_quality as lq
+        ale_leg.WATCH = lq.Watch
         scans = {st: ssl.StationScan(io) for st, io in ios.items()}
         service = env.get("GALE_RT_SERVICE") or aw.rt_service(ios, {})
 

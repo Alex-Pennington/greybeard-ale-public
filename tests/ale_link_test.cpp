@@ -1063,6 +1063,36 @@ static void test_aqc_resource() {
           "an unrelated resource gives a refusal and no acknowledgement");
 }
 
+static void test_lqa_poll() {
+    auto ca = config("TSA"), cb = config("TSB");
+    ca.poll_lqa = cb.poll_lqa = true;
+    for (bool reverse : {false, true}) {
+        Sim s(ca, cb, 20, 51);
+        auto& caller = reverse ? s.b : s.a;
+        auto& answer = reverse ? s.a : s.b;
+        const auto from = caller.ctl.config().self;
+        const auto to = answer.ctl.config().self;
+        caller.ctl.link(to, s.t, "", 0, false, al::aqc::undeclared_resource, true);
+        CHECK(s.run_until(18000, [&] { return find(caller, al::Event::POLLED) && find(answer, al::Event::POLLED); }),
+              "both peers report the poll");
+        for (const auto* station : {&caller, &answer}) {
+            const auto* report = find(*station, al::Event::POLLED);
+            CHECK(report && report->rx.valid() && report->tx.valid(), "both directions were measured");
+            CHECK(station->ctl.links().empty() && !find(*station, al::Event::LINKED),
+                  "a poll ends on the third leg without exposing a traffic link");
+        }
+        CHECK(caller.tx_spans.size() == 2 && answer.tx_spans.size() == 1, "the individual poll uses three frames");
+    }
+
+    cb.poll_lqa = false;
+    Sim unchanged(ca, cb, 20, 52);
+    unchanged.a.ctl.link("TSB", unchanged.t, "", 0, false, al::aqc::undeclared_resource, true);
+    CHECK(unchanged.run_until(18000, [&] { return find(unchanged.a, al::Event::FAILED); }),
+          "a responder without a poll report request gives no successful poll");
+    CHECK(!find(unchanged.a, al::Event::POLLED) && unchanged.a.ctl.links().empty() &&
+          unchanged.b.ctl.links().empty(), "an incomplete poll cannot establish a link");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && !std::strcmp(argv[1], "--aqc")) {
         test_aqc_handshake();
@@ -1070,6 +1100,10 @@ int main(int argc, char** argv) {
         test_aqc_follow_on();
         test_aqc_cancel_queued_follow_on();
         return failures ? 1 : 0;
+    }
+    if (argc > 1 && !std::strcmp(argv[1], "--lqa-poll")) {
+        test_lqa_poll();
+        return failures != 0;
     }
     const bool quick = argc > 1 && !std::strcmp(argv[1], "--quick");
     test_handshake();

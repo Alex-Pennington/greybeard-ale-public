@@ -95,8 +95,11 @@ STD = {
                       "REF, POC and AKNLDG optional",
     "am6_i_plaindress": "AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019), p. I-2: full 16-line "
                         "plaindress 'no longer necessary or desirable in the modern environment'",
-    "am6_j_lines": "AM 6 Net Plan Annex J, Message Procedures (MAR 2016, FOUO), Table J-1, Contrast of ACP-125, ACP-126 "
-                   "and ACP-127 Schematic Diagrams, p. J-5; J.1.3 The ACP Schematic, p. J-3",
+    "am6_j_lines": "ACP 127(G) Annex B, schematic diagram of message format: format line 5 'Precedence; Date-Time Group', "
+                   "line 6 'Prosign FM; originator's designation', line 7 'Prosign TO'; para 142b: 'All format lines do "
+                   "not necessarily appear in every message.'; locator only (FOUO): AM 6 Net Plan Annex J, Message "
+                   "Procedures (MAR 2016), Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams, "
+                   "p. J-5; J.1.3 The ACP Schematic, p. J-3",
     "spec8": "core spec gale-web-screens.md section 8 (phoenix_nest_mars saga/feat/appliance-core): a member "
              "sends by filling only To, Subject and Text; the rest is filled in and shown, not asked",
     "none": "none found",

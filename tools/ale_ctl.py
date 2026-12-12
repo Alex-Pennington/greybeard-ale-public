@@ -31,6 +31,7 @@ scan rate: its network scans (tools/scan_set.py scan_call_ms).
 import datetime
 import errno
 import json
+import math
 import os
 import re
 import signal
@@ -63,12 +64,13 @@ CALLED_RE = re.compile(r"^CALLED (\S+) to=(\S+)(?: end=(\d+(?:\.\d+)?))?$")
 # it and the busy threshold. Logged, never waited on: no busy check holds a response (141B Notice 1 C.5.2.4.2.1,
 # C.5.2.4.2.3).
 RLSU_CLEAR_RE = re.compile(r"^until=(\d+\.\d+) quiet_since=(-|\d+\.\d+) quiet_end=(-|\d+\.\d+) "
-                           r"max_dbfs=(-|-?\d+(?:\.\d+)?) busy_dbfs=(-?\d+(?:\.\d+)?)$")
+                           r"max_dbfs=(-|-?\d+(?:\.\d+)?) busy_dbfs=(-?\d+(?:\.\d+)?)(?: busy=([01]) final=([01]))?$")
 CALLED_FRESH_S = 5.0  # a response answers the call ale-link reported this recently
-TX_RE = re.compile(r"^TX (\d+) (calling|acknowledging|responding|terminating|channel-offer|channel-reply) (\S+) (\S+) (\d+)(?: at=(\d+(?:\.\d+)?))?$")
+TX_RE = re.compile(r"^TX (\d+) (calling|acknowledging|responding|terminating|channel-offer|channel-reply) (\S+) (\S+) (\d+)(?: at=(\d+(?:\.\d+)?))?(?: alt=(\S+))?$")
 # A caller's LINKED: where the response started, after the call's end, and Twr (docs/ale-link.md, "The reply's start")
 REPLY_RE = re.compile(r"(?:^| )reply=(-?\d+(?:\.\d+)?) twr=(\d+(?:\.\d+)?) early=(\d+(?:\.\d+)?|unbounded) "
                       r"unmeasured=([a-z_]+(?:,[a-z_]+)*)(?: |$)")
+LQA_MEMORY_MAX = 1024
 ANSWER_MODE = "ale"           # the standing mode the called station's answer keys under (tools/services.py)
 # A link lives until MIL-STD-188-141B ends it (Alex, 2026-12-01: "Remove the hard limit that cuts an ALE link at about
 # 110 s. A link should stay up as long as traffic is flowing, and end only on Twa idle or an end key, per 141B."): Twa
@@ -146,7 +148,9 @@ def listen_fields(m, end):
     until = float(m.group(1))
     return {"clear": until > 0, "until_ms": at(m.group(1)) if until > 0 else None,
             "quiet_since_ms": at(m.group(2)), "quiet_end_ms": at(m.group(3)),
-            "max_dbfs": None if m.group(4) == "-" else float(m.group(4)), "busy_dbfs": float(m.group(5))}
+            "max_dbfs": None if m.group(4) == "-" else float(m.group(4)), "busy_dbfs": float(m.group(5)),
+            "busy": None if m.group(6) is None else m.group(6) == "1",
+            "final": m.group(7) == "1"}
 
 
 def key_lead(rep=None, unit_times=None, what=None):
@@ -379,9 +383,11 @@ class Manager:
         self.proc = None
         self.why = "not started"
         self.next_try = 0.0
+        self.alts = {}     # frame number: the other reply's WAV, announced with a prepared RLSU reply (TX alt=)
         self.frames = {}   # frame number: {"claim", "file", "peer", "state"} while gale-key keys it
         # claim: an ALE frame that waits for the ARQ frame withdrawn for it (on_tx, arq_over): {"arq", "tx", "since"}
         self.after_arq = {}
+        self.lqa_memory = {}  # (service, peer, channel): (monotonic time, directional measurements or failed)
         self.links = {}    # peer: {"role", "since", "rx", "tx", "claim"}
         self.last = []     # the last link outcomes, newest first
         self.levels = []   # ale-link's LEVEL lines: each far frame's level over our floor, newest first
@@ -406,6 +412,10 @@ class Manager:
         waveforms = (table or {}).get("radio", {}).get("waveforms") or []
         return (not self.r.conf.get("ale-rlsu-addresses")
                 and ALE_WAVEFORM in waveforms and AQC_ALE_WAVEFORM in waveforms)
+
+    def lqa_poll_enabled(self):
+        return (not self.r.conf.get("ale-rlsu-addresses")
+                and self.r.conf.get("ale-lqa-poll") == "yes")
 
     def radio_tx(self, radio, active):
         """Report the radio head's outstanding key order to the 2G level detector."""
@@ -576,6 +586,8 @@ class Manager:
                 "--rate", "48000"]
         if self.aqc_enabled(svc):
             link.extend(("--aqc-resource", str(AQC_UNDECLARED_RESOURCE)))
+        if self.lqa_poll_enabled():
+            link.append("--lqa-poll")
         src = self.source()[4:].split(":")
         lag = os.path.join(self.r.pdir, LAG_FILE)
         feed = [sys.executable, "-I", os.path.join(HERE, "live_110a.py"), "cat", "--group", src[0], "--port", src[1],
@@ -676,10 +688,11 @@ class Manager:
                 and self.proc.service == c["service"]:
             c["ale"] = "linking"
             c["scan_call_ms"] = self.scan_call_ms(c["service"])
-            command = f"LINK {c['to']}"
+            verb = "POLL" if c.get("lqa_poll") else "LINK"
+            command = f"{verb} {c['to']}"
             if c["scan_call_ms"]:
                 command += f" SCAN {c['scan_call_ms']:.0f}"
-            if self.aqc_enabled(c["service"]):
+            if verb == "LINK" and self.aqc_enabled(c["service"]):
                 command += f" AQC {AQC_UNDECLARED_RESOURCE}"
             self.proc.send(command)
             self.r.log("ale-link-asked", kind=c["kind"], service=c["service"], channel=c["ale_channel"],
@@ -704,13 +717,61 @@ class Manager:
         ms, _ = scan_set.scan_call_ms(table, os.path.dirname(self.r.local_dir()))
         return ms
 
+    def remember_lqa(self, c, pair):
+        if not c.get("ale_channel") or self.r.conf.get("ale-rlsu-addresses"):
+            return
+        key = (c["service"], c["to"], c["ale_channel"])
+        self.lqa_memory.pop(key, None)
+        self.lqa_memory[key] = (self.clock(), pair)
+        if len(self.lqa_memory) > LQA_MEMORY_MAX:
+            del self.lqa_memory[next(iter(self.lqa_memory))]
+
+    def remember_link_quality(self, c, rx, tx):
+        measures = []
+        for value in (rx, tx):
+            match = re.fullmatch(r"(\d{1,2})/(\d{1,2})", value or "")
+            if not match:
+                return
+            ber, sinad = map(int, match.groups())
+            if ber >= 31 or sinad >= 31:  # Table A-XIII's no-measurement sentinel
+                return
+            measures.append((ber, sinad))
+        self.remember_lqa(c, tuple(measures))
+
+    def lqa_max_age(self):
+        try:
+            age = float(self.r.conf.get("ale-lqa-max-age-s") or 0)
+        except ValueError:
+            return 0.0
+        return age if math.isfinite(age) and age > 0 and not self.r.conf.get("ale-rlsu-addresses") else 0.0
+
+    def lqa_channel(self, c, table):
+        age = self.lqa_max_age()
+        if not age:
+            return None
+        now = self.clock()
+        ranked = []
+        for (service, peer, label), (stamp, pair) in self.lqa_memory.items():
+            if (service, peer) != (c["service"], c["to"]) or pair is None or now - stamp > age:
+                continue
+            (rx_ber, rx_sinad), (tx_ber, tx_sinad) = pair
+            # 141B A.5.4.5.1: weigh both directions, then prefer balance.
+            score = (rx_ber + tx_ber, max(rx_ber, tx_ber),
+                     -(rx_sinad + tx_sinad), -min(rx_sinad, tx_sinad))
+            ranked.append((score, -stamp, label))
+        for _, _, label in sorted(ranked):
+            row, why = self.r.channel_of(c["service"], label)
+            if why is None and self.r.pick_radio(row)[0] == c["radio"] and not self.r.table_refusal(table, row, self.control(c)):
+                return label
+        return None
+
     def set_up(self, c):
         """A link claim is granted: the channel (the one it names, else the service's send channel),
         tuned and read back as a send's (send sequence steps 1 and 3 to 5); then ale-link."""
         svc = c["service"]
-        label = c.get("channel") or self.r.send_channel(svc)
-        row, why = self.r.channel_of(svc, label) if label else (None, f"no channel for service {svc}")
         table = self.r.tables.get(svc)
+        label = c.get("channel") or self.lqa_channel(c, table) or self.r.send_channel(svc)
+        row, why = self.r.channel_of(svc, label) if label else (None, f"no channel for service {svc}")
         if why is None:
             why = self.r.table_refusal(table, row, self.control(c))
         if why is None and c.get("follow_on_role") and not self.follow_on_candidates(c, label):
@@ -830,6 +891,8 @@ class Manager:
     def on_line(self, ln):
         m = TX_RE.match(ln)
         if m:
+            if m.group(7):
+                self.alts[m.group(1)] = m.group(7)
             self.on_tx(m.group(1), m.group(2), m.group(3), m.group(4), ms=int(m.group(5)),
                        at=float(m.group(6)) if m.group(6) else None)
             return
@@ -843,6 +906,8 @@ class Manager:
             self.on_channel_offer(peer, rest)
         elif word == "CHANNEL_RESULT":
             self.on_channel_result(peer, rest)
+        elif word == "POLLED":
+            self.on_polled(peer, rest)
         elif word in ("FAILED", "UNLINKED"):
             self.on_ended(word, peer, rest)
         elif word == "CALLED":
@@ -953,6 +1018,8 @@ class Manager:
         if state == "responding" and (c is None or c.get("owner") == "ale"):
             self.note_refused_answer(c, peer, why)
         self.r.remove_spool(path)
+        if n in self.alts:
+            self.r.remove_spool(self.alts.pop(n))
         if c is not None and c.get("ale") == "answering":
             self.r.release(c, "ALE: the answer was not keyed")
 
@@ -977,7 +1044,14 @@ class Manager:
                 self.refuse_frame(n, c, state, peer, path, "RLSU reply has no call end time")
                 return
             order["rlsu_reply"] = {"frame": n, "target": end + 0.920, "latest": end + 1.012}
-            self.frames[n].update(rlsu_latest=order["rlsu_reply"]["latest"], rlsu_end=end)
+            self.frames[n].update(rlsu_latest=order["rlsu_reply"]["latest"], rlsu_end=end,
+                                  rlsu_target=order["rlsu_reply"]["target"])
+            alt = self.alts.get(n)
+            digest_alt = self.r.sha256_of(alt) if alt and not self.r.unit() else None
+            if digest_alt:
+                # The reply the listen selects when it reads busy: bound by its own sha256, released at the go.
+                order["rlsu_reply"]["alt"] = {"wav": alt, "wav_sha256": digest_alt}
+                self.frames[n]["alt"] = alt
         if c.get("owner") == "ale":
             # The answer's stamps (docs/ale-link.md, "The answer's timing"): the call's end as ale-link decoded it, its
             # TX, and the order, each on this host's wall clock.
@@ -1004,10 +1078,20 @@ class Manager:
                 ANSWER_MODE not in self.r.grants.get(c["service"], ()) or
                 time.time() >= frame["rlsu_latest"]):
             return None
+        if frame.get("alt") and not (frame.get("rlsu_listen") or {}).get("final") \
+                and time.time() < frame.get("rlsu_target", 0):
+            return False   # the listen selects the waveform: its verdict is due before the slot (target)
         if not frame.get("rlsu_ready_logged"):
             frame["rlsu_ready_logged"] = True
             self.r.log("ale-rlsu-ready", frame=n, **self.rlsu_listen(n))
         return True
+
+    def rlsu_busy(self, n):
+        """True when prepared reply n's traffic listen read occupied and its other waveform (CONTINUE, NO_TRAF_CHAN) is
+        bound to the order: Table C-XXXI R_Listen. False otherwise: COMMENCE."""
+        frame = self.frames.get(n)
+        listen = (frame or {}).get("rlsu_listen") or {}
+        return bool(frame and frame.get("alt") and listen.get("final") and listen.get("busy"))
 
     def rlsu_listen(self, n):
         """What the traffic listen read for prepared reply n, for the logs and gale-key's refusal: the last RLSU_CLEAR
@@ -1153,6 +1237,8 @@ class Manager:
                    **({} if keyed else {"why": str((rep or {}).get("reason") or why)[:200]}),
                    **({"played_end": end} if end is not None else {}))
         self.r.remove_spool(f["file"])
+        if n in self.alts:
+            self.r.remove_spool(self.alts.pop(n))
         if c is not None and c.get("ale") == "ending":
             self.r.release(c, c.get("ending_why") or "ALE: unlinked")  # its courtesy TWAS is done: keyed or not
 
@@ -1265,6 +1351,20 @@ class Manager:
         c["ale_channel"] = label
         transaction["phase"] = "listen" if called else "wait-tuner"
 
+    def on_polled(self, peer, rest):
+        c = self.claim_for(peer)
+        report = re.fullmatch(r"(caller|called) rx=([0-9]{1,2}/[0-9]{1,2}) tx=([0-9]{1,2}/[0-9]{1,2})", rest)
+        if c is None or report is None:
+            return
+        role, rx, tx = report.groups()
+        if not ((role == "caller" and c.get("lqa_poll") and c.get("ale") == "linking") or
+                (role == "called" and c.get("owner") == "ale" and c.get("ale") == "answering")):
+            return
+        self.remember_link_quality(c, rx, tx)
+        self.note(c, "polled", "")
+        self.last[0]["lqa"] = {"rx": rx, "tx": tx}
+        self.r.release(c, "ALE: individual LQA poll complete")
+
     def on_linked(self, peer, rest):
         role = rest.split(" ", 1)[0]
         lqa = dict(x.split("=", 1) for x in rest.split()[1:] if "=" in x)
@@ -1276,6 +1376,8 @@ class Manager:
             self.links[peer]["aqc_resource"] = int(resource)
             if c is not None:
                 c["ale_aqc_resource"] = int(resource)
+        if c is not None and c.get("ale") != "releasing" and role in ("caller", "called"):
+            self.remember_link_quality(c, lqa.get("rx"), lqa.get("tx"))
         m = REPLY_RE.search(rest)
         if c is not None and self.r.conf.get("ale-rlsu-addresses") and lqa.get("protocol") == "rlsu":
             c["ale_protocol"] = "rlsu"
@@ -1321,6 +1423,8 @@ class Manager:
             return
         if c.get("ale") == "ending" or c.get("release_after_key") is not None:
             return  # the link's end is noted already; this is ale-link's word on its courtesy TWAS
+        if word == "FAILED" and c.get("ale") == "linking" and rest.startswith("no response"):
+            self.remember_lqa(c, None)
         self.note(c, "released" if word == "UNLINKED" else "failed", rest)
         why = f"ALE: {word.lower()} ({rest[:120]})"
         if c.get("send"):
@@ -1411,10 +1515,33 @@ class Manager:
         name, why = self.radio()
         return {"radio": name, "running": self.proc is not None and self.proc.connected(),
                 "service": self.proc.service if self.proc else None, "why": self.why if self.proc is None else "",
+                "lqa_poll": bool(name and self.lqa_poll_enabled()),
+                "lqa_select": bool(name and self.lqa_max_age()),
+                "lqa": self.lqa_view(),
                 "last": list(self.last), "follow_on": self.follow_on_choices() if name else [],
                 "call_handoffs": [{"from": peer, "to": got[0], "controller_utc": got[3]}
                                   for peer, got in self.called.items() if len(got) == 4 and got[2] is not None],
                 "rx_level": list(self.levels), "key_leads": list(self.leads)}
+
+    def lqa_view(self):
+        """The LQA memory (remember_lqa), read only, oldest first: per service, peer and channel label, its age and
+        the pair of measurements (rx: this station's of the peer, tx: the peer's of this station; BER and SINAD
+        codes, Table A-XIII), or failed for a recent no-response outcome. With choice by LQA on, an entry older than
+        ale-lqa-max-age-s is left out: the ranking (lqa_channel) no longer uses it, and the pick shows what it uses."""
+        now = self.clock()
+        age = self.lqa_max_age()
+        out = []
+        for (svc, peer, label), (stamp, pair) in self.lqa_memory.items():
+            if age and now - stamp > age:
+                continue
+            e = {"service": svc, "to": peer, "channel": label, "age_s": round(now - stamp, 1)}
+            if pair is None:
+                e["failed"] = True
+            else:
+                e["rx"] = {"ber": pair[0][0], "sinad": pair[0][1]}
+                e["tx"] = {"ber": pair[1][0], "sinad": pair[1][1]}
+            out.append(e)
+        return out
 
     def claim_linked(self, c):
         if c.get("ale") == "moving":

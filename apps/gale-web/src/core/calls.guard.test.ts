@@ -2,7 +2,8 @@
 // `act` passed to ask(). W1 screens fall under it as they land in src/screens/.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { setImmediate } from 'node:timers/promises';
+import { afterEach, describe, expect, it } from 'vitest';
 import { CHANGING, CORE_CALLS, DIRECT, PROTECTED, PROTECTED_WHEN, READ_ONLY, READ_ONLY_UNLESS, RADIO_CHANGES, RADIO_READS, READ_WHEN_TRUE, SETTINGS_CHANGES, SETTINGS_READS, TRAFFIC_UNLESS_SAID, TRAFFIC, TRAFFIC_UNLESS_TRUE, TRAFFIC_WHEN, UNASKED, W2_READS, W3_CHANGES, W3_READS, W4_CHANGES, W4_READS } from './calls';
 import { checkSource, checkSourceFile, guardProgram } from './calls.guard';
 import { makeApi } from './api';
@@ -72,7 +73,7 @@ describe('the call lists (src/core/calls.ts)', () => {
       expect(READ_ONLY as readonly string[], c).toContain(c);
       expect(why, c).toMatch(/nothing/);
     }
-    expect(Object.keys(RADIO_CHANGES).sort()).toEqual(['report_export', 'scanner_hold', 'scanner_record', 'scanner_release']);
+    expect(Object.keys(RADIO_CHANGES).sort()).toEqual(['audio_set', 'report_export', 'scanner_hold', 'scanner_record', 'scanner_release']);
     for (const c of Object.keys(RADIO_CHANGES)) {
       expect(CHANGING as readonly string[], c).toContain(c);
       expect(TRAFFIC as readonly string[], c).not.toContain(c);
@@ -106,7 +107,7 @@ describe('the call lists (src/core/calls.ts)', () => {
     expect(READ_ONLY as readonly string[]).toContain('tuner_status');
   });
   it('W4: the guide reads anywhere; a page edit, a put-back and training are asked changes, never direct or traffic', () => {
-    expect(Object.keys(W4_READS).sort()).toEqual(['guide_get', 'guide_help', 'guide_list', 'guide_page_get', 'guide_start']);
+    expect(Object.keys(W4_READS).sort()).toEqual(['guide_get', 'guide_help', 'guide_list', 'guide_page_get', 'guide_start', 'help_ask']);
     for (const c of Object.keys(W4_READS)) expect(READ_ONLY as readonly string[], c).toContain(c);
     expect(Object.keys(W4_CHANGES).sort()).toEqual(['guide_page_put', 'guide_page_reset', 'training']);
     for (const c of Object.keys(W4_CHANGES)) {
@@ -237,6 +238,10 @@ describe('screens and the frame make changes only through ask()', () => {
 });
 
 describe('the checker catches what it should (planted sources)', () => {
+  // These synchronous TypeScript checks can run for over a minute together.
+  // Let the worker read Vitest's onTaskUpdate replies between checks.
+  afterEach(() => setImmediate());
+
   const bad = (src: string) => checkSource('x.tsx', src).map((v) => v.what);
   /** W4 re-check: a change made at once, as it must be made: inside inStore, with the keypress's training. */
   const viaStore = (expr: string, from = '../../confirm/store', fn = 'f', params = '') => {

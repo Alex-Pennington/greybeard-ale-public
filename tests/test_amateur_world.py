@@ -562,7 +562,7 @@ class Services(unittest.TestCase):
     public amateur table as it ships and a made-up MARS table, each with its own folders."""
 
     def setUp(self):
-        self.base = scratch("scan_services.")
+        self.base = os.path.realpath(scratch("scan_services."))
         self.repo = os.path.join(self.base, "repo")
         for d in ("scripts", "tools", "build", "plans"):
             os.makedirs(os.path.join(self.repo, d))

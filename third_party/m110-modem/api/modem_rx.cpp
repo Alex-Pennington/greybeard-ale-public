@@ -209,7 +209,7 @@ public:
         }
         
         // Step 2: Get mode-specific settings and re-decode
-        const auto& mode_cfg = ModeDatabase::get(mode_id);
+        auto mode_cfg = ModeDatabase::get(mode_id);
         
         BrainDecoderConfig decode_cfg;
         decode_cfg.sample_rate = config_.sample_rate;
@@ -409,11 +409,12 @@ public:
                 if (config_.estimate_snr_from_probes) {
                     snr_db = codec.estimate_snr_from_probes(syms);
                 }
-                return codec.decode_with_probes(syms, DecodeOptions::snr_weighted(snr_db));
+                return codec.decode_with_probes(syms, DecodeOptions::snr_weighted(snr_db), &result.block_fec_mismatches, true);
             }
-            return codec.decode_with_probes(syms);  // Legacy demapper
+            return codec.decode_with_probes(syms, DecodeOptions::legacy(), &result.block_fec_mismatches, true);
         };
         std::vector<uint8_t> decoded = run_codec(equalized_symbols);
+        mode_cfg.interleaver = codec.config().interleaver;
 
         if (decoded.empty()) {
             result.success = false;
@@ -439,6 +440,7 @@ public:
         if (eom_bit < 0) {
             if (whole * pattern < equalized_symbols.size()) {
                 equalized_symbols.resize(whole * pattern);
+                result.block_fec_mismatches.clear();
                 decoded = whole ? run_codec(equalized_symbols) : std::vector<uint8_t>();
             }
             decoded.resize(std::min(decoded.size(), info_bytes(mode_cfg, whole)));
@@ -948,11 +950,15 @@ private:
             msg_frames = std::min(msg_frames, syms.size() / static_cast<size_t>(pattern));
             const size_t bf = block_frames > 0 ? static_cast<size_t>(block_frames) : std::max<size_t>(msg_frames, 1);
             const size_t nb = (msg_frames + bf - 1) / bf;
+            r.block_fec_mismatches.resize(std::min(r.block_fec_mismatches.size(), nb));
+            r.block_fec_quality_db.assign(r.block_fec_mismatches.size(), std::nullopt);
             const std::vector<double> snr = frame_snr(syms, m, msg_frames, from_dfe, block_frames, probe_frames);
             for (size_t b = 0; b < nb; b++) {
                 float q;
-                if (block_quality(m, snr, b * bf, std::min(msg_frames, (b + 1) * bf), q))
+                if (block_quality(m, snr, b * bf, std::min(msg_frames, (b + 1) * bf), q)) {
                     r.block_quality_db.push_back(q);
+                    if (b < r.block_fec_quality_db.size()) r.block_fec_quality_db[b] = q;
+                }
             }
         }
         r.block_quality_min_db = r.block_quality_db.empty()
@@ -2124,6 +2130,7 @@ private:
         int phase_offset = -1;
         size_t blocks_fed = 0;
         ViterbiDecoder vit;
+        std::vector<soft_bit_t> fec_input;
         std::vector<uint8_t> bits;    // decided info bits
         struct Snap { size_t block; ViterbiDecoder vit; size_t bits; };
         std::deque<Snap> snaps;       // the decoder before each block not yet reported + 1
@@ -2338,8 +2345,13 @@ private:
         for (size_t f = f0; f < S.rho.size(); f++) if (signal_frame(S.rho, f)) S.last_sig = static_cast<long>(f);
         const auto& E = S.eqv();
         const size_t eframes = E.size() / static_cast<size_t>(S.p);
-        while (S.eom_bit < 0 && (S.blocks_fed + 1) * static_cast<size_t>(S.bf) <= eframes)
+        while ((S.blocks_fed + 1) * static_cast<size_t>(S.bf) <= eframes) {
+            // Even after the EOM is decided, its flush bits can occupy another coded block.
+            if (S.eom_bit >= 0 && (S.codec->uncoded() ||
+                S.blocks_fed * static_cast<size_t>(S.bf) * S.p >= message_symbols(S.mcfg, S.eom_bit)))
+                break;
             stream_feed_block(S.blocks_fed * S.bf, (S.blocks_fed + 1) * S.bf);
+        }
         stream_emit();
     }
 
@@ -2359,12 +2371,16 @@ private:
         }
         std::vector<soft_bit_t> soft;
         S.codec->demap_frames(E, f0, f1, S.phase_offset, opts, soft);
+        if (S.blocks_fed == 0 && soft.size() == static_cast<size_t>(S.codec->block_size()) &&
+            S.codec->select_zero_interleave(soft))
+            S.mcfg.interleaver = S.codec->config().interleaver;
         soft.resize(static_cast<size_t>(S.codec->block_size()), 0);
         S.snaps.push_back({S.blocks_fed, S.vit, S.bits.size()});
         const auto v = S.codec->block_viterbi_input(soft);
         if (S.codec->uncoded()) {
             M110ACodec::hard_bits(v, S.bits);
         } else {
+            S.fec_input.insert(S.fec_input.end(), v.begin(), v.end());
             for (size_t i = 0; i + 1 < v.size(); i += 2) {
                 const int bit = S.vit.decode_soft(v[i], v[i + 1]);
                 if (bit >= 0) S.bits.push_back(static_cast<uint8_t>(bit));
@@ -2463,6 +2479,13 @@ private:
             if (msg_frames > eframes && !S.eof) return;
             std::vector<uint8_t> decoded = M110ACodec::bits_to_bytes(S.bits);
             const long eom_bit = cut_at_eom(decoded);
+            if (!S.codec->uncoded()) {
+                auto bits = S.bits;
+                auto decoder = S.vit;
+                const auto tail = decoder.flush_decoder();
+                bits.insert(bits.end(), tail.begin(), tail.end());
+                S.result.block_fec_mismatches = M110ACodec::fec_block_mismatches(S.fec_input, bits, 2 * S.ib);
+            }
             stream_complete(std::move(decoded), eom_bit, 0, 0, 0);
             return;
         }
@@ -2515,6 +2538,8 @@ private:
             fbits = S.bits;
             if (!S.codec->uncoded()) for (uint8_t b : S.vit.flush_decoder()) fbits.push_back(b);
         }
+        if (!S.codec->uncoded())
+            S.result.block_fec_mismatches = M110ACodec::fec_block_mismatches(S.fec_input, fbits, 2 * S.ib);
         std::vector<uint8_t> decoded = M110ACodec::bits_to_bytes(fbits);
         decoded.resize(std::min(decoded.size(), info_bytes(S.mcfg, whole)));
         const long eom_bit = cut_at_eom(decoded);

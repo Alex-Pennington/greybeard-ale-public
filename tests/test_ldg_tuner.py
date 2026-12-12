@@ -724,7 +724,7 @@ class Fixture(unittest.TestCase):
     """A fake /proc, /sys and /dev/serial/by-id under $TMPDIR."""
 
     def setUp(self):
-        self.d = tempfile.mkdtemp(prefix="ldg-tuner-test-")
+        self.d = tempfile.mkdtemp(prefix="ldg-tuner-test-", dir=os.path.realpath(tempfile.gettempdir()))
         self.proc = os.path.join(self.d, "proc")
         self.sysfs = os.path.join(self.d, "sys")
         self.byid = os.path.join(self.d, "by-id") + "/"

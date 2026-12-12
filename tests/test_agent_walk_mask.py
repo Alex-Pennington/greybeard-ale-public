@@ -47,6 +47,23 @@ class Mask(unittest.TestCase):
             with self.subTest(word=word):
                 self.assertEqual(agent_walk.mask(word), word)
 
+    def test_payload_and_arq_modes_stay_readable_in_verdicts(self):
+        for mode in sorted(agent_walk._MODE_NAMES):
+            with self.subTest(mode=mode):
+                self.assertEqual(agent_walk.mask(f"Payload {mode} QQM901 to har: PASS"),
+                                 f"Payload {mode} <call> to har: PASS")
+
+    def test_only_exact_mode_names_bypass_call_shape_masking(self):
+        self.assertEqual(agent_walk.mask("D3S WID12 WID03 D0U D3SZ WID14 WID120"),
+                         "D3S WID12 WID03 <call> <call> <call> <call>")
+
+    def test_learned_address_takes_precedence_over_mode_name(self):
+        agent_walk.learn_values(["D3S"])
+        try:
+            self.assertEqual(agent_walk.mask("D3S"), "<call>")
+        finally:
+            agent_walk.forget_learned()
+
     def test_frequencies_and_serials_still_masked(self):
         self.assertEqual(agent_walk.mask("7.123 MHz"), "<freq>")
         self.assertEqual(agent_walk.mask("on 7123456 now"), "on <freq> now")

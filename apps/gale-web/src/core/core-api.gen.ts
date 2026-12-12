@@ -12,6 +12,8 @@ export const CONTRACT_COMMANDS = [
   'alias_del',
   'alias_list',
   'alias_set',
+  'audio_set',
+  'audio_status',
   'bbs_get',
   'bbs_qsl',
   'bbs_set',
@@ -72,6 +74,7 @@ export const CONTRACT_COMMANDS = [
   'guide_start',
   'handout_import',
   'heard_stations',
+  'help_ask',
   'hold',
   'identity_get',
   'identity_set',
@@ -201,6 +204,8 @@ export const CONTRACT: Record<ContractCommand, CommandClass> = {
   alias_del: { class: 'change' },
   alias_list: { class: 'read' },
   alias_set: { class: 'change' },
+  audio_set: { class: 'change' },
+  audio_status: { class: 'read' },
   bbs_get: { class: 'read' },
   bbs_qsl: { class: 'read' },
   bbs_set: { class: 'change' },
@@ -261,6 +266,7 @@ export const CONTRACT: Record<ContractCommand, CommandClass> = {
   guide_start: { class: 'read' },
   handout_import: { class: 'change' },
   heard_stations: { class: 'read' },
+  help_ask: { class: 'read' },
   hold: { class: 'change' },
   identity_get: { class: 'read' },
   identity_set: { class: 'change' },
@@ -477,10 +483,10 @@ export interface DecodeHeard {
   text: boolean;
 }
 
-/** How a received burst was heard (api.md, reception). Its keys come from the station controller's report; never a frequency. */
+/** How a received burst was heard (api.md, reception). Its keys come from the station controller's report; never a frequency. service is null when the burst has no service: a capture whose sidecar names none and whose label is no plan channel's. */
 export interface Reception {
   report: string;
-  service?: string;
+  service?: string | null;
   channel?: string | null;
   waveform?: string;
   [field: string]: unknown;
@@ -525,6 +531,7 @@ export interface AleCallState {
   reply_unmeasured: string[];
   reply_tx_start_ms: number | null;
   reply_rx_path_ms: number | null;
+  lqa: AleLqa | null;
 }
 
 /** One call to this station, answered or not, a row of ale_calls' answers (api_ale.cpp calls_reply; docs/api.md, ale_calls). channel: the label it was answered on, empty for a call not answered; result: linked, released (the link ended), failed or refused; at: when the controller gave it. The answer phase by phase as the station controller timed it, in ms, each from the stamp before it that was taken, null where it gave none (greybeard-ale docs/ale-link.md, The answer's timing): answer_tx_ms the call's decoded end to ale-link's answer frame; answer_order_ms to the controller's order; answer_gate_ms to the DUMMY LOAD attestation read back, answer_send_ms to draws-send's start and answer_ptt_ms to the Pi's PTT on (a radio head); answer_play_ms to gale-key's player start; answer_sum_ms the call's decoded end to the last of them; answer_rx_ms the receive path's least lag to ale-link, on the sender's clock. */
@@ -543,6 +550,24 @@ export interface AleAnswer {
   answer_play_ms: number | null;
   answer_sum_ms: number | null;
   answer_rx_ms: number | null;
+  lqa: AleLqa | null;
+}
+
+/** An individual LQA poll's measurement, both ways (api_ale.cpp lqa_text; docs/api.md, ale_calls; MIL-STD-188-141B Table A-XIII): rx_ber and rx_sinad, how this station heard the other; tx_ber and tx_sinad, how the other heard this station, as it reported them. BER is the Table A-XIII code, 0 to 30; SINAD is dB, 0 to 30. Each is null when the controller gave none or gave 31, the code for no measurement. */
+export interface AleLqa {
+  rx_ber: number | null;
+  rx_sinad: number | null;
+  tx_ber: number | null;
+  tx_sinad: number | null;
+}
+
+/** One entry of the station controller's LQA store, a row of ale_calls' ale.lqa (status.ale.lqa; docs/api.md, ale_calls): the newest measurement with a station in a service on a channel, by label. failed: the newest outcome there was no response, and lqa is null; else lqa is the measurement both ways. */
+export interface AleLqaStored {
+  service: string;
+  to: string;
+  channel: string;
+  failed: boolean;
+  lqa: AleLqa | null;
 }
 
 /** Net row in net_open and net_list. channel is the radio label. service and world are null when the channel has no service. */
@@ -596,6 +621,12 @@ export interface AleLastWord {
   [field: string]: unknown;
 }
 
+/** One numbered choice in a help_ask answer: n is 1 to 9, label at most 120 characters. */
+export interface HelpChoice {
+  n: number;
+  label: string;
+}
+
 /** The station's highest valid score in the recent word logs, or 31. */
 export interface AleHeardStation {
   best_signal_sinad_score: number;
@@ -634,6 +665,31 @@ export interface KeyNow {
   check: string;
   compliance: string;
   cnsa2_compliant: boolean;
+}
+
+/** One direction's level on a radio's sound card (audio_status): the control shown, its percent, and the controls the card has for that direction. held is the percent the controller keeps for it and sets again at start, null when none is kept. */
+export interface AudioLevel {
+  control: string;
+  percent: number;
+  muted: boolean;
+  balanced: boolean;
+  controls: string[];
+  held: number | null;
+}
+
+/** One radio of the radio table and the sound card that carries its audio (audio_status). kind is card (a sound card on this host), head (the radio head's own card) or none (a radio with no sound card, why says why). where is local or head. capture is the receive level into the modems and playback the transmit drive into the radio, each null when the card has no such control. differs is true when the card named is not the configured audio-card. */
+export interface AudioRadio {
+  radio: string;
+  kind: string;
+  where: string | null;
+  card: string | null;
+  source: string | null;
+  stream: string | null;
+  ok: boolean;
+  why: string;
+  differs: boolean;
+  capture: AudioLevel | null;
+  playback: AudioLevel | null;
 }
 
 /** The reply to get, when ok. */

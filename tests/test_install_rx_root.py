@@ -117,7 +117,7 @@ def write(path, text, mode=0o644):
 class Base(unittest.TestCase):
     def setUp(self):
         self.tree = TREE
-        self.d = tempfile.mkdtemp(prefix="irr-")
+        self.d = tempfile.mkdtemp(prefix="irr-", dir=os.path.realpath(tempfile.gettempdir()))
         self.addCleanup(shutil.rmtree, self.d, True)
         self.root = os.path.join(self.d, "root")
         os.makedirs(self.root)
@@ -128,7 +128,8 @@ class Base(unittest.TestCase):
         write(os.path.join(self.fakes, "sudo"), SUDO, 0o755)
         write(os.path.join(self.fakes, "gale-key"), GALE_KEY, 0o755)
         write(os.path.join(self.fakes, "sleep"), '#!/bin/bash\necho "sleep $*" >> "$FAKE_LOG"\n', 0o755)
-        self.env = dict(os.environ, HOME=os.path.join(self.d, "home"), PATH=f"{self.fakes}:{os.environ['PATH']}",
+        self.env = dict(os.environ, TMPDIR=self.d, HOME=os.path.join(self.d, "home"),
+                        PATH=f"{self.fakes}:{os.environ['PATH']}",
                         FAKE_LOG=self.log, FAKE_ROOT=self.root, GALE_RX_FAKE_BIN=self.fakes,
                         FAKE_ACTIVE="gale-rx.service")
         os.makedirs(self.env["HOME"])

@@ -535,28 +535,9 @@ public:
      * @return Decoded bytes
      */
     std::vector<uint8_t> decode_with_probes(const std::vector<complex_t>& all_symbols) {
-        int unknown_len = config_.unknown_data_len;
-        int known_len = config_.known_data_len;
-        int rep = config_.symbol_repetition;
-        
-        // 75 bps modes have no probes - decode directly
-        if (unknown_len == 0 || known_len == 0) {
-            return decode(all_symbols);
-        }
-        
-        int pattern_len = unknown_len + known_len;
-        
-        // Detect 180° phase ambiguity using probe symbols
-        // Probes should descramble to 0; if they're closer to 4, we have phase inversion
-        int phase_offset = detect_phase_offset(all_symbols, unknown_len, known_len);
-        
-        std::vector<soft_bit_t> soft_bits;
-        demap_frames(all_symbols, 0, all_symbols.size() / pattern_len, phase_offset,
-                     DecodeOptions::legacy(), soft_bits);
-        
-        return decode_soft_bits(soft_bits);
+        return decode_with_probes(all_symbols, DecodeOptions::legacy());
     }
-    
+
     /**
      * Decode all symbols with options (data + probes)
      * Supports both legacy and SNR-weighted demapping.
@@ -566,16 +547,12 @@ public:
      * @return Decoded bytes
      */
     std::vector<uint8_t> decode_with_probes(const std::vector<complex_t>& all_symbols,
-                                             const DecodeOptions& opts) {
-        // If using legacy demapper, call original function
-        if (!opts.use_snr_weighted_demapper) {
-            return decode_with_probes(all_symbols);
-        }
-        
+                                             const DecodeOptions& opts,
+                                             std::vector<size_t>* block_mismatches = nullptr,
+                                             bool detect_zero = false) {
         int unknown_len = config_.unknown_data_len;
         int known_len = config_.known_data_len;
-        int rep = config_.symbol_repetition;
-        
+
         // 75 bps modes have no probes - decode directly with legacy
         if (unknown_len == 0 || known_len == 0) {
             return decode(all_symbols);
@@ -589,7 +566,11 @@ public:
         std::vector<soft_bit_t> soft_bits;
         demap_frames(all_symbols, 0, all_symbols.size() / pattern_len, phase_offset, opts, soft_bits);
         
-        return decode_soft_bits(soft_bits);
+        if (detect_zero && soft_bits.size() >= static_cast<size_t>(block_size())) {
+            const std::vector<soft_bit_t> first(soft_bits.begin(), soft_bits.begin() + block_size());
+            select_zero_interleave(first);
+        }
+        return decode_soft_bits(soft_bits, block_mismatches);
     }
 
     /**
@@ -720,6 +701,29 @@ public:
         return combine_repeats(dil);
     }
 
+    // 110C 5.3.2.3.4 and 5.3.2.3.7.2.1: zero and short interleave share
+    // their on-air designation.
+    // Resolve it from the first complete block only when bypass fits the code
+    // closely and the short permutation fits substantially worse.
+    bool select_zero_interleave(const std::vector<soft_bit_t>& block) {
+        if (config_.interleave_type != InterleaveType::SHORT || interleaver_.is_passthrough() ||
+            (config_.bps != 600 && config_.bps != 1200 && config_.bps != 2400)) return false;
+        auto disagreement = [](const std::vector<soft_bit_t>& input) {
+            ViterbiDecoder viterbi;
+            std::vector<uint8_t> bits;
+            viterbi.decode_block(input, bits, true);
+            const auto compared = std::count_if(input.begin(), input.end(), [](auto bit) { return bit != 0; });
+            if (compared < static_cast<long>(input.size() / 2)) return 1.0;
+            return double(fec_block_mismatches(input, bits, input.size()).front()) / compared;
+        };
+        const double zero = disagreement(combine_repeats(block));
+        if (zero > 0.02 || disagreement(block_viterbi_input(block)) - zero < 0.05) return false;
+        config_.interleaver.row_inc = 0;
+        config_.interleaver.col_inc = 0;
+        interleaver_ = MultiModeInterleaver(config_.interleaver);
+        return true;
+    }
+
     /// Info bits decided from one block's Viterbi input without the Viterbi decoder (4800S,
     /// uncoded): a hard decision per bit
     static void hard_bits(const std::vector<int8_t>& in, std::vector<uint8_t>& out) {
@@ -728,6 +732,25 @@ public:
 
     /// True when the mode carries no FEC (4800S): its bits are hard_bits(), not Viterbi output
     bool uncoded() const { return config_.bps == 4800; }
+
+    // Re-encode continuously across block boundaries. Compare against the
+    // deinterleaved, repetition-combined hard decisions, skipping zero-weight bits.
+    static std::vector<size_t> fec_block_mismatches(const std::vector<soft_bit_t>& input,
+                                                    const std::vector<uint8_t>& decoded,
+                                                    size_t coded_per_block) {
+        std::vector<size_t> counts;
+        ConvEncoder encoder;
+        const size_t pairs = std::min(decoded.size(), input.size() / 2);
+        const size_t pairs_per_block = coded_per_block / 2;
+        if (pairs_per_block == 0) return counts;
+        for (size_t i = 0; i < pairs; ++i) {
+            if (i % pairs_per_block == 0) counts.push_back(0);
+            const auto [g1, g2] = encoder.encode_bit(decoded[i]);
+            const auto a = input[2 * i], b = input[2 * i + 1];
+            counts.back() += (a != 0 && (a < 0) != g1) + (b != 0 && (b < 0) != g2);
+        }
+        return counts;
+    }
 
     /// Bits (LSB first) to bytes, as decode_with_probes() returns them
     static std::vector<uint8_t> bits_to_bytes(const std::vector<uint8_t>& bits) { return bits_to_bytes_lsb(bits); }
@@ -889,7 +912,8 @@ private:
      * For rep=2, deinterleaver outputs: G1a, G2a, G1b, G2b, G1a', G2a', G1b', G2b', ...
      * Combine to: G1 = G1a + G1b, G2 = G2a + G2b
      */
-    std::vector<uint8_t> decode_soft_bits(std::vector<soft_bit_t>& soft_bits) {
+    std::vector<uint8_t> decode_soft_bits(std::vector<soft_bit_t>& soft_bits,
+                                          std::vector<size_t>* block_mismatches = nullptr) {
         // Step 2: Deinterleave
         int block_size = interleaver_.block_size();
         
@@ -900,10 +924,12 @@ private:
         
         // Step 2.5: Combine repeated FEC bit pairs (for modes with rep > 1), per block
         std::vector<int8_t> soft_for_viterbi;
+        size_t coded_per_block = 0;
         for (size_t i = 0; i < soft_bits.size(); i += block_size) {
             std::vector<soft_bit_t> block(soft_bits.begin() + i,
                                           soft_bits.begin() + i + block_size);
             auto v = block_viterbi_input(block);
+            coded_per_block = v.size();
             soft_for_viterbi.insert(soft_for_viterbi.end(), v.begin(), v.end());
         }
         
@@ -915,6 +941,8 @@ private:
         } else {
             ViterbiDecoder viterbi;
             viterbi.decode_block(soft_for_viterbi, decoded_bits, true);
+            if (block_mismatches)
+                *block_mismatches = fec_block_mismatches(soft_for_viterbi, decoded_bits, coded_per_block);
         }
         
         // Step 4: Convert bits to bytes (LSB first!)

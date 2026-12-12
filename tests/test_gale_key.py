@@ -106,6 +106,7 @@ def hook(ev, args):
 KEYLOG = os.environ.get("GUARD_KEYLOG_FSYNC")
 if KEYLOG:
     real_fsync, real_popen = os.fsync, subprocess.Popen
+    KEYLOG = os.path.realpath(KEYLOG)
 
     def trace_fsync(fd):
         if os.readlink(f"/proc/self/fd/{fd}") == KEYLOG:
@@ -126,6 +127,17 @@ if KEYLOG:
     os.fsync, subprocess.Popen = trace_fsync, guard_writer
     if "--write-key-up" in sys.argv:
         time.sleep(float(os.environ.get("GUARD_WRITER_START_PAUSE", "0")))
+
+if os.environ.get("GUARD_SYNC_TRACE"):
+    # every disk sync this process asks for, with the wall clock: the gate that none falls between the order
+    # and PTT on (issue #99)
+    def traced(name, real):
+        def call(*args):
+            with open(LOG, "a") as f:
+                f.write(json.dumps({"sync": name, "pid": os.getpid(), "t": time.time()}) + "\n")
+            return real(*args)
+        return call
+    os.fsync, os.fdatasync, os.sync = (traced(n, getattr(os, n)) for n in ("fsync", "fdatasync", "sync"))
 
 sys.addaudithook(hook)
 sys.argv = [TOOL] + sys.argv[3:]
@@ -3354,6 +3366,32 @@ class Service(Fixture):
         o.update(kw)
         return hashed(o)
 
+    def test_max_key_s_unset(self):
+        self.put_table(shipped_table("amateur"))
+        self.enable_air()
+        self.radio = FakeFT897()
+        self.rx_channel = "TEST1A"
+        write_wav(self.wav, 34)
+        self.write_conf(max_key_s=None)
+        self.start()
+        rep = gale_key.ask(self.sock, self.sis_order(), 60)
+        self.assertEqual(rep["exit"], gale_key.EXIT_REFUSED, rep)
+        self.assertIn("the audio lasts 34.0 s; with the 1 s margin that is over the maximum key time 30 s",
+                      rep["reason"])
+
+    def test_max_key_s_off(self):
+        self.put_table(shipped_table("amateur"))
+        self.enable_air()
+        self.radio = FakeFT897()
+        self.rx_channel = "TEST1A"
+        self.write_conf(max_key_s="off")
+        self.start()
+        for seconds in (34, 121):  # over the table, then over MAX_KEY_CAP_S too
+            write_wav(self.wav, seconds)
+            rep = gale_key.ask(self.sock, self.sis_order(), 60)
+            self.assertEqual(rep["exit"], 0, rep)
+            self.assertTrue(rep["keyed"])
+
     def test_a_tokenless_controller_order_keys(self):
         """feat/sis-server's keyer_order for an operator send: no token, no prepare."""
         self.enable_air()
@@ -3402,6 +3440,25 @@ class Service(Fixture):
         self.assertEqual(syncs[0]["keylog_sync_pid"], syncs[1]["keylog_sync_pid"])
         self.assertTrue(all(r["player_started"] for r in syncs), syncs)
         self.assertEqual(self.events().count("key-up"), 2, "the writer persisted both key-up lines")
+        self.assert_lines_low()
+
+    def test_the_key_path_makes_no_disk_sync_between_the_order_and_ptt_on(self):
+        # Issue #99: a 4 KB fsync held 1.4 s inside a writeback burst on Gangleri. The keying process makes no
+        # fsync, fdatasync or sync from the order to PTT on; the key-up writer does the sync after.
+        self.enable_air()
+        self.start(GUARD_SYNC_TRACE="1")
+        self.rx_channel = "TEST1A"
+        for _ in range(2):
+            n_ptt = len(self.ptt_log())
+            t_order = time.time()
+            rep = gale_key.ask(self.sock, self.sis_order(), 60)
+            self.assertEqual(rep["exit"], 0, rep)
+            os.unlink(self.aplay_log)
+            on = [r["t"] for r in self.ptt_log()[n_ptt:] if str(r.get("ev", "")).startswith("assert-")]
+            self.assertEqual(len(on), 1, self.ptt_log()[n_ptt:])
+            before = [r for r in self.jsonl(self.guard_log)
+                      if "sync" in r and r["pid"] == self.svc.pid and t_order <= r["t"] <= on[0]]
+            self.assertEqual(before, [], "the keying process synced to disk before PTT on")
         self.assert_lines_low()
 
     def test_a_key_records_each_steps_time(self):
@@ -3485,6 +3542,21 @@ class Service(Fixture):
 
     def test_the_players_start_up_on_the_wall_clock(self):
         self.check_start_up(*self.start_up_order(FAKE_APLAY_TSTAMP="wall"))
+
+    def test_the_key_comes_up_at_the_audios_end_not_when_the_player_exits(self):
+        """The player drains its sound card after the last sample (about 100 ms on the station): the key must come
+        up when the audio ends at the card, the card's start plus the WAV's seconds (MIL-STD-188-141B 5.3.5.2,
+        release time), not when the player exits. The fake player stays 12 s, past the audio."""
+        rep, rec = self.start_up_order(FAKE_APLAY_TSTAMP="monotonic", FAKE_APLAY_SLEEP="12")
+        down = [r for r in self.keylog() if r["event"] == "key-down"][0]
+        self.assertEqual(down["exit"], 0, down)
+        self.assertEqual(down["reason"], "played", down)
+        self.assertEqual(down["unkey"], "sent", down)
+        # Not before the last sample left the card, and not long after it.
+        self.assertGreaterEqual(down["unkey_after_audio_s"], 0.0, down)
+        self.assertLess(down["unkey_after_audio_s"], 0.15, down)
+        self.assertGreaterEqual(down["keyed_s"], rep["seconds"] + rep["start_up_s"], down)
+        self.assertLess(down["keyed_s"], rep["seconds"] + rep["start_up_s"] + 0.5, "the key waited for the player")
 
     def test_another_processs_stream_is_not_the_players_start(self):
         rep, _ = self.start_up_order(FAKE_APLAY_OWNER="1")
@@ -3660,15 +3732,18 @@ class Service(Fixture):
     def test_maximum_key_time_cuts(self):
         self.enable_air()
         self.radio = FakeFT897()
-        self.write_conf(max_key_s="8")  # room for the 0.3 s burst and the first ID
-        self.start(FAKE_APLAY_SLEEP=30)
+        self.write_conf(max_key_s="6.5")  # room for the 0.3 s burst and the first ID (5.2 s) and the margin
+        pcm = os.path.join(self.asound, "FAKECARD", "pcm0p", "sub0")
+        os.makedirs(pcm)
+        # The card starts 1.9 s after the player: its audio ends after the maximum key time, which cuts it.
+        self.start(FAKE_APLAY_SLEEP=30, FAKE_APLAY_PCM=os.path.join(pcm, "status"), FAKE_APLAY_START_S="1.9")
         write_wav(self.wav, 0.3)
         t0 = time.time()
         code, rep, err = self.key()
         self.assertEqual(code, 4, (rep, err))
         self.assertIn("maximum key time", rep["reason"])
         self.assertLess(time.time() - t0, 14)
-        self.assertGreaterEqual(rep["keyed_s"], 8.0)
+        self.assertGreaterEqual(rep["keyed_s"], 6.5)
         self.assert_lines_low()
 
     def test_emcon_while_keyed_cuts(self):
@@ -5005,11 +5080,29 @@ class RlsuGate(unittest.TestCase):
                 a = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
                 c.sendall(json.dumps(a).encode() + b"\n")
 
-    def gate(self, target_in=0.15):
+    def gate(self, target_in=0.15, clock=time):
         o = types.SimpleNamespace(hc=types.SimpleNamespace(rx_socket=self.path), unkey_poll=lambda: False)
-        now = time.time()
+        now = clock.time()
         sched = {"frame": "7", "target": now + target_in, "latest": now + target_in + 0.092}
-        return gale_key.Service.rlsu_gate(o, sched, CLAIM), sched, time.time()
+        return gale_key.Service.rlsu_gate(o, sched, CLAIM), sched, clock.time()
+
+    def missed_deadline(self, listen):
+        # Test the deadline decision independently of the socket transport.
+        # The other gate tests still exercise requests over the fake socket.
+        now = time.time()
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+
+        def read_clock():
+            return now
+
+        clock = types.SimpleNamespace(time=read_clock, monotonic=read_clock, sleep=advance)
+        reply = {"ok": True, "ready": False, "listen": listen}
+        with unittest.mock.patch.object(gale_key, "time", clock), \
+                unittest.mock.patch.object(gale_key, "rx_radio", return_value=reply):
+            return self.gate(clock=clock)
 
     def test_a_go_keys_at_the_reply_s_target_less_the_ptt_lead(self):
         self.answers = [{"ok": True, "ready": True, "listen": self.LISTEN}]
@@ -5020,16 +5113,26 @@ class RlsuGate(unittest.TestCase):
                                 "not asked before the slot's PTT lead")
         self.assertLess(at, sched["target"] - gale_key.PTT_SETTLE_S + 0.03)
 
+    def test_a_busy_listen_takes_the_alternative_reply_at_the_go(self):
+        # Table C-XXXI R_Listen: occupied sends CONTINUE, NO_TRAF_CHAN; the controller's go says which one.
+        for busy in (True, False):
+            with self.subTest(busy=busy):
+                self.answers = [{"ok": True, "ready": True, "listen": self.LISTEN, "busy": busy}]
+                o = types.SimpleNamespace(hc=types.SimpleNamespace(rx_socket=self.path), unkey_poll=lambda: False,
+                                          alt_wav="alt.wav", alt_taken=False)
+                now = time.time()
+                sched = {"frame": "7", "target": now + 0.1, "latest": now + 0.192}
+                self.assertIsNone(gale_key.Service.rlsu_gate(o, sched, CLAIM, o))
+                self.assertEqual(o.alt_taken, busy)
+
     def test_a_missed_deadline_says_what_the_listen_read(self):
-        self.answers = [{"ok": True, "ready": False, "listen": self.LISTEN}]
-        why, sched, at = self.gate()
+        why, sched, at = self.missed_deadline(self.LISTEN)
         self.assertEqual(why, "RLSU reply missed its PTT deadline (listen: clear=no until=- quiet_since=440 ms "
                               "quiet_end=880 ms max 0-0.9 s=-45.5 dBFS busy=-46 dBFS)")
         self.assertGreaterEqual(at, sched["latest"] - gale_key.PTT_SETTLE_S - 0.010 - 0.002)
 
     def test_a_missed_deadline_with_no_rlsu_clear_says_so(self):
-        self.answers = [{"ok": True, "ready": False, "listen": {"rlsu_clear": "absent"}}]
-        why, _sched, _at = self.gate()
+        why, _sched, _at = self.missed_deadline({"rlsu_clear": "absent"})
         self.assertEqual(why, "RLSU reply missed its PTT deadline (listen: RLSU_CLEAR absent)")
 
     def test_a_cancelled_reply_carries_the_listen_it_last_had(self):

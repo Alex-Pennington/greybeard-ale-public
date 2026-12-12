@@ -11,7 +11,8 @@ import { App } from '../../App';
 import { makeApi } from '../../core/api';
 import { StubCore, StubTransport } from '../../core/stub';
 import { Confirmer, type ConfirmSpec } from '../../confirm/controller';
-import { aleAddress, aleResult, aleView, answerLine, callLine, earlyUnbounded, liveCall, noReplyStart } from '../../core/ale';
+import { aleAddress, aleResult, aleView, answerLine, callLine, earlyUnbounded, liveCall, lqaText, noReplyStart } from '../../core/ale';
+import { t, textIdOf } from '../../sheet';
 import { STUB_EARLY_MS, STUB_REPLY_MS, STUB_TWR_MS } from '../../core/stub-ale';
 import { forgetRemembered } from '../msg/MsgList';
 import { aleCallSpec, askAleEnd, pickDefault, pickRows } from './Book';
@@ -229,7 +230,7 @@ describe('the ALE call: prepared before its question, placed only by the keyboar
     const r = rig();
     expect((await r.api.channel_put({ name: 'PRAC-HFL-3', service: 'amateur' })).ok).toBe(true);
     const rows = pickRows(await r.api.channels_list(), 'amateur');
-    expect(rows[0]).toEqual({ id: '', channel: '', text: pickDefault() });
+    expect(rows[0]).toEqual({ id: '', channel: '', text: pickDefault(), stored: '' });
     const other = rows.find((x) => x.channel && x.channel !== 'PRAC-HFL-2');
     expect(other).toBeTruthy();
     r.ask(aleCallSpec(PEER, () => 'Amateur', () => undefined, other!.channel) as ConfirmSpec);
@@ -246,6 +247,83 @@ describe('the ALE call: prepared before its question, placed only by the keyboar
     expect(pickRows({ ok: true, channels: [{ name: 'A', label: 'L1', service: 'amateur' }, { name: 'B', label: 'L1', service: 'amateur' },
       { name: 'C', label: 'M1', service: 'mars' }, { name: 'D2', label: '', service: 'amateur' }] }, 'amateur').map((x) => x.channel)).toEqual(['', 'L1', 'D2']);
     expect(pickRows({ ok: false }, 'amateur').map((x) => x.channel)).toEqual(['']);
+  });
+
+  it('offers ranked calling and polling only when advertised', () => {
+    const channels = { ok: true, channels: [{ name: 'TEST-CHANNEL', service: 'amateur' }] };
+    expect(pickRows(channels, 'amateur').map((row) => row.id)).toEqual(['', 'TEST-CHANNEL']);
+    const rows = pickRows(channels, 'amateur', { lqaSelect: true, lqaPoll: true });
+    expect(rows).toContainEqual(expect.objectContaining({ lqaSelect: true, channel: '' }));
+    const poll = rows.find((row) => row.lqaPoll && row.channel === 'TEST-CHANNEL');
+    expect(poll).toBeDefined();
+    const spec = aleCallSpec(PEER, () => 'Amateur', () => undefined, poll!.channel, poll);
+    expect(spec).toHaveProperty('ale.lqa_poll', true);
+  });
+
+  it('a poll measures a named channel: no poll on the radio\'s channel as now, nor on the best channel by LQA', () => {
+    const svc = PEER.service;
+    const channels = { ok: true, channels: [{ name: 'CH-A', service: svc }, { name: 'CH-B', service: svc }] };
+    const rows = pickRows(channels, svc, { lqaSelect: true, lqaPoll: true });
+    expect(rows.map((row) => row.id)).toEqual(['', 'CH-A', 'CH-B', 'lqa-ranked', 'poll:CH-A', 'poll:CH-B']);
+    // Every poll row names its channel, and none is a poll on the default or the ranked row.
+    for (const row of rows.filter((x) => x.lqaPoll)) {
+      expect(row.channel).not.toBe('');
+      expect(row.lqaSelect).toBeUndefined();
+      expect(row.text).toBe(t('book-ale-pick.poll', { channel: row.channel }));
+    }
+    expect(rows.map((row) => row.text)).not.toContain(t('book-ale-pick.poll', { channel: pickDefault() }));
+    expect(rows.map((row) => row.text)).not.toContain(t('book-ale-pick.poll', { channel: t('book-ale-pick.ranked') }));
+    // Polling alone: a poll on each channel and nothing else of LQA.
+    expect(pickRows(channels, svc, { lqaPoll: true }).map((row) => row.id)).toEqual(['', 'CH-A', 'CH-B', 'poll:CH-A', 'poll:CH-B']);
+  });
+
+  it("the pick shows the stored LQA with the station beside each channel, so the choice by LQA is seen", () => {
+    const svc = PEER.service;
+    const channels = { ok: true, channels: [{ name: 'CH-A', service: svc }, { name: 'CH-B', service: svc }, { name: 'CH-C', service: svc }] };
+    const store = [
+      { service: svc, to: 'STAB1', channel: 'CH-A', failed: false, lqa: { rxBer: 3, rxSinad: 21, txBer: 4, txSinad: 18 } },
+      { service: svc, to: 'STAB1', channel: 'CH-B', failed: true, lqa: null },
+      { service: svc, to: 'OTHER1', channel: 'CH-C', failed: false, lqa: { rxBer: 1, rxSinad: 1, txBer: 1, txSinad: 1 } },
+    ];
+    const rows = pickRows(channels, svc, { lqaSelect: true, lqaPoll: true, store, to: 'STAB1' });
+    const by = Object.fromEntries(rows.map((row) => [row.id, row.stored]));
+    expect(by['CH-A']).toBe(lqaText('STAB1', store[0].lqa));
+    expect(by['CH-A']).toBe('heard here BER 3, SINAD 21 dB; heard at STAB1 BER 4, SINAD 18 dB');
+    expect(textIdOf(by['CH-A'])).toBe('ale.lqa');
+    expect(by['CH-B']).toBe(t('book-ale-pick.lqa-failed'));
+    // Another station's measurement is not this one's.
+    expect(by['CH-C']).toBe(t('book-ale-pick.lqa-none'));
+    expect(by['poll:CH-A']).toBe(by['CH-A']);
+    expect(by['']).toBe('');
+    expect(by['lqa-ranked']).toBe('');
+    // Nothing of LQA advertised: no stored column words.
+    expect(pickRows(channels, svc, { store, to: 'STAB1' }).every((row) => row.stored === '')).toBe(true);
+  });
+
+  it('a finished poll is a poll, with its measurement both ways, in the sheet\'s words and tagged by its entry', () => {
+    const v = aleView({ ok: true, ale: { radio: 'ft897d', lqa_poll: true, lqa_select: true,
+      lqa: [{ service: 'S1', to: 'STAB1', channel: 'CH-A', failed: false, lqa: { rx_ber: 3, rx_sinad: 21, tx_ber: 4, tx_sinad: 18 } },
+        { service: 'S1', to: 'STAB1', channel: 'CH-B', failed: true, lqa: null }, { service: '', to: 'X', channel: 'Y', failed: true }] },
+    calls: [
+      { claim: 'C-3', to: 'STAB1', placed: '2099-12-31T15:02:00Z', service: 'S1', channel: 'CH-A', state: 'polled', why: '', lqa: { rx_ber: 3, rx_sinad: 21, tx_ber: 4, tx_sinad: 18 } },
+      { claim: 'C-2', to: 'STAB1', placed: '2099-12-31T15:01:00Z', service: 'S1', channel: 'CH-A', state: 'polled', why: '', lqa: { rx_ber: 3, rx_sinad: null, tx_ber: 31, tx_sinad: 18 } },
+      { claim: 'C-1', to: 'STAB1', placed: '2099-12-31T15:00:00Z', service: 'S1', channel: 'CH-A', state: 'polled', why: '', lqa: null }],
+    linked: [], answers: [{ from: 'STAC1', service: 'S1', channel: 'CH-A', result: 'polled', why: '', lqa: { rx_ber: 5, rx_sinad: 12, tx_ber: 6, tx_sinad: 10 } }] });
+    const lines = v.calls.map(callLine);
+    expect(lines).toEqual([
+      'ALE call to STAB1 (placed 15:02:00Z): LQA poll on CH-A (S1): heard here BER 3, SINAD 21 dB; heard at STAB1 BER 4, SINAD 18 dB',
+      'ALE call to STAB1 (placed 15:01:00Z): LQA poll on CH-A (S1): heard here BER 3, SINAD ? dB; heard at STAB1 BER ?, SINAD 18 dB',
+      'ALE call to STAB1 (placed 15:00:00Z): LQA poll on CH-A (S1): no measurement given']);
+    for (const line of lines) expect(textIdOf(line)).toBe('ale.call-polled');
+    // Not shown as an ended call.
+    for (const line of lines) expect(line).not.toContain(': ended');
+    const answer = answerLine(v.answers[0]);
+    expect(answer).toBe('ALE LQA poll from STAC1 on CH-A (S1): heard here BER 5, SINAD 12 dB; heard at STAC1 BER 6, SINAD 10 dB');
+    expect(textIdOf(answer)).toBe('ale.answer-polled');
+    // The store: entries with a service, a station and a channel; failed carries no measurement.
+    expect(v.store).toEqual([
+      { service: 'S1', to: 'STAB1', channel: 'CH-A', failed: false, lqa: { rxBer: 3, rxSinad: 21, txBer: 4, txSinad: 18 } },
+      { service: 'S1', to: 'STAB1', channel: 'CH-B', failed: true, lqa: null }]);
   });
 
   it('No, or a drop, cancels it; nothing is placed', async () => {
@@ -363,6 +441,41 @@ describe('BOOK on the screen', () => {
     book(core);
     await waitFor(() => expect(screen.getByTestId('book-ale-answer').textContent)
       .toBe(sheetText('ale.answer-refused', { from: 'STAC1', why: core.ale.answers[0].why })));
+  });
+
+  it('a finished poll shows as a poll with its measurement, tagged; the pick shows the stored LQA and no poll without a channel', async () => {
+    const core = new StubCore();
+    const svc = PEER.service;
+    const read = core.ale.handle.bind(core.ale);
+    // The controller's word through the core, as a station with polling and choice by LQA gives it after a poll.
+    core.ale.handle = (cmd, s) => (cmd !== 'ale_calls' ? read(cmd, s) : {
+      ok: true,
+      ale: { radio: 'ft897d', running: true, service: svc, why: '', lqa_poll: true, lqa_select: true,
+        lqa: [{ service: svc, to: 'STAB1', channel: 'PRAC-HFL-3', failed: false, lqa: { rx_ber: 3, rx_sinad: 21, tx_ber: 4, tx_sinad: 18 } }] },
+      calls: [{ claim: 'C-1', to: 'STAB1', placed: '2099-12-31T15:02:00Z', service: svc, channel: 'PRAC-HFL-3', state: 'polled', why: '', since: '', at: '2099-12-31T15:02:09Z',
+        reply_ms: null, twr_ms: null, reply_early_ms: null, reply_unmeasured: [], reply_tx_start_ms: null, reply_rx_path_ms: null,
+        lqa: { rx_ber: 3, rx_sinad: 21, tx_ber: 4, tx_sinad: 18 } }],
+      linked: [], answers: [],
+    });
+    // A channel of the service in the plan, so the pick has a named channel to show and to poll on.
+    expect((await makeApi(new StubTransport(core, 0)).channel_put({ name: 'PRAC-HFL-3', service: svc })).ok).toBe(true);
+    book(core);
+    await waitFor(() => expect(screen.getByTestId('book-ale-call').textContent)
+      .toBe(`ALE call to STAB1 (placed 15:02:00Z): LQA poll on PRAC-HFL-3 (${svc}): heard here BER 3, SINAD 21 dB; heard at STAB1 BER 4, SINAD 18 dB`));
+    expect(screen.getByTestId('book-ale-call').getAttribute('data-text-id')).toBe('ale.call-polled');
+    await waitFor(() => expect(screen.getByTestId('book').textContent).toContain('PEER STATION'));
+    fireEvent.keyDown(window, { key: 'Home' });
+    fireEvent.keyDown(window, { key: 'l' });
+    await waitFor(() => expect(screen.getByTestId('book-ale-pick').textContent).toContain(t('book-ale-pick.ranked')));
+    const pick = screen.getByTestId('book-ale-pick');
+    const rows = [...pick.querySelectorAll('tr[data-id]')].map((tr) => tr.getAttribute('data-id'));
+    expect(rows).toContain('poll:PRAC-HFL-3');
+    expect(rows).not.toContain('poll:');
+    expect(rows).not.toContain('poll:lqa-ranked');
+    const cells = [...pick.querySelectorAll('tr[data-id="PRAC-HFL-3"] td')];
+    expect(cells.map((td) => td.textContent)).toEqual(['PRAC-HFL-3', 'heard here BER 3, SINAD 21 dB; heard at STAB1 BER 4, SINAD 18 dB']);
+    expect(cells[1].getAttribute('data-text-id')).toBe('ale.lqa');
+    expect(pick.textContent).toContain(t('book-ale-pick.lqa-head'));
   });
 
   it('training: the panel says why, and nothing is asked of the controller', async () => {

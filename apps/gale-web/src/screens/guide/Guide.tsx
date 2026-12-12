@@ -9,6 +9,16 @@
 //    step's page.
 //  - All pages: guide_list, every screen, topic, form (FORM-) and message type (TYPE-) page.
 //    Enter opens one.
+//  - Ask (last): the operator types a question and presses Enter; the station's help runner answers
+//    (help_ask, #167). The question goes with a snapshot of the screen the guide was opened from, taken
+//    as the guide opened (frame/screen-snapshot.ts). The answer's lines are shown, or the sheet's words
+//    when the runner is not reachable or refuses. An answer that names parts of that screen has them
+//    outlined and numbered (frame/help-marks.tsx) when Esc goes back to it; Esc there clears them.
+//    The box holds the keys while it has focus: Esc leaves it, then Left and Right change topic.
+//    Ask keeps the conversation (#167, the protocol's threads): each answer's `thread` goes back with the
+//    next question, and the turns show in order, newest last. Enter (box not focused) goes back to the box
+//    for the next question. An unclear question gets numbered `choices`: 1 to 9 (box not focused, or
+//    empty) send the choice's label as the next question, with its number. N starts a new conversation.
 // Every topic leads with the next step (guide_start `next`), and n goes there: to the screen when
 // gale-web has it in this layer (the first message: New message), else to its page. 1 to 9 open
 // a page's see-also pages; Esc goes back through the pages opened here, then to the screen.
@@ -21,14 +31,16 @@ import { coreScreenId, inLayer, screenDef, screenForCore } from '../../screens';
 import { FIRST_RUN } from '../../state/frame';
 import { TEMPLATE as COMPOSE_TEMPLATE } from '../Compose';
 import type { CoreReply } from '../../core/types';
+import { clearMarks, marksOf, setMarks } from '../../frame/help-marks';
+import { rememberedScreen } from '../../frame/screen-snapshot';
 import css from '../../frame/frame.module.css';
 import { askPagePut, askPageReset, madePage } from './acts';
 import { keyDef } from '../bbs/keydef';
-import { layoutOf, t, tt } from '../../sheet';
+import { coreText, layoutOf, t, tt } from '../../sheet';
 
 export const guideNotServed = (): string => t('guide.not-served');
 
-type TopicKey = 'screen' | 'type' | 'start' | 'contents';
+type TopicKey = 'screen' | 'type' | 'start' | 'contents' | 'ask';
 interface Topic {
   key: TopicKey;
   label: string;
@@ -93,6 +105,40 @@ export function editable(p: Page | null): boolean {
   return !!p && !!p.id && !madePage(p.id) && p.kind !== 'form' && p.kind !== 'type';
 }
 
+/** The lines of an answer, as the runner gave them. */
+function answerLines(r: CoreReply): string[] {
+  return Array.isArray(r.lines) ? r.lines.map((l) => String(l).replace(/\r$/, '')) : [];
+}
+
+/** One turn of the Ask conversation: what was asked (and the choice number, when one was picked), and where it stands. */
+export interface Turn {
+  q: string;
+  choice?: number;
+  r: 'waiting' | CoreReply;
+}
+
+/** A numbered choice in an answer. */
+export interface Choice {
+  n: number;
+  label: string;
+}
+
+/**
+ * The choices an answer offers. The core passes the runner's choices through unchecked, so they are checked
+ * here (the protocol): at most 9, n in order from 1, a label of 1 to 120 characters. The first item that
+ * breaks that, and every one after it, is ignored. None for a turn that was not answered.
+ */
+export function choicesOf(r: 'waiting' | CoreReply | undefined): Choice[] {
+  if (!r || r === 'waiting' || !r.ok || r.status !== 'answered' || !Array.isArray(r.choices)) return [];
+  const out: Choice[] = [];
+  for (const c of r.choices.slice(0, 9) as { n?: unknown; label?: unknown }[]) {
+    const label = typeof c?.label === 'string' ? c.label.trim() : '';
+    if (c?.n !== out.length + 1 || !label || label.length > 120) break;
+    out.push({ n: out.length + 1, label });
+  }
+  return out;
+}
+
 export function Guide() {
   const { api, ask, dispatch, state, say } = useFrame();
   const from = state.guideFor ?? 'MAIN';
@@ -103,6 +149,7 @@ export function Guide() {
     ...(type ? [{ key: 'type' as const, label: t('guide.topic-type', { type }) }] : []),
     { key: 'start', label: t('guide.topic-start') },
     { key: 'contents', label: t('guide.topic-contents') },
+    { key: 'ask', label: t('guide-ask.topic') },
   ];
   const [ti, setTi] = useState(() => (from === FIRST_RUN ? topics.findIndex((x) => x.key === 'start') : 0));
   const topic = topics[Math.min(ti, topics.length - 1)].key;
@@ -113,8 +160,17 @@ export function Guide() {
   const [opened, setOpened] = useState<{ id: string; reply: CoreReply | null }[]>([]);
   const [sel, setSel] = useState(0);
   const [editor, setEditor] = useState<{ id: string; text: string } | null>(null);
+  /** Ask: the question typed, and the conversation so far (each turn: the question, then waiting or the core's reply). */
+  const [question, setQuestion] = useState('');
+  const [turns, setTurns] = useState<Turn[]>([]);
+  /** The thread of the last answer that gave one; sent with the next question. */
+  const thread = useRef('');
+  /** Counts the conversations: a reply that comes after the operator began a new one is dropped. */
+  const convo = useRef(0);
+  const field = useRef<HTMLInputElement | null>(null);
   const live = useRef(true);
   const pane = useRef<HTMLPreElement | null>(null);
+  const turnsPane = useRef<HTMLDivElement | null>(null);
 
   const loadHelp = useCallback(async () => {
     const r = await api.guide_help(type ? { screen: core, type } : { screen: core });
@@ -144,6 +200,50 @@ export function Guide() {
     }
   }, [api, topic, list]);
 
+  const asking = topic === 'ask' && opened.length === 0;
+  // The Ask box has focus when the topic shows, so the question is typed at once.
+  useEffect(() => {
+    if (asking && !editor) field.current?.focus();
+  }, [asking, editor]);
+
+  const last = turns.at(-1);
+  const waiting = last?.r === 'waiting';
+  const choices = choicesOf(last?.r);
+  // The newest turn is in view: the conversation scrolls to its bottom.
+  useEffect(() => {
+    const p = turnsPane.current;
+    if (p) p.scrollTop = p.scrollHeight;
+  }, [turns]);
+
+  /** Ask `text`: a typed question, or (with `choice`) the label of the choice picked, with its number. */
+  const send = async (text: string, choice?: number) => {
+    const q = text.trim();
+    if (!q || waiting) return;
+    clearMarks();
+    setQuestion('');
+    setTurns((ts) => [...ts, { q, choice, r: 'waiting' }]);
+    field.current?.blur();
+    const mine = convo.current;
+    // A choice only goes with the thread it was picked in; with no thread it is asked as the plain question.
+    const follow = thread.current ? { thread: thread.current, ...(choice ? { choice } : {}) } : undefined;
+    const r = await api.help_ask(q, JSON.stringify(rememberedScreen(from, core)), follow);
+    if (!live.current || convo.current !== mine) return;
+    setTurns((ts) => ts.map((x, i) => (i === ts.length - 1 ? { ...x, r } : x)));
+    if (r.ok && r.status === 'answered') {
+      if (typeof r.thread === 'string' && r.thread) thread.current = r.thread;
+      setMarks(from, marksOf(r.highlights));
+    }
+  };
+  /** N: forget the thread and the turns; the next question starts a new conversation. */
+  const newConversation = () => {
+    convo.current += 1;
+    thread.current = '';
+    clearMarks();
+    setTurns([]);
+    setQuestion('');
+    field.current?.focus();
+  };
+
   const top = opened.at(-1) ?? null;
   // What is shown: a page opened here, or the topic's own.
   let reply: CoreReply | null = null;
@@ -160,7 +260,7 @@ export function Guide() {
   } else if (topic === 'start') {
     reply = start;
     page = start?.ok ? pageOf(start.page) : null;
-  } else {
+  } else if (topic === 'contents') {
     reply = list;
   }
   const steps = stepsOf(start);
@@ -201,7 +301,7 @@ export function Guide() {
       setSel(Math.max(0, Math.min(last, next)));
       return;
     }
-    const p = pane.current;
+    const p = pane.current ?? turnsPane.current;
     if (!p) return;
     const line = parseFloat(getComputedStyle(p).lineHeight) || 20;
     if (by === 'home') p.scrollTop = 0;
@@ -247,6 +347,11 @@ export function Guide() {
       { ...keyDef('guide', 'top'), bar: false, run: () => scroll('home') },
       { ...keyDef('guide', 'end'), bar: false, run: () => scroll('end') },
       ...(listing ? [{ ...keyDef('guide', 'open'), run: enter }] : []),
+      ...(asking ? [
+        { ...keyDef('guide', 'ask-next'), run: () => field.current?.focus() },
+        ...(turns.length > 0 ? [{ ...keyDef('guide', 'new-conversation'), run: newConversation }] : []),
+        ...(waiting ? [] : choices.map((c): Action => ({ key: String(c.n), label: c.label, help: t('guide-ask.pick-help', { n: c.n, label: c.label }), bar: false, run: () => void send(c.label, c.n) }))),
+      ] : []),
       ...(page ? page.see.slice(0, 9).map((id, i): Action => ({ key: String(i + 1), label: id, help: t('guide.see-help', { id }), bar: false, run: () => open(id) })) : []),
       ...(start?.ok && String(start.next ?? '') ? [{ ...keyDef('guide', 'next', { title: nextTitle }), run: goNext }] : []),
       ...(canEdit ? [
@@ -282,7 +387,7 @@ export function Guide() {
               : <>{t('guide-next.plain', { title: nextTitle || t('guide-next.done') })}</>}
       </p>
       {top && <p className={css.dim} data-testid="guide-opened" {...tt('guide-opened', { id: top.id })} />}
-      {reply === null && !editor && <p data-testid="guide-reading" className={css.dim} {...tt('guide-reading')} />}
+      {reply === null && !editor && !asking && <p data-testid="guide-reading" className={css.dim} {...tt('guide-reading')} />}
       {reply && !reply.ok && <p className={css.errorText} data-testid="guide-error">{failure(reply)}</p>}
       {reply?.ok && top && reply.found === false && <p className={css.errorText} data-testid="guide-error" {...tt('guide-error.no-page', { id: top.id })} />}
       {reply?.ok && !top && topic === 'screen' && help?.found === false && (
@@ -297,6 +402,59 @@ export function Guide() {
         </div>
       ) : (
         <>
+          {asking && (
+            <div data-testid="guide-ask">
+              <p className={css.dim} data-testid="guide-ask-prompt" {...tt('guide-ask.prompt')} />
+              {turns.length > 0 && (
+                <div className={css.pane} ref={turnsPane} data-testid="guide-ask-turns">
+                  {turns.map((tn, i) => {
+                    const r = tn.r;
+                    const newest = i === turns.length - 1;
+                    return (
+                      <div key={i} className={css.askTurn} data-testid="guide-ask-turn">
+                        <p className={css.askQuestion} data-testid="guide-ask-question"><b data-testid="guide-ask-you" {...tt('guide-ask.you')} />{' '}<span data-testid="guide-ask-question-text" {...coreText(tn.q)} /></p>
+                        <div className={css.askAnswer} data-testid="guide-ask-turn-a">
+                          <p className={css.askHelp} data-testid="guide-ask-help" {...tt('guide-ask.help')} />
+                          {r === 'waiting' && <p data-testid="guide-ask-waiting" {...tt('guide-ask.waiting')} />}
+                          {r !== 'waiting' && !r.ok && <p className={css.errorText} data-testid="guide-ask-error">{failure(r)}</p>}
+                          {r !== 'waiting' && r.ok && r.status === 'refused' && <p data-testid="guide-ask-refused" {...tt('guide-ask.refused')} />}
+                          {r !== 'waiting' && r.ok && r.status !== 'refused' && r.status !== 'answered' && (
+                            <p data-testid="guide-ask-not-reachable" {...tt('guide-ask.not-reachable')} />
+                          )}
+                          {r !== 'waiting' && r.ok && r.status === 'answered' && (
+                            <>
+                              {answerLines(r).length > 0 && <div data-testid="guide-ask-answer" data-text-id="core">{answerLines(r).join('\n')}</div>}
+                              {newest && marksOf(r.highlights).length > 0 && <p className={css.dim} data-testid="guide-ask-marks" {...tt('guide-ask.marks', { n: marksOf(r.highlights).length })} />}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {choices.length > 0 && (
+                <div data-testid="guide-ask-choices">
+                  <p className={css.dim} data-testid="guide-ask-pick" {...tt('guide-ask.pick')} />
+                  {choices.map((c) => (
+                    <p key={c.n}>
+                      <button type="button" className={css.chip} data-testid={`guide-ask-choice-${c.n}`} data-text-id="core" onClick={() => void send(c.label, c.n)}>{`${c.n}  ${c.label}`}</button>
+                    </p>
+                  ))}
+                </div>
+              )}
+              {turns.length > 0 && !waiting && <p className={css.dim} data-testid="guide-ask-more" {...tt('guide-ask.more')} />}
+              <input ref={field} className={css.filter} data-testid="guide-ask-input" value={question} aria-label={t('guide-ask.input-label')}
+                spellCheck={false} autoComplete="off" disabled={waiting}
+                onChange={(e) => setQuestion(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') return e.preventDefault(), void send(question);
+                  // An empty box lets 1 to 9 pick a choice, as outside the box.
+                  const pick = !e.ctrlKey && !e.altKey && !e.metaKey && question === '' ? choices.find((c) => String(c.n) === e.key) : undefined;
+                  if (pick) return e.preventDefault(), void send(pick.label, pick.n);
+                }} />
+            </div>
+          )}
           {listing && topic === 'start' && (
             <div className={css.listWrap} data-testid="guide-steps">
               <table className={css.list}>

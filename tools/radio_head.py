@@ -214,6 +214,86 @@ for a in addrs:
         continue
     print("%04X %s" % (a, out.hex() or "-"), flush=True)
 '''
+# The unit's EEPROM write (issue #116, the set step; Alex 2026-12-03: "Read, and set by BC"): one pair, BC, at a
+# front-end address only. The same shape as the read: one \send_raw to rigctld on the Pi, under the transmit lock,
+# the frame built there with the literal BC from four hex bytes on standard input (ADDR D1 D2). The Pi checks
+# again, so a caller that is wrong writes nothing: the address must be NB (006A), AGC on (00A8) or a band record's
+# IPO/ATT byte of VFO A or B (radio_drivers.FRONTEND_MASKS, built here from the same figures), and no byte of the
+# frame is 08 (PTT on) or BE (the factory reset). The FT-857D answers a BC with one byte (0x00, measured on Har
+# 2026-12-09), so the frame is sent as \send_raw 1 and rigctld reads that byte: with \send_raw 0 it stays in the radio's
+# line and the next BB read comes back one byte off, until a read takes it. It prints "WROTE ADDR HEX" (HEX: rigctld's
+# reply, "0x00 " as hex) or "NOANSWER ADDR"; the caller reads the pair back to know. Exit 2: refused (nothing sent);
+# 6: the transmit lock is held; 1: the lock cannot be opened.
+EEPROM_WRITE_PI_PROG = r'''
+import fcntl, re, socket, sys
+w = sys.stdin.read().split()
+if len(w) != 3 or not (re.fullmatch(r"[0-9A-F]{4}", w[0]) and re.fullmatch(r"[0-9A-F]{2}", w[1])
+                       and re.fullmatch(r"[0-9A-F]{2}", w[2])):
+    sys.exit(2)
+a, d1, d2 = int(w[0], 16), int(w[1], 16), int(w[2], 16)
+ok = {0x006A, 0x00A8}
+for base in (0x00BA, 0x027A):
+    for i in range(16):
+        ok.add(base + 28 * i + 2)
+if a not in ok or {0x08, 0xBE} & {a >> 8, a & 0xFF, d1, d2}:
+    sys.exit(2)
+try:
+    lock = open("/run/lock/draws-tx.lock", "a")
+except OSError:
+    sys.exit(1)
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit(6)
+cmd = "\\send_raw 1 0x%02X:0x%02X:0x%02X:0x%02X:0xBC\n" % (a >> 8, a & 0xFF, d1, d2)
+try:
+    s = socket.create_connection(("127.0.0.1", 4532), timeout=3)
+    try:
+        s.sendall(cmd.encode())
+        s.shutdown(socket.SHUT_WR)
+        out = b""
+        while len(out) < 256:
+            d = s.recv(256)
+            if not d:
+                break
+            out += d
+    finally:
+        s.close()
+except OSError:
+    print("NOANSWER %04X" % a, flush=True)
+    sys.exit(0)
+print("WROTE %04X %s" % (a, out.hex()), flush=True)
+'''
+# The unit's S-meter, one raw Read RX Status (E7: 00 00 00 00 E7, one byte back), for the front-end liveness
+# measurement. Receive only, under the transmit lock, as the reads above. Prints "S HEX" (rigctld's answer).
+SMETER_PI_PROG = r'''
+import fcntl, socket, sys
+try:
+    lock = open("/run/lock/draws-tx.lock", "a")
+except OSError:
+    sys.exit(1)
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit(6)
+out = b""
+try:
+    s = socket.create_connection(("127.0.0.1", 4532), timeout=3)
+    try:
+        s.sendall(b"\\send_raw 1 0x00:0x00:0x00:0x00:0xE7\n")
+        s.shutdown(socket.SHUT_WR)
+        while len(out) < 256:
+            d = s.recv(256)
+            if not d:
+                break
+            out += d
+    finally:
+        s.close()
+except OSError:
+    print("S -", flush=True)
+    sys.exit(0)
+print("S %s" % (out.hex() or "-"), flush=True)
+'''
 SEND_RAW_RE = re.compile(r"^((?:0x[0-9a-f]{2} )+)$")
 
 # The unit's identity and its frequency and mode, read only, for the station's radio check
@@ -555,6 +635,31 @@ class DrawsUnit:
             raise CatError("the radio head returned an invalid audio inventory") from None
         return [endpoints[key] for key in sorted(endpoints)]
 
+    def audio_run(self, args):
+        """The Pi's mixer, through the same transport and the same helper as the inventory: args is
+        ["levels", CARD] or ["set", CARD, CONTROL, DIRECTION, PERCENT]. Returns the helper's JSON object
+        ({"ok", "why", "controls", ...}); a helper that answers exit 1 has answered, with its why."""
+        if not os.access(self.upstream_env, os.R_OK):
+            raise CatError("the radio head's settings file cannot be read")
+        if not args or args[0] not in ("levels", "set") or not all(isinstance(a, str) for a in args):
+            raise CatError("the radio head's mixer takes levels CARD or set CARD CONTROL DIRECTION PERCENT")
+        command = "exec /usr/bin/python3 -I /usr/local/lib/greybeard-ale/alsa_inventory.py " + " ".join(shlex.quote(a) for a in args)
+        try:
+            reply = subprocess.run(["bash", "-c", SSH_SCRIPT, "draws-unit", self.upstream_env, command],
+                                   stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                   timeout=self.setfreq_timeout_s, env=self.child_env())
+        except (subprocess.TimeoutExpired, OSError):
+            raise CatError("the radio head did not answer the mixer request") from None
+        if reply.returncode not in (0, 1):
+            raise CatError(f"the radio-head mixer helper exited {reply.returncode}")
+        try:
+            out = json.loads(reply.stdout)
+            if not isinstance(out, dict) or type(out.get("ok")) is not bool or not isinstance(out.get("controls"), list):
+                raise ValueError
+        except ValueError:
+            raise CatError("the radio head returned an invalid mixer answer") from None
+        return out
+
     def tune(self, hz, mode):
         """draws-setfreq HZ DIG on the Pi, over ssh, the dial on standard input. Returns what the
         unit read back, (hz, "DIG") for PKTUSB, else (hz, the mode as Hamlib names it), for the
@@ -678,6 +783,61 @@ class DrawsUnit:
         if missing:
             raise CatError(f"the unit's EEPROM read gave no answer for {missing[0]:04X}")
         return got
+
+    def _pi_run(self, prog, stdin, what):
+        """One program on the Pi over the unit's ssh, under the Pi's transmit lock: its stdout, or CatError
+        (the lock held, ssh failed, a timeout) or Refused (the Pi's own check refused: nothing was sent)."""
+        if not os.access(self.upstream_env, os.R_OK):
+            raise CatError("the 857Draws unit's settings file (upstream.env) cannot be read")
+        remote = "exec /usr/bin/python3 -I -c " + shlex.quote(prog)
+        try:
+            p = subprocess.run(["bash", "-c", SSH_SCRIPT, "draws-unit", self.upstream_env, remote], input=stdin,
+                               capture_output=True, text=True, timeout=EEPROM_TIMEOUT_S, env=self.child_env())
+        except subprocess.TimeoutExpired:
+            raise CatError(f"the unit's {what} did not answer within {EEPROM_TIMEOUT_S:g} s")
+        except OSError as e:
+            raise CatError(f"the unit's {what} could not be run ({type(e).__name__})")
+        if p.returncode == 2:
+            raise Refused(f"the 857Draws unit refused the {what}: nothing was sent")
+        if p.returncode == 6:
+            raise CatError("a transmission is running on the unit (its transmit lock is held): nothing was sent")
+        if p.returncode == 255:
+            raise CatError(f"ssh to the unit failed: the {what} was not made")
+        if p.returncode != 0:
+            raise CatError(f"the unit's {what} ended with exit {p.returncode}")
+        return p.stdout
+
+    def write_eeprom(self, addr, d1, d2):
+        """THE UNIT'S EEPROM WRITE (BC), for the front end only (radio_drivers.FRONTEND_MASKS): d1 to addr, d2
+        to the next byte, through rigctld on the Pi (EEPROM_WRITE_PI_PROG). Refused here for any other address
+        (nothing sent), and again on the Pi. The radio's one-byte acknowledgement is read; the caller reads the pair back."""
+        radio_drivers.frame_write_eeprom(addr, d1, d2)  # the allow-list's own check, and BE
+        if 0x08 in (addr >> 8, addr & 0xFF, d1, d2) or 0xBE in (addr >> 8, addr & 0xFF, d1, d2):
+            raise Refused("write EEPROM: a frame holding byte 08 or BE is never sent")
+        out = self._pi_run(EEPROM_WRITE_PI_PROG, f"{addr:04X} {d1:02X} {d2:02X}\n", "EEPROM write")
+        if not out.startswith("WROTE "):
+            raise CatError("the unit's EEPROM write did not reach rigctld")
+        try:
+            ack = bytes.fromhex(out.split()[2]).decode("ascii", "replace")
+        except (IndexError, ValueError):
+            ack = ""
+        if not re.fullmatch(r"0x[0-9a-f]{2} ?\n?", ack):
+            # no acknowledgement byte was read: one may still come, and the next read would be one byte off
+            raise CatError("the unit's EEPROM write got no acknowledgement byte from the radio")
+        return out.strip()
+
+    def read_smeter(self):
+        """One raw Read RX Status (E7) of the unit's radio: the S-meter, bits 3-0 (the same byte gale-rx reads on
+        a CAT radio). Receive only, read only; CatError when rigctld gave no byte."""
+        out = self._pi_run(SMETER_PI_PROG, "", "S-meter read")
+        w = out.split()
+        if len(w) != 2 or w[0] != "S" or w[1] == "-":
+            raise CatError("the unit's S-meter read gave no answer")
+        txt = bytes.fromhex(w[1]).decode("ascii", "replace").strip()
+        m = re.fullmatch(r"0x([0-9a-f]{2})", txt) or re.fullmatch(r"0x([0-9a-f]{2}) ", txt)
+        if not m:
+            raise CatError("the unit's S-meter read is not in rigctld's form")
+        return int(m.group(1), 16)
 
     def identify(self):
         """The unit's identity and a fresh frequency and mode read, through rigctld on the Pi (IDENT_PI_PROG),

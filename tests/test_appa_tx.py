@@ -284,8 +284,8 @@ class DteTest(unittest.TestCase):
             A.AppaTx(1, self.spool).send(b"", self.wav)
         with self.assertRaisesRegex(A.AppaTxError, "127.0.0.1 only"):
             A.AppaTx(1, self.spool, host="0.0.0.0")
-        with self.assertRaisesRegex(A.AppaTxError, "600S only"):
-            A.AppaTx(1, self.spool, mode="2400S")
+        with self.assertRaisesRegex(A.AppaTxError, "mode 4800S"):
+            A.AppaTx(1, self.spool, mode="4800S")
         for bad in ("0.0.0.0:3000", "127.0.0.1", "127.0.0.1:x", "127.0.0.1:0", None):
             with self.assertRaises(A.AppaTxError):
                 A.endpoint(bad)
@@ -461,6 +461,36 @@ class LoopbackGate(unittest.TestCase):
                           f"receptions {len(got)}, bytes back {[len(g) for g in got]}", file=sys.stderr)
                     self.assertEqual(len(got), 1, f"{name}: one reception, not {len(got)}")
                     self.assertEqual(got[0], data, f"{name}: the bytes back are not the bytes sent")
+            for mode in (*A.MODES, "600S"):
+                with self.subTest(mode=mode):
+                    data = f"switch to {mode}".encode()
+                    wav = os.path.join(d, "switch.wav")
+                    t = tx.send(data, wav, 60, mode=mode)
+                    self.assertEqual((t.rate, t.bf), A.MODES[mode])
+                    before = len(rx.receptions)
+                    rx.feed(A.wav_pcm(wav))
+                    rx.feed(silence)
+                    end = time.monotonic() + 15
+                    while len(rx.receptions) == before and time.monotonic() < end:
+                        rx.poll(0.1)
+                    self.assertEqual(rx.receptions[before:], [data])
+            # Feed a fixed-mode 5066 D_PDU to the same receiver, with its original mode settings.
+            import arq_ctl
+            import types
+            conf = {"s5066-tx-mode": "600L", "appa-tx": f"127.0.0.1:{port}", "appa-tx-spool": spool}
+            manager = arq_ctl.Manager(types.SimpleNamespace(conf=conf))
+            data = arq_ctl.encode(arq_ctl.ACK_ONLY, 0x101, 0x102)
+            wav = os.path.join(d, "fixed.wav")
+            burst = A.build_burst(data, wav, {**conf, "appa-tx-burst-mode": manager.tx_mode_setting()})
+            self.assertEqual(burst.mode, "600L")
+            before = len(rx.receptions)
+            rx.feed(A.wav_pcm(wav))
+            rx.feed(silence)
+            end = time.monotonic() + 15
+            while len(rx.receptions) == before and time.monotonic() < end:
+                rx.poll(0.1)
+            self.assertEqual(rx.receptions[before:], [data])
+            self.check_switch_during_receive(m110_lan, d, tx)
             self.assertEqual(rx.modem.dropped_blocks, 0, "receive audio dropped")
             passed = True
         finally:
@@ -473,6 +503,58 @@ class LoopbackGate(unittest.TestCase):
                 txp.kill()
         if passed:      # a failure keeps the WAVs and both modems' logs for whoever reads it
             shutil.rmtree(d, ignore_errors=True)
+
+
+    def check_switch_during_receive(self, m110_lan, directory, tx):
+        import subprocess
+        mode, data = "600S", bytes(range(180))
+        wav = os.path.join(directory, "busy-rx.wav")
+        tx.send(data, wav, mode=mode)
+        pcm = A.wav_pcm(wav).tobytes()
+        port = free_base()
+        argv = A.modem_argv(m110_lan, port, os.path.join(directory, "unused.wav"))
+        with subprocess.Popen(argv + ["--rx-in", "-", "--rx-fast"], stdin=subprocess.PIPE,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
+            dte = la.Dte(port)
+            try:
+                wait_port(port, proc)
+                dte.connect()
+                def read_until(predicate):
+                    end = time.monotonic() + 10
+                    while time.monotonic() < end:
+                        dte.keepalive()
+                        if select.select([dte.sock], [], [], 0.1)[0]:
+                            for cmd, payload in dte.read():
+                                if predicate(cmd, payload):
+                                    return payload
+                    self.fail("timed out waiting for receive or transmit setup")
+
+                read_until(lambda cmd, p: cmd == la.C_CARRIER and p[0] == 0)
+                split = 2 * 48000 * 2
+                proc.stdin.write(bytes(2 * 48000) + pcm[:split])
+                proc.stdin.flush()
+                read_until(lambda cmd, p: cmd == la.C_CARRIER and p[0] == 1)
+                switch = la.appa_packet(la.T_DATA, b"\x80300S")
+                dte.send(switch)
+                setup = read_until(lambda cmd, p: cmd == la.C_TX_SETUP)
+                self.assertEqual(struct.unpack("!II", setup), A.MODES["600S"])
+                proc.stdin.write(pcm[split:] + bytes(2 * 48000))
+                proc.stdin.flush()
+                decoded = bytearray()
+
+                def receive(cmd, payload):
+                    if cmd == la.C_DATA_TRANSFER:
+                        decoded.extend(payload[13:])
+                    return cmd == la.C_CARRIER and payload[0] == 0
+
+                read_until(receive)
+                self.assertEqual(decoded, data)
+                dte.send(switch)
+                setup = read_until(lambda cmd, p: cmd == la.C_TX_SETUP)
+                self.assertEqual(struct.unpack("!II", setup), A.MODES["300S"])
+            finally:
+                dte.close()
+                proc.terminate()
 
 
 if __name__ == "__main__":

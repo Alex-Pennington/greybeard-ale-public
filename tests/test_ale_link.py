@@ -368,6 +368,21 @@ class AleLinkTest(unittest.TestCase):
         self.assertRegex(called_log, r"CHANNEL_OFFER TSA\n")
         self.assertNotIn("CHANNEL_OFFER TSA 1 2 USB LSB", called_log)
 
+    def test_individual_lqa_poll(self):
+        pair = AlePair("lqa-poll", 26, extra=("--lqa-poll",))
+        try:
+            a, b = pair.ctl["a"], pair.ctl["b"]
+            a.send("POLL TSB AMD NO")
+            self.assertIsNotNone(a.wait(r"^ERROR .*POLL", 5)[1])
+            a.send("POLL TSB")
+            self.assertIsNotNone(a.wait(r"^POLLED TSB caller rx=0/\d+ tx=0/\d+$", 20)[1])
+            self.assertIsNotNone(b.wait(r"^POLLED TSA called rx=0/\d+ tx=0/\d+$", 20)[1])
+            for ctl in (a, b):
+                since = time.time()
+                ctl.send("STATUS")
+                self.assertEqual(ctl.wait(r"^STATUS ", 5, after=since)[1], "STATUS available links=-")
+        finally:
+            pair.close()
 
     def test_link_and_release(self):
         for case, snr in CASES:

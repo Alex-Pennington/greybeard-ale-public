@@ -80,6 +80,13 @@ struct DecodeResult {
     /// block was decoded.
     std::vector<float> block_quality_db;
 
+    /// Coded hard decisions that disagree with the re-encoded Viterbi path,
+    /// per interleaver block. Erasures are excluded. Empty for uncoded modes.
+    std::vector<size_t> block_fec_mismatches;
+
+    /// Quality indexed by physical block, including gaps where no probes were scored.
+    std::vector<std::optional<float>> block_fec_quality_db;
+
     /// Lowest of block_quality_db, or quality_db when it is empty.
     float block_quality_min_db = 0.0f;
 

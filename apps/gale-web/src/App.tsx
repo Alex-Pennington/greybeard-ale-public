@@ -9,8 +9,10 @@ import { Question } from './confirm/ConfirmPanel';
 import { withBarEnd } from './frame/bar-end';
 import { ActionBar, FKeyBar, HelpLine, KeyRail, StatusStrip, TitleBar } from './frame/parts';
 import { Screen } from './screens/index';
+import { HelpMarks, clearMarks, marksWaiting } from './frame/help-marks';
+import { rememberScreen } from './frame/screen-snapshot';
 import { frameKey, installDevtoolsGuard } from './keys';
-import { screenDef } from './screens';
+import { coreScreenId, screenDef } from './screens';
 import { actionRefusal, fkeyCommand, type GuardCtx } from './frame/guards';
 import css from './frame/frame.module.css';
 import { radioState } from './frame/radio-state';
@@ -65,6 +67,9 @@ export function App({ transport, initial }: { transport: Transport; initial?: Pa
   // click all go through this dispatch.
   const dispatch = useCallback((a: FrameAction) => {
     if (confirmer.open && NAVIGATION.has(a.type)) return;
+    // GUIDE replaces the screen: what the screen shows is taken first, for Ask (frame/screen-snapshot.ts).
+    const s = stateRef.current;
+    if (a.type === 'guide' && s.screen !== 'guide') rememberScreen(s.screen, document.querySelector('main'), coreScreenId(s.screen, s.form));
     rawDispatch(a);
   }, [confirmer]);
 
@@ -325,7 +330,8 @@ export function App({ transport, initial }: { transport: Transport; initial?: Pa
           if (a) runAction(a);
           return;
         }
-        case 'back': return dispatch({ type: 'back' });
+        // Esc first clears GUIDE's outlines on the screen showing them (frame/help-marks.tsx), then goes back.
+        case 'back': return marksWaiting(s.screen) && clearMarks() ? undefined : dispatch({ type: 'back' });
         case 'main': return dispatch({ type: 'main' });
         case 'guide': return dispatch({ type: 'guide' });
         case 'keys': return dispatch({ type: 'keys', keysFor: { screen: s.screen === 'HELP' ? (s.keysFor?.screen ?? 'MAIN') : s.screen, actions: s.screen === 'HELP' ? (s.keysFor?.actions ?? []) : actionsRef.current.map((x) => ({ key: x.show ?? x.key, label: x.label })) } });
@@ -339,6 +345,7 @@ export function App({ transport, initial }: { transport: Transport; initial?: Pa
     const onContext = (e: MouseEvent) => {
       e.preventDefault();
       if (confirmer.open) return confirmer.no();
+      if (marksWaiting(stateRef.current.screen) && clearMarks()) return;
       dispatch({ type: 'back' });
     };
     // Ctrl+wheel would zoom the page: text size has its own keys.
@@ -390,6 +397,7 @@ export function App({ transport, initial }: { transport: Transport; initial?: Pa
           <main className={css.screenWrap}>
             <Screen key={state.inst} id={state.screen} />
           </main>
+          <HelpMarks screen={state.screen} />
         </div>
         {confirm ? (
           <Question

@@ -1,4 +1,4 @@
-# gale-tx: payload to a 110A burst WAV
+# gale-tx: 110A, 110B Appendix C and 110D burst WAVs
 
 `tools/gale_tx.py`, installed as `gale-tx`. It turns a payload file into 8 kHz audio for a
 radio's audio input. It writes a file and nothing else: it keys no radio and opens no audio
@@ -8,15 +8,16 @@ device.
 
 ```
 gale-tx --waveform 110a --mode MODE --in PAYLOAD.bin --out BURST.wav
+gale-tx --waveform 110d --mode D7S --in PAYLOAD.bin --out BURST.wav
         [--carrier 1800] [--level-dbfs -6] [--lead-ms 200] [--tail-ms 200]
         [--service S]
 ```
 
 | argument | meaning |
 |---|---|
-| `--waveform 110a` | MIL-STD-188-110A serial tone. `110d` is refused (see below). |
+| `--waveform 110a`, `--waveform 110b-appc` or `--waveform 110d` | MIL-STD-188-110A serial tone, MIL-STD-188-110B Appendix C (STANAG 4539), or MIL-STD-188-110D Appendix D at 3 kHz. |
 | `--mode` | `75S 75L 150S 150L 300S 300L 600S 600L 1200S 1200L 2400S 2400L 4800S`, or the Harris modes `600H 1200H` |
-| `--in` | the payload, any bytes, sent LSB first (as `m110a_rx` prints them in `hex=`) |
+| `--in` | the payload bytes, LSB first for 110A and Appendix C, MSB first for 110D |
 | `--out` | the WAV to write; replaced only when the whole burst is ready |
 | `--carrier` | carrier, Hz, 1200 to 2800 (default 1800, what `m110a_rx` expects) |
 | `--level-dbfs` | peak level of the burst, dBFS, -60 to 0 (default -6) |
@@ -37,7 +38,7 @@ runs it as `gale_tx_world.tests_ok`.
 
 ## Output
 
-8000 Hz, mono, 16-bit PCM WAV: lead silence, one whole message, tail silence. The message is
+8000 Hz, mono, 16-bit PCM WAV with lead silence, one whole message and tail silence. The 110A message is
 the preamble, the data, the 110A EOM `4B65A5B2`, the 144-bit flush to the end of the
 interleaver block. At 75S and 75L the data is the 75 bps Walsh sets with no probes,
 and the message ends the same way. `m110a_rx` returns the payload bit-exact with
@@ -93,12 +94,23 @@ On saga, the dev installer `scripts/install_dev_modem.sh` builds `m110a_tx` and 
 
 ## Not supported
 
-- **110D.** The modem repo has a 110D receiver (`m110d_rx`) and no 110D transmitter.
-  `--waveform 110d` (with `--wid`, `--interleaver`) exits 2 and says so.
 - **4800L.** 110A 4800 bps is uncoded and has no long interleaver. Use 4800S. Exit 2.
 - **2400V** (digital voice): not offered.
 - **A payload that holds the EOM bit pattern** at any bit offset. `m110a_rx` ends the message at
   the first EOM it finds, so the payload would come back cut. Exit 2.
+## 110D Appendix D
+
+Use `--waveform 110d --mode D7S` or `--waveform 110d --wid 7 --interleaver S`.
+Mode names are `D<wid><U|S|M|L>`. Table D-XV permits S, M and L for WID 0
+and all four interleavers for WIDs 1–13. U maps to `us` in `m110d_tx`.
+`GALE_M110D_TX` selects that binary and defaults to
+`~/.local/lib/greybeard-ale/rx-sched/bin/m110d_tx`.
+
+The backend takes the original payload bytes, appends the Appendix D MSB-first
+EOM, and zero-fills the last interleaver block. gale-tx rejects payloads with
+a premature EOM in that bit order. Carrier, peak level, silence, mono 8 kHz
+PCM and the JSON result use the same contract as 110A.
+
 ## Proof
 
 `tests/gale_tx_loopback.py`, the run_all row "gale-tx loopback". For every mode: payload ->
@@ -252,6 +264,12 @@ messages", "The send sequence" step 6 and "What gale-key keeps".
     never scaled). With the ID added, it ends 1 s inside the maximum key time. That time is the
     table's `max_key_s`, inside `max-key-s` and the 120 s hard cap.
 
+On the dev stations, Alex's instruction of 2026-12-07 was "during dev there is no key limit on dummy loads".
+Gangleri's `gale-key.conf` takes `max-key-s = off` to lift all three time limits independently of
+`key-per-hour = off`. The playback deadline then follows the measured WAV length including any ID plus
+1 s. The watchdog keeps its extra 2 s. Where a service requires a CW ID, every key includes it because
+the next key has no known upper bound.
+
 **Rechecked while keyed.** Just before PTT on, and every 1 s while keyed, gale-key reads the
 keying file again (the PTT line must be the same), the core's EMCON and the service's ID call.
 Any change cuts the key (exit 4, PTT off sent).
@@ -364,7 +382,7 @@ socket = /run/gale-key/key.sock
 unkey-socket = /run/gale-key/unkey.sock
 rx-socket = /run/gale-rx/control.sock          # the controller's control socket: its radio request
 outbox = /var/lib/gale-rx/outbox               # the controller's spool (the installer's default; --outbox)
-# optional: controller-unit (gale-rx.service), max-key-s (120), key-per-hour (120), keying, core-api,
+# optional: controller-unit (gale-rx.service), max-key-s (120 or off), key-per-hour (120 or off), keying, core-api,
 #   approver-socket (/run/gale-key-approver/approve.sock), keyer-unit (gale-key.service),
 #   keyed-dir (STATE-DIR/keyed: where the 48 kHz copy each key plays is written, and removed after the key)
 ```
@@ -399,9 +417,9 @@ at a new size) and enables it ("A fresh station" in `docs/deploy-station.md`). g
 transmitter need it (`RequiresMountsFor=/run/greybeard/tx`), so none of them starts before it.
 
 **Its size.** The size is the bare file's `size=`, and `--fresh` refuses anything outside 16M to 256M
-(`fresh_station.py`, `TX_RAM_MIN_MB` and `TX_RAM_MAX_MB`). The stations use 64M. The largest burst gale-key plays,
+(`fresh_station.py`, `TX_RAM_MIN_MB` and `TX_RAM_MAX_MB`). The stations use 64M. With the default hard cap,
 120 s (`MAX_KEY_CAP_S`) at 48 kHz, 16-bit mono, is 11.5 MB, plus its source WAV. A burst leaves the outbox once its
-send or frame is answered (`remove_spool`, also from `ale_ctl.py` and `arq_ctl.py`), so 64M holds several of the largest at once. tmpfs takes RAM only for what it holds.
+send or frame is answered (`remove_spool`, also from `ale_ctl.py` and `arq_ctl.py`), so 64M holds several such bursts at once. tmpfs takes RAM only for what it holds.
 No minimum RAM for the appliance is stated anywhere in this repo, so the size is not derived from one. A full tmpfs
 fails the next burst's write, and that burst is not keyed: a message from the core is refused with the reason (the
 build's `OSError`, in `build`). Nothing else on the station shares the tmpfs, so nothing else is affected.
@@ -893,3 +911,29 @@ The dummy-load bench is the step that confirms the PTT line before the radio goe
    2026-11-29). When its key ends with PTT off sent, the approver writes `ON_AIR_ENABLED`. Until
    that marker is there, nothing keys on air. No installer and not the service creates it, on any
    host.
+
+
+## 110B Appendix C
+
+```sh
+gale-tx --waveform 110b-appc --mode C3200L --in payload.bin --out burst.wav
+```
+
+Prefix the modem's mode with `C`. For 3200, 4800, 6400, 8000 and 9600 bit/s the
+suffixes are `US`, `VS`, `S`, `M`, `L` and `VL` (ultra short through very
+long). `C12800US` is the only 12800 bit/s mode. On the gale-tx command line,
+`U` is shorthand for `US`, so `C12800U` renders the same burst as `C12800US`.
+Service tables and live receive use the modem's `US` spelling.
+
+The installer supplies `appc_tx` with the other modem programs. `GALE_APPC_TX`
+overrides the default `~/.local/lib/greybeard-ale/rx-sched/bin/appc_tx`.
+The backend writes the Appendix C EOM and interleaver fill. gale-tx applies the
+same carrier, 8 kHz PCM, level and padding contract as for the other waveforms.
+
+The transmitter uses variant 0. The T8 runner decoded two recordings from another
+transmitter, 3200L and 3200VL, with the receiver's default variant 0, clean with
+EOM in both. The scrambler measurement and FEC evidence are in the modem's
+[SPEC-NOTES](../third_party/m110b-appc/docs/SPEC-NOTES.md). T8 is receive interop
+evidence for those two modes, with unknown original payloads. The 31-mode test
+with our appc_tx and appc_rx verifies exact bytes in local loopback. Transmit
+interop with another modem remains untested.

@@ -581,7 +581,7 @@ class PortByPath(Base):
 
         def check(path, vendor, product, serial):  # the real check, on the fake tree
             return real(path, vendor, product, serial, by_id=self.byid, sysfs=self.sysfs,
-                        dev_re=self.dev + r"/tty(USB|ACM)[0-9]+", need_chr=False, by_path=self.bypath)
+                        dev_re=os.path.realpath(self.dev) + r"/tty(USB|ACM)[0-9]+", need_chr=False, by_path=self.bypath)
         lt.check_tuner_port = check
         self.addCleanup(setattr, lt, "check_tuner_port", real)
 

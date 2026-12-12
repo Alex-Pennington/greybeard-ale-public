@@ -475,10 +475,10 @@ export function Compose() {
     setPreview(r.ready === true && !anySecret ? String(r.preview ?? '') : '');
   };
 
+  // A service change alone can fetch its defaults in the question's check below.
+  const formLoaded = fields !== null && !blind;
   const send = () => {
-    // The form first, as checkTyped waits for it: without its fields the request has no address
-    // keys, and the core's check would name a field the member did fill. No question, nothing sent.
-    if (!fields || loadError !== null) {
+    if (!formLoaded) {
       return say(loadError !== null ? t('compose-say-form-unreadable', { error: loadError }) : t('compose-say-form-loading'), true);
     }
     const to = vals.to_station.trim();
@@ -1002,7 +1002,7 @@ export function Compose() {
           {otherIssues.map((i, n) => <li data-testid="issues-other-item" data-text-id="core" key={n}>{i.text} {i.fix}</li>)}
         </ul>
       )}
-      <table className={css.shown} data-testid="shown" data-lists={listsRead ? 'read' : 'loading'}>
+      <table className={css.shown} data-testid="shown" data-compose-ready={blind ? 'blind' : formLoaded && listsRead ? 'ready' : 'loading'} data-lists={listsRead ? 'read' : 'loading'}>
         <caption data-testid="shown-caption">{t('shown-caption')}{title ? t('shown-caption-title', { title }) : ''}</caption>
         <tbody>
           {shownIds.map((id) => <Fragment key={id}>{shownParts[id]}</Fragment>)}

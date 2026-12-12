@@ -15,7 +15,10 @@
 #                                 station's SDR records it (tools/eng_pair.py --cross)
 #   scripts/test-menu.sh e16 [--since D]   every dev and tester station's ALE word logs compared over the last D
 #                                 (default 24h), from saga (tools/station_logs_compare.py); it keys nothing
-#   scripts/test-menu.sh 6        the test: --fresh Gangleri, --fresh Har (no wait for key room: the dev stations
+#   scripts/test-menu.sh steps NAME...   choice 6's station steps by name, alone or in series, with choice 6's
+#                                 refusals and its end (EMCON, ALE answers, grants off, WWV back); tools/harness.py
+#   scripts/test-menu.sh 6        the test: --fresh Gangleri, --fresh Har (WWV blocks held off on each station after its
+#                                 --fresh, given back at the end; no wait for key room: the dev stations
 #                                 keep no hourly key cap), T2 on both, T3, the ALE leg, the
 #                                 station-runs-itself step (stage 5), the EMCON step (stage 5), the RLSU step (stage 6),
 #                                 the station voice step, then EMCON, ALE answers and standing grants off on both
@@ -37,6 +40,25 @@ UNITS="gale-roundtrip.service gale-roundtrip-preflight.service"
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30)
 
 on() { local h=$1; shift; "${SSH[@]}" "$h" "$@"; }
+
+# ---- link quality (#190): a miss on the air that the stations' own records show to be link quality ----
+# Alex, 2026-12-10: "file the failure as link quality to be tested but not failed until tested on air." A leg
+# (tools/link_quality.py) prints "LINK QUALITY (to test on air, #190): <station pair>: <what>: <evidence line>" for a step
+# whose sender keyed and whose receiver's decoder had nothing decodable for it, and does not fail for it; every other
+# failure still fails. The menu keeps each such line from every step's output and lists them all in choice 6's steps.
+LINK_QUALITY_PREFIX="LINK QUALITY (to test on air, #190): "
+LINK_QUALITY=()
+lq_collect() {  # TEXT: keep each link quality line of a step's output
+  local l
+  while IFS= read -r l; do
+    case $l in "$LINK_QUALITY_PREFIX"*) LINK_QUALITY+=("$l") ;; esac
+  done <<<"$1"
+}
+lq_list() {  # the run's summary: every link quality line, or none
+  local l
+  echo "== link quality, to test on air (#190): ${#LINK_QUALITY[@]} step(s) logged, not failed"
+  for l in ${LINK_QUALITY[@]+"${LINK_QUALITY[@]}"}; do echo "$l"; done
+}
 
 # ---- the menu's own checkout, at saga's main before anything runs ----
 
@@ -99,37 +121,16 @@ self_update() {
 
 # busy [STATION...]: print "STATION UNIT" for each round-trip unit running (both stations when none is named);
 # exit 0 when none, 1 when one runs, 2 unknown
-busy() {
-  local st out rc=0 sts=("$@")
-  [ ${#sts[@]} -gt 0 ] || sts=(gangleri har)
-  for st in "${sts[@]}"; do
-    if ! out=$(on "$st" "systemctl is-active $UNITS; true" 2>/dev/null); then
-      echo "$st: cannot be asked"; rc=2; continue
-    fi
-    set -- $UNITS
-    for s in $out; do
-      case $s in active|activating|deactivating|reloading) echo "$st $1 is $s"; [ $rc = 2 ] || rc=1 ;; esac
-      shift
-    done
-  done
-  return $rc
+busy() {   # tools/station_read.py --only busy: the one copy of this check (choice 6 finding 6)
+  python3 -I "$REPO/tools/station_read.py" --only busy "$@"
 }
 
 # eng_marker: print "STATION: ..." for each station in the engineering take-over (its marker
 # /run/greybeard-eng/active, tools/eng_takeover.py) or that cannot be asked, on both stations;
 # exit 0 when none is, 1 when one is, 2 when one cannot be asked. Choices 5 and 6 refuse (exit 2) unless it is 0.
 ENG_MARKER=/run/greybeard-eng/active
-eng_marker() {
-  local st rc=0 one
-  for st in gangleri har; do
-    on "$st" "test ! -e $ENG_MARKER" < /dev/null 2>/dev/null; one=$?
-    case $one in
-      0) ;;
-      1) echo "$st: the engineering take-over is active ($ENG_MARKER)"; [ $rc = 2 ] || rc=1 ;;
-      *) echo "$st: cannot be asked whether the engineering take-over is active"; rc=2 ;;
-    esac
-  done
-  return $rc
+eng_marker() {   # tools/station_read.py --only eng: the one copy of this check (choice 6 finding 6)
+  python3 -I "$REPO/tools/station_read.py" --only eng
 }
 
 # eng_after_reboot STATION: after a reboot in the engineering take-over, its saved state waits (eng_takeover.py
@@ -247,17 +248,32 @@ c_t2() {
 }
 
 c_t3() {  # the round trip alone; choice 6 runs it only after both --fresh runs pass
-  local b dl rc
+  local b dl rc out t0 sr ts mt
   b=$(busy) || { echo "refused: ${b:-a station cannot be asked}"; return 2; }
   dl=$(har_dummy)
   case $dl in
     ""|none) echo "refused: Har's DUMMY LOAD is not confirmed or cannot be read after --fresh"; return 2 ;;
   esac
   echo "== T3: gale-roundtrip on gangleri (it returns when the run ends)"
-  on gangleri "sudo -n systemctl start gale-roundtrip"
+  t0=$(on gangleri "date +%s" 2>/dev/null)
+  on gangleri "sudo -n systemctl start gale-roundtrip"; sr=$?
   rc=$(on gangleri "systemctl show -p ExecMainStatus --value gale-roundtrip" 2>/dev/null)
   echo "ExecMainStatus ${rc:-unknown}"
-  on gangleri "cat $STATE/last.txt"
+  # tie the result to this run: the unit started, and last.txt was written, at or after the clock read above
+  # shellcheck disable=SC2016  # the station's shell expands these
+  ts=$(on gangleri 'x=$(systemctl show -p ExecMainStartTimestamp --value gale-roundtrip); [ -n "$x" ] && date -d "$x" +%s' 2>/dev/null)
+  mt=$(on gangleri "stat -c %Y $STATE/last.txt" 2>/dev/null)
+  case $t0 in ""|*[!0-9]*) echo "T3 FAILED: the station's clock could not be read before the start"; return 1 ;; esac
+  if [ "$sr" != 0 ] && { [ -z "$rc" ] || [ "$rc" = 0 ]; }; then
+    echo "T3 FAILED: systemctl start gale-roundtrip exited $sr and the unit reports no failing run"; return 1
+  fi
+  case $ts in ""|*[!0-9]*) echo "T3 FAILED: the unit's start time cannot be read: its result is not shown to be this run's"; return 1 ;; esac
+  if [ "$ts" -lt "$t0" ]; then echo "T3 FAILED: the unit's last start ($ts) is before this run's start ($t0): an old result"; return 1; fi
+  case $mt in ""|*[!0-9]*) echo "T3 FAILED: last.txt's time cannot be read"; return 1 ;; esac
+  if [ "$mt" -lt "$t0" ]; then echo "T3 FAILED: last.txt ($mt) is older than this run's start ($t0): an old result"; return 1; fi
+  out=$(on gangleri "cat $STATE/last.txt")
+  echo "$out"
+  lq_collect "$out"
   echo "summary: gangleri:$STATE/last.txt"
   return "${rc:-3}"
 }
@@ -271,6 +287,97 @@ c_t2_both() {  # T2 from saga on both stations, read only, with the bare files' 
   return $rc
 }
 
+# ---- choice 6 holds WWV blocks off (Alex, 2026-12-09, landing order item 9: WWV is on at both stations) ----
+# --fresh turns WWV on and skips only its opening block, so a block (up to 25 min) can start mid-run and leave the
+# scanner reading state wwv, deaf to the ALE leg's call. After each --fresh passes (its PASS line has read the clock),
+# choice 6 holds that station's WWV blocks off with the scanner's own off switch, local/scan/wwv-off (tools/wwv_hold.py:
+# the launcher gives ale-scan --no-wwv on every start, so a step that restarts the scanner keeps the hold). The run's end
+# gives WWV back and restarts the scanner past its opening block, pass or fail, from one path (wwv_release_all: the
+# run's last step, or the trap on EXIT, INT, TERM and HUP). Every line goes to the run's log.
+WWV_HOLD_STEP="WWV blocks held off on both stations after --fresh, given back at the end"
+WWV_HOLD=      # the step's outcome for the steps list
+WWV_HELD=      # the stations this run holds, until released
+WWV_FAILED=    # set when a hold or a release did not pass
+WWV_TRIED=     # set when a hold was attempted: the steps list says "no hold attempted" otherwise
+
+wwv_on_station() {  # hold|release STATION: tools/wwv_hold.py in the station's own checkout, one line out
+  on "$2" "cd ~/greybeard-ale && python3 -I tools/wwv_hold.py $1"
+}
+
+wwv_hold() {  # STATION: 0 when the hold is on and the scanner reads scan
+  local out rc
+  WWV_TRIED=1
+  WWV_HELD="${WWV_HELD:+$WWV_HELD }$1"   # held from the write: a hold that fails half way is still released
+  out=$(wwv_on_station hold "$1"); rc=$?
+  echo "WWV hold $1: ${out:-the station did not answer} (exit $rc)"
+  [ $rc = 0 ] || WWV_FAILED=1
+  return $rc
+}
+
+wwv_release_all() {  # once per run: 0 when every held station says WWV is back on
+  [ -n "$WWV_HELD" ] || return 0
+  local st out rc=0 one held=$WWV_HELD d
+  local -a pids=()
+  WWV_HELD=
+  echo "== WWV blocks back on, $held (the run's end)"
+  # each station's release restarts its own scanner and keys nothing: both at once (choice 6 finding 7), the lines
+  # in station order
+  d=$(mktemp -d "$LOGDIR/.wwv-release.XXXXXX") || d=
+  for st in $held; do
+    if [ -n "$d" ]; then
+      ( out=$(wwv_on_station release "$st"); echo $? > "$d/$st.rc"; printf '%s' "$out" > "$d/$st.out" ) &
+      pids+=($!)
+    fi
+  done
+  [ ${#pids[@]} -gt 0 ] && wait "${pids[@]}"   # these releases only: never another job of the menu
+  for st in $held; do
+    if [ -n "$d" ] && [ -s "$d/$st.rc" ]; then
+      one=$(cat "$d/$st.rc"); out=$(cat "$d/$st.out")
+    else
+      out=$(wwv_on_station release "$st"); one=$?
+    fi
+    echo "WWV release $st: ${out:-the station did not answer} (exit $one)"
+    [ "$one" = 0 ] || { rc=1; echo "WWV MAY STILL BE HELD OFF at $st: run tools/wwv_hold.py release in its checkout, or --fresh"; }
+  done
+  [ -n "$d" ] && /bin/rm -rf -- "$d"
+  [ $rc = 0 ] || WWV_FAILED=1
+  return $rc
+}
+
+# ---- choice 6: legs stand alone (finding 5, Alex 2026-12-10; ROADMAP "Landing order": a harness bug has its step
+# marked known broken and logged, and the run goes on) ----
+# A step after T3 that exits 5 had a harness fault: its fixture failed, not what it tests (the leg's "HARNESS FAULT"
+# line says what). The step is marked known broken, the stations are read (tools/station_read.py --in-run: the same
+# code as the T2 read), and the run goes on when they are in the state the run left them; else it stops there, and the
+# restore runs as on every exit. A failure of what a step tests (any other code but 0) stops the run as before. The
+# run's exit: that failure's code; else 5 when a step had a harness fault; else 0.
+HARNESS_STEPS=()   # the steps marked known broken this run
+STATION_READ_STEP="The stations read before the run (tools/station_read.py; read only)"
+STATION_READ=
+c_station_read() {  # the T2 read of both stations, into the log (choice 6 finding 6)
+  local rc
+  echo "== the stations, read before the run (tools/station_read.py)"
+  python3 -I "$REPO/tools/station_read.py"; rc=$?
+  STATION_READ="exit $rc"
+  return $rc
+}
+go_on() {  # RC STEP: 0 when the run goes on after STEP's exit RC; else the code to stop with
+  local rc=$1 step=$2 head
+  case $rc in
+    0) return 0 ;;
+    5) HARNESS_STEPS+=("$step")
+       echo "== harness fault: $step: marked known broken and logged; are the stations as the run left them?"
+       head=$(git -C "$REPO" rev-parse HEAD)
+       if python3 -I "$REPO/tools/station_read.py" --in-run --head "$head"; then
+         echo "the run goes on past the harness fault in: $step"
+         return 0
+       fi
+       echo "stopped: after the harness fault in $step the stations are not in a known state"
+       return 5 ;;
+    *) return "$rc" ;;
+  esac
+}
+
 # c_update_t3: choice 6. The stations are updated before every round trip, from this checkout: --fresh
 # Gangleri, then --fresh Har (each deploys, grants ALE ANSWER as it confirms DUMMY LOAD, and its T2 checks that
 # station alone), then T2 on both stations, then T3, then the ALE leg, then stage 5's station step (the station runs
@@ -278,29 +385,93 @@ c_t2_both() {  # T2 from saga on both stations, read only, with the bare files' 
 # does not wait for key room: the dev stations keep no hourly key cap (Alex, 2026-12-07: "during dev there is no key
 # limit on dummy loads"; gale-key's and gale-rx.conf's key-per-hour = off), so the key room step is listed as not
 # waited for. It stops
-# at the first step that is not 0 and exits with that step's code; EMCON, ALE answers and the standing grants go off on
+# at the first step that is not 0 and exits with that step's code, but for a harness fault (exit 5) after T3, which is
+# marked known broken and passed when the stations read as the run left them (go_on); EMCON, ALE answers and the standing grants go off on
 # both stations at the end whatever happened. It asks nothing. The last lines list each step and its exit.
-c_update_t3() {
-  local st rc=0 n=0 i
-  local -a label=("$KEY_ROOM_STEP" "--fresh gangleri (deploy, T2 on gangleri)" "--fresh har (deploy, T2 on har)"
-                  "T2 on both stations" "T3 round trip" "Live reply windows and SIS delivery both ways"
-                  "$STANDING_STEP" "$EMCON_STEP" "$RLSU_STEP" "$VOICE_STEP" "$EMCON_OFF_STEP"
-                  "ALE answers off on both stations" "$GRANTS_STEP")
-  local -a got=("not run" "not run" "not run" "not run" "not run" "not run" "not run" "not run" "not run" "not run"
-                "not run" "not run" "not run")
-  local eng
+T0_T1_STEP="T0 and T1 on saga, before any station is touched (ROADMAP 4.1 rule 9)"
+T0_T1=         # the step's outcome for the steps list
+RUN_T0=        # the epoch second choice 6 began touching stations: the word label step reads rows since then
+# GALE_GATE_SUMMARY_DIR can point to a gate's parent directory containing T0/last.json and T1/last.json.
+station_lock() {  # hold the station lock for the rest of this run (Alex, 2026-12-11: station legs take only the
+  # station lock, never the test slot; a bench run never holds up air time). Reused when the caller already holds it.
+  python3 -I "$REPO/tools/test_slot.py" station-held && return 0
+  local lock=${GALE_STATION_LOCK:-$HOME/t9-station.lock}
+  exec 8>>"$lock"
+  if ! flock -n 8; then
+    echo "waiting for the station lock $lock"
+    flock -w 28800 8 || { echo "refused: could not acquire the station lock"; return 2; }
+  fi
+  export GALE_STATION_LOCK_FD=8
+}
+
+c_t0_t1() {  # reuse proven tiers on this checkout or run them, stopping at the first nonzero exit
+  local t rc
+  if [ -n "${T6_NO_T0_T1:-}" ]; then  # T6_NO_T0_T1=1: the station part only (Alex, 2026-12-11: "just run the t6 part not t0 and t1")
+    T0_T1="not run (T6_NO_T0_T1)"
+    echo "== T0 and T1 not run (T6_NO_T0_T1): the station part only"
+    return 0
+  fi
+  for t in t0 t1; do
+    if python3 -I "$REPO/tools/test_slot.py" reuse "$REPO" "${t^^}"; then
+      continue
+    fi
+    echo "== $t on saga (no station)"
+    python3 -I "$REPO/tools/agent_walk.py" "$t" --slot gate; rc=$?
+    if [ $rc != 0 ]; then
+      T0_T1="$t exit $rc"
+      echo "stopped: $t exit $rc; no station was touched"
+      return $rc
+    fi
+  done
+  T0_T1="t0 exit 0, t1 exit 0"
+  return 0
+}
+
+# tools/prekey_check.py (#228): a seconds-long check of both stations before choice 6 sets up or keys anything: each
+# core answers on its line API, accepts its installed service tables (--check-services) and passes the T2 preflight.
+# Read only. A station that fails stops the run before scan cleanup or any setup, naming the station and the check.
+PREKEY_STEP="Both stations checked before any setup: line API, service tables, T2 preflight (read only)"
+PREKEY=         # the step's outcome for the steps list
+c_prekey() {
+  local rc
+  echo "== both stations checked before any setup (tools/prekey_check.py; read only)"
+  python3 -I "$REPO/tools/prekey_check.py"; rc=$?
+  PREKEY="exit $rc"
+  return $rc
+}
+
+c_t6_preflight() {
+  local eng bz
+  # ROADMAP 4.1 rule 9 (#203 item 10): T0 and T1 run here on saga, with no station touched, and a red stops the run
+  # before any station is read or changed. They stay inside this one command.
+  c_t0_t1 || return $?
+  station_lock || return $?   # after T0 and T1: saga's bench tiers never hold the stations
+  RUN_T0=$(date +%s)
   if ! eng=$(eng_marker); then   # before anything: no deploy, no key while the engineering kiosk holds a station
     echo "refused: $eng; nothing was run"
     return 2
   fi
+  # #203 item 6: a station running the round trip is not touched: the cleanup below changes a station, so ask first
+  if ! bz=$(busy); then
+    echo "refused: ${bz:-a station cannot be asked}; nothing was changed"
+    return 2
+  fi
+  # #228: a station that is broken stops the run here, before scan cleanup or any setup
+  c_prekey || { echo "stopped: a station failed the pre-key check; nothing was changed"; return 2; }
+}
+
+c_t6_setup() {  # shared by choice 6 and the matrix; writes setup outcomes into the caller's got array
+  local st rc=0 n=1
+  c_station_read   # the T2 read of both stations into the log; read only, and no gate: the steps below gate
   ale_trap   # --fresh grants ALE answers: from here, they go off however the run ends
   got[0]="not waited for"
-  n=1
   c_scan_cleanup; rc=$?   # first: a test service an earlier run's scan step left installed is taken out
   if [ $rc = 0 ]; then
     for st in gangleri har; do
       c_fresh "$st"; rc=$?
       got[$n]="exit $rc"; n=$((n + 1))
+      [ $rc = 0 ] || break
+      wwv_hold "$st"; rc=$?   # after --fresh's own clock read: no WWV block from here to the run's end
       [ $rc = 0 ] || break
     done
   fi
@@ -308,64 +479,218 @@ c_update_t3() {
     c_t2_both; rc=$?
     got[3]="exit $rc"
   fi
+  if [ $rc = 0 ]; then   # the radio front end, set by BC on both stations before anything keys (c_frontend)
+    c_frontend; rc=$?
+  fi
   if [ $rc = 0 ]; then
     c_t3; rc=$?
     got[4]="exit $rc"
   fi
+  return "$rc"
+}
+
+t6_mode_lists() {  # local precheck before any station work, or the two lists for the matrix
+  python3 -I - "$REPO" "$1" "${T6_PAYLOAD_MODES:-}" "${T6_ARQ_MODE:-}" <<'PYCODE'
+import os
+import sys
+from pathlib import Path
+
+repo, action, selected, arq = sys.argv[1:]
+sys.path.insert(0, str(Path(repo) / "tools"))
+from appa_tx import MODES
+from services import ServiceError, step0_plan
+
+try:
+    table = step0_plan(Path(repo) / "plans/services")
+except ServiceError as e:
+    print(f"refused: {e}", file=sys.stderr)
+    sys.exit(2)
+payload = table["radio"].get("payload_modes", [])
+
+
+def matrix_modes(name, available):
+    value = os.environ.get(name)
+    if not value:
+        return list(available)
+    return [] if value == "none" else value.split(",")
+
+
+if action == "list":
+    payload_modes = matrix_modes("T6_MATRIX_PAYLOAD", payload)
+    arq_modes = matrix_modes("T6_MATRIX_ARQ", MODES)
+else:
+    payload_modes = selected.split(",") if selected else []
+    arq_modes = [arq] if arq else []
+
+errors = sys.stderr if action == "list" else sys.stdout
+for mode in payload_modes:
+    if mode not in payload:
+        print(f"refused: the {table['service']} table does not list payload mode {mode or '(empty)'}", file=errors)
+        sys.exit(2)
+for mode in arq_modes:
+    if mode not in MODES:
+        print(f"refused: ARQ mode must be one of {', '.join(MODES)}", file=errors)
+        sys.exit(2)
+if action == "list":
+    print(" ".join(payload_modes), " ".join(arq_modes), sep="|")
+PYCODE
+}
+
+c_update_t3() {
+  local rc=0 i
+  local -a label=("$KEY_ROOM_STEP" "--fresh gangleri (deploy, T2 on gangleri)" "--fresh har (deploy, T2 on har)"
+                  "T2 on both stations" "T3 round trip" "Live reply windows and SIS delivery both ways"
+                  "$STANDING_STEP" "$EMCON_STEP" "$RLSU_STEP" "$VOICE_STEP" "$EMCON_OFF_STEP"
+                  "ALE answers off on both stations" "$GRANTS_STEP")
+  local -a got=("not run" "not run" "not run" "not run" "not run" "not run" "not run" "not run" "not run" "not run"
+                "not run" "not run" "not run")
+  local -a arq_args=()
+  if [ -n "${T6_PAYLOAD_MODES:-}${T6_ARQ_MODE:-}" ]; then
+    t6_mode_lists check || return $?
+  fi
+  [ -z "${T6_ARQ_MODE:-}" ] || arq_args=(--arq-mode "$T6_ARQ_MODE")
+  c_t6_preflight || return $?
+  c_t6_setup; rc=$?
+  # From here each step stands alone (finding 5): go_on lets the run past a step's harness fault (exit 5) when the
+  # stations read as the run left them; any other failure stops the run as before.
+  local ale_ok=
   if [ $rc = 0 ]; then
-    c_ale_leg --reply-windows --sis-delivery; rc=$?
+    c_ale_leg --reply-windows --sis-delivery "${arq_args[@]}"; rc=$?
     got[5]=$ALE_LEG
+    [ $rc = 0 ] && ale_ok=1
+    go_on $rc "${label[5]}"; rc=$?
   fi
   if [ $rc = 0 ]; then
     c_standing; rc=$?
     got[6]=$STANDING
+    go_on $rc "${label[6]}"; rc=$?
   fi
   if [ $rc = 0 ]; then
     c_emcon; rc=$?
     got[7]=$EMCON
+    go_on $rc "${label[7]}"; rc=$?
   fi
   if [ $rc = 0 ]; then
     c_rlsu; rc=$?
     got[8]=$RLSU
+    go_on $rc "${label[8]}"; rc=$?
   fi
   if [ $rc = 0 ]; then
     c_voice; rc=$?
     got[9]=$VOICE
+    go_on $rc "${label[9]}"; rc=$?
   fi
   if [ $rc = 0 ]; then   # the unattended steps (c_scan_services to c_payload_modes), listed after the off steps below
     c_scan_services; rc=$?
+    go_on $rc "$SCAN_SERVICES_STEP"; rc=$?
   fi
-  if [ $rc = 0 ]; then
-    c_word_label; rc=$?
+  if [ $rc = 0 ]; then   # it reads the rows of this run's ALE call: not run when the ALE leg did not pass
+    if [ -n "$ale_ok" ]; then
+      c_word_label; rc=$?
+      go_on $rc "$WORD_LABEL_STEP"; rc=$?
+    else
+      WORD_LABEL="not run: it reads this run's ALE call, and the ALE leg did not pass"
+    fi
   fi
   if [ $rc = 0 ]; then
     c_payload_modes; rc=$?
+    go_on $rc "$PAYLOAD_MODES_STEP"; rc=$?
+  fi
+  if [ $rc = 0 ]; then
+    c_tx_read; rc=$?
+    go_on $rc "$TX_READ_STEP"; rc=$?
   fi
   if [ $rc = 0 ]; then   # the transmit-path steps (c_key_order, c_air_steps), listed after the off steps below
     c_key_order; rc=$?
+    go_on $rc "$KEY_ORDER_STEP"; rc=$?
   fi
   if [ $rc = 0 ]; then
     c_air_steps; rc=$?
+    go_on $rc "$AIR_STEPS_STEP"; rc=$?
+  fi
+  if [ $rc = 0 ]; then   # LQA polling across the scan channels, and the call on the channel its LQA ranks best (c_lqa_poll)
+    c_lqa_poll; rc=$?
+    go_on $rc "$LQA_POLL_STEP"; rc=$?
   fi
   if [ $rc = 0 ]; then   # LQA by service, last: it brings in a test service and keys one ALE call (c_lqa_service)
-    c_lqa_service; rc=$?
+    if [ -n "$ale_ok" ]; then   # it reads the run's service heard by this run's ALE leg
+      c_lqa_service; rc=$?
+      go_on $rc "$LQA_SERVICE_STEP"; rc=$?
+    else
+      LQA_SERVICE="not run: it reads this run's ALE call, and the ALE leg did not pass"
+    fi
   fi
+  # the run's exit: a failure of what a step tests, else 5 when a step had a harness fault, else 0
+  [ $rc = 0 ] && [ ${#HARNESS_STEPS[@]} -gt 0 ] && rc=5
   ale_off_all || { [ $rc != 0 ] || rc=1; }
+  wwv_release_all || { [ $rc != 0 ] || rc=1; }
   ale_untrap
   got[10]=$EMCON_OFF
   got[11]=$ALE_OFF
   got[12]=$GRANTS_OFF
+  if [ -n "$WWV_FAILED" ]; then WWV_HOLD="exit 1"
+  elif [ -n "$WWV_TRIED" ]; then WWV_HOLD="exit 0"
+  else WWV_HOLD="no hold attempted"; fi
+  lq_list   # before the steps list: the list ends on the last step, as it always has
+  echo "== harness faults (known broken, logged; the run goes on where the stations read as it left them)"
+  if [ ${#HARNESS_STEPS[@]} -gt 0 ]; then printf '%s\n' "${HARNESS_STEPS[@]}"; else echo "none"; fi
   echo "== steps"
   for i in 0 1 2 3 4 5 6 7 8 9 10 11 12; do echo "${label[$i]}: ${got[$i]}"; done
+  echo "$T0_T1_STEP: $T0_T1"
+  echo "$STATION_READ_STEP: ${STATION_READ:-not run}"
+  echo "$WWV_HOLD_STEP: $WWV_HOLD"
   echo "$SCAN_CLEANUP_STEP: ${SCAN_CLEANUP:-not run}"
+  echo "$FRONTEND_STEP: ${FRONTEND:-not run}"
   echo "$SCAN_SERVICES_STEP: ${SCAN_SERVICES:-not run}"
   echo "$WORD_LABEL_STEP: ${WORD_LABEL:-not run}"
   echo "$PAYLOAD_MODES_STEP: ${PAYLOAD_MODES:-not run}"
+  echo "$TX_READ_STEP: ${TX_READ:-not run}"
   echo "$KEY_ORDER_STEP: ${KEY_ORDER:-not run}"
   echo "$AIR_STEPS_STEP: ${AIR_STEPS:-not run}"
+  echo "$LQA_POLL_STEP: ${LQA_POLL:-not run}"
   echo "$LQA_SERVICE_STEP: ${LQA_SERVICE:-not run}"
   return $rc
 }
+
+c_mode_matrix() (  # same lock as the station runs, held through cleanup
+  local rc=0 step_rc mode out lists src dst label verdict direction
+  local -a got=() payload arq matrix=()
+  station_lock || return $?   # the one station lock, held through cleanup; its preflight reuses it
+  lists=$(t6_mode_lists list) || return $?
+  read -r -a payload <<<"${lists%%|*}"
+  read -r -a arq <<<"${lists#*|}"
+  c_t6_preflight || return $?
+  c_t6_setup; rc=$?
+  if [ "$rc" = 0 ]; then
+    for label in Payload ARQ; do
+      local -a modes=("${payload[@]}")
+      [ "$label" != ARQ ] || modes=("${arq[@]}")
+      for mode in "${modes[@]}"; do
+        if [ "$label" = Payload ]; then
+          out=$(T6_PAYLOAD_MODES="$mode" c_payload_modes); step_rc=$?
+          src=gangleri dst=har
+        else
+          out=$(c_ale_leg --arq-only --reply-windows --arq-mode "$mode"); step_rc=$?
+          src=$ALE_CALLER dst=$ALE_CALLED
+        fi
+        printf '%s\n' "$out" | sed "/^$label $mode .*: /d"
+        for direction in "$src to $dst" "$dst to $src"; do
+          verdict=$(printf '%s\n' "$out" | grep -m1 -F "$label $mode $direction: ")
+          matrix+=("${verdict:-$label $mode $direction: FAIL}")
+        done
+        [ "$rc" != 0 ] || rc=$step_rc
+      done
+    done
+  fi
+  ale_off_all || { [ "$rc" != 0 ] || rc=1; }
+  wwv_release_all || { [ "$rc" != 0 ] || rc=1; }
+  ale_untrap
+  if [ "${#matrix[@]}" -gt 0 ]; then
+    echo "== Payload and 5066 mode matrix"
+    printf '%s\n' "${matrix[@]}"
+  fi
+  return "$rc"
+)
 
 # ---- choice 6's key room: not waited for ----
 # Alex, 2026-12-07: "during dev there is no key limit on dummy loads". The dev stations keep no hourly key cap
@@ -393,6 +718,7 @@ c_voice() {
   esac
   out=$(python3 -I "$REPO/tools/voice_leg.py"); rc=$?
   echo "$out"
+  lq_collect "$out"
   if [ $rc = 2 ]; then
     why=$(printf '%s\n' "$out" | grep -m1 '^refused: ' | sed 's/^refused: //')
     VOICE="refused (exit 2)${why:+: $why}"
@@ -419,6 +745,7 @@ RLSU=
 # leg_step VAR SCRIPT: one leg, after the busy and DUMMY LOAD checks c_voice makes; VAR gets its outcome as above.
 leg_step() {
   local var=$1 script=$2 b dl rc out why
+  shift 2   # the rest are the leg's own arguments
   b=$(busy) || { echo "refused: ${b:-a station cannot be asked}"
                  printf -v "$var" '%s' "refused (exit 2): a station is busy or cannot be asked"; return 2; }
   dl=$(har_dummy)
@@ -426,15 +753,24 @@ leg_step() {
     ""|none) echo "refused: Har's DUMMY LOAD is not confirmed or cannot be read"
              printf -v "$var" '%s' "refused (exit 2): Har's DUMMY LOAD is not confirmed or cannot be read"; return 2 ;;
   esac
-  out=$(python3 -I "$REPO/tools/$script"); rc=$?
+  out=$(python3 -I "$REPO/tools/$script" "$@"); rc=$?
   echo "$out"
+  lq_collect "$out"
   if [ $rc = 2 ]; then
     why=$(printf '%s\n' "$out" | grep -m1 '^refused: ' | sed 's/^refused: //')
     printf -v "$var" '%s' "refused (exit 2)${why:+: $why}"
+  elif [ $rc = 5 ]; then
+    printf -v "$var" '%s' "$(harness_line "$out")"
   else
     printf -v "$var" '%s' "exit $rc"
   fi
   return $rc
+}
+
+harness_line() {  # TEXT: a step's outcome for the steps list when it exits 5, with its first HARNESS FAULT line
+  local why
+  why=$(printf '%s\n' "$1" | grep -m1 '^HARNESS FAULT ' | sed 's/^HARNESS FAULT //')
+  echo "harness fault (exit 5), known broken, logged${why:+: $why}"
 }
 
 c_standing() { leg_step STANDING standing_leg.py; }
@@ -483,6 +819,9 @@ c_air_steps() { leg_step AIR_STEPS air_steps_leg.py; }
 # mode of the Step 0 service's table, one short plain message each way, keyed into the dummy loads, decoded and content
 # checked on the far station's RX-LOG (docs/test-procedure.md, "Choice 6: services leave and rejoin the scan" to
 # "Choice 6: payload modes on the air").
+# tools/tx_read_leg.py (issue #88): on each station whose radio is an FT-857 or FT-897 on the controller's CAT port,
+# gale-rx's tx_read reads opcodes 10, F7 and BD on receive, read only, and the replies hold their documented form
+# (docs/test-procedure.md, "Choice 6: the radio's TX state and meters on receive"); nothing keys.
 # tools/lqa_service_leg.py runs last, after the transmit-path steps (Tyr, 2026-12-08: the other new steps get their run
 # even when it fails): through each station's core, LQA is kept and reported per service, and the far station's call is
 # heard in the run's service and no other. A station that works one service gets a receive-only test service on some
@@ -497,6 +836,8 @@ SCAN_SERVICES=   # each step's outcome for the steps list
 LQA_SERVICE=
 WORD_LABEL=
 PAYLOAD_MODES=
+TX_READ_STEP="The radio's TX state and meters read on receive through gale-rx (opcodes 10, F7, BD; read only)"
+TX_READ=
 
 c_scan_services() { leg_step SCAN_SERVICES scan_services_leg.py; }
 
@@ -506,6 +847,29 @@ c_scan_services() { leg_step SCAN_SERVICES scan_services_leg.py; }
 # it only reads. A failure stops the run there.
 SCAN_CLEANUP_STEP="Test service left by an earlier scan step taken out, each station (first; keys nothing)"
 SCAN_CLEANUP=   # the step's outcome for the steps list
+
+# ---- choice 6's front-end step (after T2 on both stations, before T3: nothing keys before it) ----
+# Alex, 2026-12-03 (#116): "Read, and set by BC". tools/frontend_leg.py: on each station, gale-rx reads the radio's
+# EEPROM, writes with BC only the front-end pairs that differ (IPO, ATT, NB and AGC on; the neighbour byte kept; BE
+# refused in every form) and reads each written pair again; it keys and tunes nothing. A read that fails is a refusal
+# (exit 2); a pair that still differs after its write is a failure (docs/test-procedure.md, "Choice 6: the radio front
+# end").
+FRONTEND_STEP="Radio front end read, set by BC and read again, both stations (keys nothing)"
+FRONTEND=   # the step's outcome for the steps list
+
+# It keys nothing, so it asks neither for Har's DUMMY LOAD (leg_step does) nor for key room.
+c_frontend() {
+  local rc out why
+  out=$(python3 -I "$REPO/tools/frontend_leg.py"); rc=$?
+  echo "$out"
+  if [ $rc = 2 ]; then
+    why=$(printf '%s\n' "$out" | grep -m1 '^refused: ' | sed 's/^refused: //')
+    FRONTEND="refused (exit 2)${why:+: $why}"
+  else
+    FRONTEND="exit $rc"
+  fi
+  return $rc
+}
 
 c_scan_cleanup() {
   local rc out
@@ -517,9 +881,44 @@ c_scan_cleanup() {
 
 c_lqa_service() { leg_step LQA_SERVICE lqa_service_leg.py; }
 
-c_word_label() { leg_step WORD_LABEL word_label_leg.py; }
+# tools/ale_leg.py --lqa (#147; MIL-STD-188-141B A.5.6.3.4 and A.5.4.5): the same step T1 runs on its stand (tools/agent_walk.py
+# run_lqa_case), on the stations. Gangleri's kiosk polls Har on a channel of its scan plan (BOOK l, the poll row, y), reads
+# the measurement BOOK shows both ways (rx and tx BER and SINAD) against each controller's stored LQA, then calls on the
+# channel its LQA ranks best and reads the call's rx=/tx= values. LQA polling is opt-in, so the step puts the two lines in
+# each station's gale-rx.conf when its core does not advertise them, and takes them out at its end. Into the dummy loads.
+LQA_POLL_STEP="LQA polling across the scan channels, and the call on the channel its LQA ranks best (rx=/tx= read; into the dummy loads)"
+LQA_POLL=
 
-c_payload_modes() { leg_step PAYLOAD_MODES payload_modes_leg.py; }
+c_lqa_poll() {  # exit 4 from the leg (no ALE link control there) is "not run", and not a failure
+  local b dl rc out
+  b=$(busy) || { echo "refused: ${b:-a station cannot be asked}"; LQA_POLL="refused (exit 2): a station is busy or cannot be asked"; return 2; }
+  dl=$(har_dummy)
+  case $dl in
+    ""|none) echo "refused: Har's DUMMY LOAD is not confirmed or cannot be read"
+             LQA_POLL="refused (exit 2): Har's DUMMY LOAD is not confirmed or cannot be read"; return 2 ;;
+  esac
+  out=$(python3 -I "$REPO/tools/ale_leg.py" --lqa --caller "$ALE_CALLER" --called "$ALE_CALLED"); rc=$?
+  echo "$out"
+  lq_collect "$out"
+  if [ $rc = 4 ]; then
+    LQA_POLL=$(printf '%s\n' "$out" | grep -m1 '^not run: ' || echo "not run")
+    return 0
+  fi
+  if [ $rc = 5 ]; then LQA_POLL=$(harness_line "$out"); return 5; fi
+  LQA_POLL="exit $rc"
+  return $rc
+}
+
+# only the rows of this run: its age in seconds (the run's first touch of a station to now)
+c_word_label() { leg_step WORD_LABEL word_label_leg.py --since "$(( $(date +%s) - ${RUN_T0:-$(date +%s)} ))"; }
+
+c_payload_modes() {
+  local -a args=()
+  [ -z "${T6_PAYLOAD_MODES:-}" ] || args=(--modes "$T6_PAYLOAD_MODES")
+  leg_step PAYLOAD_MODES payload_modes_leg.py "${args[@]}"
+}
+
+c_tx_read() { leg_step TX_READ tx_read_leg.py; }
 
 c_show_t3() {
   on gangleri "cat $STATE/last.txt" || { echo "no last.txt on gangleri"; return 1; }
@@ -700,8 +1099,8 @@ ale_off_where() { [ "$ALE_OFF_STATIONS" = "gangleri har" ] && echo "both station
 ale_trap() {  # [STATION...] (both when none): from the run's start, ALE answers there go off however it ends
   ALE_OFF_DUE=1
   ALE_OFF_STATIONS=${*:-gangleri har}
-  trap 'ale_off_all' EXIT
-  trap 'ale_off_all; exit 130' INT TERM HUP
+  trap 'ale_off_all; wwv_release_all' EXIT
+  trap 'ale_off_all; wwv_release_all; exit 130' INT TERM HUP
 }
 
 ale_untrap() {
@@ -719,6 +1118,7 @@ c_ale_leg() {  # the step; exit 4 from the leg (an ALE ANSWER row does not apply
   [ "$ALE_SCANNING" = yes ] && scan=(--scanning)
   out=$(python3 -I "$REPO/tools/ale_leg.py" --caller "$ALE_CALLER" --called "$ALE_CALLED" "${scan[@]}" "$@"); rc=$?
   echo "$out"
+  lq_collect "$out"
   if [ $rc = 4 ] && [ "$#" = 0 ]; then
     ALE_LEG=$(printf '%s\n' "$out" | grep -m1 '^not run: ' || echo "not run")
     echo "the ALE leg: $ALE_LEG"
@@ -735,6 +1135,7 @@ c_ale() {  # choice 9: the ALE leg alone, then EMCON, ALE answers and standing g
   c_ale_leg; rc=$?
   ale_off_all || { [ $rc != 0 ] || rc=1; }
   ale_untrap
+  lq_list
   echo "== steps"
   echo "ALE leg: ${ALE_LEG:-not run}"
   echo "$EMCON_OFF_STEP: ${EMCON_OFF:-not run}"
@@ -920,6 +1321,104 @@ c_eng() {  # eN STATION [--since UTC, e4 only] [--input A|C, e3 only]; e15 takes
   esac
 }
 
+# ---- station steps: choice 6's steps by name, alone or in series (tools/harness.py's station targets) ----
+# scripts/test-menu.sh steps NAME...: the named steps of choice 6, in the order given, each the same function choice 6
+# runs, with choice 6's opening refusals (the engineering kiosk, a busy station: exit 2, nothing changed) and its end
+# (EMCON, ALE answers and standing grants off on both stations and WWV given back, pass or fail, from the same trap).
+# Choice 6's rules hold: a setup step (STEP_SETUP) that is not 0 stops the run; after it, a leg's harness fault (exit
+# 5) goes on when the stations read as the run left them (go_on), any other failure stops it. A step that reads this
+# run's ALE call (word-label, lqa-service) is not run when the run's ALE leg did not pass. It asks nothing. It makes no
+# T0 or T1 step: tools/harness.py runs those as their own targets. The names are tools/harness_targets.json's station
+# targets (tests/test_harness.py holds the two lists equal).
+STEP_NAMES="prekey scan-cleanup fresh-gangleri fresh-har t2-both frontend t3 ale standing emcon rlsu voice scan-services
+word-label payload-modes tx-read key-order air-steps lqa-poll lqa-service"
+STEP_SETUP="prekey scan-cleanup fresh-gangleri fresh-har t2-both frontend t3"
+STEP_ALE_OK=   # set when this run's ALE leg passed
+
+step_known() { case " $(echo $STEP_NAMES) " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+step_setup() { case " $STEP_SETUP " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+
+# step_run NAME: one station step; STEP_OUT gets its outcome for the steps list
+step_run() {
+  local rc=0 st
+  STEP_OUT=
+  case $1 in
+    prekey) c_prekey; rc=$?; STEP_OUT=$PREKEY ;;
+    scan-cleanup) c_scan_cleanup; rc=$?; STEP_OUT=$SCAN_CLEANUP ;;
+    fresh-gangleri|fresh-har)
+      st=${1#fresh-}
+      c_fresh "$st"; rc=$?
+      if [ $rc = 0 ]; then wwv_hold "$st"; rc=$?; fi
+      STEP_OUT="exit $rc" ;;
+    t2-both) c_t2_both; rc=$?; STEP_OUT="exit $rc" ;;
+    frontend) c_frontend; rc=$?; STEP_OUT=$FRONTEND ;;
+    t3) c_t3; rc=$?; STEP_OUT="exit $rc" ;;
+    ale) c_ale_leg --reply-windows --sis-delivery; rc=$?; STEP_OUT=$ALE_LEG; [ $rc = 0 ] && STEP_ALE_OK=1 ;;
+    standing) c_standing; rc=$?; STEP_OUT=$STANDING ;;
+    emcon) c_emcon; rc=$?; STEP_OUT=$EMCON ;;
+    rlsu) c_rlsu; rc=$?; STEP_OUT=$RLSU ;;
+    voice) c_voice; rc=$?; STEP_OUT=$VOICE ;;
+    scan-services) c_scan_services; rc=$?; STEP_OUT=$SCAN_SERVICES ;;
+    word-label|lqa-service)
+      if [ -z "$STEP_ALE_OK" ]; then
+        STEP_OUT="not run: it reads this run's ALE call, and the ALE leg did not pass"
+        return 0
+      fi
+      if [ "$1" = word-label ]; then c_word_label; rc=$?; STEP_OUT=$WORD_LABEL
+      else c_lqa_service; rc=$?; STEP_OUT=$LQA_SERVICE; fi ;;
+    payload-modes) c_payload_modes; rc=$?; STEP_OUT=$PAYLOAD_MODES ;;
+    tx-read) c_tx_read; rc=$?; STEP_OUT=$TX_READ ;;
+    key-order) c_key_order; rc=$?; STEP_OUT=$KEY_ORDER ;;
+    air-steps) c_air_steps; rc=$?; STEP_OUT=$AIR_STEPS ;;
+    lqa-poll) c_lqa_poll; rc=$?; STEP_OUT=$LQA_POLL ;;
+  esac
+  [ -n "$STEP_OUT" ] || STEP_OUT="exit $rc"
+  return $rc
+}
+
+c_steps() {  # NAME...: see "station steps" above
+  local name rc=0 eng bz i
+  local -a got=() rcs=()
+  [ $# -gt 0 ] || { echo "steps: name one or more of: $(echo $STEP_NAMES)"; return 2; }
+  for name in "$@"; do
+    step_known "$name" || { echo "steps: no step $name; the steps are: $(echo $STEP_NAMES)"; return 2; }
+  done
+  station_lock || return $?
+  RUN_T0=$(date +%s)
+  if ! eng=$(eng_marker); then echo "refused: $eng; nothing was run"; return 2; fi
+  if ! bz=$(busy); then echo "refused: ${bz:-a station cannot be asked}; nothing was changed"; return 2; fi
+  ale_trap
+  for name in "$@"; do got+=("not run"); rcs+=(-); done
+  i=0
+  for name in "$@"; do
+    echo "== step $name"
+    step_run "$name"; rc=$?
+    got[$i]=$STEP_OUT
+    rcs[$i]=$rc
+    i=$((i + 1))
+    if step_setup "$name"; then
+      [ $rc = 0 ] || { echo "stopped: setup step $name exit $rc"; break; }
+    else
+      go_on $rc "$name"; rc=$?
+      [ $rc = 0 ] || break
+    fi
+  done
+  [ $rc = 0 ] && [ ${#HARNESS_STEPS[@]} -gt 0 ] && rc=5
+  ale_off_all || { [ $rc != 0 ] || rc=1; }
+  wwv_release_all || { [ $rc != 0 ] || rc=1; }
+  ale_untrap
+  lq_list
+  echo "== harness faults (known broken, logged; the run goes on where the stations read as it left them)"
+  if [ ${#HARNESS_STEPS[@]} -gt 0 ]; then printf '%s\n' "${HARNESS_STEPS[@]}"; else echo "none"; fi
+  echo "== steps (name: exit code, or - when not run: outcome)"
+  i=0
+  for name in "$@"; do echo "$name: ${rcs[$i]}: ${got[$i]}"; i=$((i + 1)); done
+  echo "EMCON off on both stations: ${EMCON_OFF:-not run}"
+  echo "ALE answers off on both stations: ${ALE_OFF:-not run}"
+  echo "Standing grants off on both stations: ${GRANTS_OFF:-not run}"
+  return $rc
+}
+
 run_choice() {  # N: run it, keep its output in its own log, end with the exit code and the log
   local n=$1 log rc
   log=$LOGDIR/$(date -u +%Y%m%dT%H%M%SZ)-$n${2:+-$2}.log
@@ -930,10 +1429,12 @@ run_choice() {  # N: run it, keep its output in its own log, end with the exit c
     4) c_fresh_end har ;;
     5) c_t2 ;;
     6) c_update_t3 ;;
+    mode-matrix) c_mode_matrix ;;
     7) c_show_t3 ;;
     8) c_tail_fresh "${2:-}" ;;
     9) c_ale ;;
     10) c_idle_cpu ;;
+    steps) c_steps "${@:2}" ;;
     e*) c_eng "$n" "${@:2}" ;;
     *) echo "no choice $n"; return 2 ;;
   esac > >(tee "$log") 2>&1
@@ -972,7 +1473,7 @@ menu() {
   e3   SDR clips, an unkeyed SDR capture (rsp2-record; "e3 gangleri --input A" or "--input C" for that input)
   e4   Receive passband and noise floor (tools/rx_passband.py; "e4 gangleri --since UTC" for recordings since)
   e5   Radio front end, raw, on CAT (tools/radio_frontend.py --cat --raw)
-  e6   LDG tuner read-only walk (tools/ldg_tuner_walk.py --take-over)
+  e6   LDG tuner read-only walk (tools/ldg_tuner_walk.py --take-over), then the tuner primitive, unkeyed (tools/tuner_primitive.py live)
   Keyed into the dummy load through eng_gates; e7 to e11 and e14 take an SDR capture through each key and need
   the station's own SDR (e13 takes none):
   e7   TX passband, a 110A burst (gale_tx.py, -6 dBFS)
@@ -988,6 +1489,7 @@ menu() {
   On saga, keying nothing and taking no station over:
   e16  Every dev and tester station's ALE word logs compared over the last 24h (tools/station_logs_compare.py);
        "e16 --since 6h" for another delta (m, h or d)
+  mode-matrix  Exercise every listed 110A and 110D payload mode and every 5066 transmit mode, both directions, under the station lock
   q  Quit
 EOF
 }
@@ -1002,7 +1504,7 @@ while :; do
   read -r -p "choice: " n || exit 0
   case $n in
     q|Q) exit 0 ;;
-    [1-9]|10) run_choice "$n" ;;
+    [1-9]|10|mode-matrix) run_choice "$n" ;;
     e*) run_choice $n ;;
     *) echo "no choice $n" ;;
   esac

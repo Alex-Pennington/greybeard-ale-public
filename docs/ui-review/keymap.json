@@ -10,8 +10,12 @@
     "loc": "apps/gale-web/src/screens/forms/FormEdit.tsx:145"
    },
    {
+    "key_expr": "String(c.n)",
+    "loc": "apps/gale-web/src/screens/guide/Guide.tsx:353"
+   },
+   {
     "key_expr": "String(i + 1)",
-    "loc": "apps/gale-web/src/screens/guide/Guide.tsx:250"
+    "loc": "apps/gale-web/src/screens/guide/Guide.tsx:355"
    },
    {
     "key_expr": "k.key",
@@ -33,8 +37,12 @@
       "loc": "apps/gale-web/src/screens/forms/FormEdit.tsx:145"
      },
      {
+      "key_expr": "String(c.n)",
+      "loc": "apps/gale-web/src/screens/guide/Guide.tsx:353"
+     },
+     {
       "key_expr": "String(i + 1)",
-      "loc": "apps/gale-web/src/screens/guide/Guide.tsx:250"
+      "loc": "apps/gale-web/src/screens/guide/Guide.tsx:355"
      },
      {
       "key_expr": "k.key",
@@ -101,7 +109,7 @@
     },
     {
      "changes": true,
-     "loc": "apps/gale-web/src/screens/radio/Radio.tsx:147",
+     "loc": "apps/gale-web/src/screens/radio/Radio.tsx:164",
      "lower": "h",
      "lower_help": "<dynamic: `Stay on the window shown for ${HOLD_DEFAULT_S} s >",
      "lower_label": "Hold",
@@ -109,6 +117,17 @@
      "screen": "RADIO",
      "upper_help": "Type the window, and the seconds if not 600 (at most 900): held at once.",
      "upper_label": "Hold a window"
+    },
+    {
+     "changes": false,
+     "loc": "apps/gale-web/src/screens/guide/Guide.tsx:352",
+     "lower": "n",
+     "lower_help": "<dynamic: `The next first-start step: ${nextTitle}.`>",
+     "lower_label": "Next step",
+     "related": false,
+     "screen": "guide",
+     "upper_help": "Start a new conversation: forget the answers so far and ask a fresh question.",
+     "upper_label": "New conversation"
     }
    ],
    "core_ref": "84aa5dd3e3d3a89eb6201117f5a8654857bf80e2",
@@ -662,6 +681,14 @@
      ]
     },
     {
+     "code": "if (e.key === 'Enter') return e.preventDefault(), void send(question);",
+     "key": "Enter",
+     "loc": "apps/gale-web/src/screens/guide/Guide.tsx:451",
+     "screens": [
+      "guide"
+     ]
+    },
+    {
      "code": "onKeyDown={(e) => { if (e.key === 'Enter' && !e.ctrlKey) { e.preventDefault(); tapeGo(); } }} />",
      "key": "Enter",
      "loc": "apps/gale-web/src/screens/keys/Keys.tsx:196",
@@ -752,7 +779,7 @@
     {
      "code": "if (e.key === 'Enter' && !e.ctrlKey) {",
      "key": "Enter",
-     "loc": "apps/gale-web/src/screens/radio/Radio.tsx:158",
+     "loc": "apps/gale-web/src/screens/radio/Radio.tsx:176",
      "screens": [
       "RADIO"
      ]
@@ -792,7 +819,7 @@
    ],
    "findings": [
     {
-     "detail": "The rail draws each start-screen letter beside its screen on every screen, but a letter opens a screen only on MAIN (keys.ts frameKey, MAIN only). On 34 screens, 114 rail letter and layer pairings are also a different action there; 61 of them change state at once (examples: BBS-GUARD: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'Waiting to send (OUTBOX)' = o, here 'Routing OFF | Routing ON'; BBS-SETUP: rail 'Find a message (SEARCH)' = s, here 'Save').",
+     "detail": "The rail draws each start-screen letter beside its screen on every screen, but a letter opens a screen only on MAIN (keys.ts frameKey, MAIN only). On 34 screens, 115 rail letter and layer pairings are also a different action there; 61 of them change state at once (examples: BBS-GUARD: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'Waiting to send (OUTBOX)' = o, here 'Routing OFF | Routing ON'; BBS-SETUP: rail 'Find a message (SEARCH)' = s, here 'Save').",
      "id": "K1",
      "loc": [
       "apps/gale-web/src/screens/Station.tsx:139",
@@ -810,7 +837,7 @@
      "title": "A letter drawn on the key rail does something else on the screen you are on"
     },
     {
-     "detail": "Across 50 screen and layer pairs the rail draws 989 letters that are bound to nothing on that screen (on average 20 per screen of the 9-28 letters drawn); pressed there the key does nothing and says nothing (frameKey returns none). Press q first, then the letter.",
+     "detail": "Across 50 screen and layer pairs the rail draws 988 letters that are bound to nothing on that screen (on average 20 per screen of the 9-28 letters drawn); pressed there the key does nothing and says nothing (frameKey returns none). Press q first, then the letter.",
      "id": "K2",
      "loc": [
       "apps/gale-web/src/keys.ts:113"
@@ -849,14 +876,16 @@
      "title": "Start-screen letters with no mnemonic"
     },
     {
-     "detail": ". With Caps Lock on, one does the other's job. screens.ts says no two start-screen keys differ only in case; MAIN has t (TRAINING) and T (trim the scan).",
+     "detail": "guide: n 'Next step' / N 'New conversation'. With Caps Lock on, one does the other's job. screens.ts says no two start-screen keys differ only in case; MAIN has t (TRAINING) and T (trim the scan).",
      "id": "K5",
-     "loc": [],
+     "loc": [
+      "apps/gale-web/src/screens/guide/Guide.tsx:352"
+     ],
      "rank": 5,
-     "screens": "",
+     "screens": "guide",
      "severity": "high",
      "standard_basis": "none found",
-     "there_for": "",
+     "there_for": "guide n: <dynamic: `The next first-start step: ${nextTitle}.`> | guide N: Start a new conversation: forget the answers so far and ask a fresh question.",
      "title": "Two actions differ only in letter case, and the pair is unrelated"
     },
     {
@@ -893,7 +922,7 @@
      "title": "Keys that work but are not drawn on the action bar"
     },
     {
-     "detail": "MSG-COMPOSE y 'Leave, drop it'; MSG-COMPOSE n 'Stay'; MSG-COMPOSE Ctrl+V 'Paste copied'; DEV-CONFIRM X 'Mark all done'; BBS-ROUTES - 'Up'; DUTY o 'On duty'; FORMS R 'Put back'; FORMS j 'Keymasters'; guide R 'Put back as built'; KEYS x 'Refuse'; MSG-INBOX k 'Got it (QSL)'; MSG-INBOX x 'Done (PROCESSED)'; MSG-INBOX P 'Show done'; MONTHLY g 'Read report'; MSG-OUTBOX x 'Cancel'; MSG-PENDING x 'Done'; MSG-VIEW k 'Got it (QSL)'; MSG-VIEW x 'Done'; NET i 'Check in'; NET x 'Close net'; DETAILS k 'Calls'; DETAILS w 'Stations'; SETTINGS n 'Schedule'; CALLS x 'All stations'; BOOK r 'End link'; BOOK t 'Add heard'",
+     "detail": "MSG-COMPOSE y 'Leave, drop it'; MSG-COMPOSE n 'Stay'; MSG-COMPOSE Ctrl+V 'Paste copied'; DEV-CONFIRM X 'Mark all done'; BBS-ROUTES - 'Up'; DUTY o 'On duty'; FORMS R 'Put back'; FORMS j 'Keymasters'; guide R 'Put back as built'; KEYS x 'Refuse'; MSG-INBOX k 'Got it (QSL)'; MSG-INBOX x 'Done (PROCESSED)'; MSG-INBOX P 'Show done'; MONTHLY g 'Read report'; MSG-OUTBOX x 'Cancel'; MSG-PENDING x 'Done'; MSG-VIEW k 'Got it (QSL)'; MSG-VIEW x 'Done'; NET i 'Check in'; NET x 'Close net'; DETAILS k 'Calls'; DETAILS w 'Stations'; SETTINGS n 'Schedule'; CALLS x 'All stations'; RADIO a 'Pick a level'; RADIO ] 'Level up'; RADIO [ 'Level down'; BOOK r 'End link'; BOOK t 'Add heard'",
      "id": "K7",
      "loc": [
       "apps/gale-web/src/screens/Compose.tsx:681",
@@ -904,7 +933,7 @@
       "apps/gale-web/src/screens/duty/Duty.tsx:102",
       "apps/gale-web/src/screens/forms/Forms.tsx:97",
       "apps/gale-web/src/screens/forms/Forms.tsx:98",
-      "apps/gale-web/src/screens/guide/Guide.tsx:254",
+      "apps/gale-web/src/screens/guide/Guide.tsx:359",
       "apps/gale-web/src/screens/keys/Keys.tsx:146",
       "apps/gale-web/src/screens/msg/Inbox.tsx:102",
       "apps/gale-web/src/screens/msg/Inbox.tsx:106"
@@ -1258,6 +1287,9 @@
      ],
      "open by hand": [
       "NET"
+     ],
+     "pick a level": [
+      "RADIO"
      ],
      "send again": [
       "MSG-OUTBOX",
@@ -1915,7 +1947,7 @@
      "changes": true,
      "key": "a",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/settings/Book.tsx:293",
+     "loc": "apps/gale-web/src/screens/settings/Book.tsx:322",
      "rail_label": "What happened (ACTIVITY)",
      "screen": "BOOK"
     },
@@ -1925,7 +1957,7 @@
      "changes": false,
      "key": "e",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/settings/Book.tsx:296",
+     "loc": "apps/gale-web/src/screens/settings/Book.tsx:325",
      "rail_label": "Parts asked for again (RESENDS)",
      "screen": "BOOK"
     },
@@ -1935,7 +1967,7 @@
      "changes": false,
      "key": "g",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/settings/Book.tsx:301",
+     "loc": "apps/gale-web/src/screens/settings/Book.tsx:330",
      "rail_label": "Calls we deliver for (GUARD LIST)",
      "screen": "BOOK"
     },
@@ -1945,7 +1977,7 @@
      "changes": true,
      "key": "l",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/settings/Book.tsx:298",
+     "loc": "apps/gale-web/src/screens/settings/Book.tsx:327",
      "rail_label": "Antenna tuner (TUNER)",
      "screen": "BOOK"
     },
@@ -1955,7 +1987,7 @@
      "changes": true,
      "key": "r",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/settings/Book.tsx:299",
+     "loc": "apps/gale-web/src/screens/settings/Book.tsx:328",
      "rail_label": "Reports (REPORTS)",
      "screen": "BOOK"
     },
@@ -1965,7 +1997,7 @@
      "changes": true,
      "key": "t",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/settings/Book.tsx:300",
+     "loc": "apps/gale-web/src/screens/settings/Book.tsx:329",
      "rail_label": "Practice traffic (TRAINING)",
      "screen": "BOOK"
     },
@@ -2580,12 +2612,22 @@
      "screen": "NET"
     },
     {
+     "action": "Pick a level",
+     "bar": true,
+     "changes": false,
+     "key": "a",
+     "layer": "station",
+     "loc": "apps/gale-web/src/screens/radio/Radio.tsx:111",
+     "rail_label": "What happened (ACTIVITY)",
+     "screen": "RADIO"
+    },
+    {
      "action": "Record",
      "bar": true,
      "changes": true,
      "key": "c",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/radio/Radio.tsx:149",
+     "loc": "apps/gale-web/src/screens/radio/Radio.tsx:166",
      "rail_label": "New message (COMPOSE)",
      "screen": "RADIO"
     },
@@ -2595,7 +2637,7 @@
      "changes": false,
      "key": "g",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/radio/Radio.tsx:151",
+     "loc": "apps/gale-web/src/screens/radio/Radio.tsx:169",
      "rail_label": "Calls we deliver for (GUARD LIST)",
      "screen": "RADIO"
     },
@@ -2605,7 +2647,7 @@
      "changes": true,
      "key": "h",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/radio/Radio.tsx:146",
+     "loc": "apps/gale-web/src/screens/radio/Radio.tsx:163",
      "rail_label": "Station health (HEALTH)",
      "screen": "RADIO"
     },
@@ -2615,7 +2657,7 @@
      "changes": true,
      "key": "r",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/radio/Radio.tsx:148",
+     "loc": "apps/gale-web/src/screens/radio/Radio.tsx:165",
      "rail_label": "Reports (REPORTS)",
      "screen": "RADIO"
     },
@@ -2985,7 +3027,7 @@
      "changes": false,
      "key": "n",
      "layer": "station+operate",
-     "loc": "apps/gale-web/src/screens/guide/Guide.tsx:251",
+     "loc": "apps/gale-web/src/screens/guide/Guide.tsx:356",
      "rail_label": "Details (DETAILS)",
      "screen": "guide"
     }
@@ -3040,11 +3082,11 @@
     }
    },
    "screens": {
-    "bindings": 344,
+    "bindings": 349,
     "count": 41
    },
    "standards": {
-    "note": "No standard in the library defines a key, a function key or a key mnemonic for an operator terminal. Searched (text of the PDFs): MIL-STD-188-141B, MIL-STD-187-721D, MIL-STD-188-110B, FED-STD-1045A/1047, ACP 121, 124, 125, 126, 127 (G) and its expanded training guide, ACP 131 (F), 167, 193, 201, STANAG 5066 v1.2 Main and Annexes A, B, C, F, G, H, I and STANAG 5066 v2, the NTIA ALE handbook, the NISP Baseline 16 catalogue, and the Army MARS AM 6 set (Net Plan SEP 2019 and the 4 Jan 2021 final; Annexes A, B Joint MARS Enterprise, B Sup 3, C, E, G, I Message Forms, I Text Message Formats and Reports, J Message Procedures; the TTP 60 m operations; the Region 4 appendix), for: function key, keystroke, hotkey, key binding, soft key, keyboard shortcut, mnemonic, keyboard, user interface. AM 6 Annex I Text Message Formats and Reports says members enter data into the supplied software and names no key or screen (introduction). AM 6 Annex J Message Procedures (FOUO, PDF p.1-3) was read for the same terms. Hits: MIL-STD-188-141B PDF p.246 and p.510 (operator interface for entering time of day and for a traffic request: no keys named); Appendix D Figure D-19 (a conceptual pop-up menu user interface for remote control, mouse-oriented: no keys); ACP 167 'Function Key' (teletypewriter CR, LF, FIGS: not a screen key); NISP: no terminal key standard. NOT SEARCHED, no text layer: ACP 127 US SUP-1 (K) Correction 1, STANAG 5066 v1.2 Annexes D and E, STANAG 4285 (scanned). Not searched, not about operator terms: AM 6 Annex D (frequencies). The FOUO AM 6 annexes are cited by title and page only; no text of them is copied here.",
+    "note": "No standard in the library defines a key, a function key or a key mnemonic for an operator terminal. Searched (text of the PDFs): MIL-STD-188-141B, MIL-STD-187-721D, MIL-STD-188-110B, FED-STD-1045A/1047, ACP 121, 124, 125, 126, 127 (G) and its expanded training guide, ACP 131 (F), 167, 193, 201, STANAG 5066 v1.2 Main and Annexes A, B, C, F, G, H, I and STANAG 5066 v2, the NTIA ALE handbook, the NISP Baseline 16 catalogue, and the Army MARS AM 6 set (Net Plan SEP 2019 and the 4 Jan 2021 final; Annexes A, B Joint MARS Enterprise, B Sup 3, C, E, G, I Message Forms, I Text Message Formats and Reports, J Message Procedures; the TTP 60 m operations; the Region 4 appendix), for: function key, keystroke, hotkey, key binding, soft key, keyboard shortcut, mnemonic, keyboard, user interface. AM 6 Annex I Text Message Formats and Reports says members enter data into the supplied software and names no key or screen (introduction). AM 6 Annex J Message Procedures (FOUO, PDF p.1-3) was read for the same terms. Hits: MIL-STD-188-141B PDF p.246 and p.510 (operator interface for entering time of day and for a traffic request: no keys named); Appendix D Figure D-19 (a conceptual pop-up menu user interface for remote control, mouse-oriented: no keys); ACP 167 'Function Key' (teletypewriter CR, LF, FIGS: not a screen key); NISP: no terminal key standard. NOT SEARCHED, no text layer: ACP 127 US SUP-1 (K) Correction 1, STANAG 5066 v1.2 Annexes D and E, STANAG 4285 (scanned). Not searched, not about operator terms: AM 6 Annex D (frequencies). The FOUO AM 6 annexes are cited by locator only (title and page); no text of them is copied here.",
     "predecessor_manual": "Predecessor context only (Message Machine Operator Instruction Manual, GRSS 2020, UserManual.pdf; not a standard): it is a mouse and button program; it names no key, function key or shortcut. MARSCOMAP kept its terms Machine Mode (PDF p.4, 13), Guard (p.9), Alias (p.9), Routing (p.4, 9), Pending (p.6, 12), Search (p.4, 10), QSL (p.9, 13), Processed (p.6, 10), Discard (p.11, 12), Retransmit (p.17) and Export (p.22), but none of the keys."
    },
    "warnings": []
@@ -3141,7 +3183,7 @@
   },
   {
    "changes": true,
-   "loc": "apps/gale-web/src/screens/radio/Radio.tsx:147",
+   "loc": "apps/gale-web/src/screens/radio/Radio.tsx:164",
    "lower": "h",
    "lower_help": "<dynamic: `Stay on the window shown for ${HOLD_DEFAULT_S} s >",
    "lower_label": "Hold",
@@ -3160,6 +3202,17 @@
    "screen": "RX-LOG",
    "upper_help": "Stop playing.",
    "upper_label": "Stop"
+  },
+  {
+   "changes": false,
+   "loc": "apps/gale-web/src/screens/guide/Guide.tsx:352",
+   "lower": "n",
+   "lower_help": "<dynamic: `The next first-start step: ${nextTitle}.`>",
+   "lower_label": "Next step",
+   "related": false,
+   "screen": "guide",
+   "upper_help": "Start a new conversation: forget the answers so far and ask a fresh question.",
+   "upper_label": "New conversation"
   }
  ],
  "core_ref": "84aa5dd3e3d3a89eb6201117f5a8654857bf80e2",
@@ -3713,6 +3766,14 @@
    ]
   },
   {
+   "code": "if (e.key === 'Enter') return e.preventDefault(), void send(question);",
+   "key": "Enter",
+   "loc": "apps/gale-web/src/screens/guide/Guide.tsx:451",
+   "screens": [
+    "guide"
+   ]
+  },
+  {
    "code": "onKeyDown={(e) => { if (e.key === 'Enter' && !e.ctrlKey) { e.preventDefault(); tapeGo(); } }} />",
    "key": "Enter",
    "loc": "apps/gale-web/src/screens/keys/Keys.tsx:196",
@@ -3803,7 +3864,7 @@
   {
    "code": "if (e.key === 'Enter' && !e.ctrlKey) {",
    "key": "Enter",
-   "loc": "apps/gale-web/src/screens/radio/Radio.tsx:158",
+   "loc": "apps/gale-web/src/screens/radio/Radio.tsx:176",
    "screens": [
     "RADIO"
    ]
@@ -3843,7 +3904,7 @@
  ],
  "findings": [
   {
-   "detail": "The rail draws each start-screen letter beside its screen on every screen, but a letter opens a screen only on MAIN (keys.ts frameKey, MAIN only). On 34 screens, 108 rail letter and layer pairings are also a different action there; 59 of them change state at once (examples: BBS-GUARD: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'Waiting to send (OUTBOX)' = o, here 'Routing OFF | Routing ON'; BBS-SETUP: rail 'Find a message (SEARCH)' = s, here 'Save').",
+   "detail": "The rail draws each start-screen letter beside its screen on every screen, but a letter opens a screen only on MAIN (keys.ts frameKey, MAIN only). On 34 screens, 109 rail letter and layer pairings are also a different action there; 59 of them change state at once (examples: BBS-GUARD: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'Waiting to send (OUTBOX)' = o, here 'Routing OFF | Routing ON'; BBS-SETUP: rail 'Find a message (SEARCH)' = s, here 'Save').",
    "id": "K1",
    "loc": [
     "apps/gale-web/src/screens/Station.tsx:139",
@@ -3861,7 +3922,7 @@
    "title": "A letter drawn on the key rail does something else on the screen you are on"
   },
   {
-   "detail": "Across 50 screen and layer pairs the rail draws 996 letters that are bound to nothing on that screen (on average 20 per screen of the 9-28 letters drawn); pressed there the key does nothing and says nothing (frameKey returns none). Press q first, then the letter.",
+   "detail": "Across 50 screen and layer pairs the rail draws 995 letters that are bound to nothing on that screen (on average 20 per screen of the 9-28 letters drawn); pressed there the key does nothing and says nothing (frameKey returns none). Press q first, then the letter.",
    "id": "K2",
    "loc": [
     "apps/gale-web/src/keys.ts:113"
@@ -3900,19 +3961,20 @@
    "title": "Start-screen letters with no mnemonic"
   },
   {
-   "detail": "MAIN: t 'Practice traffic' / T 'Trim off | Trim the scan'; MSG-VIEW: e 'Export' / E 'Correct'; MSG-VIEW: t 'Tag' / T 'Send again'; RX-LOG: s 'Stream' / S 'Stop'. With Caps Lock on, one does the other's job. screens.ts says no two start-screen keys differ only in case; MAIN has t (TRAINING) and T (trim the scan).",
+   "detail": "MAIN: t 'Practice traffic' / T 'Trim off | Trim the scan'; MSG-VIEW: e 'Export' / E 'Correct'; MSG-VIEW: t 'Tag' / T 'Send again'; RX-LOG: s 'Stream' / S 'Stop'; guide: n 'Next step' / N 'New conversation'. With Caps Lock on, one does the other's job. screens.ts says no two start-screen keys differ only in case; MAIN has t (TRAINING) and T (trim the scan).",
    "id": "K5",
    "loc": [
     "apps/gale-web/src/screens/Main.tsx:146",
     "apps/gale-web/src/screens/msg/View.tsx:304",
     "apps/gale-web/src/screens/msg/View.tsx:299",
-    "apps/gale-web/src/screens/rxlog/RxLog.tsx:214"
+    "apps/gale-web/src/screens/rxlog/RxLog.tsx:214",
+    "apps/gale-web/src/screens/guide/Guide.tsx:352"
    ],
    "rank": 5,
-   "screens": "MAIN, MSG-VIEW, RX-LOG",
+   "screens": "MAIN, MSG-VIEW, RX-LOG, guide",
    "severity": "high",
    "standard_basis": "none found",
-   "there_for": "MAIN t: Practice traffic (TRAINING): Practice traffic: a practice store of made-up traffic where nothing goes on the air. Turn it on or off, or start the practice over. | MAIN T: <dynamic: trim.help>; MSG-VIEW e: The core writes it to the station's export folder, at once. | MSG-VIEW E: Type a corrected copy. The message as received is kept.; MSG-VIEW t: Set or clear the operator tag (one line). | MSG-VIEW T: Send it again (RETRANSMIT): pick the values, then one question (press y). Traffic.; RX-LOG s: Show one radio or one of its streams; again for the next, round to all. | RX-LOG S: Stop playing.",
+   "there_for": "MAIN t: Practice traffic (TRAINING): Practice traffic: a practice store of made-up traffic where nothing goes on the air. Turn it on or off, or start the practice over. | MAIN T: <dynamic: trim.help>; MSG-VIEW e: The core writes it to the station's export folder, at once. | MSG-VIEW E: Type a corrected copy. The message as received is kept.; MSG-VIEW t: Set or clear the operator tag (one line). | MSG-VIEW T: Send it again (RETRANSMIT): pick the values, then one question (press y). Traffic.; RX-LOG s: Show one radio or one of its streams; again for the next, round to all. | RX-LOG S: Stop playing.; guide n: <dynamic: `The next first-start step: ${nextTitle}.`> | guide N: Start a new conversation: forget the answers so far and ask a fresh question.",
    "title": "Two actions differ only in letter case, and the pair is unrelated"
   },
   {
@@ -3949,7 +4011,7 @@
    "title": "Keys that work but are not drawn on the action bar"
   },
   {
-   "detail": "MSG-COMPOSE y 'Leave, drop it'; MSG-COMPOSE n 'Stay'; MSG-COMPOSE Ctrl+V 'Paste copied'; MSG-COMPOSE Alt+p 'Urgency'; DEV-CONFIRM X 'Mark all done'; BBS-ROUTES - 'Up'; DUTY o 'On duty'; FORMS R 'Put back'; FORMS j 'Keymasters'; guide R 'Put back as built'; KEYS x 'Refuse'; MSG-INBOX k 'Got it (QSL)'; MSG-INBOX x 'Done (PROCESSED)'; MSG-INBOX P 'Show done'; MONTHLY g 'Read report'; MSG-OUTBOX x 'Cancel'; MSG-OUTBOX R 'Send again'; MSG-PENDING x 'Done'; MSG-VIEW k 'Got it (QSL)'; MSG-VIEW x 'Done'; MSG-VIEW T 'Send again'; NET i 'Check in'; NET x 'Close net'; DETAILS k 'Calls'; DETAILS w 'Stations'; SETTINGS n 'Schedule'; CALLS x 'All stations'; BOOK r 'End link'; BOOK t 'Add heard'",
+   "detail": "MSG-COMPOSE y 'Leave, drop it'; MSG-COMPOSE n 'Stay'; MSG-COMPOSE Ctrl+V 'Paste copied'; MSG-COMPOSE Alt+p 'Urgency'; DEV-CONFIRM X 'Mark all done'; BBS-ROUTES - 'Up'; DUTY o 'On duty'; FORMS R 'Put back'; FORMS j 'Keymasters'; guide R 'Put back as built'; KEYS x 'Refuse'; MSG-INBOX k 'Got it (QSL)'; MSG-INBOX x 'Done (PROCESSED)'; MSG-INBOX P 'Show done'; MONTHLY g 'Read report'; MSG-OUTBOX x 'Cancel'; MSG-OUTBOX R 'Send again'; MSG-PENDING x 'Done'; MSG-VIEW k 'Got it (QSL)'; MSG-VIEW x 'Done'; MSG-VIEW T 'Send again'; NET i 'Check in'; NET x 'Close net'; DETAILS k 'Calls'; DETAILS w 'Stations'; SETTINGS n 'Schedule'; CALLS x 'All stations'; RADIO a 'Pick a level'; RADIO ] 'Level up'; RADIO [ 'Level down'; BOOK r 'End link'; BOOK t 'Add heard'",
    "id": "K7",
    "loc": [
     "apps/gale-web/src/screens/Compose.tsx:681",
@@ -3961,7 +4023,7 @@
     "apps/gale-web/src/screens/duty/Duty.tsx:102",
     "apps/gale-web/src/screens/forms/Forms.tsx:97",
     "apps/gale-web/src/screens/forms/Forms.tsx:98",
-    "apps/gale-web/src/screens/guide/Guide.tsx:254",
+    "apps/gale-web/src/screens/guide/Guide.tsx:359",
     "apps/gale-web/src/screens/keys/Keys.tsx:146",
     "apps/gale-web/src/screens/msg/Inbox.tsx:102"
    ],
@@ -4334,6 +4396,9 @@
    ],
    "open by hand": [
     "NET"
+   ],
+   "pick a level": [
+    "RADIO"
    ],
    "service call": [
     "STATION"
@@ -4985,7 +5050,7 @@
    "changes": true,
    "key": "a",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/settings/Book.tsx:293",
+   "loc": "apps/gale-web/src/screens/settings/Book.tsx:322",
    "rail_label": "What happened (ACTIVITY)",
    "screen": "BOOK"
   },
@@ -4995,7 +5060,7 @@
    "changes": false,
    "key": "g",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/settings/Book.tsx:301",
+   "loc": "apps/gale-web/src/screens/settings/Book.tsx:330",
    "rail_label": "Calls we deliver for (GUARD LIST)",
    "screen": "BOOK"
   },
@@ -5005,7 +5070,7 @@
    "changes": true,
    "key": "l",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/settings/Book.tsx:298",
+   "loc": "apps/gale-web/src/screens/settings/Book.tsx:327",
    "rail_label": "Antenna tuner (TUNER)",
    "screen": "BOOK"
   },
@@ -5015,7 +5080,7 @@
    "changes": true,
    "key": "r",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/settings/Book.tsx:299",
+   "loc": "apps/gale-web/src/screens/settings/Book.tsx:328",
    "rail_label": "Reports (REPORTS)",
    "screen": "BOOK"
   },
@@ -5025,7 +5090,7 @@
    "changes": true,
    "key": "t",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/settings/Book.tsx:300",
+   "loc": "apps/gale-web/src/screens/settings/Book.tsx:329",
    "rail_label": "Practice traffic (TRAINING)",
    "screen": "BOOK"
   },
@@ -5600,12 +5665,22 @@
    "screen": "NET"
   },
   {
+   "action": "Pick a level",
+   "bar": true,
+   "changes": false,
+   "key": "a",
+   "layer": "station",
+   "loc": "apps/gale-web/src/screens/radio/Radio.tsx:111",
+   "rail_label": "What happened (ACTIVITY)",
+   "screen": "RADIO"
+  },
+  {
    "action": "Record",
    "bar": true,
    "changes": true,
    "key": "c",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/radio/Radio.tsx:149",
+   "loc": "apps/gale-web/src/screens/radio/Radio.tsx:166",
    "rail_label": "New message (COMPOSE)",
    "screen": "RADIO"
   },
@@ -5615,7 +5690,7 @@
    "changes": false,
    "key": "g",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/radio/Radio.tsx:151",
+   "loc": "apps/gale-web/src/screens/radio/Radio.tsx:169",
    "rail_label": "Calls we deliver for (GUARD LIST)",
    "screen": "RADIO"
   },
@@ -5625,7 +5700,7 @@
    "changes": true,
    "key": "h",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/radio/Radio.tsx:146",
+   "loc": "apps/gale-web/src/screens/radio/Radio.tsx:163",
    "rail_label": "Station health (HEALTH)",
    "screen": "RADIO"
   },
@@ -5635,7 +5710,7 @@
    "changes": true,
    "key": "r",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/radio/Radio.tsx:148",
+   "loc": "apps/gale-web/src/screens/radio/Radio.tsx:165",
    "rail_label": "Reports (REPORTS)",
    "screen": "RADIO"
   },
@@ -5995,7 +6070,7 @@
    "changes": false,
    "key": "n",
    "layer": "station+operate",
-   "loc": "apps/gale-web/src/screens/guide/Guide.tsx:251",
+   "loc": "apps/gale-web/src/screens/guide/Guide.tsx:356",
    "rail_label": "Details (DETAILS)",
    "screen": "guide"
   }
@@ -6087,11 +6162,11 @@
   }
  },
  "screens": {
-  "bindings": 343,
+  "bindings": 348,
   "count": 41
  },
  "standards": {
-  "note": "No standard in the library defines a key, a function key or a key mnemonic for an operator terminal. Searched (text of the PDFs): MIL-STD-188-141B, MIL-STD-187-721D, MIL-STD-188-110B, FED-STD-1045A/1047, ACP 121, 124, 125, 126, 127 (G) and its expanded training guide, ACP 131 (F), 167, 193, 201, STANAG 5066 v1.2 Main and Annexes A, B, C, F, G, H, I and STANAG 5066 v2, the NTIA ALE handbook, the NISP Baseline 16 catalogue, and the Army MARS AM 6 set (Net Plan SEP 2019 and the 4 Jan 2021 final; Annexes A, B Joint MARS Enterprise, B Sup 3, C, E, G, I Message Forms, I Text Message Formats and Reports, J Message Procedures; the TTP 60 m operations; the Region 4 appendix), for: function key, keystroke, hotkey, key binding, soft key, keyboard shortcut, mnemonic, keyboard, user interface. AM 6 Annex I Text Message Formats and Reports says members enter data into the supplied software and names no key or screen (introduction). AM 6 Annex J Message Procedures (FOUO, PDF p.1-3) was read for the same terms. Hits: MIL-STD-188-141B PDF p.246 and p.510 (operator interface for entering time of day and for a traffic request: no keys named); Appendix D Figure D-19 (a conceptual pop-up menu user interface for remote control, mouse-oriented: no keys); ACP 167 'Function Key' (teletypewriter CR, LF, FIGS: not a screen key); NISP: no terminal key standard. NOT SEARCHED, no text layer: ACP 127 US SUP-1 (K) Correction 1, STANAG 5066 v1.2 Annexes D and E, STANAG 4285 (scanned). Not searched, not about operator terms: AM 6 Annex D (frequencies). The FOUO AM 6 annexes are cited by title and page only; no text of them is copied here.",
+  "note": "No standard in the library defines a key, a function key or a key mnemonic for an operator terminal. Searched (text of the PDFs): MIL-STD-188-141B, MIL-STD-187-721D, MIL-STD-188-110B, FED-STD-1045A/1047, ACP 121, 124, 125, 126, 127 (G) and its expanded training guide, ACP 131 (F), 167, 193, 201, STANAG 5066 v1.2 Main and Annexes A, B, C, F, G, H, I and STANAG 5066 v2, the NTIA ALE handbook, the NISP Baseline 16 catalogue, and the Army MARS AM 6 set (Net Plan SEP 2019 and the 4 Jan 2021 final; Annexes A, B Joint MARS Enterprise, B Sup 3, C, E, G, I Message Forms, I Text Message Formats and Reports, J Message Procedures; the TTP 60 m operations; the Region 4 appendix), for: function key, keystroke, hotkey, key binding, soft key, keyboard shortcut, mnemonic, keyboard, user interface. AM 6 Annex I Text Message Formats and Reports says members enter data into the supplied software and names no key or screen (introduction). AM 6 Annex J Message Procedures (FOUO, PDF p.1-3) was read for the same terms. Hits: MIL-STD-188-141B PDF p.246 and p.510 (operator interface for entering time of day and for a traffic request: no keys named); Appendix D Figure D-19 (a conceptual pop-up menu user interface for remote control, mouse-oriented: no keys); ACP 167 'Function Key' (teletypewriter CR, LF, FIGS: not a screen key); NISP: no terminal key standard. NOT SEARCHED, no text layer: ACP 127 US SUP-1 (K) Correction 1, STANAG 5066 v1.2 Annexes D and E, STANAG 4285 (scanned). Not searched, not about operator terms: AM 6 Annex D (frequencies). The FOUO AM 6 annexes are cited by locator only (title and page); no text of them is copied here.",
   "predecessor_manual": "Predecessor context only (Message Machine Operator Instruction Manual, GRSS 2020, UserManual.pdf; not a standard): it is a mouse and button program; it names no key, function key or shortcut. MARSCOMAP kept its terms Machine Mode (PDF p.4, 13), Guard (p.9), Alias (p.9), Routing (p.4, 9), Pending (p.6, 12), Search (p.4, 10), QSL (p.9, 13), Processed (p.6, 10), Discard (p.11, 12), Retransmit (p.17) and Export (p.22), but none of the keys."
  },
  "warnings": []

@@ -105,6 +105,10 @@ export interface GuideCtx {
 export class StubGuide {
   /** Pages written on the box: id -> text. They win over the built-in one until reset. */
   edited = new Map<string, string>();
+  /** Questions answered so far: the practice question_id. */
+  private asked = 0;
+  /** The conversations the practice runner has started (help_ask `thread`). */
+  private threads = new Set<string>();
 
   private builtIn(): Map<string, Page> {
     const m = new Map<string, Page>();
@@ -219,4 +223,55 @@ export class StubGuide {
     }
     return { ok: false, error: `unknown guide call ${req.cmd}` };
   }
+
+  /**
+   * help_ask (#167), in the real core's shapes (docs/api.md, help_ask): the runner's answer as it
+   * came. `status` is what the test wants the practice runner to say: `answered` (a fixed answer
+   * that highlights one real element of the screen it was asked from), `not-reachable` or `refused`
+   * (both with no lines, as the core gives them; the words are the language sheet's).
+   */
+  ask(req: CoreRequest, status: HelpStatus): CoreReply {
+    const question = req.question === undefined ? '' : String(req.question).trim();
+    if (!question) return { ok: false, error: 'name the question (question)' };
+    const bad = { ok: false, error: 'screen is not the JSON text of {id, lines, elements}' };
+    let snap: { id?: unknown; lines?: unknown; elements?: unknown };
+    try {
+      snap = JSON.parse(String(req.screen ?? ''));
+    } catch {
+      return bad;
+    }
+    if (!snap || typeof snap !== 'object' || typeof snap.id !== 'string' || !Array.isArray(snap.lines) || !Array.isArray(snap.elements)) return bad;
+    // A follow-up (the protocol's threads): `thread` continues a conversation, one the stub does not know
+    // starts a new one; `choice` (1 to 9) needs the thread, and `question` then holds the choice's label.
+    const thread = req.thread === undefined ? '' : String(req.thread);
+    const choice = req.choice === undefined ? 0 : Number(req.choice);
+    if (req.choice !== undefined && (!Number.isInteger(choice) || choice < 1 || choice > 9)) return { ok: false, error: 'choice is a number from 1 to 9' };
+    if (choice && !thread) return { ok: false, error: 'a choice needs the thread of the answer it was picked from (thread)' };
+    const base = { ok: true, version: '1', question_id: `practice-${++this.asked}` };
+    if (status !== 'answered') return { ...base, status, lines: [], ...(thread ? { thread } : {}) };
+    const mine = this.threads.has(thread) ? thread : `practice-thread-${this.threads.size + 1}`;
+    this.threads.add(mine);
+    const ids = (snap.elements as { testid?: unknown }[]).map((e) => String(e?.testid ?? '')).filter(Boolean);
+    // One real element of that screen: its title when it has one, else the first.
+    const pick = ids.find((x) => /-title$/.test(x)) ?? ids[0];
+    const marks = pick ? { highlights: [{ testid: pick, step: 1 }] } : {};
+    if (choice) {
+      return { ...base, status: 'answered', thread: mine, lines: [`Practice answer for choice ${choice}: ${question}.`, pick ? 'The part to look at is outlined.' : 'Nothing on this screen to point at.'], ...marks };
+    }
+    // An unclear question (the stub says: one with "mode" in it) gets three choices.
+    if (/mode/i.test(question)) {
+      return {
+        ...base, status: 'answered', thread: mine, lines: ['Which do you mean?'],
+        choices: [{ n: 1, label: 'The radio mode' }, { n: 2, label: 'The message mode' }, { n: 3, label: 'The station mode' }],
+      };
+    }
+    return {
+      ...base, status: 'answered', thread: mine,
+      lines: [`Practice answer for ${snap.id}.`, pick ? 'The part to look at is outlined.' : 'Nothing on this screen to point at.'],
+      ...marks,
+    };
+  }
 }
+
+/** What the practice help runner says (the stub's `helpStatus`; the protocol's answer.status). */
+export type HelpStatus = 'answered' | 'not-reachable' | 'refused';

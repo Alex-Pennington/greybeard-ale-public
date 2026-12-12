@@ -455,6 +455,15 @@ class Driver(unittest.TestCase):
             self.unit.gate("write")
 
 
+def short_runtime_dir(test):
+    # Keep OpenSSH's socket and bind suffix short even in a deep worktree.
+    directory = tempfile.TemporaryDirectory(prefix="held-ssh-")
+    test.addCleanup(directory.cleanup)
+    fd = os.open(directory.name, os.O_DIRECTORY)
+    test.addCleanup(os.close, fd)
+    return f"/proc/{os.getpid()}/fd/{fd}"
+
+
 class HeldOpen(unittest.TestCase):
     """Held-open ssh (Alex, 2026-12-01): every order to the unit rides one master connection through
     tools/draws_ssh_held, and goes over plain ssh where the master's directory cannot be used."""
@@ -472,11 +481,7 @@ class HeldOpen(unittest.TestCase):
         os.environ.update(FAKE_UNIT_LOG=self.f.unit_log, FAKE_SEND_LOG=self.f.send_log, FAKE_HOLD_LOG=self.hold_log,
                           **self.f.env())
         # The master's directory: short, since a Unix socket's path is at most 107 bytes with ssh's suffix
-        short = os.path.join(os.path.dirname(HERE), ".t")
-        os.makedirs(short, exist_ok=True)
-        self.run_dir = tempfile.mkdtemp(prefix="h", dir=short)
-        os.chmod(self.run_dir, 0o700)
-        self.addCleanup(shutil.rmtree, self.run_dir, True)
+        self.run_dir = short_runtime_dir(self)
         self.hold = radio_head.Hold(os.path.join(self.run_dir, "m.ssh"), 600)
         self.unit = radio_head.DrawsUnit(self.f.envfile, send_bin=self.f.send, env={"DRAWS_SSH": self.f.ssh}, hold=self.hold)
 
@@ -760,11 +765,7 @@ class Run(T.Base):
         return any(c["stdin_hz"] == str(T.NET_HZ) for c in self.tunes()) and self.unit_row()["radioChannel"] == "N1"
 
     def test_held_open_ssh_rides_every_send_and_status_says_so(self):
-        short = os.path.join(os.path.dirname(HERE), ".t")
-        os.makedirs(short, exist_ok=True)
-        run_dir = tempfile.mkdtemp(prefix="h", dir=short)
-        os.chmod(run_dir, 0o700)
-        self.addCleanup(shutil.rmtree, run_dir, True)
+        run_dir = short_runtime_dir(self)
         self.env.update(XDG_RUNTIME_DIR=run_dir, FAKE_HOLD_MASTER="1")
         self.start(until=self.on_net, **{"draws-ssh-hold": "yes", "draws-ssh-persist": "600"})
         self.assertIn(f"ControlPath={os.path.join(run_dir, 'gale-rx-draws.ssh')}", self.tunes()[-1]["argv"],

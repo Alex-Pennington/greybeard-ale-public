@@ -1,6 +1,6 @@
 {
  "audit": "4, simple case",
- "source_digest": "f3c48a7d788525fe",
+ "source_digest": "ec49886bf5dfc469",
  "definitions": {
   "keys": "buttons that take a key: key-rail entries, action-bar keys, F-key bar keys, question buttons",
   "fields": "labelled values and boxes: inputs, pickers, label-value pairs, table columns, status-strip counters, title-bar items",
@@ -17,6 +17,7 @@
   "ACP 127(G) Annex B, format line 1 (transmission identification), p. B-1; the core's own note (compose.cpp envelope()) that 16L traffic leaves the channel letters empty",
   "ACP 127(G) Annex B, format line 8 (INFO), p. B-3, and para 144.b, p. 1-15: line 8 left out when there are no INFO addressees",
   "ACP 127(G) Annex B, schematic diagram of message format, pp. B-1 to B-4: format line 3 (DE, station serial number, filing time), 5 (precedence, date-time group), 6 (FM, originator), 7 (TO, action addressees), 12 (text, classification first)",
+  "ACP 127(G) Annex B, schematic diagram of message format: format line 5 'Precedence; Date-Time Group', line 6 'Prosign FM; originator's designation', line 7 'Prosign TO'; para 142b: 'All format lines do not necessarily appear in every message.'; locator only (FOUO): AM 6 Net Plan Annex J, Message Procedures (MAR 2016), Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams, p. J-5; J.1.3 The ACP Schematic, p. J-3",
   "ACP 127(G) para 113, Date-Time Group, p. 1-4",
   "ACP 127(G) para 145.b, p. 1-15: format lines 1, 2, 3, 11, 12, 13 and 16 are mandatory in abbreviated plaindress; 6 to 9 omitted only when lines 2 and 3 identify addressee and originator",
   "ACP 127(G) paras 150-151, Section VII Precedence, p. 1-17: precedence designations indicate the relative order in which messages are handled (FLASH, IMMEDIATE, PRIORITY, ROUTINE)",
@@ -24,7 +25,6 @@
   "ACP 167(I), Emission Control (EMCON), p. 2-65",
   "AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019), p. I-2: full 16-line plaindress 'no longer necessary or desirable in the modern environment'",
   "AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019, Distribution A), Table 1 GENADMIN Schematic, p. I-3: Security Warning (Mandatory), MSGID (Mandatory; names the originator's PLA or RI), SUBJ (Mandatory for GENADMIN), GENTEXT (Mandatory); EXER or OPER, REF, POC and AKNLDG optional",
-  "AM 6 Net Plan Annex J, Message Procedures (MAR 2016, FOUO), Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams, p. J-5; J.1.3 The ACP Schematic, p. J-3",
   "MIL-STD-188-141B A.5.5.3.4, p. 130: the calling station's ALE controller 'shall alert its operator that a correct response has been received' and enter the linked state",
   "MIL-STD-188-141B A.5.5.3.5 and A.5.5.3.5.1, p. 131: link termination; 'A means shall be provided for operators to manually reset a station'",
   "NISP Baseline 16 (5 Sep 2024): names CCEB ACP 127(G) for message text formats (p. 77) and AComP-5066 (STANAG 5066) for BLOS transmission services (p. 51); it names no operator-interface or human-factors standard (searched: human factor, usability, operator interface, MIL-STD-1472, ISO 9241)",
@@ -167,8 +167,8 @@
     "why": "MAIN says 'Answer and Decline: not available' (panels.ts). The core's command list has ale_call_prepare/confirm/cancel/release and no answer or decline command; answering is the standing 'ale' grant (SETTINGS a). ROADMAP.md names no Answer/Decline item as not built: NOT DETERMINABLE from the roadmap which stage owns them.",
     "basis": [
      "apps/gale-web/src/screens/main/panels.ts:166",
-     "apps/gale-web/src/core/core-api.json:29",
-     "ROADMAP.md:749"
+     "apps/gale-web/src/core/core-api.json:36",
+     "ROADMAP.md:811"
     ]
    },
    "alternative": [],
@@ -201,7 +201,7 @@
    "backed_by": [
     {
      "call": "emcon {on}",
-     "basis": "apps/gale-web/src/core/api.ts:256"
+     "basis": "apps/gale-web/src/core/api.ts:269"
     },
     {
      "call": "status.emcon (strip and SETTINGS line)",
@@ -1175,15 +1175,15 @@
    "backed_by": [
     {
      "call": "key_import {text}: tape, net, added, already, expired",
-     "basis": "apps/gale-web/src/core/core-api.json:101"
+     "basis": "apps/gale-web/src/core/core-api.json:109"
     },
     {
      "call": "rally_status.keys_now (current now)",
-     "basis": "apps/gale-web/src/core/core-api.json:140"
+     "basis": "apps/gale-web/src/core/core-api.json:148"
     },
     {
      "call": "keys_list (held, usable)",
-     "basis": "apps/gale-web/src/core/core-api.json:110"
+     "basis": "apps/gale-web/src/core/core-api.json:118"
     }
    ],
    "not_available_part": null,
@@ -1266,7 +1266,7 @@
    "finding": "Four of the eight tasks (radio silence, stations heard beyond MAIN's ten, keys, settings) are only on the Station setup layer. Their letters on Operate MAIN answer 'is under Station setup: press F8 first'. Radio silence's state is on every screen's strip, but the strip item opens nothing.",
    "there_for": "Core spec section 8 keeps Operate to inbox, read, compose, send, outbox and status, and puts everything else behind F8 so a member is not shown it.",
    "source": [
-    "apps/gale-web/src/App.tsx:253",
+    "apps/gale-web/src/App.tsx:258",
     "apps/gale-web/src/frame/parts.tsx:363",
     "apps/gale-web/src/screens.ts:86"
    ],
@@ -1295,7 +1295,7 @@
    "source": [
     "apps/gale-web/src/screens/msg/rows.ts:141",
     "apps/gale-web/src/screens/msg/Outbox.tsx:99",
-    "ROADMAP.md:774"
+    "ROADMAP.md:836"
    ],
    "suggestion": "Not a removal: all three are core facts. Candidate: order the row so 'Station receipt (QSL)' reads first, and put the help line's state meaning on the row (outStateHelp exists).",
    "standard_basis": "ACP 126(C) para 201.bb(4), p. 2-19: 'A call followed by R and identification data means, I have received the message(s) indicated' (identification: originator and DTG, or NR); ACP 126(C) para 401.b, p. 4-1: a station receiving a message is responsible for it until a receipt is obtained or delivery is accomplished; ACP 131(F), Q-code QSL, p. 2-25: 'I am acknowledging receipt'"
@@ -1308,10 +1308,10 @@
    "there_for": "Section 8: everything not asked is shown, so the member sees what the core will send.",
    "source": [
     "apps/gale-web/src/screens/Compose.tsx:1006",
-    "apps/gale-web/src/core/stub.ts:2159"
+    "apps/gale-web/src/core/stub.ts:2167"
    ],
    "suggestion": "Keep the 9 standard rows shown. The other 8 could fold under one line ('8 more, filled in') in a mockup, opened by a key; no core change. Annex I's own note that full plaindress is no longer needed supports showing less of the envelope.",
-   "standard_basis": "AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019, Distribution A), Table 1 GENADMIN Schematic, p. I-3: Security Warning (Mandatory), MSGID (Mandatory; names the originator's PLA or RI), SUBJ (Mandatory for GENADMIN), GENTEXT (Mandatory); EXER or OPER, REF, POC and AKNLDG optional; AM 6 Net Plan Annex J, Message Procedures (MAR 2016, FOUO), Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams, p. J-5; J.1.3 The ACP Schematic, p. J-3; ACP 127(G) Annex B, schematic diagram of message format, pp. B-1 to B-4: format line 3 (DE, station serial number, filing time), 5 (precedence, date-time group), 6 (FM, originator), 7 (TO, action addressees), 12 (text, classification first); AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019), p. I-2: full 16-line plaindress 'no longer necessary or desirable in the modern environment'; core spec gale-web-screens.md section 8 (phoenix_nest_mars saga/feat/appliance-core): a member sends by filling only To, Subject and Text; the rest is filled in and shown, not asked"
+   "standard_basis": "AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019, Distribution A), Table 1 GENADMIN Schematic, p. I-3: Security Warning (Mandatory), MSGID (Mandatory; names the originator's PLA or RI), SUBJ (Mandatory for GENADMIN), GENTEXT (Mandatory); EXER or OPER, REF, POC and AKNLDG optional; ACP 127(G) Annex B, schematic diagram of message format: format line 5 'Precedence; Date-Time Group', line 6 'Prosign FM; originator's designation', line 7 'Prosign TO'; para 142b: 'All format lines do not necessarily appear in every message.'; locator only (FOUO): AM 6 Net Plan Annex J, Message Procedures (MAR 2016), Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams, p. J-5; J.1.3 The ACP Schematic, p. J-3; ACP 127(G) Annex B, schematic diagram of message format, pp. B-1 to B-4: format line 3 (DE, station serial number, filing time), 5 (precedence, date-time group), 6 (FM, originator), 7 (TO, action addressees), 12 (text, classification first); AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019), p. I-2: full 16-line plaindress 'no longer necessary or desirable in the modern environment'; core spec gale-web-screens.md section 8 (phoenix_nest_mars saga/feat/appliance-core): a member sends by filling only To, Subject and Text; the rest is filled in and shown, not asked"
   },
   {
    "rank": 7,
@@ -1337,7 +1337,7 @@
     "apps/gale-web/src/screens/msg/rows.ts:293"
    ],
    "suggestion": "Add precedence to the head from the in-box row the screen already has (row.prec); no core change. Candidates to fold: Record (#), Stored.",
-   "standard_basis": "AM 6 Net Plan Annex J, Message Procedures (MAR 2016, FOUO), Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams, p. J-5; J.1.3 The ACP Schematic, p. J-3; ACP 127(G) Annex B, schematic diagram of message format, pp. B-1 to B-4: format line 3 (DE, station serial number, filing time), 5 (precedence, date-time group), 6 (FM, originator), 7 (TO, action addressees), 12 (text, classification first); ACP 127(G) paras 150-151, Section VII Precedence, p. 1-17: precedence designations indicate the relative order in which messages are handled (FLASH, IMMEDIATE, PRIORITY, ROUTINE)"
+   "standard_basis": "ACP 127(G) Annex B, schematic diagram of message format: format line 5 'Precedence; Date-Time Group', line 6 'Prosign FM; originator's designation', line 7 'Prosign TO'; para 142b: 'All format lines do not necessarily appear in every message.'; locator only (FOUO): AM 6 Net Plan Annex J, Message Procedures (MAR 2016), Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams, p. J-5; J.1.3 The ACP Schematic, p. J-3; ACP 127(G) Annex B, schematic diagram of message format, pp. B-1 to B-4: format line 3 (DE, station serial number, filing time), 5 (precedence, date-time group), 6 (FM, originator), 7 (TO, action addressees), 12 (text, classification first); ACP 127(G) paras 150-151, Section VII Precedence, p. 1-17: precedence designations indicate the relative order in which messages are handled (FLASH, IMMEDIATE, PRIORITY, ROUTINE)"
   },
   {
    "rank": 9,
@@ -1346,7 +1346,7 @@
    "finding": "The result of a change ('in force now', 'RESTART NEEDED', 'loaded: n key(s) added') is a note on the help line and goes at the next key. For settings the screen keeps it (Value column, detail line for the picked row); for a key tape KEYS keeps 'Keys now' and 'Keys held' but not which tape was just loaded.",
    "there_for": "The help line carries act results as notes, cleared on the next key (App.tsx); the reason for clearing is not stated in the source (inference: so an old result is not read as new).",
    "source": [
-    "apps/gale-web/src/App.tsx:311",
+    "apps/gale-web/src/App.tsx:316",
     "apps/gale-web/src/screens/settings/acts.ts:350"
    ],
    "suggestion": "No change to the note. KEYS could mark the keys of the tape just loaded in 'Keys held' (keys_list has tape and from); no core change.",
@@ -1375,7 +1375,7 @@
  "by_profile": {
   "new": {
    "audit": "4, simple case",
-   "source_digest": "a4872f38b94d9d78",
+   "source_digest": "7edb4ed6d080d767",
    "definitions": {
     "keys": "buttons that take a key: key-rail entries, action-bar keys, F-key bar keys, question buttons",
     "fields": "labelled values and boxes: inputs, pickers, label-value pairs, table columns, status-strip counters, title-bar items",
@@ -1392,6 +1392,7 @@
     "ACP 127(G) Annex B, format line 1 (transmission identification), p. B-1; the core's own note (compose.cpp envelope()) that 16L traffic leaves the channel letters empty",
     "ACP 127(G) Annex B, format line 8 (INFO), p. B-3, and para 144.b, p. 1-15: line 8 left out when there are no INFO addressees",
     "ACP 127(G) Annex B, schematic diagram of message format, pp. B-1 to B-4: format line 3 (DE, station serial number, filing time), 5 (precedence, date-time group), 6 (FM, originator), 7 (TO, action addressees), 12 (text, classification first)",
+    "ACP 127(G) Annex B, schematic diagram of message format: format line 5 'Precedence; Date-Time Group', line 6 'Prosign FM; originator's designation', line 7 'Prosign TO'; para 142b: 'All format lines do not necessarily appear in every message.'; locator only (FOUO): AM 6 Net Plan Annex J, Message Procedures (MAR 2016), Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams, p. J-5; J.1.3 The ACP Schematic, p. J-3",
     "ACP 127(G) para 113, Date-Time Group, p. 1-4",
     "ACP 127(G) para 145.b, p. 1-15: format lines 1, 2, 3, 11, 12, 13 and 16 are mandatory in abbreviated plaindress; 6 to 9 omitted only when lines 2 and 3 identify addressee and originator",
     "ACP 127(G) paras 150-151, Section VII Precedence, p. 1-17: precedence designations indicate the relative order in which messages are handled (FLASH, IMMEDIATE, PRIORITY, ROUTINE)",
@@ -1399,7 +1400,6 @@
     "ACP 167(I), Emission Control (EMCON), p. 2-65",
     "AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019), p. I-2: full 16-line plaindress 'no longer necessary or desirable in the modern environment'",
     "AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019, Distribution A), Table 1 GENADMIN Schematic, p. I-3: Security Warning (Mandatory), MSGID (Mandatory; names the originator's PLA or RI), SUBJ (Mandatory for GENADMIN), GENTEXT (Mandatory); EXER or OPER, REF, POC and AKNLDG optional",
-    "AM 6 Net Plan Annex J, Message Procedures (MAR 2016, FOUO), Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams, p. J-5; J.1.3 The ACP Schematic, p. J-3",
     "MIL-STD-188-141B A.5.5.3.4, p. 130: the calling station's ALE controller 'shall alert its operator that a correct response has been received' and enter the linked state",
     "MIL-STD-188-141B A.5.5.3.5 and A.5.5.3.5.1, p. 131: link termination; 'A means shall be provided for operators to manually reset a station'",
     "NISP Baseline 16 (5 Sep 2024): names CCEB ACP 127(G) for message text formats (p. 77) and AComP-5066 (STANAG 5066) for BLOS transmission services (p. 51); it names no operator-interface or human-factors standard (searched: human factor, usability, operator interface, MIL-STD-1472, ISO 9241)",
@@ -1542,8 +1542,8 @@
       "why": "MAIN says 'Answer and Decline: not available' (panels.ts). The core's command list has ale_call_prepare/confirm/cancel/release and no answer or decline command; answering is the standing 'ale' grant (SETTINGS a). ROADMAP.md names no Answer/Decline item as not built: NOT DETERMINABLE from the roadmap which stage owns them.",
       "basis": [
        "apps/gale-web/src/screens/main/panels.ts:166",
-       "apps/gale-web/src/core/core-api.json:29",
-       "ROADMAP.md:749"
+       "apps/gale-web/src/core/core-api.json:36",
+       "ROADMAP.md:811"
       ]
      },
      "alternative": [],
@@ -1576,7 +1576,7 @@
      "backed_by": [
       {
        "call": "emcon {on}",
-       "basis": "apps/gale-web/src/core/api.ts:256"
+       "basis": "apps/gale-web/src/core/api.ts:269"
       },
       {
        "call": "status.emcon (strip and SETTINGS line)",
@@ -2550,15 +2550,15 @@
      "backed_by": [
       {
        "call": "key_import {text}: tape, net, added, already, expired",
-       "basis": "apps/gale-web/src/core/core-api.json:101"
+       "basis": "apps/gale-web/src/core/core-api.json:109"
       },
       {
        "call": "rally_status.keys_now (current now)",
-       "basis": "apps/gale-web/src/core/core-api.json:140"
+       "basis": "apps/gale-web/src/core/core-api.json:148"
       },
       {
        "call": "keys_list (held, usable)",
-       "basis": "apps/gale-web/src/core/core-api.json:110"
+       "basis": "apps/gale-web/src/core/core-api.json:118"
       }
      ],
      "not_available_part": null,
@@ -2641,7 +2641,7 @@
      "finding": "Four of the eight tasks (radio silence, stations heard beyond MAIN's ten, keys, settings) are only on the Station setup layer. Their letters on Operate MAIN answer 'is under Station setup: press F8 first'. Radio silence's state is on every screen's strip, but the strip item opens nothing.",
      "there_for": "Core spec section 8 keeps Operate to inbox, read, compose, send, outbox and status, and puts everything else behind F8 so a member is not shown it.",
      "source": [
-      "apps/gale-web/src/App.tsx:253",
+      "apps/gale-web/src/App.tsx:258",
       "apps/gale-web/src/frame/parts.tsx:363",
       "apps/gale-web/src/screens.ts:86"
      ],
@@ -2670,7 +2670,7 @@
      "source": [
       "apps/gale-web/src/screens/msg/rows.ts:141",
       "apps/gale-web/src/screens/msg/Outbox.tsx:99",
-      "ROADMAP.md:774"
+      "ROADMAP.md:836"
      ],
      "suggestion": "Not a removal: all three are core facts. Candidate: order the row so 'Station receipt (QSL)' reads first, and put the help line's state meaning on the row (outStateHelp exists).",
      "standard_basis": "ACP 126(C) para 201.bb(4), p. 2-19: 'A call followed by R and identification data means, I have received the message(s) indicated' (identification: originator and DTG, or NR); ACP 126(C) para 401.b, p. 4-1: a station receiving a message is responsible for it until a receipt is obtained or delivery is accomplished; ACP 131(F), Q-code QSL, p. 2-25: 'I am acknowledging receipt'"
@@ -2683,10 +2683,10 @@
      "there_for": "Section 8: everything not asked is shown, so the member sees what the core will send.",
      "source": [
       "apps/gale-web/src/screens/Compose.tsx:1006",
-      "apps/gale-web/src/core/stub.ts:2159"
+      "apps/gale-web/src/core/stub.ts:2167"
      ],
      "suggestion": "Keep the 9 standard rows shown. The other 8 could fold under one line ('8 more, filled in') in a mockup, opened by a key; no core change. Annex I's own note that full plaindress is no longer needed supports showing less of the envelope.",
-     "standard_basis": "AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019, Distribution A), Table 1 GENADMIN Schematic, p. I-3: Security Warning (Mandatory), MSGID (Mandatory; names the originator's PLA or RI), SUBJ (Mandatory for GENADMIN), GENTEXT (Mandatory); EXER or OPER, REF, POC and AKNLDG optional; AM 6 Net Plan Annex J, Message Procedures (MAR 2016, FOUO), Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams, p. J-5; J.1.3 The ACP Schematic, p. J-3; ACP 127(G) Annex B, schematic diagram of message format, pp. B-1 to B-4: format line 3 (DE, station serial number, filing time), 5 (precedence, date-time group), 6 (FM, originator), 7 (TO, action addressees), 12 (text, classification first); AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019), p. I-2: full 16-line plaindress 'no longer necessary or desirable in the modern environment'; core spec gale-web-screens.md section 8 (phoenix_nest_mars saga/feat/appliance-core): a member sends by filling only To, Subject and Text; the rest is filled in and shown, not asked"
+     "standard_basis": "AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019, Distribution A), Table 1 GENADMIN Schematic, p. I-3: Security Warning (Mandatory), MSGID (Mandatory; names the originator's PLA or RI), SUBJ (Mandatory for GENADMIN), GENTEXT (Mandatory); EXER or OPER, REF, POC and AKNLDG optional; ACP 127(G) Annex B, schematic diagram of message format: format line 5 'Precedence; Date-Time Group', line 6 'Prosign FM; originator's designation', line 7 'Prosign TO'; para 142b: 'All format lines do not necessarily appear in every message.'; locator only (FOUO): AM 6 Net Plan Annex J, Message Procedures (MAR 2016), Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams, p. J-5; J.1.3 The ACP Schematic, p. J-3; ACP 127(G) Annex B, schematic diagram of message format, pp. B-1 to B-4: format line 3 (DE, station serial number, filing time), 5 (precedence, date-time group), 6 (FM, originator), 7 (TO, action addressees), 12 (text, classification first); AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019), p. I-2: full 16-line plaindress 'no longer necessary or desirable in the modern environment'; core spec gale-web-screens.md section 8 (phoenix_nest_mars saga/feat/appliance-core): a member sends by filling only To, Subject and Text; the rest is filled in and shown, not asked"
     },
     {
      "rank": 7,
@@ -2712,7 +2712,7 @@
       "apps/gale-web/src/screens/msg/rows.ts:293"
      ],
      "suggestion": "Add precedence to the head from the in-box row the screen already has (row.prec); no core change. Candidates to fold: Record (#), Stored.",
-     "standard_basis": "AM 6 Net Plan Annex J, Message Procedures (MAR 2016, FOUO), Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams, p. J-5; J.1.3 The ACP Schematic, p. J-3; ACP 127(G) Annex B, schematic diagram of message format, pp. B-1 to B-4: format line 3 (DE, station serial number, filing time), 5 (precedence, date-time group), 6 (FM, originator), 7 (TO, action addressees), 12 (text, classification first); ACP 127(G) paras 150-151, Section VII Precedence, p. 1-17: precedence designations indicate the relative order in which messages are handled (FLASH, IMMEDIATE, PRIORITY, ROUTINE)"
+     "standard_basis": "ACP 127(G) Annex B, schematic diagram of message format: format line 5 'Precedence; Date-Time Group', line 6 'Prosign FM; originator's designation', line 7 'Prosign TO'; para 142b: 'All format lines do not necessarily appear in every message.'; locator only (FOUO): AM 6 Net Plan Annex J, Message Procedures (MAR 2016), Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams, p. J-5; J.1.3 The ACP Schematic, p. J-3; ACP 127(G) Annex B, schematic diagram of message format, pp. B-1 to B-4: format line 3 (DE, station serial number, filing time), 5 (precedence, date-time group), 6 (FM, originator), 7 (TO, action addressees), 12 (text, classification first); ACP 127(G) paras 150-151, Section VII Precedence, p. 1-17: precedence designations indicate the relative order in which messages are handled (FLASH, IMMEDIATE, PRIORITY, ROUTINE)"
     },
     {
      "rank": 9,
@@ -2721,7 +2721,7 @@
      "finding": "The result of a change ('in force now', 'RESTART NEEDED', 'loaded: n key(s) added') is a note on the help line and goes at the next key. For settings the screen keeps it (Value column, detail line for the picked row); for a key tape KEYS keeps 'Keys now' and 'Keys held' but not which tape was just loaded.",
      "there_for": "The help line carries act results as notes, cleared on the next key (App.tsx); the reason for clearing is not stated in the source (inference: so an old result is not read as new).",
      "source": [
-      "apps/gale-web/src/App.tsx:311",
+      "apps/gale-web/src/App.tsx:316",
       "apps/gale-web/src/screens/settings/acts.ts:350"
      ],
      "suggestion": "No change to the note. KEYS could mark the keys of the tape just loaded in 'Keys held' (keys_list has tape and from); no core change.",

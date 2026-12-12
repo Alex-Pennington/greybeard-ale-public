@@ -67,7 +67,7 @@
         ],
         "ui_asks_all": [],
         "ui_settings_list_calls": [
-          "apps/gale-web/src/App.tsx:198",
+          "apps/gale-web/src/App.tsx:203",
           "apps/gale-web/src/confirm/other-names.ts:79",
           "apps/gale-web/src/screens/radio/engineering.ts:33",
           "apps/gale-web/src/screens/settings/acts.ts:28",
@@ -79,10 +79,10 @@
       "rows": {
         "by_severity": {
           "info": 58,
-          "low": 36,
+          "low": 37,
           "medium": 19
         },
-        "total": 113
+        "total": 114
       },
       "rules": [
         {
@@ -121,7 +121,7 @@
           "why": "a control look-alike with no action"
         }
       ],
-      "source_digest": "407d8f01016a1fda",
+      "source_digest": "46ed6c210364e269",
       "standards": {
         "141B-C526": {
           "doc": "MIL-STD-188-141B",
@@ -200,7 +200,7 @@
           "section": "4.1.1 Assigned Call Signs"
         },
         "AM6-SERIAL": {
-          "doc": "AM 6 Net Plan Annex J, Message Procedures (Mar 2016; FOUO, cited by title)",
+          "doc": "AM 6 Net Plan Annex J, Message Procedures (Mar 2016; FOUO, locator only: the public basis is ACP 127(G) para 129)",
           "library": "munin",
           "path": "AM 6 FOUO Net Plan Annex J Message  Procedures MAR2016.pdf",
           "pdf": 5,
@@ -324,7 +324,7 @@
     ],
     "ui_asks_all": [],
     "ui_settings_list_calls": [
-      "apps/gale-web/src/App.tsx:198",
+      "apps/gale-web/src/App.tsx:203",
       "apps/gale-web/src/confirm/other-names.ts:79",
       "apps/gale-web/src/screens/radio/engineering.ts:33",
       "apps/gale-web/src/screens/settings/acts.ts:28",
@@ -341,10 +341,10 @@
     "by_severity": {
       "high": 4,
       "info": 59,
-      "low": 32,
+      "low": 33,
       "medium": 19
     },
-    "total": 114
+    "total": 115
   },
   "rules": [
     {
@@ -383,7 +383,7 @@
       "why": "a control look-alike with no action"
     }
   ],
-  "source_digest": "407d8f01016a1fda",
+  "source_digest": "46ed6c210364e269",
   "standards": {
     "141B-C526": {
       "doc": "MIL-STD-188-141B",
@@ -462,7 +462,7 @@
       "section": "4.1.1 Assigned Call Signs"
     },
     "AM6-SERIAL": {
-      "doc": "AM 6 Net Plan Annex J, Message Procedures (Mar 2016; FOUO, cited by title)",
+      "doc": "AM 6 Net Plan Annex J, Message Procedures (Mar 2016; FOUO, locator only: the public basis is ACP 127(G) para 129)",
       "library": "munin",
       "path": "AM 6 FOUO Net Plan Annex J Message  Procedures MAR2016.pdf",
       "pdf": 5,

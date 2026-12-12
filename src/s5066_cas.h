@@ -134,6 +134,14 @@ public:
         return n;
     }
 
+    void set_fixed_tx_mode(unsigned rate, bool long_il, TimePoint now) {
+        dts_.set_fixed_tx_mode(rate, long_il, now);
+    }
+
+    void burst_quality(uint32_t addr, unsigned rate, std::optional<double> quality, bool failed) {
+        dts_.burst_quality(addr, rate, quality, failed);
+    }
+
     void on_frame(const dts::Dpdu& d, bool data_ok, TimePoint now) {
         dts_.on_frame(d, data_ok, now);
         pump(now);

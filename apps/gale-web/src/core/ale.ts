@@ -59,6 +59,8 @@ export function aleLines(p: CoreReply): string[] {
   const c = obj(p.confirm) ?? {};
   const lines = [say('ale.confirm-line', { channel: t(c.channel) || say('ale.unknown'), service: t(c.service) || say('ale.unknown'), control: t(c.control) || say('ale.local') })];
   if (isFollowOnRole(c.follow_on)) lines.push(followOnWords(c.follow_on));
+  if (c.lqa_poll === true) lines.push(say('ale.confirm-poll'));
+  if (c.lqa_select === true) lines.push(say(c.lqa_ranked === true ? 'ale.confirm-ranked' : 'ale.confirm-lqa-default'));
   const exp = typeof p.expires_s === 'number' ? p.expires_s : null;
   if (exp !== null) lines.push(say('ale.holds-for', { s: Math.round(exp) }));
   return lines;
@@ -69,6 +71,32 @@ export function aleResult(to: string, r: CoreReply): { ok: boolean; text: string
   if (r.ok !== true) return { ok: false, text: say('ale.not-placed', { to, why: t(r.error ?? say('ale.no-reply')) || say('ale.no-reason') }) };
   if (r.granted === false) return { ok: true, text: say('ale.placed-waiting', { to, waiting: t(r.waiting) || say('ale.in-line') }) };
   return { ok: true, text: say('ale.placed-calling', { to, channel: t(r.channel) || say('ale.unknown'), service: t(r.service) || say('ale.unknown') }) };
+}
+
+/**
+ * An LQA measurement both ways (the core's AleLqa; MIL-STD-188-141B Table A-XIII): rx how this station heard the
+ * other, tx how the other heard this station. BER is the table's code, SINAD dB; each 0 to 30, null when not given.
+ */
+export interface AleLqa {
+  rxBer: number | null;
+  rxSinad: number | null;
+  txBer: number | null;
+  txSinad: number | null;
+}
+
+/** An entry of the station controller's LQA store (the core's AleLqaStored): failed, or its measurement. */
+export interface AleLqaStored {
+  service: string;
+  to: string;
+  channel: string;
+  failed: boolean;
+  lqa: AleLqa | null;
+}
+
+const code = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 30 ? v : null);
+function lqaOf(v: unknown): AleLqa | null {
+  const o = obj(v);
+  return o ? { rxBer: code(o.rx_ber), rxSinad: code(o.rx_sinad), txBer: code(o.tx_ber), txSinad: code(o.tx_sinad) } : null;
 }
 
 export interface AleCall {
@@ -102,6 +130,8 @@ export interface AleCall {
    */
   txStartMs: number | null;
   rxPathMs: number | null;
+  /** A completed LQA poll's measurement (state polled), or null. */
+  lqa: AleLqa | null;
 }
 
 /**
@@ -133,6 +163,8 @@ export interface AleAnswerRow {
   sumMs: number | null;
   /** The receive path's least lag to ale-link, on the sender's clock. */
   rxMs: number | null;
+  /** An LQA poll this station answered (result polled): the measurement, or null. */
+  lqa: AleLqa | null;
 }
 
 export interface AleView {
@@ -143,6 +175,10 @@ export interface AleView {
   radio: string;
   service: string;
   none: string;
+  lqaPoll: boolean;
+  lqaSelect: boolean;
+  /** The controller's LQA store (ale.lqa), read only: BOOK's pick shows it beside each channel. */
+  store: AleLqaStored[];
   calls: AleCall[];
   followOn: FollowOnChoice[];
   linked: { to: string; role: string; service: string; channel: string; since: string }[];
@@ -150,7 +186,7 @@ export interface AleView {
 }
 
 export function aleView(r: CoreReply | null): AleView {
-  const empty = { radio: '', service: '', none: '', calls: [], followOn: [], linked: [], answers: [] };
+  const empty = { lqaPoll: false, lqaSelect: false, store: [], radio: '', service: '', none: '', calls: [], followOn: [], linked: [], answers: [] };
   if (!r) return { ok: false, why: say('ale.not-read'), ...empty };
   if (!r.ok) return { ok: false, why: t(r.error ?? say('ale.no-reply')) || say('ale.no-reply'), ...empty };
   const a = obj(r.ale) ?? {};
@@ -160,16 +196,20 @@ export function aleView(r: CoreReply | null): AleView {
       const service = t(row.service), channel = t(row.channel);
       return service && channel && isFollowOnRole(row.role) ? [{ service, channel, role: row.role }] : [];
     }),
+    lqaPoll: a.lqa_poll === true, lqaSelect: a.lqa_select === true,
+    store: arr(a.lqa).map((e) => ({ service: t(e.service), to: t(e.to), channel: t(e.channel), failed: e.failed === true, lqa: e.failed === true ? null : lqaOf(e.lqa) }))
+      .filter((e) => e.service && e.to && e.channel),
     calls: arr(r.calls).map((c) => ({
       claim: t(c.claim), to: t(c.to), placed: t(c.placed), service: t(c.service), channel: t(c.channel), state: t(c.state), why: t(c.why), since: t(c.since), at: t(c.at),
       replyMs: num(c.reply_ms), twrMs: num(c.twr_ms), earlyMs: num(c.reply_early_ms), replyNot: names(c.reply_unmeasured),
-      txStartMs: num(c.reply_tx_start_ms), rxPathMs: num(c.reply_rx_path_ms),
+      txStartMs: num(c.reply_tx_start_ms), rxPathMs: num(c.reply_rx_path_ms), lqa: lqaOf(c.lqa),
     })),
     linked: arr(r.linked).map((l) => ({ to: t(l.to), role: t(l.role), service: t(l.service), channel: t(l.channel), since: t(l.since) })),
     answers: arr(r.answers).map((x) => ({
       from: t(x.from), service: t(x.service), channel: t(x.channel), result: t(x.result), why: t(x.why), at: t(x.at),
       txMs: num(x.answer_tx_ms), orderMs: num(x.answer_order_ms), gateMs: num(x.answer_gate_ms), sendMs: num(x.answer_send_ms),
       pttMs: num(x.answer_ptt_ms), playMs: num(x.answer_play_ms), sumMs: num(x.answer_sum_ms), rxMs: num(x.answer_rx_ms),
+      lqa: lqaOf(x.lqa),
     })),
   };
 }
@@ -224,6 +264,16 @@ export function replyText(c: AleCall): string {
 }
 
 /**
+ * An LQA measurement both ways in words, with `to` the other station: "heard here BER 3, SINAD 21 dB; heard at X BER
+ * 4, SINAD 18 dB"; a value not given reads as the unknown word; no measurement at all says so.
+ */
+export function lqaText(to: string, q: AleLqa | null): string {
+  if (!q) return say('ale.lqa-none');
+  const v = (x: number | null) => (x === null ? say('ale.unknown') : String(x));
+  return say('ale.lqa', { to: to || say('ale.unknown'), rx_ber: v(q.rxBer), rx_sinad: v(q.rxSinad), tx_ber: v(q.txBer), tx_sinad: v(q.txSinad) });
+}
+
+/**
  * One call placed here, as BOOK shows it, with when it was placed so each call reads apart:
  * "ALE call to X (placed 15:00:01Z): linked on CH (S) since T; reply started N ms after the call (Twr M ms; ...)",
  * or failed and why. A linked call with no reply start from the core says so.
@@ -237,6 +287,8 @@ export function callLine(c: AleCall): string {
   if (c.state === 'calling') return say('ale.call-calling', { head, where });
   if (c.state === 'waiting') return c.why ? say('ale.call-waiting-why', { head, why: c.why }) : say('ale.call-waiting', { head });
   if (c.state === 'failed') return say('ale.call-failed', { head, why: c.why || say('ale.no-reason'), tail });
+  // An individual LQA poll ends the exchange with its measurement (MIL-STD-187-721D 5.4.3.1): a poll, not an ended call.
+  if (c.state === 'polled') return say('ale.call-polled', { head, where, lqa: lqaText(c.to, c.lqa) });
   return c.why ? say('ale.call-ended-why', { head, why: c.why, tail }) : say('ale.call-ended', { head, tail });
 }
 
@@ -275,6 +327,10 @@ export function answerTiming(x: AleAnswerRow): string {
 /** A call to this station, as BOOK shows it: answered (with its answer's timing), or not answered and why (no ALE answers grant). */
 export function answerLine(x: AleAnswerRow): string {
   if (x.result === 'refused') return say('ale.answer-refused', { from: x.from, why: x.why || say('ale.no-reason') });
+  if (x.result === 'polled') {
+    const where = x.channel ? say('ale.call-where', { channel: x.channel, service: x.service || say('ale.unknown') }) : '';
+    return say('ale.answer-polled', { from: x.from, where, lqa: lqaText(x.from, x.lqa) });
+  }
   const timing = answerTiming(x);
   const tail = timing ? `; ${timing}` : '';
   if (x.result === 'linked') return say('ale.answer-linked', { from: x.from, service: x.service || say('ale.unknown'), tail });

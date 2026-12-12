@@ -10,6 +10,7 @@ Rows that carry their channel's label pass; a row with none, or with a label the
 hold, fails; a station with no row in the time read is not run, and none run fails. Made-up services, labels and
 dials only.
 """
+import functools
 import json
 import os
 import shutil
@@ -108,12 +109,38 @@ class Saga(unittest.TestCase):
     def test_none_run_fails_and_a_bad_station_fails_the_step(self):
         empty = {"services": {SVC_A: wl.service_report([], SVC_A, LABELS[SVC_A])}, "no_folder": [], "since_s": 3600}
         lines = []
-        self.assertEqual(wl.run(report=lambda st: empty, out=lines.append), 1)
+        self.assertEqual(wl.run(report=lambda st, since_s=None: empty, out=lines.append), 1)
         self.assertIn("the labels were checked on none", lines[-1])
         bad = {"services": {SVC_A: wl.service_report([scanner_row(1.0, label=None)], SVC_A, LABELS[SVC_A])}}
         lines = []
-        self.assertEqual(wl.run(report=lambda st: bad if st == "har" else empty, out=lines.append), 1)
+        self.assertEqual(wl.run(report=lambda st, since_s=None: bad if st == "har" else empty, out=lines.append), 1)
         self.assertIn("gangleri: not run: no ALE word row received in the last 1 h (svc-a read)", lines)
+
+    def test_both_stations_are_required(self):
+        """#203 item 3: one station with rows and one with none passed."""
+        empty = {"services": {SVC_A: wl.service_report([], SVC_A, LABELS[SVC_A])}, "no_folder": [], "since_s": 3600}
+        good = {"services": {SVC_A: wl.service_report([scanner_row(1.0)], SVC_A, LABELS[SVC_A])}, "no_folder": []}
+        lines = []
+        self.assertEqual(wl.run(report=lambda st, since_s=None: good if st == "har" else empty, out=lines.append), 1)
+        self.assertIn("the step needs both stations", lines[-1])
+        lines = []
+        self.assertEqual(wl.run(report=lambda st, since_s=None: good, out=lines.append), 0)
+
+    def test_each_station_is_read_for_the_window_given(self):
+        """#203 item 3: the run's own age reaches each station's read (--since), not the fixed 3 h."""
+        seen = []
+        good = {"services": {SVC_A: wl.service_report([scanner_row(1.0)], SVC_A, LABELS[SVC_A])}, "no_folder": []}
+        wl.run(report=lambda st, since_s=None: seen.append((st, since_s)) or good, out=lambda m: None, since_s=600)
+        self.assertEqual(seen, [("gangleri", 600), ("har", 600)])
+        seen.clear()
+        argv = []
+        keep = wl.run
+        wl.run = lambda **kw: argv.append(kw) or 0
+        try:
+            wl.main(["--since", "900"])
+        finally:
+            wl.run = keep
+        self.assertEqual(argv, [{"since_s": 900}])
 
     def test_on_station_runs_the_station_side_from_its_checkout_and_reads_its_last_line(self):
         seen = {}
@@ -127,6 +154,16 @@ class Saga(unittest.TestCase):
         with self.assertRaises(wl.DriverError):
             wl.on_station("har", run=lambda argv, **kw: subprocess.CompletedProcess(argv, 255, stdout="", stderr="x"))
 
+    def test_run_reads_each_station_through_on_station_for_the_window_given(self):
+        # choice 6 run 20261211T045944Z: run() handed since_s by position into on_station's run= slot (TypeError)
+        calls = []
+
+        def fake(argv, **kw):
+            calls.append(argv[-1])
+            return subprocess.CompletedProcess(argv, 0, stdout='{"services": {}, "no_folder": []}\n', stderr="")
+        wl.run(report=functools.partial(wl.on_station, run=fake), out=lambda m: None, since_s=600)
+        self.assertEqual(len(calls), len(wl.PAIR))
+        self.assertTrue(all(c.endswith("--since 600") for c in calls), calls)
 
 
 class ThisBuildOnly(unittest.TestCase):

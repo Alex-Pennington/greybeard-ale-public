@@ -25,6 +25,7 @@ Matrices (--matrix, comma-separated; `all` is every one):
   drift    linear frequency drift and the D.6.5 triangle sweep, at 30 dB SNR
   ppm      sample-clock offset and drift, at 30 dB SNR
   fading   ITU good / moderate / poor (Watterson) and the D.6.4 +-75 Hz Doppler shift test
+  table    Table D-LXIV AWGN and ITU Poor at the listed SNR for each waveform
   static   Table D-LXV 3 kHz static multipath channels at 50 dB SNR
   band     a radio's SSB audio filter (m110d_chan --bandpass, 8th-order Butterworth edges) on
            its own and at 30 dB: 300-2700, 300-3000, 300-3300 and 200-3000 Hz; and 30 dB with no
@@ -116,6 +117,8 @@ def matrices():
         Cond("D.6.4 poor +75 Hz @30", ["--snr", HI_SNR, "--preset", "poor", "--foff", 75]),
         Cond("D.6.4 poor -75 Hz @30", ["--snr", HI_SNR, "--preset", "poor", "--foff", -75]),
     ]
+    m["table"] = [Cond("awgn D-LXIV+0", snr_rel(0)),
+                  Cond("poor @D-LXIV poor", snr_rel(0, DLXIV_POOR, ("--preset", "poor")))]
     m["static"] = [Cond(f"{p} @50", ["--snr", 50, "--preset", p]) for p in ("static-wid2", "static-wid10", "static-wid12")]
     m["band"] = [Cond("awgn @30, no filter", ["--snr", HI_SNR])]  # reference for the @30 rows
     for lo, hi in ((300, 2700), (300, 3000), (300, 3300), (200, 3000)):
@@ -202,6 +205,8 @@ def main():
     ap.add_argument("--chan", required=True)
     ap.add_argument("--set", required=True, help="test-set directory holding README.md and the WAVs")
     ap.add_argument("--matrix", default="default")
+    ap.add_argument("--require-condition", metavar="LABEL",
+                    help="exit 1 unless every run of this condition decodes the expected text and waveform ID")
     ap.add_argument("--files", default="1,13,53,29,41", help="README row numbers (default: WID 0, 3, 13, 7, 10 SHORT)")
     ap.add_argument("--seeds", type=int, default=3)
     ap.add_argument("--seed-start", type=int, default=1,
@@ -356,6 +361,12 @@ def main():
         prc = score.write_proofs(a.proofs, "t6.json", doc)
         if prc:
             return prc
+    if a.require_condition:
+        required = [r for r in records if r["condition"] == a.require_condition]
+        passed = sum(r["text_pass"] and r["id_pass"] for r in required)
+        if not required or passed != len(required):
+            print(f"FAIL {a.require_condition}: {passed}/{len(required)} text and waveform passes", file=sys.stderr)
+            return 1
     return 1 if errors else 0
 
 

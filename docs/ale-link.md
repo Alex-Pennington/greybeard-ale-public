@@ -182,12 +182,18 @@ Individual calls only (no net, group, star or AllCall). A call may open with a s
   measurement of the call; the acknowledgment carries the caller's measurement of the response.
   So each side ends the handshake with its own measurement of the other and the other's of it,
   reported in `LINKED`. BER is the mean of 48 minus the unanimous votes per word (48 for a word
-  that failed), rounded and capped at 30. **Inferred**: the cap at 30 and the direct use of the
-  vote count as the code follow the openALE fork's reading of Table A-XIII
-  (`sources/forks/dl3hc__openALE/src/LQA/lqa_metrics.cpp:261`), which could not be checked
-  against the table. SINAD is the mean of openALE's per-word SINAD (Goertzel over the 49
-  symbols), 0 to 30 dB. MP is not measured (7). The LQA is reported, not stored: there is no
-  LQA memory and no channel selection by it (single channel).
+  that failed), rounded and capped at 30. Table A-XIII (MIL-STD-188-141B, 1 March 1999)
+  maps the average vote count to codes 0–30 and reserves 31 for an unavailable value. SINAD
+  is the mean of openALE's per-word SINAD (Goertzel over the 49
+  symbols), 0 to 30 dB. MP is not measured (7). The station controller keeps the latest complete
+  pair per service, peer and channel in memory. Set `ale-lqa-max-age-s` in `gale-rx.conf` to a
+  positive maximum age to rank channels for controller link claims without a channel pick.
+  The ranking uses both directions as in Appendix A §A.5.4.5.1. It sorts by lower combined
+  BER code, lower worst-direction BER code, higher combined SINAD and higher worst-direction
+  SINAD, then by freshness. A recent no-response outcome removes the older score from
+  consideration. The controller still checks the radio and service table before tuning.
+  A claim with an explicit channel, including a BOOK channel pick, keeps that channel. When
+  there is no usable measurement, the ordinary send-channel selection applies.
 - **AMD** (A.5.7.2.3): `LINK ADDR AMD TEXT` puts the text in the call's message section
   (CMD, then DATA, REP; upper case, Expanded-64 characters only, 90 at most). A received AMD to
   us is reported as `AMD FROM TEXT`. Only calls carry one.
@@ -846,14 +852,44 @@ they bear on the radio:
 - Two links at once, and a call arriving during a transfer: built (the controller keeps a link
   table and answers calls while linked), not run end to end.
 
+## Individual LQA polling
+
+MIL-STD-188-141B Appendix A §A.5.6.3.4 refers to MIL-STD-187-721.
+MIL-STD-187-721D (1 March 1999) §5.4.3.1 describes an individual,
+single-channel poll with a report request in the call, a report and
+request in the response, and a report in the final acknowledgment.
+The acknowledgment can end the link. Here it uses TWAS, so neither
+controller admits payload on the poll.
+
+Set `ale-lqa-poll=yes` in `gale-rx.conf` on the participating 2G
+stations. An operator's controller claim with `to` and `lqa_poll:true`
+runs the poll. Its frames use the ordinary claim and keying checks.
+The answer remains under the called station's existing ALE answer
+grant. An incomplete exchange fails. A successful `POLLED` outcome
+carries both measurements, feeds channel ranking, and releases the
+claim. The daemon's local command is `POLL ADDR [SCAN MS]` with
+`--lqa-poll`.
+
+The core passes the poll's measurement through `ale_calls` (`lqa`, both
+ways), and the controller's LQA store (`ale.lqa`). BOOK shows a finished
+poll as a poll, not as an ended call: "LQA poll on CH (service): heard here
+BER n, SINAD n dB; heard at ADDR BER n, SINAD n dB", and the called
+station's BOOK shows the poll it answered the same way. BOOK's pick offers
+a poll only on a named channel of the service: a poll measures one channel,
+and neither the radio's channel as now nor the best channel by LQA names
+one before the y. With polling or choice by LQA advertised, the pick shows
+the stored LQA with the station beside each channel. With choice by LQA on,
+the store leaves out an entry older than `ale-lqa-max-age-s`, as the ranking
+does, so the pick shows "none stored" for it.
+
 ## Not done, and what is not known
 
 - **A radio.** No CAT, no PTT, no tuner (Tt), no transmitter attack time: stage 6a and 6b.
   Twr's propagation and equipment terms (Tp, Ttd, Trd, Tta) are 0 here but for the pipes.
 - **Scanning and channel selection.** ale-link places a scanning call ("The scanning call"), and scans
   nothing itself: the station's scanner hears a call and the station controller moves a transceiver to it. No
-  sounding, no LQA memory, no move to the next channel when a call draws no response, and no channel choice by
-  LQA (A.5.4.5), no net, group, star or AllCall calls, no slotted
+  sounding, multi-station polling, or automatic retry on the next channel after no response. Individual
+  LQA polling, channel selection by LQA, and BOOK's display of both are built ("Individual LQA polling"). There are no net, group, star or AllCall calls, no slotted
   responses, no quick-ID, no CMD other than LQA and AMD (no DTM, DBM, power control, time).
 - **Timing from the WWV clock** (stage 6 asks for it). Timing here is the host's monotonic clock
   and the audio sample count.

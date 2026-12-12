@@ -26,6 +26,8 @@ export interface RoundTripOptions {
   receipt: 'ui' | 'api';
   /** Check the ARQ data and link confirmation without an operator receipt. */
   arqDataOnly?: boolean;
+  /** Fixed-mode ARQ airtime relative to 600S, supplied by ale_leg. */
+  arqAirFactor?: number;
   arqLinkGone?: boolean;
   sisDelivery?: boolean;
   nonArq?: boolean;
@@ -180,21 +182,8 @@ export async function select(s: Station, screen: string, id: string, max = 60): 
   throw new Error(`${s.name}: ${id} never became the selected row after ${max} ArrowDown`);
 }
 
-/**
- * COMPOSE's own word on whether a send can go yet, from what it draws (apps/gale-web/src/screens/Compose.tsx):
- * 'ready' when its form and both lists have answered, 'loading' before, 'blind' when the form can't be read.
- * - The form: the "shown" table's caption carries the form's title only once compose_form has answered
- *   (Compose.tsx:243-244 fields and title, 297-306 set together, 675 the caption).
- * - The lists: the shown table's data-lists says "loading" until book_list and services_list have both answered
- *   (Compose.tsx listsRead). The Service row says the same in words, but the new profile folds that row (E15).
- * - Blind: the form could not be read (Compose.tsx:322 blind, 588 blind-note).
- */
-export const COMPOSE_READY_EXPR = `(() => {
-  if (document.querySelector(${JSON.stringify(sel('blind-note'))})) return 'blind';
-  const cap = document.querySelector(${JSON.stringify(sel('shown'))})?.querySelector('caption')?.textContent ?? '';
-  const lists = document.querySelector(${JSON.stringify(sel('shown'))})?.getAttribute('data-lists') ?? '';
-  return cap.startsWith(${JSON.stringify(`${words('shown-caption')}: `)}) && lists === 'read' ? 'ready' : 'loading';
-})()`;
+// The caption can still name the previous form while send() waits for the new fields.
+export const COMPOSE_READY_EXPR = `document.querySelector(${JSON.stringify(sel('shown'))})?.getAttribute('data-compose-ready') ?? 'loading'`;
 
 /** The help line COMPOSE gives when Ctrl+Enter came before its form or lists: nothing was sent (Compose.tsx:429, 436). */
 export const STILL_LOADING = new RegExp(`^(${[words('compose-say-form-loading'), words('compose-say-lists-loading')].map(literal).join('|')})`);
@@ -631,6 +620,9 @@ export async function arqTrip(a: Station, b: Station, o: RoundTripOptions): Prom
   let id: string | null = null;
   let receiptId: string | null = null;
   const W = o.waitMs;
+  const factor = o.arqAirFactor ?? 1;
+  if (!Number.isSafeInteger(factor) || factor < 1) throw new Error("invalid ARQ airtime factor");
+  const air = W * factor;
   const final = (who: Station) => (m: Msg | undefined) => failFast(who.name, m);
   const body: Record<(typeof ARQ_STEPS)[number], () => Promise<string | void>> = {
     'both stations up': async () => {
@@ -649,7 +641,11 @@ export async function arqTrip(a: Station, b: Station, o: RoundTripOptions): Prom
     },
     "B's inbox shows it": async () => {
       await goTo(b.ui, 'MSG-INBOX');
-      const got = await until(`${b.name}: the core has ${id} in`, () => listRow(b, 'in', id!), W);
+      const got = await until(`${b.name}: the core has ${id} in`, async () => {
+        const incoming = await listRow(b, 'in', id!);
+        if (!incoming && air > W) final(a)(await withReason(a, await listRow(a, 'out', id!)));
+        return incoming;
+      }, air);
       await until(`${b.name}: MSG-INBOX row ${id} shows the core's state`, async () => (await row(b.ui, 'MSG-INBOX', id!))?.state === rowState(got), W, () => row(b.ui, 'MSG-INBOX', id!));
       return `data-state ${rowState(got)}`;
     },
@@ -665,7 +661,7 @@ export async function arqTrip(a: Station, b: Station, o: RoundTripOptions): Prom
       return `TEXT holds the ${sent.length} characters sent (but spaces), in order`;
     },
     "A's MSG-VIEW: ARQ confirmed the link transfer": async () => {
-      await waitEvents(a, 'MSG-OUTBOX', id!, ARQ_CONFIRMED, W, final(a));
+      await waitEvents(a, 'MSG-OUTBOX', id!, ARQ_CONFIRMED, air, final(a));
       return `EVENTS: "${ARQ_CONFIRMED}"`;
     },
     'B sends the receipt': async () => {
@@ -673,12 +669,12 @@ export async function arqTrip(a: Station, b: Station, o: RoundTripOptions): Prom
       return `queued from MSG-VIEW (K, y) as ${receiptId}`;
     },
     "B's MSG-VIEW: ARQ confirmed the receipt's link transfer": async () => {
-      const ev = await waitEvents(b, 'MSG-OUTBOX', receiptId!, ARQ_CONFIRMED, W, final(b));
+      const ev = await waitEvents(b, 'MSG-OUTBOX', receiptId!, ARQ_CONFIRMED, air, final(b));
       return `EVENTS: "${ARQ_CONFIRMED}"${ev.includes(ARQ_GOES) ? `, after "${ARQ_GOES}"` : ''}`;
     },
     "A's outbox shows the receipt": async () => {
       await goTo(a.ui, 'MSG-OUTBOX');
-      await waitOut(a, id!, (x) => x.receipted === true, `${a.name}: the core has the receipt for ${id}`, W, receiptId ? [[b, receiptId]] : []);
+      await waitOut(a, id!, (x) => x.receipted === true, `${a.name}: the core has the receipt for ${id}`, air, receiptId ? [[b, receiptId]] : []);
       await until(`${a.name}: MSG-OUTBOX row ${id} shows the receipt`, async () => (await row(a.ui, 'MSG-OUTBOX', id!))?.receipted === 'true', W, () => row(a.ui, 'MSG-OUTBOX', id!));
       return `receipted (B sent ${receiptId})`;
     },

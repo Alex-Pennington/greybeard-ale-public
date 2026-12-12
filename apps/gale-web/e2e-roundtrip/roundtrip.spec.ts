@@ -12,7 +12,7 @@
 //   GALE_RT_BREAK             a step name: fail it on purpose, to see a failure's captures
 //   GALE_RT_WAIT_MS           each wait's cap; T3 holds it to CAP_MS, 60 s (ROADMAP 4.1 rule 5)
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, expect, test, type Browser, type Page } from '@playwright/test';
 import { KioskRelay, relayMethods, RelayUI } from './relay';
@@ -322,7 +322,7 @@ test("T1: station A through the kiosk relay's calls only (Runtime.evaluate, Inpu
   }
 });
 
-test('a failing step captures both stations: a picture from Playwright, text and DOM from the relay', async ({ browser }) => {
+test('a failing step captures both stations: text and DOM from Playwright and the relay', async ({ browser }) => {
   const calls: CallLog[] = [];
   const pageA = await screen(browser, A.url);
   const sock = standInSock('relay-fail');
@@ -339,9 +339,9 @@ test('a failing step captures both stations: a picture from Playwright, text and
     expect(failed.name).toBe(breakAt);
     expect(failed.error).toContain('on purpose');
     const files = failed.captures ?? [];
-    expect(files.filter((f) => f.endsWith('.png') && f.endsWith(`B-playwright.png`))).toHaveLength(1);
-    expect(files.filter((f) => f.endsWith('.txt'))).toHaveLength(2);
-    expect(files.filter((f) => f.endsWith('.html') && f.endsWith(`A-relay.html`))).toHaveLength(1);
+    expect(files.map((f) => basename(f)).sort()).toEqual([
+      'A-relay.html', 'A-relay.txt', 'B-playwright.html', 'B-playwright.txt',
+    ]);
     for (const f of files) expect(existsSync(f), f).toBe(true);
     expect(r.steps.length).toBe(STEPS.indexOf(breakAt) + 1); // the run stopped at the failure
   } finally {
@@ -478,6 +478,7 @@ test('ALE leg: a message by ARQ on the link', async ({ launchOptions }) => {
     const b: Station = { name: B.name, addr: B.addr, ui: await ui(B.url, 1), api: lineApi(B.name, B.api, calls) };
     const r = await arqTrip(a, b, options('leg-arq', {
       send: 'ui', receipt: 'ui', book: false,
+      arqAirFactor: Number(env('GALE_RT_ARQ_AIR_FACTOR', '1')),
       arqDataOnly: process.env.GALE_RT_ARQ_DATA_ONLY === '1',
       arqLinkGone: process.env.GALE_RT_ARQ_LINK_GONE === '1',
       sisDelivery: process.env.GALE_RT_SIS_DELIVERY === '1',

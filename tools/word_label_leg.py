@@ -22,7 +22,7 @@ station, read only, from its own word logs (each service's table's data.word_log
 No dial leaves the station: its report gives counts, services, engines and labels only. Channel labels are printed;
 frequencies never are. Nothing keys, and nothing is asked of the station's services.
 
-Exit 0 pass, 1 fail (any row, or no station had a row to check), 3 driver error (a station that cannot be read). It
+Exit 0 pass, 1 fail (any row, or a station with no row to check), 3 driver error (a station that cannot be read). It
 asks nothing (ROADMAP 4.1 rule 13).
 """
 import argparse
@@ -221,17 +221,24 @@ def judge(station, rep, out):
     return rc
 
 
-def run(stations=PAIR, report=on_station, out=print):
-    rc, ran = 0, []
+def run(stations=PAIR, report=on_station, out=print, since_s=SINCE_S):
+    """Both stations must hold a word row in the time read (since_s: choice 6 gives the run's own age, so no row an
+    earlier run wrote is read); a station with none fails the step."""
+    rc, ran, missing = 0, [], []
     for st in stations:
         out(f"== {st}: received ALE word rows carry their channel's label")
-        r = judge(st, report(st), out)
+        r = judge(st, report(st, since_s=since_s), out)
         if r == NOT_RUN:
+            missing.append(st)
             continue
         ran.append(st)
         rc = r or rc
     if not ran:
         out("FAIL no station received an ALE word row in the time read: the labels were checked on none")
+        return 1
+    if missing:
+        out(f"FAIL {', '.join(missing)}: no ALE word row received in the time read: the labels were checked on "
+            f"{', '.join(ran)} only, and the step needs both stations")
         return 1
     return rc
 
@@ -245,12 +252,14 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="word_label_leg", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("where", nargs="?", choices=("station",), help="this station's report, on the station")
-    ap.add_argument("--since", type=int, default=SINCE_S, help="seconds of word rows read (station side)")
+    ap.add_argument("--since", type=int, default=SINCE_S,
+                    help="seconds of word rows read: on a station its own read; on saga each station's (choice 6 gives "
+                         "the age of its run)")
     a = ap.parse_args(argv)
     if a.where == "station":
         return station_side(a.since)
     try:
-        rc = run()
+        rc = run(since_s=a.since)
     except DriverError as e:
         print(f"driver error: {e}")
         rc = 3

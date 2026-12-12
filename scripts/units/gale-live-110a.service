@@ -15,6 +15,7 @@ RuntimeDirectory=gale-live-110a
 RuntimeDirectoryMode=0700
 UMask=0077
 Environment=HOME=/home/rayven
+Environment=GALE_APPC_RX=/home/rayven/greybeard-ale/build/rx-bin/appc_rx
 ExecStartPre=/usr/bin/mkdir -p /home/rayven/greybeard-ale/local/live-110a/draws857
 ExecStart=/usr/bin/python3 -I /home/rayven/greybeard-ale/tools/live_110a.py run \
   --modem /home/rayven/greybeard-ale/build/rx-bin/m110_lan \

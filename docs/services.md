@@ -66,7 +66,7 @@ are applied at the PTT gate, which is Physical.
 | `identity_file` | the station's call file for this service, relative to the station's `local/` directory; `null` when the service keys without a call |
 | `call_pattern` | the regular expression an ID call must match; a net address never matches it |
 | `listen_only_without_call` | `true`: with no valid call in `identity_file`, the service receives and never keys |
-| `max_key_s` | the longest key, in seconds; gale-key's own hard cap still applies on top |
+| `max_key_s` | the longest key, in seconds; also subject to gale-key's hard cap unless the host sets `max-key-s = off` |
 | `keys_per_hour` | this service's key cap; gale-key's own hourly cap still applies on top |
 | `step0_bench` | optional boolean. The station sets `keying.step0_bench: true` on exactly one transmitting service to enable keyed Step 0. Zero or multiple opt-ins refuse the run. The chosen channel must still pass the existing keying checks. |
 
@@ -196,7 +196,9 @@ Where each value comes from:
   `tools/gale_key.py:2122-2125`.
 - **`max_key_s`, `keys_per_hour`**: gale-key's defaults today, `DEFAULT_MAX_KEY_S` (`:165`) and
   `DEFAULT_KEY_PER_HOUR` (`:233`). Its hard caps, `MAX_KEY_CAP_S` 120 s (`:167`) and
-  `MAX_KEY_PER_HOUR` 120 (`:234`), stay in gale-key.
+  `MAX_KEY_PER_HOUR` 120 (`:234`), apply by default. Alex, 2026-12-07, "during dev there is no key limit on dummy loads".
+  On the dev stations `max-key-s = off` lifts the table, host and hard time caps independently of
+  `key-per-hour = off`. The service tables keep their numeric values.
 - **`encryption`, `key_source`**: 47 CFR 97.113(a)(4) forbids messages encoded to obscure their
   meaning. The public default key means "no linking protection, no encryption" [4].
 - **`reference_old_s`**: 259200, the kiosk's 72 h mark on an old reference item

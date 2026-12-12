@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""gale-tx: turn a payload file into a MIL-STD-188-110A burst as 8 kHz audio.
+"""gale-tx: turn a payload file into an 8 kHz MIL-STD-188-110A, 110B Appendix C or 110D Appendix D burst.
 
 It writes a WAV file and nothing else: no radio is keyed, no audio device is opened.
 
   gale-tx --waveform 110a --mode MODE --in PAYLOAD.bin --out BURST.wav
           [--carrier 1800] [--level-dbfs -6] [--lead-ms 200] [--tail-ms 200]
           [--service S]
-  gale-tx --waveform 110d ...      refused: there is no 110D transmitter (exit 2)
+  gale-tx --waveform 110b-appc --mode C3200L --in PAYLOAD.bin --out BURST.wav
+  gale-tx --waveform 110d --mode D7S --in PAYLOAD.bin --out BURST.wav
 
 MODE: 75S 75L 150S 150L 300S 300L 600S 600L 1200S 1200L 2400S 2400L 4800S, and the
 Harris modes 600H 1200H. The output is 8000 Hz mono 16-bit PCM: lead silence, the whole
 message (preamble, data, EOM, flush), tail silence. The payload bytes go out LSB first,
 as m110a_rx prints them in hex=, and m110a_rx returns exactly them with eom=1.
 
-Backends, both from the modem source in this repo (third_party/m110-modem):
+Backends from the modem sources in this repo:
   standard modes  m110a_tx_file (tools/m110a_tx/), 48 kHz. Built against the modem at
                   6014ff1 or later it sends the 110A EOM 4B65A5B2 and the 144-bit flush
                   itself (m110a_tx_file --ending answers eom+flush), and gale-tx gives it
@@ -24,7 +25,9 @@ Backends, both from the modem source in this repo (third_party/m110-modem):
                   75 bps Walsh-set waveform, the same EOM, flush and zeros to the
                   interleaver block end as the modem's m110a_tx --mode 75S/75L.
   600H, 1200H     m110a_tx, 48 kHz; it sends its own 110C EOM and flush.
-Both are resampled 48 kHz -> 8 kHz through a 3.4 kHz low-pass FIR.
+  C3200US–C12800US  appc_tx, 48 kHz, with Appendix C EOM and block fill.
+  D0S–D13L      m110d_tx, 48 kHz, with Appendix D EOM and block fill.
+All are resampled 48 kHz -> 8 kHz through a 3.4 kHz low-pass FIR.
 
 --service S tags the burst with the service of the item it carries: a send carries its own
 service (#18 section 2; docs/gale-tx.md, "The service"). --world is read as --service for one
@@ -55,6 +58,11 @@ LIB = os.path.expanduser("~/.local/lib/greybeard-ale")
 TX_FILE = os.environ.get("GALE_M110A_TX_FILE", f"{LIB}/m110a_tx_file")
 HARRIS_TX = os.environ.get("GALE_M110A_TX", f"{LIB}/m110a-build/bin/m110a_tx")
 
+APPD_TX = os.environ.get("GALE_M110D_TX", f"{LIB}/rx-sched/bin/m110d_tx")
+APPC_TX = os.environ.get("GALE_APPC_TX", f"{LIB}/rx-sched/bin/appc_tx")
+APPC_MODE = re.compile(r"C(?:(?:3200|4800|6400|8000|9600)(?:US?|VS|S|M|L|VL)|12800US?)")
+APPD_MODE = re.compile(r"D(?:0[SML]|(?:[1-9]|1[0-3])[USML])")
+
 STANDARD = ("75S", "75L", "150S", "150L", "300S", "300L", "600S", "600L", "1200S", "1200L", "2400S", "2400L",
             "4800S")
 HARRIS = ("600H", "1200H")
@@ -67,7 +75,7 @@ REFUSED = {
 EOM = bytes([0xD2, 0xA6, 0xA5, 0x4D])
 FLUSH = bytes(18)
 TX_RATE, RATE = 48000, 8000
-DEFAULT_CARRIER = 1800.0  # both backends and m110a_rx's default
+DEFAULT_CARRIER = 1800.0  # the modem backends' nominal carrier
 CARRIER_RANGE = (1200.0, 2800.0)  # the 2400-baud main lobe stays inside 0-4 kHz
 
 
@@ -91,11 +99,10 @@ def lowpass_to_8k(x):
     return resample_poly(x, 1, TX_RATE // RATE, window=taps * (TX_RATE // RATE))
 
 
-def first_eom_bit(data):
-    """Bit position of the first EOM in the LSB-first bit stream of data, at any bit offset,
-    as m110a_rx's find_eom searches it; len(data) * 8 when there is none."""
-    bits = np.unpackbits(np.frombuffer(data, dtype=np.uint8), bitorder="little")
-    pat = np.unpackbits(np.frombuffer(EOM, dtype=np.uint8), bitorder="little")
+def first_eom_bit(data, eom=EOM, bitorder="little"):
+    """Bit position of the first EOM at any offset, or len(data) * 8 when there is none."""
+    bits = np.unpackbits(np.frombuffer(data, dtype=np.uint8), bitorder=bitorder)
+    pat = np.unpackbits(np.frombuffer(eom, dtype=np.uint8), bitorder=bitorder)
     if len(bits) < len(pat):
         return len(bits)
     hit = np.flatnonzero((np.lib.stride_tricks.sliding_window_view(bits, len(pat)) == pat).all(1))
@@ -128,9 +135,42 @@ def standard_48k(mode, payload, work, carrier):
         f.write(payload if backend_ends_message() else payload + EOM + FLUSH)
     run([TX_FILE, mode, src, pcm])
     x = np.fromfile(pcm, dtype="<i2").astype(float) / 32768.0
-    if carrier != DEFAULT_CARRIER:  # m110a_tx_file sends at 1800 Hz: shift the analytic signal
+    return shift_carrier(x, carrier)
+
+
+def shift_carrier(x, carrier):
+    if carrier != DEFAULT_CARRIER:
         x = np.real(hilbert(x) * np.exp(2j * np.pi * (carrier - DEFAULT_CARRIER) * np.arange(len(x)) / TX_RATE))
     return x
+
+
+def appc_48k(mode, payload, work, carrier):
+    need(APPC_TX, "appc_tx (the Appendix C transmitter)")
+    src, wav = os.path.join(work, "in.bin"), os.path.join(work, "tx48.wav")
+    with open(src, "wb") as f:
+        f.write(payload)
+    backend_mode = mode[1:] + ("S" if mode.endswith("U") else "")
+    # STANAG 4539 Annex B §4.3.1.1 permits 0–7 AGC blocks; match the RM6 default.
+    run([APPC_TX, "--mode", backend_mode, "--in", src, "--out", wav, "--agc", "1",
+         "--variant", "0", "--out-rate", str(TX_RATE), "--pad-s", "0"])
+    sr, x = wavfile.read(wav)
+    if sr != TX_RATE:
+        raise Failed(f"appc_tx wrote {sr} Hz, expected {TX_RATE}")
+    return shift_carrier(x.astype(float) / 32768.0, carrier)
+
+
+def appd_48k(mode, payload, work, carrier):
+    need(APPD_TX, "m110d_tx (the modem repo's Appendix D transmitter)")
+    src, wav = os.path.join(work, "in.bin"), os.path.join(work, "tx48.wav")
+    with open(src, "wb") as f:
+        f.write(payload)
+    il = "us" if mode[-1] == "U" else mode[-1].lower()
+    run([APPD_TX, "--wid", mode[1:-1], "--interleaver", il, "--in", src,
+         "--rate", str(TX_RATE), "-o", wav])
+    sr, x = wavfile.read(wav)
+    if sr != TX_RATE:
+        raise Failed(f"m110d_tx wrote {sr} Hz, expected {TX_RATE}")
+    return shift_carrier(x.astype(float) / 32768.0, carrier)
 
 
 def harris_48k(mode, payload, work, carrier):
@@ -151,13 +191,24 @@ def build(a):
     if service is not None and (not SERVICE_NAME.match(service) or service in NOT_SERVICES):
         raise Refused("--service: a service's name (a-z, 0-9 and -, starting with a letter, at most 16; "
                       "never both)")
-    if a.waveform == "110d":
-        raise Refused("110D is not supported: the modem repo (pennington_m110a_demod) has a 110D "
-                      "receiver (m110d_rx) and no 110D transmitter")
     mode = (a.mode or "").upper()
-    if not mode:
+    appc = a.waveform == "110b-appc"
+    appd = a.waveform == "110d"
+    voice = getattr(a, "digital_voice", False)
+    wid, il = getattr(a, "wid", None), getattr(a, "interleaver", None)
+    if appd:
+        if voice or (mode and (wid is not None or il is not None)):
+            raise Refused("110D requires --mode or --wid and --interleaver, without --digital-voice")
+        if not mode and wid is not None and il is not None:
+            mode = f"D{wid}{il}"
+        if not APPD_MODE.fullmatch(mode):
+            raise Refused("choose D<wid><U|S|M|L>, WID 0..13 (WID 0 has no U)")
+    elif appc:
+        if voice or wid is not None or il is not None or not APPC_MODE.fullmatch(mode):
+            raise Refused("choose an Appendix C mode C<rate><US|VS|S|M|L|VL> (12800 only US)")
+    elif not mode:
         raise Refused("--mode is required for --waveform 110a")
-    if getattr(a, "digital_voice", False):
+    elif voice:
         if mode not in DIGITAL_VOICE:
             raise Refused(f"choose a digital voice mode: {' '.join(DIGITAL_VOICE)}")
     elif mode in REFUSED:
@@ -177,9 +228,10 @@ def build(a):
         raise Refused(f"cannot read --in: {e.strerror}: {a.inp}")
     if not payload:
         raise Refused(f"empty payload: {a.inp}")
-    at = first_eom_bit(payload + EOM)
+    eom = bytes.fromhex("4b65a5b2") if appd else EOM
+    at = first_eom_bit(payload + eom, eom, "big" if appd else "little")
     if at < 8 * len(payload):
-        raise Refused(f"the payload holds the 110A EOM bit pattern at bit {at}; the receiver would end the "
+        raise Refused(f"the payload holds the {a.waveform.upper()} EOM bit pattern at bit {at}; the receiver would end the "
                       "message there")
 
     out_dir = os.path.dirname(os.path.abspath(a.out))
@@ -187,7 +239,9 @@ def build(a):
         raise Refused(f"no such directory for --out: {out_dir}")
     # Scratch beside the output: never a shared temp directory.
     with tempfile.TemporaryDirectory(prefix=".gale-tx.", dir=out_dir) as work:
-        x48 = (harris_48k if mode in HARRIS else standard_48k)(mode, payload, work, a.carrier)
+        backend = {"110b-appc": appc_48k, "110d": appd_48k}.get(
+            a.waveform, harris_48k if mode in HARRIS else standard_48k)
+        x48 = backend(mode, payload, work, a.carrier)
         y = lowpass_to_8k(x48)
         peak = np.max(np.abs(y))
         if not peak > 0:
@@ -210,12 +264,12 @@ def build(a):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="gale-tx", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--waveform", required=True, choices=("110a", "110d"))
-    ap.add_argument("--mode", help="110A mode, e.g. 2400S, 600L, 1200H")
+    ap.add_argument("--waveform", required=True, choices=("110a", "110d", "110b-appc"))
+    ap.add_argument("--mode", help="mode, e.g. 2400S, 1200H, D7S or C3200L")
     ap.add_argument("--digital-voice", action="store_true",
                     help="enable 110D Table XI digital voice designations on the serial-tone bearer")
-    ap.add_argument("--wid", type=int, help="110D waveform ID (110D is refused)")
-    ap.add_argument("--interleaver", choices=("S", "M", "L", "VL"), help="110D interleaver (110D is refused)")
+    ap.add_argument("--wid", type=int, help="110D waveform ID (0..13)")
+    ap.add_argument("--interleaver", type=str.upper, choices=("U", "S", "M", "L"), help="110D interleaver")
     ap.add_argument("--in", dest="inp", required=True, metavar="PAYLOAD.bin")
     ap.add_argument("--out", required=True, metavar="BURST.wav")
     ap.add_argument("--carrier", type=float, default=DEFAULT_CARRIER, help="Hz (default 1800)")

@@ -30,7 +30,10 @@ the summary.
   own tests (`tests/test_agent_walk_run.py`, `tests/test_agent_walk_tiers.py`). On a fresh tree with
   no `node_modules` it runs `npm ci` first.
 - **T1** takes no flag. It first finds or makes every input it needs (`tools/t1_inputs.py`), then
-  builds gale-web's `dist/`, starts one `appliance-core --loopback-pair` here (A on web 4101 and
+  runs two gates on its modem programs: the Appendix A transmit loopback (`tests/test_appa_tx.py`,
+  `docs/appa-tx.md`) and 110D WID 0 on ITU Poor at its Table D-LXIV value, -1 dB, with the Long
+  interleaver and a 20-super-frame preamble, every bit right (`tests/test_m110d_wid0_poor.py`, #23).
+  Then it builds gale-web's `dist/`, starts one `appliance-core --loopback-pair` here (A on web 4101 and
   API 4110, B on 4102 and 4111), runs the round trip's T1 tests on it, and then runs the round trip
   on the controller stand (`tests/rt_stand.py`). Last it runs the reply-windows stand: the same two
   stations with the 5066 air on the Appendix A transmitters' simulated audio, its round trip, then the
@@ -43,7 +46,7 @@ the summary.
   | Playwright browser | `GALE_CHROME` (a browser binary) | the browser the installed Playwright drives (`chromium-headless-shell`), in `PLAYWRIGHT_BROWSERS_PATH` (default `.t/pw`), installed there; its program goes to the stand's pages as `GALE_T1_BROWSER` |
   | appliance-core binary | `--core BIN` or `GALE_CORE_BIN` | built from phoenix_nest_mars at `saga/feat/appliance-core`, fetched first, and kept in `.t/t1/core/<commit>` |
   | services fixtures | `--services-from DIR` or `GALE_CORE_SERVICES` | that core commit's `src/appliance-core/tests/fixtures/services`, kept beside its binary |
-  | modem programs (`m110_lan`, `m110a_tx_file`) | `--modem-bin DIR` or `GALE_MODEM_BIN`: DIR holds them, or DIR/bin does (`tests/rt_stand.py build DIR` makes DIR/bin) | built from this tree's `third_party/m110-modem` and kept in `.t/t1/modem/<key>/bin` |
+  | modem programs (`m110_lan`, `m110a_tx_file`; the WID 0 gate needs `m110d_tx`, `m110d_chan` and `m110d_rx` too) | `--modem-bin DIR` or `GALE_MODEM_BIN`: DIR holds them, or DIR/bin does (`tests/rt_stand.py build DIR` makes DIR/bin) | built from this tree's `third_party/m110-modem` and kept in `.t/t1/modem/<key>/bin` |
 
   **Which core.** T1 runs the core `tests/ci.sh` tests: `saga/feat/appliance-core`, the default of
   `tests/ci.py`, fetched into `/home/rayven/phoenix_nest_mars` (`CI_CORE_REPO`) before every run.

@@ -1,0 +1,47 @@
+PAGE GUIDE-ASK
+TITLE Ask for help
+KIND topic
+SCREENS GUIDE-ASK
+HELP Enter ask  Esc leave the box  Left Right topic  N new  1-9 pick
+KEY Enter Asks the question you typed. Outside the box: back to the box.
+KEY Esc Leaves the box. Then Left and Right change topic.
+KEY Left Goes to the topic before. From the first topic it lands on Ask.
+KEY 1-9 Picks a numbered choice the help offers.
+KEY N Starts a new conversation.
+SEE MAIN START TRAINING
+BEGIN_TEXT
+Ask is the last topic in GUIDE. Press ? or F1 on any screen, then Left
+from the first topic.
+
+Type your question and press Enter. The box shows waiting. An answer can
+take some minutes.
+
+The answer comes from a help agent. It reads the station's program code and
+these guide pages. It only answers. It never operates the station: it sends
+nothing, keys nothing and changes nothing.
+
+What it sees: the screen's interface text (titles, labels, key hints) and
+the ids of its parts. It never sees message text, keys, recordings,
+frequencies or calls.
+
+If your question is unclear, the answer offers numbered choices. Press 1 to
+9 to pick one. Or type a new question. Enter, outside the box, goes back to
+the box to ask more in the same conversation. N starts a new conversation.
+Leaving GUIDE starts fresh: the conversation is not kept.
+
+When the answer points at parts of the screen you came from, Esc goes back
+to that screen with them outlined and numbered. Esc again clears them.
+
+"Help cannot be reached from this station now" means the station has no
+network or the help is down. Try again later. "Help cannot answer this
+question" means it refused: ask it in other words.
+
+In training, Ask still reads the real station's facts. Your practice
+traffic is not what it sees.
+END
+BEGIN_EXAMPLE
+You are on the In Box and cannot find how to mark a message processed.
+Press ?, then Left from the first topic to reach Ask. Type "how do I mark a
+message processed" and press Enter. When the answer comes, Esc goes back to
+the In Box with the part it names outlined and numbered.
+END

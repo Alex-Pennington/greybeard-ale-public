@@ -112,8 +112,8 @@ SEV_ORDER = {"high": 0, "medium": 1, "low": 2, "info": 3}
 # ----------------------------------------------------------------------------------------------------------
 STANDARDS = {
     # The AM 6 set first, ahead of the generic ACPs. library 'munin' = read in place on
-    # munin ~/claude/references (not re-verifiable by --verify-standards). Marked FOUO ones are cited by title, annex,
-    # section and page, with no text quoted, and carry no frequency or call sign.
+    # munin ~/claude/references (not re-verifiable by --verify-standards). Marked FOUO ones are cited by locator only (title, annex,
+    # section and page) after the public source for the point, with no text quoted, and carry no frequency or call sign.
     "AM6-ADDR": dict(
         doc="AM 6 Net Plan (final, 4 Jan 2021)", library="munin", path="AM 6 Net Plan final 4 Jan 2021.pdf",
         section="2.1.4 Automatic Link Establishment (ALE) in the HF WAN", pdf=6, printed="2",
@@ -136,7 +136,7 @@ STANDARDS = {
         path="AM 6 Net Plan Annex G MARS Global Address Book 11 FEB 2020.pdf",
         section="the address table: columns RI, ALE address, call sign", pdf=1, printed="1", quote=""),
     "AM6-SERIAL": dict(
-        doc="AM 6 Net Plan Annex J, Message Procedures (Mar 2016; FOUO, cited by title)", library="munin",
+        doc="AM 6 Net Plan Annex J, Message Procedures (Mar 2016; FOUO, locator only: the public basis is ACP 127(G) para 129)", library="munin",
         path="AM 6 FOUO Net Plan Annex J Message  Procedures MAR2016.pdf",
         section="J.1.5 Multiple Page Messages", pdf=5, printed="J-4",
         quote=""),
@@ -292,7 +292,7 @@ WHERE = [
     dict(screen="MSG-COMPOSE", label=r"^Serial$", kind="core-step",
          where="assigned by the core when the message is sent (the row says 'the next one, taken when it is sent')",
          anchors=[(S + "Compose.tsx", r'data-testid="shown-serial"'), (S + "Compose.tsx", r"Filled in for you \(shown, not asked\)")],
-         std=["AM6-SERIAL", "ACP127-SERIAL"], std_effect="fixed",
+         std=["ACP127-SERIAL", "AM6-SERIAL"], std_effect="fixed",
          purpose="shows the operator what the core will fill in, so they do not type it", suggestion=""),
     dict(screen="MSG-COMPOSE", label=r"^(Date-time group)$", kind="core-step",
          where="stamped by the core when the message is sent (row: 'stamped by the core when it is sent')",

@@ -55,7 +55,8 @@ read once at start. An order whose service has no table is refused. gale-key's o
 MAX_KEY_CAP_S and MAX_KEY_PER_HOUR (and the host file's max-key-s and key-per-hour, at most those),
 apply on top of the table's. key-per-hour = off in the host file turns every hourly key cap off, gale-key's own
 and the service tables' keys_per_hour: the dev stations, keying into dummy loads (Alex, 2026-12-07: "during dev
-there is no key limit on dummy loads"). max-key-s and every other gate stay.
+there is no key limit on dummy loads"). Independently, max-key-s = off lifts the table, host and hard time caps.
+The playback deadline then follows the measured audio length plus KEY_MARGIN_S.
 
 The operator's y is checked in the kiosk and the core (Alex, lean SIS, #18 D11 and D13): the
 controller orders an operator's air key (kind air, control local) with no token, and gale-key runs
@@ -105,7 +106,7 @@ interval_s - margin_s since the last ID, on every final key, and on the first ke
 
 The watchdog, the bounded unkey and the maximum key time are those of stage 6a: while keyed every
 catchable signal is blocked and taken in the wait loop, which unkeys; PTT off has a 1 s budget;
-the key time is capped (the table's max_key_s, inside max-key-s and MAX_KEY_CAP_S). The watchdog is
+unless max-key-s = off the key time is capped (the table's max_key_s, inside max-key-s and MAX_KEY_CAP_S). The watchdog is
 a separate process in its own session, started before PTT on, holding a duplicate of the PTT
 port's file descriptor (it never opens the port: an open would raise both lines). If the service
 ends without telling it "unkeyed", or the maximum key time plus 2 s passes, it clears both lines.
@@ -186,7 +187,7 @@ import radio_mode  # noqa: E402
 # The service tables (Network management): the one loader, docs/services.md.
 import services  # noqa: E402
 FREQ_RANGE_HZ = (1_800_000, 29_999_990)  # HF only, the FT-897D's (OM p.65)
-MAX_KEY_CAP_S = 120.0  # no setting and no table raises the key time above this
+MAX_KEY_CAP_S = 120.0  # upper bound for a numeric max-key-s
 KEY_MARGIN_S = 1.0  # the audio must end this long before the maximum key time
 PTT_SETTLE_S = 0.05  # PTT on, then this, then the audio starts (gale-tx adds 200 ms lead silence); the PTT lead
 SEND_BUDGET_S = 1.0
@@ -223,7 +224,7 @@ LABEL_RE = radio_mode.LABEL_RE
 ADDRESS_RE = re.compile(r"^[A-Z0-9@]{1,15}$")
 CONTROLS = ("automatic", "local")
 MAX_KEY_PER_HOUR = 120  # no setting and no table raises the cap above this
-KEY_CAP_OFF = "off"  # the host file's key-per-hour = off: no hourly key cap (the dev stations)
+KEY_CAP_OFF = "off"  # turn off the corresponding cap on a dev station
 ID_FORMS = ("cw",)  # the station ID forms gale-key can make
 # The operator's y, enforced where the send happens: a key needs a one-shot token from "prepare",
 # bound to the item, spent on use, good for CONFIRM_TTL_S and not before CONFIRM_MIN_S.
@@ -1420,6 +1421,7 @@ def key_and_play(o, ptt, wav48, seconds, log, fields):
     old_stops = {s: signal.signal(s, signal.SIG_IGN) for s in _STOPS}
     old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, BLOCKED)
     player, reason, code, t0, ok, keyed = None, "played", EXIT_OK, None, False, False
+    played_mono, audio_done, audio_end, unkeyed_at = None, False, None, None
     previous_writer, writer, record, queued = log.writer, None, None, False
     cut_by = []  # the signal that cut the key, if one did: the service stops after it
     try:
@@ -1432,6 +1434,8 @@ def key_and_play(o, ptt, wav48, seconds, log, fields):
         _test_hook("before-ptt", wd)
         gate = getattr(o, "rlsu_gate", None)
         not_ready = gate() if gate is not None else None
+        if not not_ready and getattr(o, "alt_taken", False):
+            cmd[-1] = o.alt_wav   # the traffic listen read occupied: CONTINUE, NO_TRAF_CHAN, the same length
         not_ready = not_ready or ptt.ready()
         if st is not None:
             st.mark("ptt_ready")
@@ -1478,6 +1482,15 @@ def key_and_play(o, ptt, wav48, seconds, log, fields):
             while player.poll() is None:
                 if getattr(o, "start_up", None) is None and time.monotonic() - played_mono < DEVICE_START_WAIT_S:
                     o.start_up = device_start_up(o.device, player.pid, o.played_start, played_mono)
+                # The last sample has left the card at the card's start plus the audio's length (the player
+                # drains ~100 ms after it, and the key must not): the player's start stands in when the card's
+                # start was not read, but only once the wait for it is over (MIL-STD-188-141B 5.3.5.2).
+                su = getattr(o, "start_up", None)
+                if isinstance(su, float) or time.monotonic() - played_mono >= DEVICE_START_WAIT_S:
+                    audio_end = played_mono + (su if isinstance(su, float) else 0.0) + seconds
+                    if time.monotonic() >= audio_end:
+                        audio_done = True
+                        break
                 if o.unkey_poll():
                     reason, code = "cut: an unkey request", EXIT_CUT
                     break
@@ -1497,12 +1510,13 @@ def key_and_play(o, ptt, wav48, seconds, log, fields):
                 if bad:
                     reason, code = f"cut: {bad}", EXIT_CUT
                     break
-                got = signal.sigtimedwait(BLOCKED, 0.01)
+                wait_s = 0.01 if audio_end is None else max(0.0, min(0.01, audio_end - time.monotonic()))
+                got = signal.sigtimedwait(BLOCKED, wait_s)
                 if got is not None:
                     reason, code = f"cut: {sig_name(got.si_signo)}", EXIT_CUT
                     cut_by.append(got.si_signo)
                     break
-            if code == EXIT_OK and player.returncode != 0:
+            if code == EXIT_OK and not audio_done and player.returncode != 0:
                 tail = (player.stderr.read().decode("utf-8", "replace").strip().splitlines() or ["no message"])[-1]
                 reason, code = f"player exited {player.returncode}: {tail[:160]}", EXIT_CUT
     except BaseException as e:  # noqa: BLE001 - anything while keyed ends in the unkey below
@@ -1521,6 +1535,7 @@ def key_and_play(o, ptt, wav48, seconds, log, fields):
             ok, tries, last = unkey(ptt)
         except BaseException:  # noqa: BLE001
             ok = False
+        unkeyed_at = time.monotonic()
     keyed_s = round(time.monotonic() - t0, 3) if (t0 is not None and keyed) else 0.0
     try:
         if ok or not keyed:
@@ -1545,8 +1560,10 @@ def key_and_play(o, ptt, wav48, seconds, log, fields):
         if keyed:
             log_unkey(log, ok, tries, last)  # after the watchdog was told, never before
             post = getattr(o, "steps_post", None)
+            # unkey_after_audio_s: the unkey's end after the audio's end at the card (negative: before it, a cut).
+            after = round(unkeyed_at - audio_end, 3) if (audio_end is not None and unkeyed_at is not None) else None
             log.write("key-down", reason=reason, keyed_s=keyed_s, unkey="sent" if ok else "FAILED",
-                      exit=code, ptt=ptt.method, **(post.fields("t_post_ms") if post is not None else {}), **fields)
+                      exit=code, ptt=ptt.method, unkey_after_audio_s=after, **(post.fields("t_post_ms") if post is not None else {}), **fields)
         else:
             log.write("failed", reason=reason, **(st.fields() if st is not None else {}), **fields)
     except BaseException:  # noqa: BLE001
@@ -1643,13 +1660,14 @@ class HostConf:
         if not UNIT_RE.fullmatch(self.controller_unit):
             raise Refused(f"host file {path}: controller-unit is a systemd unit name ending .service")
         try:
-            self.max_key_s = float(g("max-key-s", MAX_KEY_CAP_S))
+            limit = g("max-key-s", MAX_KEY_CAP_S)
+            self.max_key_s = None if limit == KEY_CAP_OFF else float(limit)
             # None: key-per-hour = off, no hourly key cap at all (the dev stations; module docstring)
             kph = g("key-per-hour", str(MAX_KEY_PER_HOUR))
             self.key_per_hour = None if kph == KEY_CAP_OFF else int(kph)
         except ValueError:
-            raise Refused(f"host file {path}: max-key-s is a number, key-per-hour a number or {KEY_CAP_OFF}")
-        if not 0 < self.max_key_s <= MAX_KEY_CAP_S:
+            raise Refused(f"host file {path}: max-key-s and key-per-hour each take a number or {KEY_CAP_OFF}")
+        if self.max_key_s is not None and not 0 < self.max_key_s <= MAX_KEY_CAP_S:
             raise Refused(f"host file {path}: max-key-s more than 0, at most {MAX_KEY_CAP_S:g}")
         if self.key_per_hour is not None and not 0 <= self.key_per_hour <= MAX_KEY_PER_HOUR:
             raise Refused(f"host file {path}: key-per-hour 0 to {MAX_KEY_PER_HOUR}, or {KEY_CAP_OFF}")
@@ -2251,6 +2269,8 @@ class Service:
 
     @staticmethod
     def max_key_s(hc, table):
+        if hc.max_key_s is None:
+            return None
         return min(hc.max_key_s, float(table["keying"]["max_key_s"]), MAX_KEY_CAP_S)
 
     def cap_used(self, now, service=None):
@@ -2558,7 +2578,7 @@ class Service:
                 return "the ID call changed"
         return None
 
-    def rlsu_gate(self, schedule, claim):
+    def rlsu_gate(self, schedule, claim, o=None):
         """After waveform and watchdog preparation, wait for the controller's go before PTT: from the reply's target
         less the PTT lead, ask (rx_radio, rlsu_reply) until it answers ready or the latest start less the lead has
         passed. The controller's go holds the frame, its claim and the ale grant; the traffic listen is reported with
@@ -2580,6 +2600,8 @@ class Service:
             if isinstance(reply.get("listen"), dict):
                 listen = reply["listen"]
             if reply.get("ready") is True and time.time() < stop:
+                if o is not None:
+                    o.alt_taken = bool(reply.get("busy")) and o.alt_wav is not None
                 return None
             time.sleep(0.01)
         return "RLSU reply missed its PTT deadline" + rlsu_listen_text(listen)
@@ -2899,7 +2921,7 @@ class Service:
         if sid is None or p["call"] is None:
             return False
         last = self.last_id.get(p["service"])
-        if p["id_due"] or p["final"] or last is None:
+        if p["id_due"] or p["final"] or last is None or p["max_key_s"] is None:  # no bound on the next key
             return True
         return (now - last) + seconds + p["max_key_s"] + KEY_MARGIN_S >= sid["interval_s"] - sid["margin_s"]
 
@@ -2930,7 +2952,7 @@ class Service:
         if id_audio is not None:
             x = np.concatenate([x, id_audio])
         seconds = x.size / OUT_RATE
-        if seconds + KEY_MARGIN_S > p["max_key_s"]:
+        if p["max_key_s"] is not None and seconds + KEY_MARGIN_S > p["max_key_s"]:
             raise Refused(f"the audio{' with the ID' if id_audio is not None else ''} lasts {seconds:.1f} s; with "
                           f"the {KEY_MARGIN_S:g} s margin that is over the maximum key time {p['max_key_s']:g} s")
         d = self.hc.keyed_dir
@@ -2942,7 +2964,7 @@ class Service:
 
     def key(self, req, peer_uid, peer_pid=None):
         """_key, then the 48 kHz copy it played is removed, keyed or not."""
-        self.made_wav = None
+        self.made_wav = self.made_alt = None
         try:
             rep = self._key(req, peer_uid, peer_pid)
             if req.get("kind") == "first" and rep.get("kind") == "first":
@@ -2959,12 +2981,13 @@ class Service:
                                                        "recorded")
             return rep
         finally:
-            if self.made_wav:
-                try:
-                    os.unlink(self.made_wav)
-                except OSError:
-                    pass
-                self.made_wav = None
+            for made in (self.made_wav, self.made_alt):
+                if made:
+                    try:
+                        os.unlink(made)
+                    except OSError:
+                        pass
+            self.made_wav = self.made_alt = None
 
     def ale_answer_check(self, req, standing, table):
         """The ale grant covers one key only (Alex, 2026-11-30): the answer to an individual 2G ALE
@@ -3028,7 +3051,7 @@ class Service:
         tok = req.get("token")
         entry = self.tokens.pop(tok, None) if isinstance(tok, str) else None  # spent here, used or not
         standing = req.get("standing")
-        digest = None
+        digest = alt48 = None
         schedule = req.get("rlsu_reply")
         try:
             if schedule is not None:
@@ -3038,6 +3061,13 @@ class Service:
                         not time.time() < schedule["latest"] < time.time() + 2 or
                         not 0 < schedule["latest"] - schedule["target"] < 0.1):
                     raise Refused("invalid RLSU reply schedule")
+                alt = schedule.get("alt")
+                if alt is not None and (not isinstance(alt, dict) or set(alt) != {"wav", "wav_sha256"}
+                                        or not isinstance(alt["wav"], str)
+                                        or not isinstance(alt["wav_sha256"], str)
+                                        or not SHA256_RE.fullmatch(alt["wav_sha256"])
+                                        or os.path.dirname(alt["wav"]) != os.path.dirname(str(req.get("wav")))):
+                    raise Refused("invalid RLSU reply alternative")
             if standing is not None:
                 if tok is not None:
                     raise Refused("a key carries a token or names a standing grant, not both")
@@ -3100,6 +3130,20 @@ class Service:
             wav48, seconds, peak, id_sent = self.audio(p, data, now)
             steps.mark("wav_write")  # the 48 kHz audio, with the ID when due, written for the player
             fields["id_sent"] = id_sent
+            if schedule is not None and schedule.get("alt"):
+                # The reply the traffic listen selects when it reads occupied (CONTINUE, NO_TRAF_CHAN): bound by its own
+                # sha256 like the order's WAV, converted now, played in place of it if the go says busy.
+                alt = schedule["alt"]
+                p_alt = dict(p, src=dict(p["src"], wav=alt["wav"]))
+                data_alt, digest_alt = self.item(p_alt)
+                if digest_alt != alt["wav_sha256"]:
+                    raise Refused("the alternative WAV is not the one the order names: its sha256 is not the "
+                                  "alternative's wav_sha256; not keyed")
+                main48 = self.made_wav
+                alt48, seconds_alt, _peak, _id = self.audio(p_alt, data_alt, now)
+                self.made_alt, self.made_wav = alt48, main48
+                if abs(seconds_alt - seconds) > 0.05:
+                    raise Refused("the alternative reply is not as long as the reply: not keyed")
         except Interlock as e:
             self.log.write("refused", reason=str(e), **steps.fields(), **fields)
             return {"ok": False, "exit": EXIT_INTERLOCK, "reason": str(e), "keyed": False, "sha256": digest}
@@ -3122,10 +3166,12 @@ class Service:
             self.log.write("refused", reason=why, **steps.fields(), **fields)
             return dict(out, ok=False, exit=EXIT_REFUSED, reason=why)
         ptt = LinePtt(self.port, p["method"])
-        o = argparse.Namespace(max_key_s=p["max_key_s"], device=device, tx_dir=self.hc.state_dir, port=self.port,
+        limit = p["max_key_s"] if p["max_key_s"] is not None else seconds + KEY_MARGIN_S
+        o = argparse.Namespace(max_key_s=limit, device=device, tx_dir=self.hc.state_dir, port=self.port,
+                               alt_wav=alt48, alt_taken=False,
                                recheck=lambda st=None: self.recheck(p, st), unkey_poll=self.unkey_poll,
                                played_start=None, start_up=None, ptt_on=None, steps=steps,
-                               rlsu_gate=(lambda: self.rlsu_gate(schedule, p["claim"])) if schedule else None)
+                               rlsu_gate=(lambda: self.rlsu_gate(schedule, p["claim"], o)) if schedule else None)
         self.cpu_activity_keys += 1
         self.keyed = True
         try:

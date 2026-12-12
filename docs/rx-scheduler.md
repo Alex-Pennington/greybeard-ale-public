@@ -934,10 +934,13 @@ tune and the recording go on. The designator is never logged.
 **The keyed guard** (Alex: "Keep the guard"). Before each tune, gale-rx sends `{"cmd":"status"}`
 to gale-key's socket, `/run/gale-key/key.sock` (`gale-key-socket`). It defers the tune when the
 answer says `"keyed": true` (log `tune-deferred`, "tune deferred: keyed"), and also on no
-answer within 1 s, a missing socket or any error ("gale-key not answering"). It asks once,
-with no recheck loop: a deferred tune is tried again at the next scheduled tune point, when the
-schedule's target changes. Until then the radio stays where it was. Until gale-key is installed
-and running, every tune is deferred. The station controller's claim is the arbiter between the
+answer within 1 s, a missing socket or any error ("gale-key not answering"). It asks once per
+tune. A tune deferred because gale-key said "keyed" is tried again at the next scheduled tune
+point, when the schedule's target changes, and until then the radio stays where it was. A tune
+deferred because gale-key did not answer (it is restarting, or not yet up) is asked again every
+2 s (`GUARD_RETRY_S`), by the same one question, until gale-key answers: the park is not left
+untuned after a restart in which gale-rx came up before gale-key (the deferral is logged once).
+Until gale-key is installed and running, every tune is deferred. The station controller's claim is the arbiter between the
 schedule and a send (`docs/station-controller.md`): while a claim holds the radio no schedule tune
 moves it, and a tune deferred by a claim is applied as soon as the claim is released. The keyed
 guard stays as a second gate until gale-key takes orders only from the controller.
@@ -1009,7 +1012,7 @@ Nothing here enters a repo, a log excerpt or a message.
 | `schedule-host`, `schedule-path`, `schedule-refresh-h` | `gangleri`, `greybeard-ale/local`, 6 | `schedule-host = local` copies the same files by file, not scp, from `schedule-path` (absolute, or under the home directory): gale-rx on Gangleri |
 | `min-free-gb`, `disk-check-s`, `health-every-s` | 10, 60, 3600 | |
 | `decode`, `m110a-offsets`, `m110a-max-message-s` | yes, `0,-50,50,-100,100`, 300 | `decode = no` decodes nothing, not even the recordings queued at start |
-| `recorded-decode-worker` | `no` | Set to `yes` to hand opted-in services' settled recordings to [the recording worker](recorded-decode-worker.md). Requires the RX event writer. |
+| `recorded-decode-worker`, `recorded-decode-services` | `no`, empty | `yes` hands the settled recordings of the services whose table says `overflow_engine: true`, and of the services named in `recorded-decode-services` (names, space or comma separated), to [the recording worker](recorded-decode-worker.md). Requires the RX event writer. Both stations' maps set `yes` and name the amateur service, whose table keeps its scan windows local. |
 | `ale-offsets-net`, `ale-offsets-park`, `backlog-h` | empty (ale-rx's own), `0`, 12 | |
 | `decode-unit` | `gale-rx-decode` | the decoder's own user unit (section 4); `none` runs it as gale-rx's child |
 | `decode-memory-high`, `decode-memory-max` | `4G`, `6G` | the decode unit's `MemoryHigh` and `MemoryMax` (section 4): a whole number with an optional `K`, `M`, `G` or `T` (1024-based, as systemd reads them), each at least 1G, high no more than max; anything else makes `run` refuse to start (exit 2) |
@@ -1019,6 +1022,7 @@ Nothing here enters a repo, a log excerpt or a message.
 | `claim-max-s`, `send-wait-s` | 120, 60 | the longest claim on a radio (at most gale-key's 120 s cap) and the longest a standing send waits for one |
 | `bin-dir`, `work-dir` | `~/.local/lib/greybeard-ale/rx-sched/bin`, see section 4 | |
 | `rx-status-every-s`, `cat-retry-s` | 60, 30 | |
+| `frontend-set` | `yes` | `yes`: after the first CAT open gale-rx sets the radio's front end (IPO, ATT, NB, AGC on) by the EEPROM write, and tries again every 60 s until it holds (`tools/frontend_set.py`, issue #116; `docs/yaesu-cat-undocumented.md`, "Setting the front end"). `no` only for the unit tests |
 | `store` | `/srv/greybeard-store` | the data store's mount point (section 7a); absolute, not `/` |
 | `terminal` | empty: this host's short name | the store's `greybeard-ale/<terminal>/` folder |
 | `unit-spool` | empty: `PRIVATE/unit-tx` | where the controller writes a radio head's bursts for draws-send (0700). On Har the map's key line sets the RAM outbox's `/run/greybeard/tx/unit-tx` (issue #98; `docs/gale-tx.md`, "Outgoing audio in RAM"). Outgoing audio only: recordings never go there |
@@ -1058,7 +1062,7 @@ schedule drives (`rx897` on Gangleri, `rx857draws` on Har; `docs/station-control
 minutes after its segment closes. The recorder's loop never touches the store's path: not its
 mount, its folders or its files. A store that stalls therefore never holds up the capture.
 
-With `recorded-decode-worker = yes`, a service with `receive.overflow_engine = true` sends a
+With `recorded-decode-worker = yes`, a service with `receive.overflow_engine = true`, or named in `recorded-decode-services`, sends a
 closed, settled FLAC and sidecar to the store before decoding. The mover puts the verified
 source digest in `decode_pending`. The capture listing records completion. A stopped worker
 leaves the recording queued on the store. The live controller continues to process bursts.

@@ -23,11 +23,14 @@ export function encode(cmd: string, fields: Fields = {}): CoreRequest {
   return req;
 }
 
+/** The core waits up to help-timeout-s (330 s by default) for the help runner (docs/api.md, help_ask): wait a little longer. */
+export const HELP_ASK_TIMEOUT_MS = 340_000;
+
 /** Every call gale-web may make. A name not here is never sent; a name the core's contract (core-api.json) lacks does not compile. */
 export const CORE_CALLS = [
   'setup_status', 'setup_station',
   'status', 'training', 'training_status', 'emcon',
-  'guide_help', 'guide_get', 'guide_list', 'guide_start', 'guide_page_get', 'guide_page_put', 'guide_page_reset',
+  'guide_help', 'guide_get', 'guide_list', 'guide_start', 'guide_page_get', 'guide_page_put', 'guide_page_reset', 'help_ask',
   'list', 'pending', 'mark', 'mark_all', 'get', 'qsl', 'export', 'retransmit', 'tag', 'correct',
   'search', 'log', 'activity_counters', 'report',
   'bbs_get', 'bbs_set', 'purge', 'guard_list', 'guard_set', 'alias_list', 'alias_set', 'alias_del',
@@ -57,6 +60,8 @@ export const CORE_CALLS = [
   // the core repo's issue 3): the RX event log and the two receivers' state. Not in the core
   // yet: a core without them answers "unknown cmd", and the screens say "not available".
   'rx_log', 'receivers_status',
+  // The sound card of each radio and its levels (issues #122, #123; the core's docs/api.md "audio_status, audio_set").
+  'audio_status', 'audio_set',
   // Station settings control (the design of 2026-11-26): the core's own calls, in its shapes at
   // appliance-core 18d33ed (docs/api.md). A core without one answers
   // "unknown cmd", and the screen says "not available".
@@ -110,6 +115,14 @@ export const CORE_CALLS = [
 
 export type CoreCall = (typeof CORE_CALLS)[number];
 export type TunerCall = Extract<CoreCall, `tuner_${string}`>;
+
+/**
+ * ale_call_prepare's request (the core's docs/api.md, "ale_call_prepare"). channel: the operator's pick
+ * of one of the service's channels; left out, the controller's send channel. lqa_poll: an individual LQA
+ * poll; lqa_select: the controller picks the channel by LQA. Each only when ale_calls.ale advertises it;
+ * lqa_select and channel are not sent together.
+ */
+export type AleCallPrepare = { service: string; to: string; channel?: string; follow_on?: 'data' | 'voice'; lqa_poll?: boolean; lqa_select?: boolean };
 
 /** docs/ldg-tuner.md 5.6: a client waits at least 30 s; gale-term waits 35. */
 export const TUNER_TIMEOUT_MS = 35_000;
@@ -262,6 +275,9 @@ export function makeApi(t: Transport) {
     guide_page_get: (id: string) => call('guide_page_get', { id }),
     guide_page_put: (text: string) => call('guide_page_put', { text }),
     guide_page_reset: (id: string) => call('guide_page_reset', { id }),
+    // GUIDE's Ask (#167): the question and the screen snapshot (the JSON text of {id, lines, elements}); a follow-up carries the answer's thread, and a picked choice its number; the runner can take minutes
+    help_ask: (question: string, screen: string, follow?: { thread: string; choice?: number }) =>
+      call('help_ask', follow ? { question, screen, thread: follow.thread, ...(follow.choice ? { choice: follow.choice } : {}) } : { question, screen }, HELP_ASK_TIMEOUT_MS),
     // Message list. Omit dir for full message rows with bodies.
     list: (f: { dir?: 'in' | 'out'; mine?: boolean; hide_delivered?: boolean; include_processed?: boolean; limit?: number; after_id?: string }) =>
       call('list', f),
@@ -352,6 +368,8 @@ export function makeApi(t: Transport) {
     // returns the scanner's own reply; none of them transmits.
     scanner_status: () => call('scanner_status'),
     scanner_hold: (f: { window: number; seconds?: number }) => call('scanner_hold', f),
+    audio_status: () => call('audio_status'),
+    audio_set: (f: { radio: string; direction: 'capture' | 'playback'; percent: number; control?: string }) => call('audio_set', f),
     scanner_release: () => call('scanner_release'),
     scanner_record: (f: { channel: string; seconds: number }) => call('scanner_record', f),
     // service: one service's word log (the core's docs/api.md "word_feed"); none: the station's own log.
@@ -497,7 +515,7 @@ export function makeApi(t: Transport) {
     ale_calls: () => call('ale_calls', undefined, ALE_READ_TIMEOUT_MS),
     // channel: the operator's pick of one of the service's channels (BOOK picks the channel; Alex, 2026-12-01;
     // MIL-STD-188-141B A.5.5.2.3); left out, the controller's send channel.
-    ale_call_prepare: (f: { service: string; to: string; channel?: string; follow_on?: 'data' | 'voice' }) => call('ale_call_prepare', f, ALE_READ_TIMEOUT_MS),
+    ale_call_prepare: (f: AleCallPrepare) => call('ale_call_prepare', f, ALE_READ_TIMEOUT_MS),
     ale_call_confirm: (f: { prepare_id: string; confirm: 'Y' }) => call('ale_call_confirm', f, ALE_ACT_TIMEOUT_MS),
     ale_call_cancel: (prepareId: string) => call('ale_call_cancel', { prepare_id: prepareId }),
     ale_call_release: (claim: string) => call('ale_call_release', { claim }, ALE_ACT_TIMEOUT_MS),

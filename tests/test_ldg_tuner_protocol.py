@@ -87,6 +87,7 @@ class FakeGaleRx:
 
     def __init__(self, ev, d, line, smeter=None, old=False):
         self.ev, self.line, self.old = ev, line, old
+        self.frontend = None  # the answer to {"cmd":"frontend"} (issue #116); None: set, nothing written
         self.smeter = smeter or (lambda ch, ant, n2: QUIET[ant])
         self.path = os.path.join(d, "ctl.sock")
         self.channel, self.held, self.seq = None, set(), 0
@@ -110,6 +111,8 @@ class FakeGaleRx:
                 {"label": "03DALE", "service": "amateur", "mode": "USB"},
                 {"label": "14BALE", "service": "amateur", "mode": "USB"},
                 {"label": "HFN-3", "service": "mars", "mode": "USB"}]}
+        if cmd == "frontend":
+            return self.frontend or {"ok": True, "radio": "ft897d", "written": [], "vfo": "A"}
         if cmd == "rx_status":
             if self.old:
                 return {"ok": False, "reason": "unknown request", "error": "unknown request"}
@@ -309,6 +312,33 @@ class Exits(Base):
         self.assertNotIn("step_prepare", self.ev.what("core"))
         self.assertIn("protocol: refused before keying; exit 2", self.out)
         self.assert_clean_output()
+
+    def test_the_front_end_is_set_first_and_a_failure_stops_before_anything_keys(self):
+        """Issue #116: {"cmd":"frontend"} before the preconditions. A read that fails refuses (exit 2), a pair that still
+        differs after its write fails (exit 1); neither reaches the tuner, a claim or a key."""
+        for name, rep, code, text in (
+                ("read", {"ok": False, "code": "read", "reason": "no usable answer at 0148"}, tp.EXIT_REFUSED,
+                 "FAIL pre front end: no usable answer at 0148"),
+                ("refused", {"ok": False, "code": "refused", "reason": "the radio is in memory mode"}, tp.EXIT_REFUSED,
+                 "FAIL pre front end: the radio is in memory mode"),
+                ("not-applied", {"ok": False, "code": "not-applied", "reason": "0148 IPO/ATT: read 20"}, tp.EXIT_FAIL,
+                 "FAIL pre front end: 0148 IPO/ATT: read 20")):
+            with self.subTest(name):
+                self.setUp()
+                self.station()
+                self.rx.frontend = rep
+                self.assertEqual(self.run_protocol(), code, self.out)
+                self.assertIn(text, self.out)
+                self.assertEqual(self.sent(), [], "nothing reached the tuner")
+                self.assertNotIn("claim", self.ev.what("ctl"))
+                self.assertNotIn("step_prepare", self.ev.what("core"))
+                self.assertIsNone(self.carrier.start)
+
+    def test_the_front_end_pairs_written_are_reported_on_a_pass(self):
+        self.station()
+        self.rx.frontend = {"ok": True, "radio": "ft897d", "vfo": "A", "written": [{"addr": "0148"}, {"addr": "006A"}]}
+        self.assertEqual(self.run_protocol(), tp.EXIT_OK, self.out)
+        self.assertIn("PASS pre front end: read, 2 pair(s) written (0148, 006A), read again", self.out)
 
     def test_preconditions_refused(self):
         for name, kw, text in (("dummy load", dict(dummy_ok=False), "FAIL pre dummy load"),

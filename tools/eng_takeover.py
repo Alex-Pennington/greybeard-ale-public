@@ -223,7 +223,8 @@ PTT_STATIONS = ("gangleri",)  # the stations whose PTT line this host holds (Har
 # The group of the sound card the session's own audio reaches on this host (gale-key's aplay, the e1 sender): the
 # CODEC is root:scu17-audio 0660 and nobody is in the group (scripts/install_rx_root_gangleri.sh); gale-rx's and
 # gale-key's units take it by SupplementaryGroups=, and the take-over has stopped both.
-AUDIO_GROUPS = {"gangleri": "scu17-audio"}
+# Har's cards are root:audio 0660 with ACLs (ls -l /dev/snd on Har), so its take-over joins the audio group.
+AUDIO_GROUPS = {"gangleri": "scu17-audio", "har": "audio"}
 # The SDRplay API service (the RSP2's or the RSPdx's). ale-scan's launcher starts it and stops it (scripts/ale_scan_gangleri.sh, stop_sdrplay
 # and the start after the RSP2 lock); it is a system unit, never enabled, started by name. Stopping ale-scan stops
 # it, and rsp2-record refuses without it (src/rsp2_record.cpp), so enter starts it again for the session.

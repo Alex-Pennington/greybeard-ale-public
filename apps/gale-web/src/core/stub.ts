@@ -8,9 +8,10 @@ import { scrub, scrubReply } from './secrets';
 import type { CoreReply, CoreRequest, LinkState, Status, Transport } from './types';
 import { airFrames, airPost } from './stub-air';
 import { StubTuner, TUNER_CMDS } from './stub-tuner';
-import { StubGuide } from './stub-guide';
+import { StubGuide, type HelpStatus } from './stub-guide';
 import { StubRadio } from './stub-radio';
 import { StubRx } from './stub-rx';
+import { StubAudio } from './stub-audio';
 import { StubSettings } from './stub-settings';
 import { callList, stationRule, stationOrRiList, stationProblem } from './addresses';
 import { StubForms } from './stub-forms';
@@ -103,7 +104,7 @@ export function receptionOf(r: Row): Record<string, unknown> | null {
   if (r.direction !== 'in' || r.unverified) return null;
   const at = new Date(r.created_at * 1000);
   return {
-    report: 'controller', service: r.service ?? STATION_LOG.service, channel: 'PRAC-A', radio: 'ft897d',
+    report: 'controller', service: (r.service ?? STATION_LOG.service) || null, channel: 'PRAC-A', radio: 'ft897d', // no service: null, as the core
     waveform: '110A', mode: '600S', rate_bps: 600, interleave: 'S', quality_db: null,
     quality_note: 'the modem does not report quality', start_utc: at.toISOString().replace(/\.\d+Z$/, 'Z'),
     end_utc: new Date(at.getTime() + 9000).toISOString().replace(/\.\d+Z$/, 'Z'),
@@ -346,10 +347,14 @@ export class StubCore {
   failReload = false;
   /** The guide (W4): practice pages in the core's shapes (stub-guide.ts). */
   guide = new StubGuide();
+  /** What the practice help runner answers help_ask with (#167); a test sets `not-reachable` or `refused`. */
+  helpStatus: HelpStatus = 'answered';
   /** The radio side (80f5721): scanner, calls heard, stations heard, health, recordings (stub-radio.ts). */
   radio = new StubRadio();
   /** The modem receive side (asks 18 and 19, not in the core yet): rx_log and receivers_status (stub-rx.ts). */
   rx = new StubRx();
+  /** The audio setup (issues #122, #123; stub-audio.ts). */
+  audio = new StubAudio();
   /** The station's steps (the core's docs/api.md, "Steps", d158496): stub-steps.ts. */
   /** The nets (stub-nets.ts): net_list, net_open, net_checkin, net_checkout, net_close, net_status, net_callup. */
   netRecords = new StubNets({
@@ -1022,7 +1027,7 @@ export class StubCore {
     // checked, so no handler sees it; `inner` below is the request without it, bbs_set included.
     // W4: while training is on with a practice store, the practice station answers everything
     // but the training calls and the guide (api_server.cpp: those stay on the real station).
-    const toPractice = this.training && this.practice && !toggle && !req.cmd.startsWith('guide_');
+    const toPractice = this.training && this.practice && !toggle && !req.cmd.startsWith('guide_') && req.cmd !== 'help_ask';
     const reply = toPractice ? this.practice!.handle(inner as CoreRequest) : this.answer(inner as CoreRequest);
     if (this.training && !toggle) reply.training = true;
     // Every reply names the store that answered it (80f5721).
@@ -1151,6 +1156,7 @@ export class StubCore {
       return { ok: true, form: 'SETUP', action: 'setup_station', next: result.next, next_forms: [], result };
     }
     // The guide answers in setup mode too, from the built-in pages (docs/api.md, Guide).
+    if (req.cmd === 'help_ask') return this.guide.ask(req, this.helpStatus);
     if (req.cmd.startsWith('guide_')) return this.guide.handle(req, { training: this.training, callSet: !this.setupNeeded, sentOwn: this.outbox.some((m) => m.core_state !== 'cancelled' && !/\b(TAPE|BUNDLE) \S+ PART \d/.test(m.body)) });
     if (this.setupNeeded) {
       if (req.cmd === 'status') return { ok: true, setup_needed: true, next: SETUP_NEXT };
@@ -1642,6 +1648,8 @@ export class StubCore {
         return this.settings.served ? { ok: true, csv: this.bookCsv() } : { ok: false, error: 'unknown cmd book_export' };
       case 'book_import':
         return this.settings.served ? this.bookImport(String(req.csv ?? ''), String(req.service ?? req.world ?? '')) : { ok: false, error: 'unknown cmd book_import' };
+      case 'audio_status': case 'audio_set':
+        return this.audio.handle(req) ?? { ok: false, error: `unknown cmd ${req.cmd}` };
       case 'rx_log': case 'receivers_status':
         return this.rx.handle(req) ?? { ok: false, error: `unknown cmd ${req.cmd}` };
       case 'settings_list': case 'settings_set': case 'settings_reset': case 'keying_settings': case 'sched_list': case 'sched_put': case 'sched_remove':

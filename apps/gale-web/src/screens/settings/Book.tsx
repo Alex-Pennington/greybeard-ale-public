@@ -28,7 +28,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useActions, useFrame, type Action } from '../../state/context';
-import { t, tt } from '../../sheet';
+import { t, textIdOf, tt } from '../../sheet';
 import { act } from './keytab';
 import { readAgain } from '../../frame/read-again';
 import css from '../../frame/frame.module.css';
@@ -41,7 +41,7 @@ import { askBookImport, askBookPut, askBookRemove, askSet, type Entry } from './
 import { RecordPanel, SETTINGS_POLL_MS, useSettingsList, type FieldDef } from './parts';
 import { availability, canonKey, lockedWhy, otherChoice, settingsOf, valueText } from './rows';
 import { itemService, sendable, serviceKey, serviceName, stationServices, type ServiceRow } from '../../core/services';
-import { aleAddress, aleView, answerLine, callLine, clockText, followOnWords, liveCall, type AleCall, type FollowOnChoice, type FollowOnRole } from '../../core/ale';
+import { aleAddress, aleView, answerLine, callLine, clockText, followOnWords, liveCall, lqaText, type AleCall, type AleLqaStored, type FollowOnChoice, type FollowOnRole } from '../../core/ale';
 import type { Api } from '../../core/api';
 import type { ConfirmSpec } from '../../confirm/controller';
 
@@ -138,7 +138,8 @@ export function entryOf(v: Record<string, string>, services: readonly ServiceRow
  * BOOK l: the question that places an ALE call to an entry (the Confirmer prepares it with the core,
  * then ale_call_confirm after the keyboard y), or why the entry cannot be called.
  */
-export function aleCallSpec(e: Entry, name: (service: string) => string, done: () => void, channel = '', followOn?: FollowOnRole): ConfirmSpec | string {
+export function aleCallSpec(e: Entry, name: (service: string) => string, done: () => void, channel = '', pick: FollowOnRole | (LqaChoice & { followOn?: FollowOnRole }) = {}): ConfirmSpec | string {
+  const lqa = typeof pick === 'string' ? { followOn: pick } : pick;
   const a = aleAddress(e);
   if ('why' in a) return t('book-ale-call.refused-why', { why: a.why });
   if (!e.service) return t('book-ale-call.no-service', { to: a.to, name: e.name });
@@ -147,39 +148,67 @@ export function aleCallSpec(e: Entry, name: (service: string) => string, done: (
     lines: [t('book-ale-call.line', { name: e.name, to: a.to, service: name(e.service), channel: channel ? t('book-ale-call.on-channel', { channel }) : '' })],
     question: t('book-ale-call.ask', { to: a.to }),
     refused: t('book-ale-call.not-placed', { to: a.to }),
-    ale: { to: a.to, service: e.service, ...(channel ? { channel } : {}), ...(followOn ? { followOn } : {}), done },
+    ale: { to: a.to, service: e.service, ...(channel ? { channel } : {}), ...(lqa.followOn ? { followOn: lqa.followOn } : {}), ...(lqa.lqaPoll ? { lqa_poll: true } : {}), ...(lqa.lqaSelect ? { lqa_select: true } : {}), done },
   };
 }
 
 /** The pick's first row: the call goes where it would without one (the controller's send channel). */
 export const pickDefault = () => t('book-ale-pick.default');
 
-/** BOOK l's pick: the default row, then the labels of the service's channels channels_list gives, in order. */
-interface CallPick { id: string; channel: string; text: string; followOn?: FollowOnRole }
+type LqaChoice = { lqaSelect?: boolean; lqaPoll?: boolean };
+/** What the pick shows of the controller's LQA store: the store, and the station the call is to. */
+type LqaStore = { to?: string; store?: readonly AleLqaStored[]; choices?: readonly FollowOnChoice[] };
+/** A pick row; stored: the controller's stored LQA with the station on the row's channel, in words ('' for none). */
+type PickRow = { id: string; channel: string; text: string; stored: string; followOn?: FollowOnRole } & LqaChoice;
 
-export function pickRows(r: { ok: boolean; channels?: unknown } | null, service: string,
-  choices: FollowOnChoice[] = []): CallPick[] {
-  const out: CallPick[] = [{ id: '', channel: '', text: pickDefault() }];
-  if (!r?.ok || !Array.isArray(r.channels)) return out;
-  for (const x of r.channels) {
+/** The stored LQA with `to` on `channel` in `service`, in words: the measurement, no response, or none stored. */
+function storedText(lqa: LqaStore, service: string, channel: string): string {
+  const e = (lqa.store ?? []).find((x) => x.service === service && x.to === lqa.to && x.channel === channel);
+  if (!e) return t('book-ale-pick.lqa-none');
+  return e.failed ? t('book-ale-pick.lqa-failed') : lqaText(e.to, e.lqa);
+}
+
+/**
+ * BOOK l's pick: the default row, then the labels of the service's channels channels_list gives, in order; with LQA
+ * selection advertised, the best channel by LQA; with polling advertised, a poll on each of those channels. A poll
+ * measures one named channel (MIL-STD-187-721D 5.4.3.1), so there is no poll on the default row or on the best
+ * channel by LQA: neither names a channel before the y. With either advertised, each channel row shows the stored
+ * LQA with the station there, so the choice by LQA can be seen.
+ */
+export function pickRows(r: { ok: boolean; channels?: unknown } | null, service: string, lqa: LqaChoice & LqaStore = {}): PickRow[] {
+  const shown = lqa.lqaSelect || lqa.lqaPoll;
+  const out: PickRow[] = [{ id: '', channel: '', text: pickDefault(), stored: '' }];
+  const named: PickRow[] = [];
+  const channels = r?.ok && Array.isArray(r.channels) ? r.channels : [];
+  for (const x of channels) {
     if (!x || typeof x !== 'object') continue;
     const o = x as Record<string, unknown>;
     if (itemService(o) !== service) continue;
     const label = safeText(o.label) || safeText(o.name);
-    if (label && !freqLike(label) && !out.some((p) => p.channel === label)) out.push({ id: label, channel: label, text: label });
+    if (label && !freqLike(label) && !named.some((p) => p.channel === label))
+      named.push({ id: label, channel: label, text: label, stored: shown ? storedText(lqa, service, label) : '' });
   }
-  for (const choice of choices) {
-    if (choice.service !== service || !out.some((row) => row.channel === choice.channel)) continue;
+  out.push(...named);
+  for (const choice of lqa.choices ?? []) {
+    if (choice.service !== service || !named.some((row) => row.channel === choice.channel)) continue;
     const id = JSON.stringify([choice.channel, choice.role]);
     if (!out.some((row) => row.id === id)) out.push({
-      id, channel: choice.channel, followOn: choice.role,
+      id, channel: choice.channel, followOn: choice.role, stored: '',
       text: t('book-ale-pick.follow-on', { channel: choice.channel, role: followOnWords(choice.role) }),
     });
   }
+  if (lqa.lqaSelect)
+    out.push({ id: 'lqa-ranked', channel: '', text: t('book-ale-pick.ranked'), stored: '', lqaSelect: true });
+  if (lqa.lqaPoll)
+    out.push(...named.map((row) => ({ ...row, id: 'poll:' + row.id, text: t('book-ale-pick.poll', { channel: row.text }), lqaPoll: true })));
   return out;
 }
 
-const PICK_COLS = (): Column<{ id: string; channel: string; text: string }>[] => [{ head: t('book-ale-pick.head'), cell: (r) => r.text }];
+/** The pick's columns: the row, and the stored LQA beside it when the pick offers LQA. */
+const PICK_COLS = (stored: boolean): Column<PickRow>[] => [
+  { head: t('book-ale-pick.head'), cell: (r) => r.text },
+  ...(stored ? [{ head: t('book-ale-pick.lqa-head'), cell: (r: PickRow) => r.stored }] : []),
+];
 
 /** BOOK r: the question that ends the ALE call placed here that is up; its act keys the TWAS. */
 export function askAleEnd(ask: (s: ConfirmSpec) => void, api: Api, c: AleCall, reload: () => Promise<unknown>): void {
@@ -235,11 +264,11 @@ export function Book() {
     const spec = aleCallSpec(cur, (k) => serviceName(sv, k), () => void aleRead.load());
     if (typeof spec === 'string') return say(spec, true);
     const r = await api.channels_list();
-    setPick({ rows: pickRows(r, cur.service, ale.followOn), sel: 0 });
+    setPick({ rows: pickRows(r, cur.service, { lqaSelect: ale.lqaSelect, lqaPoll: ale.lqaPoll, store: ale.store, to: spec.ale?.to, choices: ale.followOn }), sel: 0 });
   };
   const pickAsk = () => {
     if (!pick || !cur) return setPick(null);
-    const spec = aleCallSpec(cur, (k) => serviceName(sv, k), () => void aleRead.load(), pick.rows[pick.sel]?.channel ?? '', pick.rows[pick.sel]?.followOn);
+    const spec = aleCallSpec(cur, (k) => serviceName(sv, k), () => void aleRead.load(), pick.rows[pick.sel]?.channel ?? '', pick.rows[pick.sel]);
     setPick(null);
     if (typeof spec === 'string') return say(spec, true);
     ask(spec);
@@ -325,7 +354,7 @@ export function Book() {
       {pick && (
         <div className={css.panel} data-testid="book-ale-pick">
           <div data-testid="book-ale-pick-title" className={css.panelTitle} {...tt('book-ale-pick-title')} />
-          <MsgList testid="book-ale-pick-list" rows={pick.rows} columns={PICK_COLS()} sel={pick.sel} onSelect={(i) => setPick({ ...pick, sel: i })}
+          <MsgList testid="book-ale-pick-list" rows={pick.rows} columns={PICK_COLS(ale.lqaSelect || ale.lqaPoll)} sel={pick.sel} onSelect={(i) => setPick({ ...pick, sel: i })}
             onOpen={(i) => setPick({ ...pick, sel: i })} empty={t('book-ale-pick-list.empty')} />
         </div>
       )}
@@ -338,9 +367,9 @@ export function Book() {
           : (
             <>
               <p className={ale.none ? css.dim : undefined} data-testid="book-ale-control" {...(ale.none ? tt('book-ale-control.none', { why: ale.none }) : tt('book-ale-control', { radio: ale.radio, service: ale.service ? t('book-ale-control.service', { service: ale.service }) : '' }))} />
-              {ale.calls.map((c) => <p key={`c-${c.claim}`} className={c.state === 'failed' ? css.errorText : undefined} data-testid="book-ale-call">{callLine(c)}</p>)}
+              {ale.calls.map((c) => { const line = callLine(c); return <p key={`c-${c.claim}`} className={c.state === 'failed' ? css.errorText : undefined} data-testid="book-ale-call" data-text-id={textIdOf(line)}>{line}</p>; })}
               {ale.linked.map((l) => <p key={`l-${l.to}-${l.role}`} data-testid="book-ale-link" {...tt('book-ale-link', { to: l.to, role: l.role === 'called' ? t('book-ale-link.called') : t('book-ale-link.placed'), channel: l.channel || '?', service: l.service || '?', since: l.since ? t('book-ale-link.since', { time: clockText(l.since) }) : '' })} />)}
-              {ale.answers.map((x, i) => <p key={`a-${i}`} className={x.result === 'refused' ? css.errorText : undefined} data-testid="book-ale-answer">{answerLine(x)}</p>)}
+              {ale.answers.map((x, i) => { const line = answerLine(x); return <p key={`a-${i}`} className={x.result === 'refused' ? css.errorText : undefined} data-testid="book-ale-answer" data-text-id={textIdOf(line)}>{line}</p>; })}
               {!ale.calls.length && !ale.linked.length && !ale.answers.length && <p data-testid="book-ale-none" className={css.dim} {...tt('book-ale-none')} />}
             </>
           )}

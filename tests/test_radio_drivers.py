@@ -323,8 +323,116 @@ class TxMeter(unittest.TestCase):
     def test_the_literals(self):
         self.assertEqual((rd.OP_READ_TX_STATUS, rd.OP_READ_TX_METER), (0xF7, 0xBD))
         self.assertNotIn(0xBE, rd.ALLOWED_OPCODES)
-        self.assertNotIn(0xBC, rd.ALLOWED_OPCODES)
+        # BC, the EEPROM write, is in the allow-list for an FT-857 or FT-897 at the front-end addresses only (#116;
+        # tests/test_frontend_set.py); BE, the factory reset, is in none
+        self.assertEqual(rd.OP_WRITE_EEPROM, 0xBC)
+        self.assertEqual(rd.OP_WRITE_EEPROM + 2, 0xBE)
         self.assertNotIn(0x08, rd.ALLOWED_OPCODES)
+
+
+class TxKeyedAndGuard(unittest.TestCase):
+    """Issue #88: opcode 10 (TX keyed state) beside F7 and BD, read only, and the 0xBE guard in every
+    position of every frame the 5-byte family sends. BC and BE stay refused."""
+
+    K = bytes.fromhex("0000000010")
+
+    def test_decode_tx_keyed(self):
+        self.assertIs(rd.decode_tx_keyed(0xF0), True)
+        self.assertIs(rd.decode_tx_keyed(0x00), False)
+        for b in (0x01, 0x0F, 0x80, 0xFF):  # not the documented form: recorded, never a state
+            self.assertIsNone(rd.decode_tx_keyed(b))
+
+    def test_the_literals_and_the_frame(self):
+        self.assertEqual((rd.OP_READ_TX_KEYED, rd.OP_READ_TX_METER, rd.OP_READ_TX_STATUS), (0x10, 0xBD, 0xF7))
+        self.assertEqual(rd.FRAME_READ_TX_KEYED, self.K)
+        self.assertEqual(rd.FRAME_READ_TX_METER, bytes.fromhex("00000000BD"))
+        for op in (0xBE, 0xBA, 0xA7):   # BC is in, for the front end's addresses only (#116)
+            self.assertNotIn(op, rd.ALLOWED_OPCODES)
+
+    def test_10_takes_four_zero_bytes_and_only_for_the_857_and_897(self):
+        for n, s in all_specs().items():
+            if s["family"] != "yaesu-5byte":
+                continue
+            d, sim, port = drv_on(s)
+            if n in ("ft857d.json", "ft897d.json"):
+                self.assertEqual(d.check_frame(self.K), self.K, n)
+                for bad in ("0100000010", "0000000110", "FF00000010", "0800000010"):
+                    with self.assertRaises(rd.Refused, msg=(n, bad)):
+                        d._write_frame(bytes.fromhex(bad))
+            else:
+                with self.assertRaisesRegex(rd.Refused, "FT-857 or FT-897", msg=n):
+                    d._write_frame(self.K)
+            self.assertEqual(bytes(port.written), b"", n)
+
+    def test_the_guard_refuses_0xBE_in_every_position_of_every_frame(self):
+        d, sim, port = drv_on(spec("ft897d.json"))
+        for op in sorted(rd.ALLOWED_OPCODES):
+            for pos in range(5):
+                f = bytearray([0, 0, 0, 0, op])
+                f[pos] = 0xBE
+                with self.subTest(op=op, pos=pos):
+                    with self.assertRaisesRegex(rd.Refused, "cat_guard"):
+                        d._write_frame(bytes(f))
+        for f in ("00000000BE", "BE00000010", "00BE0000BB", "0000BE00F7", "000000BEBD", "00BE000000"):
+            with self.assertRaisesRegex(rd.Refused, "cat_guard"):
+                d._write_frame(bytes.fromhex(f))
+        for f in ("00950000BC", "00000000BC"):
+            with self.assertRaises(rd.Refused):
+                d._write_frame(bytes.fromhex(f))
+        self.assertEqual(bytes(port.written), b"", "nothing reached the port")
+
+    def test_the_guard_function_alone(self):
+        self.assertEqual(rd.guard(bytes.fromhex("0000000010")), self.K)
+        with self.assertRaises(rd.Refused):
+            rd.guard(b"\x00\x00\x00\x00\xbe")
+        with self.assertRaises(rd.Refused):
+            rd.guard("0000000010")
+
+    def test_unkeyed_probe_reads_10_f7_and_a_one_byte_bd(self):
+        d, sim, port = drv_on(spec("ft897d.json"))
+        sim.tx_keyed, sim.tx_status, sim.tx_meter = 0x00, 0xFF, b"\x00"
+        r = d.read_tx_probe()
+        self.assertEqual(bytes(port.written), self.K + bytes.fromhex("00000000F7" "00000000BD"))
+        self.assertIs(r["keyed"], False)
+        self.assertEqual((r["keyed_hex"], r["f7"]["hex"], r["f7"]["ptt_tx"], r["bd"]), ("00", "ff", False, {"hex": "00"}))
+
+    def test_keyed_probe_reads_a_two_byte_bd_and_decodes_it(self):
+        d, sim, port = drv_on(spec("ft897d.json"))
+        sim.tx_keyed, sim.tx_status, sim.tx_meter = 0xF0, 0x02, bytes([0x24, 0x03])
+        r = d.read_tx_probe()
+        self.assertIs(r["keyed"], True)
+        self.assertEqual((r["f7"]["ptt_tx"], r["f7"]["po"]), (True, 2))
+        self.assertEqual(r["bd"], {"hex": "2403", "pwr": 2, "alc": 4, "swr": 0, "mod": 3})
+
+    def test_an_odd_10_reply_is_recorded_not_taken(self):
+        d, sim, port = drv_on(spec("ft897d.json"))
+        sim.tx_keyed = 0x5A
+        r = d.read_tx_probe()
+        self.assertIsNone(r["keyed"])
+        self.assertEqual(r["keyed_hex"], "5a")
+
+    def test_a_radio_silent_to_10_still_has_f7_and_bd_read(self):
+        """The FT-897D does not answer 10 (issue #88): the silence is recorded, F7 and BD are still read."""
+        d, sim, port = drv_on(spec("ft897d.json"))
+        sim.tx_keyed, sim.tx_status, sim.tx_meter = None, 0x02, bytes([0x24, 0x03])
+        r = d.read_tx_probe()
+        self.assertEqual((r["keyed"], r["keyed_hex"]), (None, ""))
+        self.assertEqual((r["f7"]["ptt_tx"], r["bd"]["hex"]), (True, "2403"))
+        self.assertEqual(bytes(port.written), self.K + bytes.fromhex("00000000F7" "00000000BD"))
+
+    def test_f7_silent_reads_bd_as_one_byte_and_names_no_state(self):
+        d, sim, port = drv_on(spec("ft897d.json"))
+        sim.tx_keyed = None
+        sim.tx_status = None
+        sim.tx_meter = b"\x00"
+        r = d.read_tx_probe()
+        self.assertEqual((r["f7"]["hex"], r["f7"]["ptt_tx"], r["bd"]["hex"]), ("", None, "00"))
+
+    def test_the_817_offers_none(self):
+        d, sim, port = drv_on(spec("ft817.json"))
+        with self.assertRaises(rd.Refused):
+            d.read_tx_probe()
+        self.assertEqual(bytes(port.written), b"")
 
 
 class SecondReceiver(T.Base):

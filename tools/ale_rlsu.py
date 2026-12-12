@@ -20,7 +20,9 @@ import time
 # §C.5.2.4.2.1: listen before transmit binds a scanning call or a sound, never a response. §C.5.2.4.2.3: the responder
 # listens on a traffic channel for about 800 ms "to determine occupancy" and keys its response at §C.5.2.4.2.10.2's
 # time; Table C-XXXII's AsyncTrafCheck sends the LE_Handshake on FinishedListening, with no branch that withholds it.
-# So the traffic listen is measured and reported (RLSU_CLEAR) and the reply keys in its slot whatever it reads.
+# So the reply keys in its slot whatever the traffic listen reads, and the listen decides its content: the table's
+# R_Listen state (Table C-XXXI in the standard's own copy) sends COMMENCE with the traffic channel when it reads vacant and
+# CONTINUE with NO_TRAF_CHAN (Table C-XXIV reason 2) when it reads occupied, and that reply returns to scanning: no link.
 CALL_LISTEN_S = 2.0
 TRAFFIC_LISTEN_S = 0.8
 # The traffic listen's report covers the 40 ms blocks from the call's end to this after it: the listen and the reply's
@@ -29,6 +31,8 @@ LISTEN_REPORT_S = 0.9
 # Block levels kept for that report: the call's end is decoded after its last block, so a little over the report's span.
 LEVELS_KEPT_S = 3.0
 REPLY_S = 0.920
+# Table C-XXIII command 0 (Continue Handshake) and Table C-XXIV reason 2 (NO_TRAF_CHAN).
+CONTINUE, NO_TRAF_CHAN = 0, 2
 REPLY_MIN_S = REPLY_S * 0.9
 REPLY_MAX_S = REPLY_S * 1.1
 # Appendix C Table C-XLII. The caller observes both propagation legs.
@@ -93,20 +97,30 @@ class Endpoint:
             pass
         return None
 
-    def tx(self, peer, state, arguments):
-        self.sequence += 1
-        path = Path(self.args.tx_dir) / f"ale-{os.getpid()}-{self.sequence}.wav"
+    def render(self, arguments, path):
         command = [self.args.generator, "BW0", *arguments, "--lead-ms", "10", "--tail-ms", "10",
                    "--out", str(path)]
+        return json.loads(subprocess.check_output(command, timeout=1))
+
+    def tx(self, peer, state, arguments, alt=None):
+        """Render and announce a frame. alt: the arguments of the reply the other listen result would send, rendered
+        now and announced with it (alt=), so the controller can bind and prepare both and release the one the listen
+        selects at the go."""
+        self.sequence += 1
+        path = Path(self.args.tx_dir) / f"ale-{os.getpid()}-{self.sequence}.wav"
+        alt_path = Path(self.args.tx_dir) / f"ale-{os.getpid()}-{self.sequence}-alt.wav" if alt else None
         try:
-            metadata = json.loads(subprocess.check_output(command, timeout=1))
+            metadata = self.render(arguments, path)
+            if alt:
+                self.render(alt, alt_path)
         except (OSError, ValueError, subprocess.SubprocessError):
             self.fail(peer, "could not render RLSU waveform")
             return
         self.frame = {"number": str(self.sequence), "peer": peer, "state": state, "wav": path,
                       "lead": metadata["start_s"], "pdu_s": metadata["symbols_n"] / 2400,
-                      "timeout": time.monotonic() + metadata["seconds"] + 20}
-        self.say(f"TX {self.sequence} {state} {peer} {path} {round(metadata['seconds'] * 1000)} at={time.time():.3f}")
+                      "timeout": time.monotonic() + metadata["seconds"] + 20, "busy": None}
+        self.say(f"TX {self.sequence} {state} {peer} {path} {round(metadata['seconds'] * 1000)} at={time.time():.3f}"
+                 + (f" alt={alt_path}" if alt else ""))
 
     def fail(self, peer, reason):
         self.attempt = None
@@ -179,6 +193,10 @@ class Endpoint:
             if not REPLY_MIN_S <= interval <= REPLY_MAX_S:
                 self.fail(peer, f"RLSU reply started at {interval * 1000:.1f} ms outside its response window")
                 return
+            if frame.get("busy"):
+                # CONTINUE, NO_TRAF_CHAN went out: the responder returns to scanning, it is not linked.
+                self.fail(peer, "RLSU traffic channel busy: CONTINUE, NO_TRAF_CHAN sent")
+                return
             self.linked_at(peer, "called", attempt["call_end"] - BW0_CONTINUATION_S + TRAFFIC_START_S,
                            interval * 1000)
 
@@ -226,12 +244,35 @@ class Endpoint:
                     return
                 self.linked_at(peer, "caller", attempt["call_end"] - BW0_CONTINUATION_S + TRAFFIC_START_S,
                                interval * 1000)
+            elif (pdu["link_id"] == link_id(self.mine, self.addresses[peer]) and
+                  pdu["command"] == CONTINUE and pdu["argument"] == NO_TRAF_CHAN):
+                # Table C-XXXI, ListenForResponse: a correct link id with a command other than Commence or Abort
+                # records the call failure; the call has no traffic channel (LE_Link_Fail_Ind NO_TRAF_CHAN).
+                if not REPLY_MIN_S <= interval <= CALLER_REPLY_MAX_S:
+                    self.fail(peer, f"RLSU reply arrived at {interval * 1000:.1f} ms outside its response window")
+                    return
+                self.fail(peer, "RLSU responder has no traffic channel (CONTINUE, NO_TRAF_CHAN)")
 
     def listen_max(self, end):
         """The highest 40 ms block level heard from the call's end to LISTEN_REPORT_S after it, or None. Only blocks
         that start at or after the end count: the block that holds the end holds the call's last samples."""
         got = [level for start, _stop, level in self.levels if end <= start < end + LISTEN_REPORT_S]
         return max(got) if got else None
+
+    def listen_verdict(self, end):
+        """(final, busy) for the traffic listen of the reply to the call that ended at end. final: blocks have been heard
+        to ORDER_LISTEN_S after the end. busy: the channel did not read quiet from the end (within the 80 ms the call's
+        tail may hold) to there: the table's "traffic channel occupied"."""
+        final = bool(self.levels) and self.levels[-1][1] >= end + ORDER_LISTEN_S
+        clear = (self.quiet_since is not None and self.quiet_since <= end + 0.08
+                 and self.quiet_end >= end + ORDER_LISTEN_S)
+        return final, not clear
+
+    def reply_arguments(self, peer, busy):
+        lid = link_id(self.addresses[peer], self.mine)
+        if busy:
+            return ["pdu=handshake", f"command={CONTINUE}", f"link_id={lid}", f"argument={NO_TRAF_CHAN}"]
+        return ["pdu=handshake", "command=1", f"link_id={lid}", f"argument={self.args.channel}"]
 
     def listen_line(self, end, now):
         """The traffic listen's state for the reply to the call that ended at end: RLSU_CLEAR's fields. until is the
@@ -245,8 +286,14 @@ class Endpoint:
 
         def stamp(t):
             return "-" if t is None else f"{t:.6f}"
+        final, busy = self.listen_verdict(end)
+        if self.frame is not None and self.frame.get("busy") is not None:
+            final, busy = True, self.frame["busy"]   # decided once: the reply selected on it is the one keyed
+        elif final and self.frame is not None:
+            self.frame["busy"] = busy
         return (f"until={until:.6f} quiet_since={stamp(self.quiet_since)} quiet_end={stamp(self.quiet_end)} "
-                f"max_dbfs={'-' if top is None else f'{top:.1f}'} busy_dbfs={self.args.busy_dbfs:.1f}")
+                f"max_dbfs={'-' if top is None else f'{top:.1f}'} busy_dbfs={self.args.busy_dbfs:.1f} "
+                f"busy={int(busy)} final={int(final)}")
 
     def tick(self):
         now = time.time()
@@ -278,17 +325,17 @@ class Endpoint:
                 lead = self.args.order_lead_ms / 1000
                 order_at = end + REPLY_S - lead
                 if self.args.prepare_reply:
-                    lid = link_id(self.addresses[peer], self.mine)
-                    self.tx(peer, "responding", ["pdu=handshake", "command=1",
-                                                 f"link_id={lid}", f"argument={self.args.channel}"])
+                    # Both replies are rendered now; the listen's verdict (RLSU_CLEAR busy=, final=) selects one at the go.
+                    self.tx(peer, "responding", self.reply_arguments(peer, False), self.reply_arguments(peer, True))
                 elif now > end + REPLY_MAX_S - lead:
                     self.fail(peer, "RLSU reply can no longer start inside its response window")
-                elif now >= order_at and now >= end + ORDER_LISTEN_S:
+                elif now >= order_at and self.listen_verdict(end)[0]:
                     # Ordered at its time once the traffic listen has run, whatever it read: no busy check holds a
-                    # response (§§C.5.2.4.2.1, C.5.2.4.2.3).
-                    lid = link_id(self.addresses[peer], self.mine)
-                    self.tx(peer, "responding", ["pdu=handshake", "command=1",
-                                                 f"link_id={lid}", f"argument={self.args.channel}"])
+                    # response (§§C.5.2.4.2.1, C.5.2.4.2.3); what it read selects the reply's content.
+                    busy = self.listen_verdict(end)[1]
+                    self.tx(peer, "responding", self.reply_arguments(peer, busy))
+                    if self.frame is not None:
+                        self.frame["busy"] = busy
         link = self.linked
         if link and now >= link["until"]:
             self.linked = None

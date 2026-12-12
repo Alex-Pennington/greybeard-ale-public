@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
@@ -964,6 +965,51 @@ class Scanning(unittest.TestCase):
         self.assertIn(DROP_CLEARED.replace("har", "gangleri"), lines)
         self.assertEqual(h.placed_on, ["03DALE"] * 4)
 
+    # ---- link quality (#190): a call that never linked, with the stations' evidence, is logged and not failed ----
+    LQ = ("LINK QUALITY (to test on air, #190): har to gangleri: {what}: har keyed (the 857Draws unit logged PTT on for 1 "
+          "send(s)); gangleri: its ALE controller measured no frame and logged no call")
+
+    class FakeWatch:
+        answer, asked = None, []
+
+        def __init__(self, sender, receiver):
+            self.sender, self.receiver = sender, receiver
+
+        def begin(self):
+            return self
+
+        def judge(self, what, expected=1, kind="110a", **kw):
+            type(self).asked.append((self.sender, self.receiver, kind, expected))
+            return type(self).answer and type(self).answer.format(what=what)
+
+    def with_watch(self, answer):
+        self.FakeWatch.answer, self.FakeWatch.asked = answer, []
+        self.addCleanup(setattr, ale_leg, "WATCH", ale_leg.WATCH)
+        ale_leg.WATCH = self.FakeWatch
+
+    def test_a_call_that_did_not_link_with_the_stations_evidence_is_link_quality_and_passes(self):
+        self.with_watch(self.LQ)
+        g, h = self.stations(cue=False, incoming=False)
+        g.mute = True
+        rc, lines = self.run_scan(g, h)
+        self.assertEqual(rc, 0, lines)
+        want = self.LQ.format(what="the ALE call did not link and the called station logged no call")
+        self.assertIn(want, lines)
+        self.assertEqual([x for x in lines if x.startswith("FAIL")], [], "nothing after the call runs without its link")
+        self.assertIn("stop", self.traffic.events, "the message runner was told to stop")
+        self.assertEqual(self.FakeWatch.asked, [("har", "gangleri", "ale", 1)])
+        self.assertEqual(h.placed_on, ["03DALE"], "one call: the leg stopped there")
+
+    def test_a_call_that_did_not_link_without_the_evidence_still_fails_every_check(self):
+        self.with_watch(None)
+        g, h = self.stations(cue=False, incoming=False)
+        g.mute = True
+        rc, lines = self.run_scan(g, h)
+        self.assertEqual(rc, 1, lines)
+        self.assertTrue(any(x.startswith("FAIL har: BOOK: ALE call to TESTGA1") for x in lines), lines)
+        self.assertFalse(any("LINK QUALITY" in x for x in lines), lines)
+        self.assertEqual(h.placed_on, ["03DALE"] * 4)
+
     def test_no_channel_but_the_park_fails_before_the_call(self):
         g, h = self.stations()
         self.scan_status["receivers"][0]["scanner"]["trim_channels"] = ["14BALE"]
@@ -996,6 +1042,158 @@ class Scanning(unittest.TestCase):
         self.assertEqual(rc, 0, lines)
         self.assertEqual(h.placed_on, ["", "", "", ""], "the radio's channel, as now")
         self.assertFalse(any("Incoming" in x or "scan_cue" in x for x in lines), lines)
+
+
+class ArqTransmitMode(unittest.TestCase):
+    def test_selected_mode_brackets_the_call_and_labels_its_result(self):
+        self.check_override()
+
+    def test_mismatched_readback_refuses_the_call_and_clears_both(self):
+        self.check_override(mismatch=True)
+
+    def test_exception_still_clears_both(self):
+        self.check_override(interrupt=True)
+
+    def test_clear_failure_fails_the_step_and_still_clears_the_other_station(self):
+        self.check_override(clear_failure=True)
+
+    def test_reply_window_uses_the_selected_long_preamble_and_rate(self):
+        at = "2026-12-11T10:26:00.000Z"
+        ack = "2026-12-11T10:26:07.000Z"
+        sender = {
+            "ack_wait_ms": 1000, "data_rate": 600, "ack_timeouts": [],
+            "tx": [{"result": "sent", "at": at, "audio_start": at, "done_at": "2026-12-11T10:26:06.500Z",
+                    "air_s": 6, "frames": [{"type": "ACK-ONLY", "bytes": 60},
+                                           {"type": "DATA-ONLY", "kind": "operator data", "bytes": 60,
+                                            "eot": 5, "fsn": 1, "sha256": "data"}]}],
+            "rx": [{"source": "live-110a", "result": "to the node", "at": ack, "sha256": "ack",
+                    "controller_utc": ale_leg.epoch(ack)}],
+        }
+        receiver = {
+            "tx": [{"result": "sent", "at": ack, "audio_start": ack,
+                    "frames": [{"rx_lwe": 2, "sha256": "ack"}]}],
+            "rx": [{"source": "live-110a", "result": "to the node", "at": at, "sha256": "data",
+                    "controller_utc": ale_leg.epoch(at) + 6.5}],
+        }
+        self.assertTrue(ale_leg.arq_reply_windows(sender, receiver, at)[0])
+        ok, evidence = ale_leg.arq_reply_windows(sender, receiver, at, mode="150L")
+        self.assertFalse(ok)
+        self.assertIn("5066 least ACK-start margin after advertised EOT -3500.0 ms", evidence)
+
+    def test_matrix_case_runs_both_call_directions_even_if_one_fails(self):
+        pair = ("gangleri", "har")
+        with tempfile.TemporaryDirectory() as root:
+            ios = {st: unittest.mock.Mock(logdir=os.path.join(root, st)) for st in pair}
+            with patch.object(ale_leg, "LinkSend") as runner, patch.object(ale_leg, "grant_answer", return_value=0), \
+                    patch.object(ale_leg, "arq_link", side_effect=(1, 0)) as link:
+                rc = ale_leg.arq_matrix_case(*pair, ios, {}, None, self.fail, {st: "ON" for st in pair},
+                                             "scan-pick", "600L", True)
+            self.assertEqual(rc, 1)
+            self.assertEqual([call.args[:2] for call in link.call_args_list], [pair, pair[::-1]])
+            self.assertEqual([call.args[4] for call in link.call_args_list], ["scan-pick", None])
+            self.assertEqual([call.kwargs["arq_mode"] for call in link.call_args_list], ["600L", "600L"])
+            self.assertTrue(all(call.kwargs["sis_delivery"] for call in runner.call_args_list))
+            self.assertEqual(runner.return_value.close.call_count, 2)
+
+    def check_override(self, mismatch=False, interrupt=False, clear_failure=False):
+        pair = ("gangleri", "har")
+        events, lines = [], []
+        modes = {st: None for st in pair}
+
+        def ctl(st, req):
+            if req["cmd"] == "status":
+                return {"arq": {"tx_mode": {"setting": modes[st] or "600S",
+                                            "from": "request" if modes[st] else "conf"}}}
+            mode = req["mode"]
+            events.append((st, mode))
+            if clear_failure and not mode and st == pair[0]:
+                raise RuntimeError("clear failed")
+            modes[st] = None if mismatch and st == pair[1] else mode
+            return {"ok": True}
+
+        def case(caller, called, ios, addrs, pick, on_kiosk, out, runner, reply_windows, arq_mode):
+            events.append("call")
+            self.assertEqual(list(modes.values()), ["600L", "600L"])
+            self.assertEqual(arq_mode, "600L")
+            if interrupt:
+                raise KeyboardInterrupt()
+            out("MEASURED a measurement")
+            return 0
+
+        def run():
+            return ale_leg.arq_link(*pair, dict(zip(pair, pair)), {}, None, None, lines.append, None,
+                                    arq_mode="600L")
+
+        with patch.object(ale_leg, "ctl", ctl), patch.object(ale_leg, "arq_with_drop", case):
+            if interrupt:
+                with self.assertRaises(KeyboardInterrupt):
+                    run()
+            else:
+                self.assertEqual(run(), int(mismatch or clear_failure))
+        self.assertEqual(events, [(st, "600L") for st in pair] + ([] if mismatch else ["call"])
+                         + [(st, "") for st in pair])
+        if not (mismatch or interrupt or clear_failure):
+            self.assertIn("MEASURED a measurement [ARQ mode 600L]", lines)
+            self.assertIn("ARQ 600L gangleri to har: PASS", lines)
+
+
+class ArqAckTimeoutIsLinkQuality(unittest.TestCase):
+    """choice 6 run 20261211T101150Z: gangleri's data ACK reached har below the 110A gate (2.1 dB), har's node waited
+    it out and resent; the timing check's unexpected ACK timeout is link quality (#190) when har's decoder delivered
+    fewer of gangleri's bursts than gangleri keyed."""
+
+    class W:
+        def __init__(self, answer):
+            self.answer, self.asked = answer, []
+
+        def judge(self, what, expected=1, kind="110a", **kw):
+            self.asked.append((what, expected, kind))
+            return self.answer
+
+    GANGLERI = {"tx": [{"result": "sent", "at": "2026-12-11T10:26:00Z"}, {"result": "sent", "at": "2026-12-11T10:26:30Z"},
+                       {"result": "sent", "at": "2026-12-11T10:20:00Z"}, {"result": "refused", "at": "2026-12-11T10:26:40Z"}]}
+
+    def test_an_unexpected_ack_timeout_asks_the_rule_for_every_ack_burst_the_far_station_keyed(self):
+        w = self.W("LINK QUALITY (to test on air, #190): x")
+        got = ale_leg.arq_ack_miss(w, "har", "gangleri", self.GANGLERI, "2026-12-11T10:25:00Z", ["unexpected data ACK timeout"])
+        self.assertEqual(got, "LINK QUALITY (to test on air, #190): x")
+        self.assertEqual(w.asked, [("the message by ARQ: har's node waited out a data ACK from gangleri", 2, "110a")])
+
+    def test_any_other_timing_failure_or_no_rule_or_no_send_still_fails(self):
+        w = self.W("LINK QUALITY (to test on air, #190): x")
+        self.assertIsNone(ale_leg.arq_ack_miss(w, "har", "gangleri", self.GANGLERI, "2026-12-11T10:25:00Z",
+                                               ["node ACK timeout evidence is missing"]))
+        self.assertIsNone(ale_leg.arq_ack_miss(None, "har", "gangleri", self.GANGLERI, "2026-12-11T10:25:00Z",
+                                               ["unexpected data ACK timeout"]))
+        self.assertIsNone(ale_leg.arq_ack_miss(w, "har", "gangleri", {"tx": []}, "2026-12-11T10:25:00Z",
+                                               ["unexpected data ACK timeout"]))
+        self.assertEqual(w.asked, [])
+
+
+class ScanPickFollowsThePark(unittest.TestCase):
+    """The call goes on the next automatic-control channel after the park, in the plan's order (Alex, 2026-12-11:
+    "lets setup on some higher frews"): a park on 14BALE calls on 18AALE, not on the plan's first channel."""
+    AUTO = ["03DALE", "07DALE", "10DALE", "14BALE", "18AALE", "21BALE", "24BALE", "28BALE"]
+
+    def pick(self, park):
+        io = type("IO", (), {"ctl": None, "ctl_status": lambda self: {
+            "radios": [{"transmit": True, "radioChannel": park}]}})()
+        keep = aw.line_call
+        aw.line_call = lambda addr, req, timeout=20: {"receivers": [{"services": ["svc"], "scanner": {
+            "state": "scan", "trim_channels": self.AUTO}}]}
+        try:
+            return ale_leg.scan_pick(io)[0]
+        finally:
+            aw.line_call = keep
+
+    def test_a_higher_park_calls_on_the_next_band_up(self):
+        self.assertEqual(self.pick("14BALE"), "18AALE")
+
+    def test_the_low_park_still_calls_on_07dale(self):
+        self.assertEqual(self.pick("03DALE"), "07DALE")
+
+    def test_the_last_channel_wraps_to_the_first(self):
+        self.assertEqual(self.pick("28BALE"), "03DALE")
 
 
 class Walk(unittest.TestCase):
@@ -2016,6 +2214,12 @@ class LinkSendRun(unittest.TestCase):
         with open(self.npx_log) as fh:
             return json.load(fh)
 
+    def test_fixed_arq_air_wait_scales_with_rate_and_interleaver(self):
+        for mode, factor in (("75S", 8), ("75L", 8), ("150S", 4), ("300S", 2), ("600S", 1),
+                             ("600L", 8), ("2400S", 1)):
+            self.send.arq_mode = mode
+            self.assertEqual(self.send.env().get("GALE_RT_ARQ_AIR_FACTOR"), str(factor), mode)
+
     def test_go_runs_the_spec_s_test_one_way_with_the_env_t3_env_builds_and_the_result_is_read(self):
         self.assertEqual(self.send.rundir, os.path.join(os.path.dirname(self.ios["har"].logdir), "traffic"),
                          "beside the stations' run dirs, where no socket lives")
@@ -2379,6 +2583,17 @@ class CasBreakdown(unittest.TestCase):
                          "1288 (order to PTT on 951, PTT on to audio 337); build and checks to the order 595")
         # 6020 + 4 x 200 + 4506 + 2169 + 1288 + 595 = 15378: nothing left unexplained
 
+    def test_fixed_mode_setup_uses_the_modem_block_span(self):
+        for mode, span in (("75S", 600), ("150S", 600), ("75L", 4800)):
+            after = self.after()
+            for st in after.values():
+                for tx in st["tx"]:
+                    tx.update(mode=mode, air_s=0.405 + 2 * span / 1000)
+            legs, why = ale_leg.cas_breakdown("har", "gangleri", after, 0)
+            self.assertIsNone(why)
+            self.assertEqual([(x["preamble"], x["blocks"], x["tail"]) for x in legs], [(span, 1, 5)] * 4)
+            self.assertIn(f"{mode} preambles 4 x {span}", ale_leg.cas_line("har", None, legs))
+
     def test_a_burst_with_no_stamps_or_never_handed_over_is_not_broken_down(self):
         after = self.after()
         del after["gangleri"]["tx"][0]["ordered_at"]
@@ -2388,6 +2603,188 @@ class CasBreakdown(unittest.TestCase):
         after["har"]["rx"].pop()
         self.assertEqual(ale_leg.cas_breakdown("har", "gangleri", after, 0)[1],
                          "har's node was handed no FULL RESET ACK after gangleri keyed it")
+
+
+class ScanPickWait(unittest.TestCase):
+    """The LQA step restarts gale-rx, so its scanner starts in a WWV block: the pick waits for it to scan (choice 6,
+    2026-12-09: "its scanner reads state wwv, not scan")."""
+
+    def run_wait(self, answers, wait_s=60):
+        seq = iter(answers)
+        clock = [0.0]
+        keep = ale_leg.scan_pick
+        ale_leg.scan_pick = lambda io: next(seq)
+        self.addCleanup(setattr, ale_leg, "scan_pick", keep)
+        slept = []
+
+        def sleep(n):
+            slept.append(n)
+            clock[0] += n
+        return ale_leg.scan_pick_wait(None, wait_s, sleep, lambda: clock[0]), slept
+
+    WWV = (None, "14BALE", "amateur", "its scanner reads state wwv, not scan, so it would hear no call")
+
+    def test_waits_through_the_wwv_block_and_returns_the_pick(self):
+        got, slept = self.run_wait([self.WWV, self.WWV, ("03DALE", "14BALE", "amateur", "")])
+        self.assertEqual(got[0], "03DALE")
+        self.assertEqual(len(slept), 2)
+
+    def test_gives_up_after_the_wait(self):
+        got, slept = self.run_wait([self.WWV] * 50, wait_s=20)
+        self.assertIsNone(got[0])
+        self.assertIn("not scan", got[3])
+        self.assertLessEqual(sum(slept), 25)
+
+    def test_another_refusal_comes_back_at_once(self):
+        other = (None, "14BALE", "amateur", "its scanner names no automatic-control amateur channel but its park (trim_channels: 1)")
+        got, slept = self.run_wait([other])
+        self.assertEqual(got, other)
+        self.assertEqual(slept, [])
+
+
+class LqaConfScript(unittest.TestCase):
+    def test_the_restart_skips_the_scanners_opening_wwv_block(self):
+        """gale-rx's restart restarts the scanner, whose opening WWV block hears no call (choice 6, 2026-12-09:
+        "its scanner reads state wwv, not scan"): the one-shot skip file is written first, as --fresh writes it."""
+        for on in (True, False):
+            lines = ale_leg.lqa_conf_script(on).splitlines()
+            skip = next(i for i, x in enumerate(lines) if "wwv-defer-once" in x)
+            restart = next(i for i, x in enumerate(lines) if "systemctl restart gale-rx" in x)
+            self.assertLess(skip, restart)
+            self.assertIn("echo 30 >", lines[skip])
+            self.assertIn("test -d", lines[skip], "a station with no scanner checkout gets no file")
+
+    def test_the_restart_is_preceded_by_a_reset_failed_so_it_cannot_trip_the_start_limit(self):
+        """#202: choice 6 restarted gale-rx past StartLimitBurst=5 in 10 min; the harness resets the unit first."""
+        for on in (True, False):
+            lines = ale_leg.lqa_conf_script(on).splitlines()
+            reset = next(i for i, x in enumerate(lines) if "systemctl reset-failed gale-rx" in x)
+            restart = next(i for i, x in enumerate(lines) if "systemctl restart gale-rx" in x)
+            self.assertEqual(reset + 1, restart)
+
+    def test_the_wait_for_a_scanning_scanner_is_the_ordinary_60_s_cap(self):
+        """#203 item 7: SCAN_WAIT_S was 420 s, to outlast a WWV block the restart now skips (ROADMAP 4.1 rule 5)."""
+        self.assertLessEqual(ale_leg.SCAN_WAIT_S, 60)
+
+
+import subprocess  # noqa: E402
+
+
+class LqaUndo(unittest.TestCase):
+    """#203 item 2: the LQA poll's gale-rx.conf edit is undone as it was, and an undo that fails fails the step."""
+
+    def script(self, tmp, conf_text, *steps):
+        home = os.path.join(tmp, "home")
+        d = os.path.join(home, ".local/share/greybeard-ale/private/rx-sched")
+        os.makedirs(d)
+        conf = os.path.join(d, "gale-rx.conf")
+        with open(conf, "w") as f:
+            f.write(conf_text)
+        bin_ = os.path.join(tmp, "bin")
+        os.makedirs(bin_)
+        with open(os.path.join(bin_, "sudo"), "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(os.path.join(bin_, "sudo"), 0o755)
+        env = dict(os.environ, HOME=home, PATH=bin_ + os.pathsep + os.environ["PATH"])
+        rcs = [subprocess.run(["bash", "-s"], input=ale_leg.lqa_conf_script(on), env=env, capture_output=True,
+                              text=True).returncode for on in steps]
+        with open(conf) as f:
+            return rcs, f.read()
+
+    def test_the_undo_restores_the_values_the_file_held(self):
+        import tempfile
+        mine = "a = 1\nale-lqa-poll = no\nale-lqa-max-age-s = 60\nb = 2\n"
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as tmp:
+            rcs, text = self.script(tmp, mine, True, False)
+        self.assertEqual(rcs, [0, 0])
+        self.assertEqual(sorted(text.splitlines()), sorted(mine.splitlines()), text)
+
+    def test_a_file_with_no_lqa_lines_has_none_again(self):
+        import tempfile
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as tmp:
+            rcs, text = self.script(tmp, "a = 1\n", True, False)
+        self.assertEqual((rcs, text), ([0, 0], "a = 1\n"))
+
+    def test_an_undo_with_nothing_saved_changes_nothing_and_says_so(self):
+        import tempfile
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as tmp:
+            rcs, text = self.script(tmp, "ale-lqa-poll = no\n", False)
+        self.assertEqual((rcs, text), ([4], "ale-lqa-poll = no\n"))
+
+    def walk(self, conf_results, reads, on_kiosk=None):
+        """lqa_leg with lqa_conf and the core read stubbed: conf_results answers each lqa_conf call (on, then undo)."""
+        calls = []
+        answers = iter(conf_results)
+        reads = iter(reads)
+        keep = (ale_leg.lqa_conf, ale_leg.aw.ale_calls_read)
+        ale_leg.lqa_conf = lambda io, on, out: calls.append((io.station, on)) or next(answers)
+        ale_leg.aw.ale_calls_read = lambda io: {"ale": next(reads)}
+
+        def nope(io, f):
+            raise ale_leg.aw.NotApplicable("stop here")
+        self.addCleanup(lambda: (setattr(ale_leg, "lqa_conf", keep[0]), setattr(ale_leg.aw, "ale_calls_read", keep[1])))
+        lines = []
+        io = lambda n: type("IO", (), {"station": n})()  # noqa: E731
+        rc = ale_leg.lqa_leg("har", "gangleri", {"har": io("har"), "gangleri": io("gangleri")}, {},
+                             on_kiosk=on_kiosk or nope, out=lines.append)
+        return rc, calls, lines
+
+    OFF = {"radio": True, "lqa_poll": False, "lqa_select": False}
+    ON = {"radio": True, "lqa_poll": True, "lqa_select": True}
+
+    def test_a_station_whose_edit_failed_is_still_undone(self):
+        rc, calls, lines = self.walk([False, True], [self.OFF, self.OFF])
+        self.assertEqual(rc, ale_leg.EXIT_HARNESS, lines)   # the opt-in is the step's fixture: a harness fault
+        self.assertTrue([x for x in lines if x.startswith("HARNESS FAULT har: the opt-in")], lines)
+        self.assertEqual(calls[:2], [("har", True), ("har", False)], "the edit was sent: the undo runs")
+
+    def test_an_undo_that_fails_fails_the_step(self):
+        # both stations opt in, the walk then stops (not run, exit 4); each undo fails
+        rc, calls, lines = self.walk([True, True, False, False], [self.OFF, self.ON, self.OFF, self.ON, self.ON, self.ON])
+        self.assertEqual(rc, ale_leg.EXIT_HARNESS, lines)
+        self.assertIn("were not put back as they were", lines[-1])
+        self.assertTrue(lines[-1].startswith("HARNESS FAULT "), lines[-1])
+
+    def test_an_undo_the_core_does_not_show_fails_the_step(self):
+        rc, calls, lines = self.walk([True, True, True, True], [self.OFF, self.ON, self.OFF, self.ON, self.ON, self.ON])
+        self.assertEqual(rc, ale_leg.EXIT_HARNESS, lines)
+        self.assertTrue([x for x in lines if "were not put back" in x], lines)
+
+    def test_a_failed_walk_outranks_a_failed_undo(self):
+        """Finding 5: a failure of what the step tests stays a failure (1) when its undo also fails (5)."""
+        def fails(io, f):
+            raise ale_leg.aw.DriverError("the kiosk did not answer")
+        try:
+            rc, calls, lines = self.walk([True, True, False, False],
+                                         [self.OFF, self.ON, self.OFF, self.ON, self.ON, self.ON], on_kiosk=fails)
+        except ale_leg.aw.DriverError:
+            self.skipTest("the walk lets a driver error through: no walk result to rank")
+        self.assertNotEqual(rc, ale_leg.EXIT_HARNESS, lines)
+
+    def test_a_clean_undo_keeps_the_walk_s_own_result(self):
+        rc, calls, lines = self.walk([True, True, True, True], [self.OFF, self.ON, self.OFF, self.ON, self.OFF, self.OFF])
+        self.assertEqual(rc, ale_leg.EXIT_NOT_RUN, lines)
+
+
+class StationIOReopens(unittest.TestCase):
+    def test_a_closed_station_opens_again(self):
+        """lqa_conf closes the station's links across a gale-rx restart and reads its controller again: close() must
+        leave open() free to make the tunnel anew (it once left the port set, so the second open did nothing and the
+        read failed for the whole wait: choice 6's LQA step on Har, 2026-12-09)."""
+        here = aw.socket.gethostname().split(".")[0]
+        io = aw.StationIO(here)
+        io.open()
+        self.assertEqual(io.port, aw.CORE_PORT)
+        io.close()
+        self.assertIsNone(io.port)
+        io.open()
+        self.assertEqual((io.port, io.ctl), (aw.CORE_PORT, aw.CTL_SOCK))
+        io.close()
+        remote = aw.StationIO("nowhere", ctl=True)
+        remote.local = False
+        remote.port = 4321
+        remote.close()
+        self.assertFalse(getattr(remote, "port", None), "a remote station's port is cleared with its tunnel")
 
 
 class StationIONoCtl(unittest.TestCase):

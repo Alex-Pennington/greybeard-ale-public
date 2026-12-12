@@ -24,8 +24,9 @@ export const TEMPLATE = 'PLAIN';
 /** What every message of the walk starts with (payload_modes_leg.py MARK). */
 export const MARK = 'PAYLOAD STEP ';
 /** The body: short, and plain; the mode in it so a decode names what was sent, and the run's tag so no earlier run's
- * decode of the same text can stand for this one (the core keeps one row per decoded sha256). */
-export const body = (mode: string, n: number, tag: string): string => `${MARK}${mode} ${n} ${tag}`;
+ * decode of the same text can stand for this one (the core keeps one row per decoded sha256).
+ * Prefix the tag so it cannot be a bare number or supply a unit to the step number (e.g. 1 KC0Q5C). */
+export const body = (mode: string, n: number, tag: string): string => `${MARK}${mode} ${n} T${tag}`;
 /** A run's tag: the walk's start time, base 36, upper case (plain text, a few bytes of air). */
 export const runTag = (now = Date.now()): string => now.toString(36).toUpperCase().slice(-6);
 /** B's decode of one send, from y: the longest mode (75 bps, long interleave) is about 30 s of air for this body,
@@ -35,6 +36,8 @@ export const RX_WAIT_MS = 180_000;
 const MAX_TABS = 40;
 /** A select's options, read again this often while the core's list has not filled it. */
 const OPTIONS_POLL_MS = 200;
+
+type HeardLookup = (sha: string) => Promise<Record<string, unknown> | undefined>;
 
 export interface PayloadStep { name: string; mode: string; ok: boolean; id?: string; note?: string; error?: string }
 export interface PayloadResult { ok: boolean; steps: PayloadStep[]; ids: string[] }
@@ -58,13 +61,18 @@ export const decodedId = (t: string): string => `DEC-${sha256(t).slice(0, 12)}`;
  * once and again 2 s later), waveform "110A (assumed)" and mode null; that is the core waiting, not what was heard. */
 export const REPORTED = ['controller', 'capture'];
 
+export function usesHeard(mode: string): boolean {
+  return /^[CD]/.test(mode);
+}
+
 /** One reading of B's core's get for the decode of text sent in mode: null while it is not there yet (no row, or no
  * report in its reception block yet); passed only when the core's decode line gives the full sha256 and the byte count
- * of text, and the reported reception names 110A in mode. */
-export function decodeCheck(r: Reply, text: string, mode: string): { passed: boolean; why: string } | null {
+ * of text, and the reported reception names the waveform and mode. Appendix C and Appendix D use the report directly from gale-rx. */
+export function decodeCheck(r: Reply, text: string, mode: string, heard?: Record<string, unknown>): { passed: boolean; why: string } | null {
   if (r.ok !== true) return null;
-  const rec = (r.reception ?? null) as Record<string, unknown> | null;
-  if (!rec || !REPORTED.includes(String(rec.report))) return null;
+  const waveform = mode.startsWith('C') ? '110B-AppC' : mode.startsWith('D') ? '110D' : '110A';
+  const rec = usesHeard(mode) ? heard : r.reception as Record<string, unknown> | undefined;
+  if (!rec || (waveform === '110A' && !REPORTED.includes(String(rec.report)))) return null;
   const sha = sha256(text);
   const bytes = Buffer.byteLength(text, 'utf8');
   const lines = (Array.isArray(r.events) ? r.events : []).map((e) => String((e as { text?: unknown }).text ?? ''));
@@ -72,10 +80,12 @@ export function decodeCheck(r: Reply, text: string, mode: string): { passed: boo
   if (!decode) return { passed: false, why: 'the core holds the row but no modem decode line for it' };
   if (!decode.includes(`sha256 ${sha}`)) return { passed: false, why: 'its decoded bytes are not the bytes sent (sha256 differs)' };
   if (!new RegExp(`\\b${bytes} bytes\\b`).test(decode)) return { passed: false, why: `its decode is not ${bytes} bytes` };
-  if (rec.waveform !== '110A' || rec.mode !== mode) {
-    return { passed: false, why: `the reception names ${String(rec.waveform ?? '?')} ${String(rec.mode)}, not 110A ${mode}` };
+  // The 600V and 1200V preambles use the modem's Harris receive labels.
+  const rxMode = /^(600|1200)V$/.test(mode) ? mode.replace(/V$/, 'H') : mode;
+  if (rec.waveform !== waveform || rec.mode !== rxMode) {
+    return { passed: false, why: `the reception names ${String(rec.waveform ?? '?')} ${String(rec.mode)}, not ${waveform} ${rxMode}` };
   }
-  return { passed: true, why: `all ${bytes} bytes are the ones sent (sha256 ${sha.slice(0, 12)}), 110A ${mode}` };
+  return { passed: true, why: `all ${bytes} bytes are the ones sent (sha256 ${sha.slice(0, 12)}), ${waveform} ${rxMode}` };
 }
 
 async function focus(ui: StationUI, id: string, W: number): Promise<void> {
@@ -105,9 +115,10 @@ async function choose(ui: StationUI, id: string, value: string, W: number): Prom
 
 /** One send: A to B in mode, keyed into the dummy load; B's core holds its decode in that mode, byte for byte. */
 export async function sendInMode(a: Station, b: Station, mode: string, n: number, W: number, rxWaitMs = RX_WAIT_MS,
-  tag = runTag()): Promise<{ id: string; note: string }> {
+  tag = runTag(), heard?: HeardLookup): Promise<{ id: string; note: string }> {
   const sent = body(mode, n, tag);
   const dec = decodedId(sent);
+  const lookup = usesHeard(mode) ? heard : undefined;
   // A row already there would be an earlier decode of the same bytes: the core would not store this one again.
   if ((await b.api.call('get', { id: dec })).ok === true) throw new Error(`${b.name}: its core already holds ${dec}, before this send`);
   if ((await screenId(a.ui)) === 'MSG-COMPOSE') await goTo(a.ui, 'MSG-OUTBOX');
@@ -136,7 +147,9 @@ export async function sendInMode(a: Station, b: Station, mode: string, n: number
   const got = await until(`${b.name}: its core holds the ${mode} decode of the bytes sent, ${dec}`, async () => {
     const m = ((await a.api.call('get', { id })).messages as Record<string, unknown>[] | undefined)?.[0];
     failFast(a.name, m);
-    return decodeCheck(await b.api.call('get', { id: dec }), sent, mode);
+    const row = await b.api.call('get', { id: dec });
+    const reception = row.ok && lookup ? await lookup(sha256(sent)) : undefined;
+    return decodeCheck(row, sent, mode, reception);
   }, rxWaitMs, async () => {
     const r = await b.api.call('get', { id: dec });
     return r.ok === true ? { reception: r.reception ?? null } : { row: 'none' };
@@ -147,7 +160,7 @@ export async function sendInMode(a: Station, b: Station, mode: string, n: number
 
 /** Every mode in turn, A to B; it stops at the first that fails. The result names each mode's step and the ids sent. */
 export async function payloadModes(a: Station, b: Station, modes: string[], W: number, dir?: string,
-  tag = runTag()): Promise<PayloadResult> {
+  tag = runTag(), heard?: HeardLookup): Promise<PayloadResult> {
   const r: PayloadResult = { ok: false, steps: [], ids: [] };
   if (!modes.length) {
     r.steps.push({ name: `${a.name} to ${b.name}: the service's payload modes`, mode: '', ok: false, error: 'the table lists no payload mode' });
@@ -156,7 +169,7 @@ export async function payloadModes(a: Station, b: Station, modes: string[], W: n
   for (const [n, mode] of modes.entries()) {
     const name = `${a.name} to ${b.name} in ${mode}`;
     try {
-      const got = await sendInMode(a, b, mode, n + 1, W, RX_WAIT_MS, tag);
+      const got = await sendInMode(a, b, mode, n + 1, W, RX_WAIT_MS, tag, heard);
       r.ids.push(got.id);
       r.steps.push({ name, mode, ok: true, id: got.id, note: got.note });
     } catch (e) {

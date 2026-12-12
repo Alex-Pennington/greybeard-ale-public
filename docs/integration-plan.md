@@ -88,7 +88,7 @@ means pennington_m110a_demod. A row not re-measured since 2026-11-22 says so.
 | 110A transmit | FT-897D into the dummy load, decoded by our receiver; 75S and 75L in gale-tx | stage 6a run 3: 2400S twice, 600S and 1200S decode exact (`PROGRESS.md:42-45`; 4b348ed, modem 1af44e2). gale-tx 75S and 75L, loopback 54/54 (d5364b9) |
 | 110D Appendix D receive | clean audio; one row of Table D-LXIV improved | timing-loop gate from the noise floor: WID 1 at D-LXIV -3 dB 5/10 to 9/10, 60/60 at 48 and 8 kHz (modem 3ccfa5d). Other rows not re-measured in the merges read |
 | 110D Appendix A (`m110_lan`) | built; carries 75S and 75L; delivers each block during the burst | stage 10 below (modem 60835f2, a9ca0e8, 609cc4b, 018f0c6) |
-| 110B/C Appendix C | no decoder; a transmission heard on a net | 0/2 on T8, no merge adds a decoder. Heard 2026-11-25 (Tyr session tyr-ale-orchestrator-1124-0412); see "Not known" |
+| 110B Appendix C | `appc_rx` decodes T8 | 2/2 recordings decoded clean with EOM ([App C results](../third_party/m110b-appc/docs/RESULTS.md), [T8 baseline](../tests/baseline.json)). Heard on a net 2026-11-25 (Tyr session tyr-ale-orchestrator-1124-0412); see "Not known" |
 | MELPe | unchanged in the merges read | no merge since 2026-11-23 in either log records a real-radio MELPe decode |
 | 3G ALE | detect, decode and generate merged; receiver robustness fixes in work | T9: 39/39 bursts found and typed, 0 false (196e211); 19/39 decoded with every check passing, BW2 packets 22/30 (ac93120); bursts regenerated from decoded fields agree on 99.1 % of data symbols, fields equal 20/20 (5cfb8bf, `docs/ale3g.md:375`). Stage 9 below |
 | ALE transmit, link control, radio control | 2G link control on simulated audio; FT-897D CAT and PTT; tuner driver without hardware | ale-link: call, response, ack with LQA, AMD, TWAS, listen before transmit (1ac3257, `docs/ale-link.md`); gale-key keys the FT-897D (4b348ed, e481fd8), Hamlib backend (2eaa965), band-stack order (1b92203); LDG AT-200PC driver phase P0, no hardware touched (8a509d2) |
@@ -106,7 +106,7 @@ means pennington_m110a_demod. A row not re-measured since 2026-11-22 says so.
 | T5 | 110D Appendix D interop set | 60 WAV, known text | modem repo `excluded_from_git/` | 60/60 clean |
 | T6 | 110D channel matrix | generated | modem repo, Appendix E simulator | baseline recorded; most impaired rows fail |
 | T7 | Harris RT-1694D MELP voice over serial tone | 8 WAV: 600, 1200, 2400 bps | modem repo `excluded_from_git/`, uror | decoded to speech 3/8, to bits 8/8 *(was: 0/8)* |
-| T8 | 110B Appendix C, 3200 bps, long and very long interleaver | 2 WAV, 3 min each | uror `groupsio/DVdevelopment/` | 1/2 decoded clean with EOM (`appc_rx`) *(was: 0/2, no decoder)* |
+| T8 | 110B Appendix C, 3200 bps, long and very long interleaver | 2 WAV, 3 min each | uror `groupsio/DVdevelopment/` | 2/2 decoded clean with EOM (`appc_rx`; [App C results](../third_party/m110b-appc/docs/RESULTS.md), [T8 baseline](../tests/baseline.json)) |
 | T9 | 3G ALE bursts BW1 to BW6, and three on-air recordings | 12 WAV | uror `groupsio/MARS-S4538-3G-ALE/` | 39/39 bursts found and typed, 0 false; 19/39 decoded with every check passing; BW2 packets 22/30 *(was: no decoder)* |
 | T10 | chain test: speech → MELPe → 110A → noise → receive → MELPe | generated | `tests/chain_test.py` | bit-exact: 2400L at 10 dB, 1200L at 6 dB, 600L at 0 dB |
 | T11 | a recorded WWV block (I/Q and its anchor) | to record | — | not held yet |

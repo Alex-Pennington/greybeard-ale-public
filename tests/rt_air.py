@@ -22,9 +22,14 @@ keyed ("<n>-<dial>.wav", written by the stand's aplay and its fake draws-send), 
 only while its own radio is on that dial (the file holds the far radio's dial, kept by the stand). A burst
 on another dial is dropped and logged, never played: the far station hears only quiet then. A burst whose
 name carries no dial, or a far station whose dial is not known, is heard as before.
+
+A channel may be noisy (--noise-file): the file, when it is there, maps a dial to the peak of uniform noise
+added to every burst keyed on that dial, read again at each burst (T1's LQA case writes it, and removes it). A
+burst on any other dial is heard as before.
 """
 import argparse
 import array
+import json
 import os
 import random
 import sys
@@ -85,6 +90,27 @@ def far_dial(path):
 
 
 DIAL_FILE = None  # --dial-file: the far station's radio's dial (main sets it)
+NOISE_FILE = None  # --noise-file: {dial: noise peak} for the channels made noisy (main sets it)
+
+
+def burst_noise(dial, path=None):
+    """The peak of the noise added to a burst keyed on dial (--noise-file), or 0."""
+    path = NOISE_FILE if path is None else path
+    if not path or dial is None:
+        return 0
+    try:
+        with open(path, encoding="ascii") as f:
+            peak = json.load(f).get(str(dial), 0)
+    except (OSError, ValueError, UnicodeDecodeError, AttributeError):
+        return 0
+    return int(peak) if isinstance(peak, int) and 0 < peak < 32768 else 0
+
+
+def add_noise(s, peak):
+    """Uniform noise of that peak added to samples s, in place, clipped to 16 bits."""
+    r, span = random.random, 2 * peak
+    for i in range(len(s)):
+        s[i] = max(-32768, min(32767, s[i] + int(r() * span) - peak))
 
 
 class AirCapture:
@@ -126,9 +152,12 @@ class AirCapture:
             return
         try:
             self.buf = load_burst(p)
+            noise = burst_noise(burst_dial(names[0]))
+            if noise:
+                add_noise(self.buf, noise)
             self.played += 1
             rtp_send.log({"event": "rt-air-burst", "file": names[0], "samples": len(self.buf),
-                          "seconds": round(len(self.buf) / RATE, 2), "played": self.played})
+                          "seconds": round(len(self.buf) / RATE, 2), "played": self.played, "noise": noise})
         except (OSError, ValueError, EOFError, wave.Error) as e:
             rtp_send.log({"event": "rt-air-burst", "file": names[0], "ok": False, "error": str(e)})
         os.unlink(p)
@@ -165,9 +194,11 @@ def main(argv=None):
     ap.add_argument("--port", type=int, required=True, help="its RTP port; RTCP on port + 1")
     ap.add_argument("--status", default="")
     ap.add_argument("--dial-file", default="", help="the far radio's dial, kept by the stand: a burst on another dial is not heard")
+    ap.add_argument("--noise-file", default="", help="{dial: noise peak}: a burst keyed on that dial is heard with that noise")
     a = ap.parse_args(argv)
-    global DIAL_FILE
+    global DIAL_FILE, NOISE_FILE
     DIAL_FILE = a.dial_file or None
+    NOISE_FILE = a.noise_file or None
     os.makedirs(a.spool, exist_ok=True)
     rtp_send.FileCapture = AirCapture  # send() builds its capture from --input: here, the air
     s = argparse.Namespace(card="", group=a.group, port=a.port, iface="", ttl=0, status=a.status, input=a.spool,

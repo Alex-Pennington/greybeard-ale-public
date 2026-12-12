@@ -441,7 +441,7 @@ class TestMessages(unittest.TestCase):
         direction = sl.direction
         self.addCleanup(setattr, sl, "direction", direction)
 
-        def fake_direction(sender, receiver, ios, addrs, service, spec, out):
+        def fake_direction(sender, receiver, ios, addrs, service, spec, out, watch=None):
             seen.append((sender, list(self.walked), sorted(g.on | h.on)))
             return 0
         sl.direction = fake_direction
@@ -638,3 +638,56 @@ class GrantWalk(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LinkQuality(unittest.TestCase):
+    """report(): a wait for the far station's decode, or its QSL's, that the stations' records show is link quality (#190)
+    is logged and passes; every other failure fails."""
+
+    class Watch:
+        def __init__(self, line):
+            self.line, self.asked = line, []
+
+        def judge(self, what, expected=1, **kw):
+            self.asked.append((what, expected))
+            return self.line
+
+    MISS = ("LINK QUALITY (to test on air, #190): gangleri to har: the message did not reach the far core: gangleri keyed "
+            "(gale-key's key count rose 5 to 6); har: its 110A decoder logged burst 4 (600 bps) synced and delivered no bytes")
+
+    def steps(self, bad, error="har: the core has the message in: not within 60000 ms"):
+        names = [sl.HEARD_STEP, "the far core keys its own QSL for it under its auto-QSL grant", sl.RECEIPT_STEP]
+        return {"ok": False, "steps": [{"name": n, "ok": n != bad, **({"error": error} if n == bad else {})} for n in names]}
+
+    def report(self, result, code=1, line=None, watches=True):
+        lines = []
+        w = (self.Watch(line), self.Watch(line)) if watches else None
+        rc = sl.report(result, code, "log", "gangleri", "har", lines.append, w)
+        return rc, lines, w
+
+    def test_the_message_that_did_not_arrive_with_evidence_passes_as_link_quality(self):
+        rc, lines, w = self.report(self.steps(sl.HEARD_STEP), line=self.MISS)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn(self.MISS, lines)
+        self.assertFalse(any(x.startswith("FAIL") for x in lines), lines)
+        self.assertEqual(w[0].asked, [("the message did not reach the far core", 1)])
+        self.assertEqual(w[1].asked, [])
+
+    def test_the_receipt_asks_the_far_station_to_sender_watch(self):
+        rc, lines, w = self.report(self.steps(sl.RECEIPT_STEP), line=self.MISS)
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual((w[0].asked, len(w[1].asked)), ([], 1))
+
+    def test_without_evidence_or_watch_the_miss_fails(self):
+        for kw in ({"line": None}, {"watches": False}):
+            rc, lines, _ = self.report(self.steps(sl.HEARD_STEP), **kw)
+            self.assertEqual(rc, 1, lines)
+            self.assertTrue(any(x.startswith("FAIL gangleri to har: the far core has it in") for x in lines), lines)
+
+    def test_a_step_that_is_not_an_air_wait_fails_even_with_evidence(self):
+        qsl = "the far core keys its own QSL for it under its auto-QSL grant"
+        for result in (self.steps(qsl), self.steps(sl.HEARD_STEP, error="har: the core has no row")):
+            rc, lines, w = self.report(result, line=self.MISS)
+            self.assertEqual(rc, 1, lines)
+            self.assertNotIn(self.MISS, lines)
+            self.assertEqual(w[0].asked + w[1].asked, [])

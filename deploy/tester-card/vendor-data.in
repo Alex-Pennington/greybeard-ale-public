@@ -14,7 +14,7 @@
 #   - openssh-server, with marscom by key only (other accounts as they were);
 #   - wireguard-tools and the station's tunnel, /etc/wireguard/marscom.conf, up at every boot;
 #   - rtl-sdr (rtl_test, rtl_sdr, rtl_power), whose udev rules give the dongle to plugdev.
-# It holds the station's tunnel key, so it deletes itself from the boot partition when it is done.
+# It holds the station's tunnel key, so it removes the boot partition's copy when setup exits.
 # A user marscom that it did not make (by the GECOS "MARSCOM tester access", or the earlier card's marscom: empty
 # GECOS, in plugdev, holding this key) refuses it with exit 3, before anything is changed.
 #
@@ -26,7 +26,7 @@
 # not reboot; it says to.
 #
 # Rendered by tools/tester_card.py from deploy/tester-card/vendor-data.in. Edit the template, not this.
-set -euo pipefail
+set -Eeuo pipefail
 umask 077
 
 # Empty on a station. tests/test_tester_card.py sets it to a scratch tree.
@@ -36,7 +36,7 @@ say() { echo "marscom-card: $*"; }
 refuse() {
     local code="$1"
     shift
-    echo "marscom-card: refused: $*. Nothing was changed"
+    say "refused: $*. Setup did not proceed"
     exit "$code"
 }
 
@@ -44,6 +44,16 @@ if [ -z "$R" ] && [ "$(id -u)" -ne 0 ]; then
     echo "marscom-card: run it as root: sudo bash $0" >&2
     exit 2
 fi
+
+# Log unexpected failures without printing commands that may contain credentials.
+trap 'say "setup failed at line $LINENO (exit $?)" >&2' ERR
+cleanup_on_exit() {
+    local status=$?
+    rm -f -- "$R/boot/firmware/vendor-data" ||
+        say "could not remove vendor-data from the boot partition" >&2
+    exit "$status"
+}
+trap cleanup_on_exit EXIT
 
 # How it was started: by cloud-init at first boot, by the retry unit at a later boot, or by hand.
 SELF="$(readlink -f -- "$0")"
@@ -64,7 +74,11 @@ esac
 # script and a unit that runs it at every boot until it succeeds, then stop.
 not_yet() {
     if [ "$MODE" = hand ]; then
-        say "$1. Connect the Pi to the internet and run: sudo bash $SELF"
+        if [[ "$SELF" -ef "$R/boot/firmware/vendor-data" ]]; then
+            say "$1. Connect the Pi to the internet and rerun setup from a private copy"
+        else
+            say "$1. Connect the Pi to the internet and run: sudo bash $SELF"
+        fi
         exit 1
     fi
     if [ "$MODE" = cloud-init ]; then
@@ -149,3 +163,4 @@ elif [ ! -e "$R$REBOOTED" ]; then
     say "rebooting in a minute to finish"
 fi
 say "done"
+trap - EXIT

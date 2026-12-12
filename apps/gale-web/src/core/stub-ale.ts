@@ -122,7 +122,8 @@ export class StubAle {
     const iso = (t: number) => new Date(t).toISOString().replace(/\.\d+Z$/, 'Z');
     return {
       ok: true,
-      ale: { radio: this.radio, running: this.radio !== '', service: this.radio ? this.h.service : '', why: this.radio ? '' : this.none, follow_on: this.followOn },
+      // Practice keeps no LQA store and polls nothing.
+      ale: { radio: this.radio, running: this.radio !== '', service: this.radio ? this.h.service : '', why: this.radio ? '' : this.none, follow_on: this.followOn, lqa: [] },
       // A call that linked carries a practice reply start beside Twr, as the core gives the controller's.
       calls: this.calls.map((c) => ({
         claim: c.claim, to: c.to, service: c.service, channel: c.channel, placed: iso(c.placed), state: c.state, why: c.why, since: c.state === 'linked' ? iso(c.since) : '',
@@ -130,13 +131,13 @@ export class StubAle {
         ...(c.since ? { reply_ms: STUB_REPLY_MS, twr_ms: STUB_TWR_MS, reply_early_ms: STUB_EARLY_MS, reply_unmeasured: ['rx_path', 'tx_start'] }
           : { reply_ms: null, twr_ms: null, reply_early_ms: null, reply_unmeasured: [] }),
         // Practice measures nothing: no late term is measured.
-        reply_tx_start_ms: null, reply_rx_path_ms: null,
+        reply_tx_start_ms: null, reply_rx_path_ms: null, lqa: null,
       })),
       linked: [
         ...this.calls.filter((c) => c.state === 'linked').map((c) => ({ to: c.to, role: 'caller', service: c.service, channel: c.channel, since: iso(c.since) })),
         ...this.answered.map((l) => ({ ...l, role: 'called' })),
       ],
-      answers: this.answers.map((x) => ({ ...Object.fromEntries(ANSWER_KEYS.map((k) => [k, null])), channel: '', ...x })),
+      answers: this.answers.map((x) => ({ ...Object.fromEntries(ANSWER_KEYS.map((k) => [k, null])), channel: '', lqa: null, ...x })),
     };
   }
 

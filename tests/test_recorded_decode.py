@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -21,6 +22,8 @@ sys.path.insert(0, str(ROOT / "tests"))
 from gale_flac import FlacWriter
 from gale_rx import prepare_recorded_decode, recorded_live_evidence
 from live_110a import mode_of
+from recorded_decode import FORBIDDEN_SCRATCH
+from t1_inputs import modem_dir
 from rx_events import RxEvents, utc_ms
 from test_live_110a import rtp, sr
 
@@ -60,9 +63,50 @@ def live_decode(bench, modem, audio):
 
 
 class RecordedDecodeTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        parent = os.environ.get("RECORDED_DECODE_WORK")
+        if not parent:
+            parent = Path(tempfile.gettempdir()).resolve()
+            if any(parent == root or root in parent.parents for root in FORBIDDEN_SCRATCH):
+                parent = ROOT / ".t"
+                parent.mkdir(exist_ok=True)
+        work = tempfile.TemporaryDirectory(dir=parent)
+        cls.addClassCleanup(work.cleanup)
+        cls.work = Path(work.name)
+        targets = ["m110a_rx", "modem_tx_wav", "m110_lan"]
+        if os.environ.get("RECORDED_WID10_VECTORS"):
+            targets.extend(["m110d_rx", "m110d_chan"])
+
+        # T1's normal stand build lacks m110a_rx and modem_tx_wav.
+        override = os.environ.get("RECORDED_DECODE_BIN")
+        candidates = [override] if override else [os.environ.get("GALE_MODEM_BIN"), ROOT / "build"]
+        for candidate in candidates:
+            found = modem_dir(candidate, targets) if candidate else None
+            if found and (Path(found) / "reencode_check.py").is_file():
+                cls.modem = Path(found).resolve()
+                return
+
+        failure = "No recorded decoder could be found or built"
+        if override:
+            raise AssertionError(f"{failure}: incomplete RECORDED_DECODE_BIN ({override})")
+        source = ROOT / "third_party/m110-modem"
+        build = cls.work / "modem"
+        try:
+            subprocess.run(["cmake", "-S", source, "-B", build, "-DCMAKE_BUILD_TYPE=Release"],
+                           check=True, stdout=subprocess.DEVNULL)
+            subprocess.run(["cmake", "--build", build, "--target", *targets, "-j", os.getenv("GALE_JOBS", "2")],
+                           check=True, stdout=subprocess.DEVNULL)
+            cls.modem = build / "bin"
+            shutil.copy2(source / "test/rx/reencode_check.py", cls.modem)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise AssertionError(f"{failure}: {exc}") from exc
+        if not modem_dir(cls.modem, targets):
+            raise AssertionError(f"{failure}: incomplete build in {cls.modem}")
+
     def test_live_and_recording_merge_and_recording_recovers_a_miss(self):
-        modem = Path(os.environ["RECORDED_DECODE_BIN"]).resolve()
-        with tempfile.TemporaryDirectory(dir=os.environ["RECORDED_DECODE_WORK"]) as tmp:
+        modem = self.modem
+        with tempfile.TemporaryDirectory(dir=self.work) as tmp:
             bench = Path(tmp)
             scratch = bench / "scratch"
             scratch.mkdir(mode=0o700)
@@ -110,7 +154,8 @@ class RecordedDecodeTest(unittest.TestCase):
                 "end_utc": utc_ms(started + len(pcm) / 48000),
             }, fallback)
             self.assertFalse((terminal / "modem-rx").exists())
-            program = [sys.executable, "-I", ROOT / "tools" / "recorded_decode.py", "--bin-dir", modem]
+            # Exercise the single-CPU worker explicitly since the default changed in 593983b5.
+            program = [sys.executable, "-I", ROOT / "tools" / "recorded_decode.py", "--bin-dir", modem, "--cpus", "1"]
             command = [*program, "--recordings", store, "--scratch", scratch]
             with subprocess.Popen(command, stderr=subprocess.PIPE, text=True) as worker:
                 try:
@@ -125,12 +170,20 @@ class RecordedDecodeTest(unittest.TestCase):
                     other_scratch.mkdir(mode=0o700)
                     other_store = terminal / "other-radio"
                     other_store.mkdir()
+                    # Another store's worker runs beside it, each store's queue on its own CPU (Alex, 2026-12-11:
+                    # "Parallel, more cores"); a second worker on the same store is still refused.
                     concurrent = subprocess.run(
                         [*program, "--recordings", other_store, "--scratch", other_scratch],
                         capture_output=True, text=True, timeout=10,
                     )
-                    self.assertEqual(concurrent.returncode, 1, concurrent.stderr)
-                    self.assertIn("another recorded-decode worker is running", concurrent.stderr)
+                    self.assertEqual(concurrent.returncode, 0, concurrent.stderr)
+                    self.assertNotIn("another recorded-decode worker is running", concurrent.stderr)
+                    same = subprocess.run(
+                        [*program, "--recordings", store, "--scratch", other_scratch],
+                        capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual(same.returncode, 1, same.stderr)
+                    self.assertIn("another recorded-decode worker is running", same.stderr)
                     self.assertEqual(list(other_scratch.iterdir()), [])
                     worker.terminate()
                     _, error = worker.communicate(timeout=10)
@@ -172,6 +225,54 @@ class RecordedDecodeTest(unittest.TestCase):
             self.assertEqual(list((store / "captures").glob("*.modems.json")), listings)
             self.assertEqual(list(scratch.iterdir()), [])
 
+    @unittest.skipUnless(os.environ.get("RECORDED_WID10_VECTORS"), "needs the independent 110D vectors")
+    def test_wid10_phase_retry_recovers_the_recorded_payload(self):
+        sys.path.insert(0, str(ROOT / "third_party/m110-modem/test/110d"))
+        from score import parse_readme, unescape
+
+        vectors = Path(os.environ["RECORDED_WID10_VECTORS"])
+        fixture = next(row for row in parse_readme(vectors / "README.md") if row["num"] == 41)
+        modem = self.modem
+        with tempfile.TemporaryDirectory(dir=self.work) as tmp:
+            bench = Path(tmp)
+            scratch = bench / "scratch"
+            scratch.mkdir(mode=0o700)
+            store = bench / "store"
+            rec = store / "rec" / "2000-01-01"
+            rec.mkdir(parents=True)
+            # Table D-LXIV Poor and the two D.6.4 Doppler directions.
+            cases = ((31, 0, 12), (31, 0, 22), (30, 75, 12), (30, 75, 22), (30, -75, 22))
+            for index, (snr, offset, seed) in enumerate(cases):
+                wav = bench / "impaired.wav"
+                subprocess.run([modem / "m110d_chan", "--preset", "poor", "--snr", str(snr),
+                                "--foff", str(offset), "--seed", str(seed), vectors / fixture["file"], wav],
+                               check=True, capture_output=True, timeout=60)
+                if snr == 31 and offset == 0:
+                    with wav.open("rb") as stream:
+                        live = subprocess.run([modem / "m110d_rx", "--stream"], stdin=stream,
+                                              check=True, capture_output=True, text=True, timeout=60)
+                    payloads = [unescape(line[5:]) for line in live.stdout.splitlines()
+                                if line.startswith("text=")]
+                    self.assertIn(fixture["text"], payloads, f"live seed {seed}")
+                rate, audio = wavfile.read(wav)
+                flac = rec / f"fixture-{index}.flac"
+                writer = FlacWriter(flac, rate, 1)
+                try:
+                    writer.write(audio.astype("<i2", copy=False).tobytes())
+                finally:
+                    writer.close()
+                flac.with_suffix(".json").write_text(json.dumps({"closed": True, "radio": "bench",
+                    "decode_pending": hashlib.sha256(flac.read_bytes()).hexdigest()}))
+            subprocess.run([sys.executable, "-I", ROOT / "tools/recorded_decode.py", "--recordings", store,
+                            "--scratch", scratch, "--bin-dir", modem], check=True, timeout=60)
+            captures = store / "captures"
+            for listing in sorted(captures.glob("*.modems.json")):
+                result = json.loads(listing.read_text())
+                payloads = [(captures / v["payload_file"]).read_bytes() for v in result["verdicts"]
+                            if v["waveform"] == "110D" and v.get("payload_file")]
+                self.assertIn(fixture["text"].encode(), payloads, listing.name)
+            self.assertEqual(len(list(captures.glob("*.modems.json"))), len(cases))
+            self.assertEqual(list(scratch.iterdir()), [])
 
 
 if __name__ == "__main__":

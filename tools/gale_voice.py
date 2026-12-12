@@ -182,9 +182,9 @@ def live_profile(data, waveform, mode, allowed):
     clip = melpe_clip(data)
     if clip is not None:
         profile, rate, samples = clip
-        # Appendix A carrier status carries rate and span, which voice and data
-        # share. The application container identifies this appliance's voice.
-        if profile in allowed and (waveform, mode) == ("110A", f"{rate}S"):
+        # The application container identifies the clip. Older modems report the carrier's S label.
+        modes = (f"{rate}S", f"{rate}H") if rate in (600, 1200) else ("2400S",)
+        if profile in allowed and waveform == "110A" and mode in modes:
             return {"profile": profile, "seconds": round(samples / RATE, 3)}
         return None
     if "codec2-700c" not in allowed or (waveform, mode) != ("110A", "1200S"):

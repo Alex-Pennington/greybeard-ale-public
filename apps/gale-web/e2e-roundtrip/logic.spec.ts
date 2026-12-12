@@ -2,10 +2,10 @@
 // 5 (every cap 60 s; a wait fails at once on refused, failed, cancelled or held) and both ways (stage
 // 3's done-when: A to B, then B to A). The stations here are fakes: a screen that answers the frame's
 // testids, and a core that answers from a table. No call, address or frequency is real.
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { screenDef } from '../src/screens';
 import { ARQ_CONFIRMED, ARQ_GOES, ARQ_REMARKS, ARQ_STEPS, arqTrip, bothWays, CAP_MS, capWait, COMPOSE_READY_EXPR, composeSend, composeTo, CROSSING_HOLD_MS, crossingRefused, failFast, HELP_TAG_EXPR, FINAL_STATES, isViewOf, keepLink, QUESTION_LINES_EXPR, QUESTION_WAIT_MS, questionNames, roundTrip, slotsOf, STEPS, STILL_LOADING, waitOut, WENT_OUT, WRITE_NOT_CONFIRMED, type AskedLine, type RoundTripOptions, type RoundTripResult } from './roundtrip';
 import { receiptQuestion, sendQuestion } from '../src/screens/msg/text';
@@ -14,12 +14,28 @@ import { summaryLines, WRITTEN_WAIT_MS, writePending } from '../src/confirm/cont
 import { t, textIdOf } from '../src/sheet';
 import { addressService, type BookAddr } from '../src/screens/compose/service';
 import { SCREEN_KEYS } from '../src/screens/msg/keys';
-import { screenId, type Reply, type Station, type StationUI } from './station';
+import { PlaywrightUI, screenId, sel, SEEN_EXPR, type Reply, type Station, type StationUI } from './station';
 import { clipRows, receivedClip, RECEIVED_MATCH, voiceFailure, waitForSpeech } from './voice';
 
 const screenIdOf = (ui: StationUI) => screenId(ui);
 
 const dir = () => mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'rt-logic-'));
+
+test('Playwright failure capture writes the screen text and DOM', async () => {
+  const page = {
+    async evaluate(expr: string) {
+      return expr === SEEN_EXPR
+        ? { screen: 'MSG-OUTBOX', text: 'Visible outbox text' }
+        : '<html><body>Visible outbox text</body></html>';
+    },
+  } as unknown as Page;
+  const output = dir();
+  const files = await new PlaywrightUI(page).capture(output, 'B-playwright');
+  expect(files).toEqual([join(output, 'B-playwright.txt'), join(output, 'B-playwright.html')]);
+  const [txt, html] = files;
+  expect(readFileSync(txt, 'utf8')).toContain('\n\nVisible outbox text\n');
+  expect(readFileSync(html, 'utf8')).toContain('<body>Visible outbox text</body>');
+});
 
 /** A screen that shows its station up, on whatever screen is asked for, and captures nothing. */
 function fakeUI(name: string): StationUI {
@@ -210,14 +226,22 @@ interface FakeCore { name: string; out: Map<string, Row>; in: Map<string, Row>; 
 const drawn = (confirm: Record<string, unknown>): AskedLine[] =>
   summaryLines({ ok: true, confirm, expires_s: 30 }).map((text) => ({ tag: textIdOf(text) ?? '', text }));
 
-/** The stand-in cores' channels and services (labels only, never a frequency): amateur sends with its station ID. */
-const STAND_CHANNELS = [{ name: 'TEST1A', label: 'TEST1A', service: 'amateur' }, { name: 'TESTM1', label: 'TESTM1', service: 'mars' }];
-const STAND_SERVICES = [{ service: 'amateur', station_id: true }, { service: 'mars', station_id: false }];
+/** The stand-in cores' channels and services (labels only, never a frequency): ars sends with its station ID. */
+const STAND_CHANNELS = [
+  { name: 'TEST1A', label: 'TEST1A', service: 'ars' },
+  { name: 'TESTM1', label: 'TESTM1', service: 'amars' },
+  { name: 'TESTF1', label: 'TESTF1', service: 'afmars' },
+];
+const STAND_SERVICES = [
+  { service: 'ars', station_id: true },
+  { service: 'amars', station_id: false },
+  { service: 'afmars', station_id: false },
+];
 const standLists = (cmd: string): Reply | null =>
   cmd === 'channels_list' ? { ok: true, channels: STAND_CHANNELS } : cmd === 'services_list' ? { ok: true, services: STAND_SERVICES } : null;
 
-/** The y question of a stand-in kiosk's send of message id: amateur, on TEST1A, its station ID going out. */
-const sendLines = (id: string): AskedLine[] => drawn({ msg_id: id, service: 'amateur', channel: 'TEST1A', id: true });
+/** The y question of a stand-in kiosk's send of message id: ars, on TEST1A, its station ID going out. */
+const sendLines = (id: string): AskedLine[] => drawn({ msg_id: id, service: 'ars', channel: 'TEST1A', id: true });
 
 /** A stand-in station that says the id its next send will get, so its kiosk can draw the question first. */
 type Peeks = Station & { peekId?: () => string };
@@ -295,7 +319,7 @@ function fakePair(an: string, bn: string, o: PairOpts = {}): [Station, Station] 
           if (lists) return lists;
           if (cmd === 'get') {
             const m = c.out.get(args.id) ?? c.in.get(args.id);
-            return { ok: true, messages: m ? [{ ...m, service: 'amateur', ...(c.err.has(m.id) ? { last_error: c.err.get(m.id) } : {}) }] : [],
+            return { ok: true, messages: m ? [{ ...m, service: 'ars', ...(c.err.has(m.id) ? { last_error: c.err.get(m.id) } : {}) }] : [],
               ...(m?.events ? { events: m.events } : {}) };
           }
           if (cmd === 'qsl') {
@@ -387,6 +411,17 @@ test("step 5: a receipt A's core matches to no message fails with the core's own
 
 test('rule 5: expired is a final state', () => {
   expect(() => failFast('A', { id: 'X-1', core_state: 'expired' })).toThrow('X-1 is expired');
+});
+
+test('COMPOSE readiness follows the send guard even with the previous caption and both lists', () => {
+  const read = new Function('document', `return ${COMPOSE_READY_EXPR}`);
+  for (const state of ['loading', 'blind', 'ready']) {
+    const shown = {
+      querySelector: () => ({ textContent: `${words('shown-caption')}: Previous form` }),
+      getAttribute: (name: string) => name === 'data-lists' ? 'read' : name === 'data-compose-ready' ? state : null,
+    };
+    expect(read({ querySelector: (selector: string) => selector === sel('shown') ? shown : null })).toBe(state);
+  }
 });
 
 /**
@@ -642,7 +677,7 @@ test('keepLink through the screens: a fresh COMPOSE for every message, and each 
   const sends = r.steps.filter((s) => s.name.startsWith('A sends message '));
   expect(sends.length).toBeGreaterThanOrEqual(3);  // the screen path three times and more in a row
   const ids = sends.map((s) => /as (QQ9AAA-\d+)(;|$)/.exec(s.note ?? '')?.[1]);
-  for (const s of sends) expect(s.note).toContain('the y question named service AMATEUR, channel TEST1A and station ID');
+  for (const s of sends) expect(s.note).toContain('the y question named service ARS, channel TEST1A and station ID');
   expect(new Set(ids).size).toBe(sends.length);  // every message its own id, none read off an earlier help line
   const rcpts = r.steps.filter((s) => s.name.startsWith('B receipts message '));
   expect(rcpts.length).toBe(sends.length);
@@ -801,7 +836,7 @@ test('keepLink reads every row every time: a failed receipt row is noted, and ev
 
 interface ArqCore { name: string; out: Map<string, Row & { events: string[] }>; in: Map<string, Row> }
 
-function arqPair(o: { deliverAfterMs?: number | null; outState?: string; garble?: (t: string) => string } = {}): [Station, Station, Record<string, string>] {
+function arqPair(o: { inboxAfterMs?: number; deliverAfterMs?: number | null; outState?: string; garble?: (t: string) => string } = {}): [Station, Station, Record<string, string>] {
   const cores: Record<string, ArqCore> = {};
   const typedText: Record<string, string> = {};
   for (const n of ['QQ9AAA', 'QQ9BBB']) cores[n] = { name: n, out: new Map(), in: new Map() };
@@ -856,7 +891,9 @@ function arqPair(o: { deliverAfterMs?: number | null; outState?: string; garble?
             const id = `${me}-${++seq}`;
             typedText[id] = typed.text ?? '';
             c.out.set(id, { id, core_state: o.outState ?? 'queued', receipted: false, events: [] });
-            p.in.set(id, { id, core_state: 'received', receipt_id: '' });
+            const receive = () => p.in.set(id, { id, core_state: 'received', receipt_id: '' });
+            if (o.inboxAfterMs) setTimeout(receive, o.inboxAfterMs);
+            else receive();
             deliver(c, id);
             typed = {};
             note = words('compose-note-queued', { id, to: peer });
@@ -896,7 +933,7 @@ function arqPair(o: { deliverAfterMs?: number | null; outState?: string; garble?
           if (cmd === 'list') return { ok: true, messages: [...(args.dir === 'in' ? c.in : c.out).values()] };
           const lists = standLists(cmd);
           if (lists) return lists;
-          if (cmd === 'get') return { ok: true, messages: [c.out.get(args.id) ?? c.in.get(args.id)].filter(Boolean).map((m) => ({ ...m, service: 'amateur' })) };
+          if (cmd === 'get') return { ok: true, messages: [c.out.get(args.id) ?? c.in.get(args.id)].filter(Boolean).map((m) => ({ ...m, service: 'ars' })) };
           return { ok: true };
         },
       } as Station['api'],
@@ -904,6 +941,12 @@ function arqPair(o: { deliverAfterMs?: number | null; outState?: string; garble?
   };
   return [station('QQ9AAA', 'QQ9BBB'), station('QQ9BBB', 'QQ9AAA'), typedText];
 }
+
+test('6c: a 75S transfer can reach the inbox after the ordinary wait', async () => {
+  const [a, b] = arqPair({ inboxAfterMs: 1_500 });
+  const r = await arqTrip(a, b, opts({ send: 'ui', receipt: 'ui', waitMs: 500, arqAirFactor: 8 }));
+  expect(r.steps.filter((s) => !s.ok)).toEqual([]);
+});
 
 test('6c: a message and its receipt by ARQ, each read from MSG-VIEW\'s EVENTS, opened again until the confirm shows', async () => {
   const [a, b, typed] = arqPair({ deliverAfterMs: 400 });
@@ -973,15 +1016,15 @@ function namesCore(service: string, stationId: boolean): Station {
 }
 
 test('the y question: its key line reads back as its slots, by the sheet entry', () => {
-  const [keys] = drawn({ msg_id: 'QQ9AAA-1', service: 'amateur', channel: 'TEST1A', id: true });
+  const [keys] = drawn({ msg_id: 'QQ9AAA-1', service: 'ars', channel: 'TEST1A', id: true });
   expect(keys.tag).toBe('confirm.keys-line');
-  expect(slotsOf('confirm.keys-line', keys.text)).toEqual({ msg: 'QQ9AAA-1', service: 'AMATEUR', channel: 'TEST1A' });
+  expect(slotsOf('confirm.keys-line', keys.text)).toEqual({ msg: 'QQ9AAA-1', service: 'ARS', channel: 'TEST1A' });
   expect(slotsOf('confirm.keys-line', 'some other words')).toBeNull();
   expect(QUESTION_LINES_EXPR).toContain('data-testid=\\"confirm-line\\"');
 });
 
 test('the y question names the service, the channel and the station ID the core gives, in each service', async () => {
-  for (const [service, channel, sid] of [['amateur', 'TEST1A', true], ['mars', 'TESTM1', false]] as const) {
+  for (const [service, channel, sid] of [['ars', 'TEST1A', true], ['amars', 'TESTM1', false], ['afmars', 'TESTF1', false]] as const) {
     const a = namesCore(service, sid);
     const note = await questionNames(a, 'QQ9AAA-1', drawn({ msg_id: 'QQ9AAA-1', service, channel, id: sid }));
     expect(note).toBe(`the y question named service ${service.toUpperCase()}, channel ${channel} and station ID ` +
@@ -990,11 +1033,11 @@ test('the y question names the service, the channel and the station ID the core 
 });
 
 test('the y question fails on a service, a channel or a station ID the core does not give, or a line missing', async () => {
-  const a = namesCore('amateur', true);
-  const ok = { msg_id: 'QQ9AAA-1', service: 'amateur', channel: 'TEST1A', id: true };
+  const a = namesCore('ars', true);
+  const ok = { msg_id: 'QQ9AAA-1', service: 'ars', channel: 'TEST1A', id: true };
   const fails = async (asked: AskedLine[], why: string) => { await expect(questionNames(a, 'QQ9AAA-1', asked)).rejects.toThrow(why); };
-  await fails(drawn({ ...ok, service: 'mars' }), 'names service MARS, and the core has QQ9AAA-1 in AMATEUR');
-  await fails(drawn({ ...ok, channel: 'TESTM1' }), 'a MARS channel, for a AMATEUR message');
+  await fails(drawn({ ...ok, service: 'amars' }), 'names service AMARS, and the core has QQ9AAA-1 in ARS');
+  await fails(drawn({ ...ok, channel: 'TESTM1' }), 'a AMARS channel, for a ARS message');
   await fails(drawn({ ...ok, channel: 'NOWHERE' }), "which the core's channels_list does not hold");
   await fails(drawn({ ...ok, id: false }), 'station ID line is not');
   await fails(drawn({ ...ok, id: undefined }), 'station ID line is not');
@@ -1004,18 +1047,19 @@ test('the y question fails on a service, a channel or a station ID the core does
 });
 
 // ---- a send that would cross services is refused on the kiosk, before any question and before anything is queued:
-// COMPOSE's check is gale-web's own (compose/service.ts addressService), over a book of two services' addresses, made up.
+// COMPOSE's check is gale-web's own (compose/service.ts addressService), over a book of test service addresses, made up.
 
-const TWO_SERVICES: BookAddr[] = [
-  { name: 'QQ9BBB', call: 'QQ9BBB', ri: '', ale: '', service: 'amateur' },
-  { name: 'QQMBBB', call: 'QQMBBB', ri: '', ale: '', service: 'mars' },
+const CROSSING_BOOK: BookAddr[] = [
+  { name: 'QQ9BBB', call: 'QQ9BBB', ri: '', ale: '', service: 'ars' },
+  { name: 'QQMBBB', call: 'QQMBBB', ri: '', ale: '', service: 'amars' },
+  { name: 'QQFBBB', call: 'QQFBBB', ri: '', ale: '', service: 'afmars' },
 ];
 
 test('crossing: a To line naming two services is refused on COMPOSE, with no question and nothing queued', async () => {
   const [a, b] = fakePair('QQ9AAA', 'QQ9BBB', { outState: 'sent' });
-  const ua = kioskUI(a, b.addr, TWO_SERVICES);
+  const ua = kioskUI(a, b.addr, CROSSING_BOOK);
   const at = { ...a, ui: ua };
-  const note = await crossingRefused(at, 'QQ9BBB QQMBBB', 2_000);
+  const note = await crossingRefused(at, 'QQ9BBB QQFBBB', 2_000);
   expect(note).toContain('refused on COMPOSE before any question (compose-say-mixed: ');
   expect(note).toContain(`no question within ${CROSSING_HOLD_MS} ms; the core's out rows unchanged`);
   expect(ua.log.filter((k) => k === 'MSG-COMPOSE:y')).toEqual([]);
@@ -1036,5 +1080,5 @@ test('crossing: a question for a To line of two services fails the step, and so 
     if (cmd === 'list' && n++ > 0) return { ok: true, messages: [{ id: 'QQ9AAA-9', core_state: 'queued' }] };
     return call(cmd, args);
   }) as Station['api']['call'];
-  await expect(crossingRefused({ ...a, ui: kioskUI(a, b.addr, TWO_SERVICES) }, 'QQ9BBB QQMBBB', 1_000)).rejects.toThrow('and the core queued QQ9AAA-9');
+  await expect(crossingRefused({ ...a, ui: kioskUI(a, b.addr, CROSSING_BOOK) }, 'QQ9BBB QQMBBB', 1_000)).rejects.toThrow('and the core queued QQ9AAA-9');
 });

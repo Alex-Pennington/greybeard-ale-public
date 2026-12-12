@@ -33,7 +33,8 @@ is cited. ROADMAP.md is not edited by this plan (§8).
 - A term, field or behaviour a standard fixes is not changed. Help the operator around it with a definition or a
   guide line.
 - Before a task removes or hides anything, it states what that thing is there for.
-- Cite FOUO documents by title, annex, section and page. Put no FOUO text, frequencies or call signs in any file.
+- Where a public source supports a point, cite it first (ACP 121, 126, 127, 131; AM 6 Net Plan, 4 Jan 2021). Cite FOUO
+  documents by locator only: title, annex, section and page. Put no FOUO text, frequencies or call signs in any file.
 - Scratch goes under the worktree's `.t/` or under `local/`. Never use `/tmp`. For the browser, set `TMPDIR` and
   `PLAYWRIGHT_BROWSERS_PATH` under the worktree.
 
@@ -362,7 +363,7 @@ Files: `screens/parity/Settings.tsx:304-305`, `screens/bbs/fields.ts:63`, `scree
 and the rest of `naming.md` §C.
 
 1. A mode's state is ON or OFF, in capitals both ways. A displayed answer is yes or no. A message form field
-   keeps Y or N (AM 6 Annex I, Message Forms, FOUO, PDF p.21). "by itself / by hand" stays, because it is not a
+   keeps Y or N (no public source found; locator only, FOUO: AM 6 Annex I, Message Forms, PDF p.21). "by itself / by hand" stays, because it is not a
    yes/no.
 2. A value the core sends is drawn as the core sends it (`naming.md`, NOT DETERMINABLE).
 3. Run the check (`naming.md` "Mixed spellings on one screen" should be empty). Commit.
@@ -675,7 +676,7 @@ Rules for every mockup:
 | KEYS | E5 | A "Just loaded" block names the tape and its keys, and when they come into use if the core says (Task 3.2). | The keys held table with an "in use" column. |
 | SETTINGS | E11, E12 | Radio silence and ALE answers first, then the settings table with `/` to find a row by label. | Settings grouped by the core's group, one group per page; radio silence on its own top line. |
 | MSG-COMPOSE | E15 | The 9 rows the standards set are shown. The other 8 fold under "8 more, filled in", opened by one key. | All 17 fold under one line. The 9 standard rows show as a preview of the message as it will go. |
-| MSG-VIEW: head | E16 | Precedence added to the head; Record and Stored fold behind Enter. | The head written as the message's heading: precedence, DTG, from, to (AM 6 Annex J, J.1.3, format lines 5 to 7, FOUO, PDF p.6). |
+| MSG-VIEW: head | E16 | Precedence added to the head; Record and Stored fold behind Enter. | The head written as the message's heading: precedence, DTG, from, to (ACP 127(G) Annex B, format lines 5 to 7: "Precedence; Date-Time Group", "Prosign FM; originator's designation", "Prosign TO"; locator only, FOUO: AM 6 Annex J, J.1.3, PDF p.6). |
 | Title bar (Task 5.8) | E8 (Task 1.4 step 3) | The screen named once: its code first, as its own element, then the plain name without the code in parentheses. | The plain name first, then the code (Task 1.4 step 3). The agent walk would then find the screen by its tag, not by the first line of the page. |
 
 SETTINGS' read-only table, "What this box runs with" (`Settings.tsx:316`), is there to show what the box runs
@@ -789,7 +790,7 @@ ROADMAP.md needs Alex's word (Decision 3). Alex chose "Add the block" on 2026-12
 
 Alex's ruling is quoted in the block "Beside the stages: the operator screens review" (`ROADMAP.md`). Each choice
 is tagged **standard**, with its citation, or **coordinator's choice**, with the reason. Citations put AM 6
-first, then ACP, MIL-STD-188-141B and STANAG 5066. FOUO documents are cited by title, section and page only. The
+first, then ACP, MIL-STD-188-141B and STANAG 5066. FOUO documents are cited by locator only (title, section and page), after the public source. The
 standards were re-read for these choices in Alex's reference set on munin (`~/claude/references/`), in place,
 with pdftotext. Page numbers are PDF page indexes. Phase 0's engineering choices are noted in Phase 0.
 
@@ -804,8 +805,8 @@ Totals: 59 choices. 16 are **standard** and 43 are **coordinator's choice**.
 | MSG-OUTBOX and MSG-VIEW, sent (E4) | B: one "Arrived?" column with three marks | standard | ACP 131(F), QSL, "I am acknowledging receipt" (PDF p.35), and STANAG 5066, Data Delivery Confirmation (PDF p.32), which separates node-to-node delivery (the frame ACK) from client-to-client delivery. B keeps the three facts apart, under their standard names. A folds two of them into one line. |
 | KEYS (E5) | B: an "In use" column in the keys table | coordinator's choice | One table answers "which key is in use" for every key, from the core's `keys_now`. A's block covers only the last tape, and says when its keys come into use only if the core says so. No standard (`SUMMARY.md` E5). Task 3.2's result still decides whether wording alone is enough. |
 | SETTINGS (E11, E12) | A: radio silence first, then a findable table | coordinator's choice | It keeps one table in the core's row order, finds a row with `/` instead of page turns (task h), and puts radio silence first on the one screen. No standard. |
-| MSG-COMPOSE (E15) | A: the 9 standard rows shown, 8 folded | standard | AM 6 Net Plan Annex J (FOUO), J.1.3 The ACP Schematic, Table J-1, format line 5 (PDF p.6); ACP 127(G) para 150, Precedence (PDF p.27). The parts the standards set stay in view as fields the operator fills. B hides them behind a preview that the core does not draw yet. |
-| MSG-VIEW: head (E16) | B: the head written as the message heading | standard | AM 6 Net Plan Annex J (FOUO), J.1.3, Table J-1, format lines 5 to 7 (PDF p.6). The head follows the order of the standard's heading. |
+| MSG-COMPOSE (E15) | A: the 9 standard rows shown, 8 folded | standard | ACP 127(G) para 150, Precedence (PDF p.27), and Annex B, format line 5 "Precedence; Date-Time Group"; locator only (FOUO): AM 6 Net Plan Annex J, J.1.3 The ACP Schematic, Table J-1 (PDF p.6). The parts the standards set stay in view as fields the operator fills. B hides them behind a preview that the core does not draw yet. |
+| MSG-VIEW: head (E16) | B: the head written as the message heading | standard | ACP 127(G) Annex B, format lines 5 to 7 ("Precedence; Date-Time Group", "Prosign FM; originator's designation", "Prosign TO"); locator only (FOUO): AM 6 Net Plan Annex J, J.1.3, Table J-1 (PDF p.6). The head follows the order of the standard's heading. |
 | Title bar (Task 5.8, E8) | A: the screen code first, as its own element, then the plain name | coordinator's choice | The agent walk takes the screen code from the first line of the page's text (`tools/agent_walk.py:524-529`, `kiosk_state`). With the code first, the walk needs no change. The screen is named once. The plain name is drawn bright and bold and the code dim, so the operator's eye goes to the name. The plain name is the label without its code in parentheses, as MAIN's action bar already writes it (`src/screens/Main.tsx:134`). No standard bears on it (`SUMMARY.md` E8). |
 
 ### Other open options
@@ -932,10 +933,10 @@ screens/msg/Reports.tsx:38
     [standard: COMTRAFICSUM (AM 6 Net Plan Annex I, Text Message Formats and Reports, SEP 2019, PDF p.1, p.9); "the station program", which the draft left optional, is applied: coordinator's choice, one word for the core on every screen]
 screens/msg/keys.ts:18
     A reply to its sender, in New message (COMPOSE): To, Subject and Urgency (PRECEDENCE) filled in for you.
-    [standard: PRECEDENCE kept (AM 6 Net Plan Annex J (FOUO), J.1.3, Table J-1, format line 5, PDF p.6; ACP 127(G) para 150, PDF p.27)]
+    [standard: PRECEDENCE kept (ACP 127(G) para 150, PDF p.27, and Annex B, format line 5; locator only, FOUO: AM 6 Net Plan Annex J, J.1.3, Table J-1, PDF p.6)]
 screens/msg/keys.ts:44
     A reply to its sender, in New message (COMPOSE): To, Subject and Urgency (PRECEDENCE) filled in for you.
-    [standard: PRECEDENCE kept (AM 6 Net Plan Annex J (FOUO), J.1.3, Table J-1, format line 5, PDF p.6; ACP 127(G) para 150, PDF p.27)]
+    [standard: PRECEDENCE kept (ACP 127(G) para 150, PDF p.27, and Annex B, format line 5; locator only, FOUO: AM 6 Net Plan Annex J, J.1.3, Table J-1, PDF p.6)]
 screens/msg/keys.ts:60
     Send it again (REQUEUE): puts a message back in Waiting to send (OUTBOX) if it got no frame ACK, failed, was cancelled, expired, is held, or is ready and not on the air. It goes on the air, so it asks first (press y).
     [standard: frame ACK (STANAG 5066, Data Delivery Confirmation, PDF p.32)]
@@ -958,8 +959,9 @@ screens/settings/acts.ts:570
    on the air (`screens.ts:45`).
    - *Training*, as now: no standard basis. ACP 167(I) defines Training as modem equalization (PDF p.202).
    - *Practice traffic*: no standard basis found, and no collision.
-   - *Exercise*: ACP 167(I), Exercise, Communications (PDF p.106); AM 6 Annex J (FOUO), J.1.1.4 (PDF p.2) and
-     J.2 (PDF p.9). In the standards, exercise traffic goes on the air marked as exercise, while this
+   - *Exercise*: ACP 167(I), Exercise, Communications (PDF p.106); ACP 131(F), ZEU "Exercise (drill) message.";
+     ACP 121(I) para 342a ("Exercise messages are identified by the word 'EXERCISE' followed by the exercise
+     identification"); locator only (FOUO): AM 6 Annex J, J.1.1.4 (PDF p.2) and J.2 (PDF p.9). In the standards, exercise traffic goes on the air marked as exercise, while this
      mode keeps everything off the air. COMPOSE already has an "Exercise name" row for the EXER set.
    - *COMEX*: AM 6 Annex I (SEP 2019), "In MARS refer to exercises as MARS COMEX" (PDF p.3). The same
      on-the-air difference applies.

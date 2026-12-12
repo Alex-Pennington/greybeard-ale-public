@@ -23,8 +23,9 @@ How this list was checked:
 - Core citations are to phoenix_nest_mars `saga/feat/appliance-core` at 84aa5dd, read with `git show`.
 - Standards were read again in Alex's reference set on munin (`~/claude/references/`) with pdftotext. Page
   numbers are PDF page indexes in those files. The AM 6 Net Plan and its annexes come first. AM 6 Annex J
-  (Message Procedures, MAR 2016) and Annex I (Message Forms, DEC 2017) are FOUO, so they are cited by title,
-  section and page only. AM 6 Annex I (Text Message Formats and Reports, SEP 2019) is Distribution Statement A
+  (Message Procedures, MAR 2016) and Annex I (Message Forms, DEC 2017) are FOUO. Where a public source supports a
+  point (ACP 121, 126, 127, 131; AM 6 Net Plan, 4 Jan 2021), it is cited first; the FOUO annexes are cited by
+  locator only: title, section and page. AM 6 Annex I (Text Message Formats and Reports, SEP 2019) is Distribution Statement A
   (its PDF p.1), so it is quoted.
 - The audits read their standards from copies in `~/msc-handoff/standards` on saga (for example
   `docs/ui-review/vocab.md:7`). Where this summary cites a standard, the page was re-read in the munin copy.
@@ -218,8 +219,8 @@ the cause is in phoenix_nest_mars. That repository's owner makes the change, and
   `:968`).
 - **Found by:** vocabulary (standard terms); this summary (the core lines).
 - **Standard basis:** AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019), "COMMUNICATIONS
-  TRAFFIC SUMMARY (COMTRAFICSUM)", contents PDF p.1 and PDF p.9; AM 6 Net Plan Annex I, Message Forms (DEC 2017,
-  FOUO), PDF p.1, p.2, p.9, p.10. COMTRAFSTAT: no standard basis found in the munin set, and none fixes it, so it
+  TRAFFIC SUMMARY (COMTRAFICSUM)", contents PDF p.1 and PDF p.9; locator only (FOUO): AM 6 Net Plan Annex I, Message Forms (DEC 2017),
+  PDF p.1, p.2, p.9, p.10. COMTRAFSTAT: no standard basis found in the munin set, and none fixes it, so it
   is not changed.
 - **Fix class:** direct (UI); core (the report text and subject).
 
@@ -232,8 +233,9 @@ the cause is in phoenix_nest_mars. That repository's owner makes the change, and
   (`api_inbox.cpp:378`, `:393`).
 - **Found by:** vocabulary (standard term DTG); the coordinator's verification.
 - **Standard basis:** ACP 167(I), Date-time Group: six digits, a zone suffix "and the standardised abbreviation
-  for the month" (PDF p.89); ACP 127(G) para 113 (PDF p.14); AM 6 Net Plan Annex J (FOUO), J.1.3, format line 5
-  (PDF p.6).
+  for the month" (PDF p.89); ACP 127(G) para 113 (PDF p.14): "six digits followed by a zone suffix and the month expressed by the first three
+  letters"; Annex B, format line 5, "Precedence; Date-Time Group"; locator only (FOUO): AM 6 Net Plan Annex J,
+  J.1.3 (PDF p.6).
 - **Fix class:** direct (value format).
 
 ### 15. COMPOSE shows 17 filled-in rows, and "Urgency" appears without its standard term
@@ -247,8 +249,8 @@ the cause is in phoenix_nest_mars. That repository's owner makes the change, and
   "Waiting to send (OUTBOX)" (`gale-web-screens.md:129`, section 8). "Urgency (PRECEDENCE)" follows that rule and
   keeps the standard term. The defect is only where the standard term is dropped.
 - **Found by:** simple case finding 6; naming (precedence, tier B).
-- **Standard basis:** AM 6 Net Plan Annex J (FOUO), J.1.3, format line 5 (PDF p.6); ACP 127(G) para 150,
-  Precedence (PDF p.27); ACP 167(I), Precedence (PDF p.160).
+- **Standard basis:** ACP 127(G) para 150, Precedence (PDF p.27), and Annex B, format line 5, "Precedence; Date-Time Group"; ACP 167(I),
+  Precedence (PDF p.160); locator only (FOUO): AM 6 Net Plan Annex J, J.1.3 (PDF p.6).
 - **Fix class:** direct (keep the standard term beside "Urgency" everywhere); layout (fold the 8 rows the
   standards do not set).
 
@@ -258,7 +260,8 @@ the cause is in phoenix_nest_mars. That repository's owner makes the change, and
 - **Source:** the head shows 9 label and value pairs, among them Record (`screens/msg/View.tsx:360`), and no
   precedence. Precedence is on the PROPS tab and in INBOX's column (simple case finding 8).
 - **Found by:** simple case finding 8.
-- **Standard basis:** AM 6 Net Plan Annex J (FOUO), J.1.3, format line 5 (PDF p.6).
+- **Standard basis:** ACP 127(G) Annex B, format line 5, "Precedence; Date-Time Group"; locator only (FOUO): AM 6 Net Plan Annex J,
+  J.1.3 (PDF p.6).
 - **Fix class:** layout (MSG-VIEW head).
 
 ### 17. The practice mode is named TRAINING, which a standard defines as something else
@@ -268,8 +271,9 @@ the cause is in phoenix_nest_mars. That repository's owner makes the change, and
 - **What it is:** "a practice store of made-up traffic where nothing goes on the air" (`screens.ts:45`).
 - **Found by:** naming §A (training, tier B) and §D; vocabulary (standard terms: exercise, ZEU).
 - **Standard basis:** ACP 167(I), Training: modem equalization (PDF p.202); Exercise, Communications (PDF
-  p.106); AM 6 Net Plan Annex J (FOUO), J.1.1.4 Exercise Messages (PDF p.2), and J.2 (PDF
-  p.9); AM 6 Net Plan Annex I (SEP 2019), the EXER set: "In MARS refer to exercises as MARS COMEX" (PDF p.3).
+  p.106); ACP 131(F), ZEU "Exercise (drill) message."; ACP 121(I) para 342a; AM 6 Net Plan Annex I (SEP 2019), the
+  EXER set: "In MARS refer to exercises as MARS COMEX" (PDF p.3); locator only (FOUO): AM 6 Net Plan Annex J,
+  J.1.1.4 Exercise Messages (PDF p.2), and J.2 (PDF p.9).
 - **Fix class:** a decision for Alex (`PLAN.md`, Decisions for Alex).
 
 ### 18. Read-only rows on BBS-SETUP are marked by colour alone
@@ -317,8 +321,8 @@ the cause is in phoenix_nest_mars. That repository's owner makes the change, and
   ON/OFF with Y/N (`screens/bbs/fields.ts:63`). SCHEDULE mixes "yes / no" with "by itself / by hand"
   (`screens/settings/Schedule.tsx:100`). The naming audit lists 24 value spellings (`naming.md` §C).
 - **Found by:** naming §C.
-- **Standard basis:** none for a display value. Form fields keep Y/N; for message form fields, AM 6 Net Plan Annex I,
-  Message Forms (DEC 2017, FOUO), PDF p.21.
+- **Standard basis:** none for a display value. Form fields keep Y/N; for message form fields, no public source found; locator only (FOUO): AM 6 Net Plan Annex I,
+  Message Forms (DEC 2017), PDF p.21.
 - **Fix class:** direct.
 
 ### 22. Body text gives one feature several names

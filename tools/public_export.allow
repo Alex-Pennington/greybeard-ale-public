@@ -1,0 +1,29 @@
+# Public paths at a451ecd460e5d11bd8bccb50735ad318f43d5e1b (issue #192).
+# One literal repo-relative path per line. Directories include their descendants.
+
+.ai-rules
+.claude
+.gitignore
+CLAUDE.md
+CMakeLists.txt
+LICENSE
+PROGRESS.md
+README.md
+ROADMAP.md
+apps
+deploy
+docs
+firmware
+image
+measurements
+plans
+results
+scripts
+src
+templates
+tests
+third_party/m110-modem
+third_party/m110b-appc
+third_party/openALE
+tools
+tutorial

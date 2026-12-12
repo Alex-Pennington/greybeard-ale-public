@@ -193,8 +193,8 @@ class TestTemplate(unittest.TestCase):
         self.assertNotIn("NOT IN THE MENU", "\n".join(sc.plan_lines(full_profile())))
 
     def test_eng_direct_table_is_read_not_copied(self):
-        """The reader follows eng_direct's own CHOICES: every choice there, no other, and each tool choice is the
-        argv its function hands run_tool (the function is called here with run_tool caught)."""
+        """The reader follows eng_direct's CHOICES, resolving single-tool choices to their captured argv and
+        using the dispatcher for choices that run multiple tools or perform their own measurements."""
         import types
         import eng_direct
         direct = sc.eng_direct_choices()
@@ -208,6 +208,9 @@ class TestTemplate(unittest.TestCase):
                 eng_direct.CHOICES[choice](types.SimpleNamespace(station=None), a)  # no station: no conditional
             finally:
                 eng_direct.run_tool = orig
+            if len(seen) > 1:
+                self.assertEqual(direct[choice], f"python3 -I tools/eng_direct.py {choice}")
+                continue
             argv = [os.path.relpath(x, REPO) if os.path.isabs(x) and x.startswith(REPO) else x for x in seen[0]]
             if argv[0] == sys.executable:
                 argv[0] = "python3"

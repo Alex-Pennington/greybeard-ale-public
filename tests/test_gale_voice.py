@@ -906,16 +906,25 @@ class VoiceLegVerdict(unittest.TestCase):
                                          clip, self.PCM)
         self.assertIn("the far core decoded no speech from the clip it got", bad)
 
+    def test_harris_labels_preserve_live_melpe_classification(self):
+        for index, (rate, size, _) in enumerate(gale_voice.MELPE_PROFILES[:2]):
+            profile = f"melpe-{rate}"
+            clip = gale_voice.MELPE_MAGIC + bytes([index]) + bytes(size)
+            with self.subTest(rate=rate):
+                self.assertEqual(gale_voice.live_profile(clip, "110A", f"{rate}H", (profile,))["profile"], profile)
+                self.assertEqual(gale_voice.live_profile(clip, "110A", f"{rate}S", (profile,))["profile"], profile)
+                self.assertIsNone(gale_voice.live_profile(clip, "110A", f"{rate}H", ()))
+
     def test_pass_for_each_profile(self):
-        for profile, heard in (("codec2-700c", "1200S"), ("melpe-600", "600S"), ("melpe-1200", "1200S"),
+        for profile, heard in (("codec2-700c", "1200S"), ("melpe-600", "600H"), ("melpe-1200", "1200H"),
                                ("melpe-2400", "2400S")):
             self.assertEqual(voice_leg.verdict(profile, self.rec(heard, profile), self.PCM, self.PCM), (True, []))
 
     def test_wrong_burst_fails(self):
         ok, bad = voice_leg.verdict("melpe-600", self.rec("1200S", "melpe-600"), self.PCM, self.PCM)
         self.assertFalse(ok)
-        self.assertEqual(bad, ["heard as 1200S, not 600S"])
-        ok, bad = voice_leg.verdict("melpe-1200", {"mode": "1200S"}, self.PCM, self.PCM)
+        self.assertEqual(bad, ["heard as 1200S, not 600H"])
+        ok, bad = voice_leg.verdict("melpe-1200", {"mode": "1200H"}, self.PCM, self.PCM)
         self.assertEqual(bad, ["the reception names voice profile none, not melpe-1200"])
         ok, bad = voice_leg.verdict("codec2-700c", None, self.PCM, self.PCM)
         self.assertEqual(bad, ["the far core gives no reception for the decoded clip"])
@@ -960,6 +969,129 @@ class VoiceLegVerdict(unittest.TestCase):
                          [("gangleri", "har", "melpe-600"), ("har", "gangleri", "melpe-600")])
         self.assertEqual(fails, ["Codec2 700C: enabled at gangleri, not at har", "MELPe 1200: enabled at har, not at gangleri"])
 
+    def known_leg(self, steps, ok=False, received=None):
+        cases, _ = voice_leg.plan_cases({"gangleri": ["melpe-2400"], "har": ["melpe-2400"]})
+        back = {"direction": 1, "profile": "melpe-2400", "ok": True, "ready_ms": 9000, "steps": []}
+        result = {"cases": [{"direction": 0, "profile": "melpe-2400", "ok": ok, "ready_ms": 9000 if ok else None, "received": received,
+                             "steps": steps}, back]}
+        lines = []
+        rc = voice_leg.report(cases, result, lambda c: (True, []), lines.append)
+        return rc, lines
+
+    NODEC = [{"name": "send", "ok": True, "note": "sent"}, {"name": "local", "ok": True},
+             {"name": voice_leg.NO_DECODE_STEP, "ok": False,
+              "error": "har: zero rows match this send's clip (new DEC- rows: none)"}]
+
+    def test_known_link_fail_is_logged_not_failed(self):
+        rc, lines = self.known_leg(self.NODEC)
+        self.assertEqual(rc, 0, lines)
+        self.assertTrue(any(ln.startswith("LINK QUALITY (to test on air, #190): gangleri to har: MELPe 2400:") for ln in lines))
+        self.assertFalse(any(ln.startswith("FAIL") for ln in lines), lines)
+        self.assertEqual(voice_leg.KNOWN_LINK_FAILS, {
+            ("gangleri", "har", "melpe-2400"): 190,
+            ("har", "gangleri", "melpe-2400"): 190,
+        })
+
+    def test_har_to_gangleri_melpe_2400_no_decode_is_logged_not_failed(self):
+        cases, _ = voice_leg.plan_cases({"gangleri": ["melpe-2400"], "har": ["melpe-2400"]})
+        result = {"cases": [{"direction": 0, "profile": "melpe-2400", "ok": True, "ready_ms": 9000, "steps": []},
+                            {"direction": 1, "profile": "melpe-2400", "ok": False, "ready_ms": None, "steps": self.NODEC}]}
+        lines = []
+        self.assertEqual(voice_leg.report(cases, result, lambda c: (True, []), lines.append), 0)
+        self.assertTrue(any(ln.startswith("LINK QUALITY (to test on air, #190): har to gangleri: MELPe 2400:")
+                            for ln in lines), lines)
+        self.assertFalse(any(ln.startswith("FAIL") for ln in lines), lines)
+
+    def test_har_to_gangleri_melpe_1200_no_decode_still_fails(self):
+        cases, _ = voice_leg.plan_cases({"gangleri": ["melpe-1200"], "har": ["melpe-1200"]})
+        result = {"cases": [{"direction": 0, "profile": "melpe-1200", "ok": True, "ready_ms": 9000, "steps": []},
+                            {"direction": 1, "profile": "melpe-1200", "ok": False, "ready_ms": None, "steps": self.NODEC}]}
+        lines = []
+        self.assertEqual(voice_leg.report(cases, result, lambda c: (True, []), lines.append), 1)
+        self.assertFalse(any(ln.startswith("LINK QUALITY") for ln in lines), lines)
+        self.assertTrue(any(ln.startswith("FAIL har to gangleri: MELPe 1200:") for ln in lines), lines)
+
+    def other_profile(self, link):
+        cases, _ = voice_leg.plan_cases({"gangleri": ["melpe-1200"], "har": ["melpe-1200"]})
+        result = {"cases": [{"direction": 0, "profile": "melpe-1200", "ok": True, "ready_ms": 9000, "steps": []},
+                            {"direction": 1, "profile": "melpe-1200", "ok": False, "ready_ms": None, "steps": self.NODEC}]}
+        seen = []
+        misses = voice_leg.link_misses(cases, result, lambda c, n: seen.append((c["from"], n)) or link)
+        lines = []
+        rc = voice_leg.report(cases, result, lambda c: (True, []), lines.append, misses)
+        return rc, lines, misses, seen, cases, result
+
+    EVIDENCE = ("LINK QUALITY (to test on air, #190): har to gangleri: MELPe 1200: the far core has no decoded clip: "
+                "har keyed (the 857Draws unit logged PTT on for 1 send(s)); gangleri: its 110A decoder logged burst 9 "
+                "(600 bps) synced and delivered no bytes")
+
+    def test_a_no_decode_with_the_stations_evidence_is_link_quality_for_any_profile(self):
+        rc, lines, misses, seen, cases, result = self.other_profile(self.EVIDENCE)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn(self.EVIDENCE, lines)
+        self.assertFalse(any(ln.startswith("FAIL") for ln in lines), lines)
+        self.assertEqual(seen, [("har", 1)], "the far decoder is asked about the sends of that direction so far")
+        self.assertTrue(voice_leg.spec_code_explained(1, cases, result, misses))
+
+    def test_a_no_decode_the_stations_do_not_back_still_fails_for_any_profile(self):
+        rc, lines, misses, seen, cases, result = self.other_profile(None)
+        self.assertEqual((rc, misses), (1, {}), lines)
+        self.assertTrue(any(ln.startswith("FAIL har to gangleri: MELPe 1200:") for ln in lines), lines)
+        self.assertFalse(voice_leg.spec_code_explained(1, cases, result, misses))
+
+    def test_sent_count_counts_only_the_sends_that_went_out_in_that_direction(self):
+        cases, _ = voice_leg.plan_cases({"gangleri": ["codec2-700c", "melpe-600"], "har": ["codec2-700c", "melpe-600"]})
+        sent = [{"name": "send", "ok": True}, {"name": "local", "ok": True}]
+        result = {"cases": [{"direction": 0, "profile": "codec2-700c", "ok": True, "steps": sent},
+                            {"direction": 0, "profile": "melpe-600", "ok": False, "steps": sent[:1] + [{"name": "local", "ok": False}]},
+                            {"direction": 1, "profile": "codec2-700c", "ok": True, "steps": sent},
+                            {"direction": 1, "profile": "melpe-600", "ok": False, "steps": sent + [{"name": "x", "ok": False}]}]}
+        self.assertEqual([voice_leg.sent_count(cases, result, c) for c in cases], [1, 1, 1, 2])
+
+    def test_other_failure_on_known_leg_still_fails(self):
+        refused = [{"name": "send", "ok": False, "error": "the core refused the send"}]
+        late = self.NODEC[:2] + [{"name": voice_leg.NO_DECODE_STEP, "ok": True}, {"name": "open", "ok": True},
+                                 {"name": "play", "ok": False, "error": "no sound"}]
+        other = self.NODEC[:2] + [dict(self.NODEC[2], error="har: ambiguous: 2 rows match this send's clip")]
+        for steps, received in ((refused, None), (late, "DEC-x"), (other, None)):
+            rc, lines = self.known_leg(steps, received=received)
+            self.assertEqual(rc, 1, lines)
+            self.assertFalse(any(ln.startswith("LINK QUALITY") for ln in lines), lines)
+
+    def test_known_leg_pass_says_it_can_be_closed(self):
+        steps = [{"name": "send", "ok": True}]
+        rc, lines = self.known_leg(steps, ok=True, received="DEC-x")
+        self.assertEqual(rc, 0, lines)
+        self.assertTrue(any("#190" in ln and "retested and closed" in ln and ln.startswith("PASS gangleri to har") for ln in lines), lines)
+
+    def test_spec_exit_one_is_explained_only_by_the_known_no_decode(self):
+        cases, _ = voice_leg.plan_cases({"gangleri": ["melpe-2400"], "har": ["melpe-2400"]})
+        good = {"direction": 1, "profile": "melpe-2400", "ok": True, "steps": []}
+        known = {"direction": 0, "profile": "melpe-2400", "ok": False, "ready_ms": None, "received": None, "steps": self.NODEC}
+        other = dict(good, ok=False, steps=[{"name": "send", "ok": False}])
+        self.assertTrue(voice_leg.spec_code_explained(1, cases, {"cases": [known, good]}))
+        self.assertFalse(voice_leg.spec_code_explained(1, cases, {"cases": [known, other]}))
+        self.assertFalse(voice_leg.spec_code_explained(1, cases, {"cases": [good, good]}))
+        self.assertFalse(voice_leg.spec_code_explained(1, cases, None))
+        self.assertFalse(voice_leg.spec_code_explained(2, cases, {"cases": [known, good]}))
+        self.assertFalse(voice_leg.spec_code_explained(None, cases, {"cases": [known, good]}))
+
+    def test_spec_exit_one_is_explained_by_both_known_directions(self):
+        profiles = ["melpe-1200", "melpe-2400"]
+        cases, _ = voice_leg.plan_cases({"gangleri": profiles, "har": profiles})
+        known = {"direction": 0, "profile": "melpe-2400", "ok": False, "received": None, "steps": self.NODEC}
+        good = {"direction": 0, "profile": "melpe-1200", "ok": True, "steps": []}
+        result = {"cases": [known, dict(known, direction=1), good, dict(good, direction=1)]}
+        self.assertTrue(voice_leg.spec_code_explained(1, cases, result))
+        result["cases"][-1] = dict(known, direction=1, profile="melpe-1200")
+        self.assertFalse(voice_leg.spec_code_explained(1, cases, result))
+
+    def test_no_decode_step_name_matches_the_walk(self):
+        ts = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "apps", "gale-web", "e2e-roundtrip",
+                               "voice.ts"), encoding="utf-8").read()
+        self.assertIn(f'"{voice_leg.NO_DECODE_STEP}"', ts)
+        self.assertIn(voice_leg.NO_DECODE_ERROR, ts)
+
     def test_report_lines_and_exit(self):
         cases, _ = voice_leg.plan_cases({"gangleri": ["melpe-600"], "har": ["melpe-600"]})
         step = {"name": "the far station plays it (Play speech)", "ok": True, "note": "the button reads Stop speech while it plays"}
@@ -970,8 +1102,8 @@ class VoiceLegVerdict(unittest.TestCase):
         self.assertIn("MEASURED gangleri to har: MELPe 600: y on the send question to the far core's playback-ready: 9100 ms", lines)
         self.assertTrue(any(ln.startswith("PASS har to gangleri: MELPe 600: the far speech is the direct decode") for ln in lines))
         lines = []
-        self.assertEqual(voice_leg.report(cases, result, lambda c: (False, ["heard as 1200S, not 600S"]), lines.append), 1)
-        self.assertIn("FAIL gangleri to har: MELPe 600: heard as 1200S, not 600S", lines)
+        self.assertEqual(voice_leg.report(cases, result, lambda c: (False, ["heard as 1200S, not 600H"]), lines.append), 1)
+        self.assertIn("FAIL gangleri to har: MELPe 600: heard as 1200S, not 600H", lines)
         lines = []
         self.assertEqual(voice_leg.report(cases, {"cases": result["cases"][:1]}, lambda c: (True, []), lines.append), 1)
         self.assertIn("FAIL har to gangleri: MELPe 600: the walk gave no result for it", lines)

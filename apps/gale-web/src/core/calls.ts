@@ -83,6 +83,13 @@ const BBS_OWNER = ['screens/bbs/direct.ts'] as const;
  * and a plan switch changes every window the scanner visits.
  */
 const RADIO_OWNER = ['screens/radio/direct.ts'] as const;
+/**
+ * RADIO's audio levels (issues #122, #123; the core's audio_set): + and - move the picked level of a
+ * radio's sound card, at once. A level changes the card's mixer only: it transmits nothing, queues
+ * and deletes nothing, the controller refuses it while the radio is keyed, and the other key puts
+ * it back. Made only in screens/radio/audio.ts.
+ */
+const AUDIO_OWNER = ['screens/radio/audio.ts'] as const;
 const RADIO_WHY = 'an order to the scanner: it changes only where the radio listens, transmits, queues and deletes nothing, and ends by itself';
 const TUNER_WHY = 'keys nothing and puts no RF on the antenna: the tuner refuses a relay change while keyed or reading RF (docs/ldg-tuner.md rule 2); another relay key undoes it';
 export const DIRECT = {
@@ -100,6 +107,7 @@ export const DIRECT = {
   report_export: { files: OWNER, why: `${WHY}: writes the report shown to the core's own export folder, as KIND-FROM-TO.txt (an older file of that name is replaced), and nowhere else; the store is unchanged` },
   scanner_hold: { files: RADIO_OWNER, why: `${RADIO_WHY} (at most 900 s); r releases it` },
   scanner_release: { files: RADIO_OWNER, why: `${RADIO_WHY}: the scanner scans again; h holds again` },
+  audio_set: { files: AUDIO_OWNER, why: "a level on the radio's sound card: the card's mixer only, nothing transmits, queues or deletes, the controller refuses it while the radio is keyed, and the other key puts it back" },
   bbs_set: { files: BBS_OWNER, onlyOff: ['machine_mode', 'routing'], why: 'turns machine mode or routing OFF and nothing else: it stops automatic sends and sends, keys and deletes nothing; ON again is the protected question' },
   route_move: { files: BBS_OWNER, why: `${WHY}: moves one rule one place (first match wins); sends nothing; u moves it back` },
   tuner_bypass: { files: TUNER_OWNER, why: `${TUNER_WHY} (TUNER b: bypass)` },
@@ -142,6 +150,7 @@ export const RADIO_READS = {
 export const RADIO_CHANGES = {
   scanner_hold: 'RADIO h: hold the window shown (600 s) or, with H, a window and seconds typed: DIRECT, r releases it',
   scanner_release: 'RADIO r: scan again: DIRECT, h holds again',
+  audio_set: 'RADIO + and -: move the picked audio level of a radio by 5: DIRECT, the other key puts it back',
   scanner_record: 'RADIO c: record a channel, by its name, for up to 900 s: asked (a recording is written to the store)',
   report_export: 'MSG-REPORTS e: writes the report to the export folder: DIRECT, in screens/msg/direct.ts',
 } as const satisfies Partial<Record<CoreCall, string>>;
@@ -229,7 +238,7 @@ export const CHANGING = [
   'duty_on', 'duty_off', 'log_add',
   'form_submit',
   'tuner_recall', 'tuner_bypass', 'tuner_antenna', 'tuner_set', 'tuner_tune', 'tuner_store',
-  'scanner_hold', 'scanner_release', 'scanner_record',
+  'scanner_hold', 'scanner_release', 'scanner_record', 'audio_set',
   'report_export',
   'form_template_put', 'form_template_reset', 'keymaster_accept', 'keymaster_refuse', 'card_check',
   'settings_set', 'sched_put', 'sched_remove', 'channel_put', 'channel_remove', 'channels_reload', 'book_put', 'book_remove',
@@ -271,6 +280,7 @@ export const W4_READS = {
   guide_list: 'the guide contents: every page, form page and message-type page, by id; read only',
   guide_start: 'the first-start walkthrough: each step ticked from what the station holds, and the next one; read only',
   guide_page_get: "a written page's source text, to edit it; nothing is written",
+  help_ask: "GUIDE's Ask (#167): the operator's question and the screen snapshot go to the station's help runner; the core says it changes nothing, keys nothing and sends no message",
 } as const satisfies Partial<Record<CoreCall, string>>;
 
 export const W4_CHANGES = {
@@ -289,6 +299,14 @@ export const PARITY_READS = {
   cards_list: "KEYS: this station's fingerprint and the cards held, checked or not; nothing is written (api_server.cpp cards_list)",
   rally_status: 'KEYS: the station, its keys now and the next step; nothing is written (api_server.cpp rally_status)',
   capture_audio: "CAPTURES A: a recording's sound, read from the store and played on this box's speakers; nothing is written, and nothing is sent to the radio (the core serves it; the stub answers a practice tone)",
+} as const satisfies Partial<Record<CoreCall, string>>;
+
+/**
+ * The sound card of each radio and its levels (issues #122, #123): read from the live system by the
+ * station controller, through the core.
+ */
+export const AUDIO_READS = {
+  audio_status: "RADIO: the sound card of each radio and its capture and playback levels, read from the live system by the station controller; nothing is written and nothing is sent to a radio",
 } as const satisfies Partial<Record<CoreCall, string>>;
 
 /**

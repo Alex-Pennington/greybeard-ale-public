@@ -230,9 +230,6 @@ export class PlaywrightUI implements StationUI {
     await this.page.keyboard.type(t);
   }
   async capture(dir: string, name: string): Promise<string[]> {
-    mkdirSync(dir, { recursive: true });
-    const png = join(dir, `${name}.png`);
-    await this.page.screenshot({ path: png, fullPage: true });
-    return [png, ...(await writeSeen(this, dir, name))];
+    return writeSeen(this, dir, name);
   }
 }

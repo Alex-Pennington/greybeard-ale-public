@@ -124,6 +124,28 @@ describe('MSG-COMPOSE on screen', () => {
     expect(screen.queryByTestId('shown-routing')).toBeNull();
   });
 
+  it('a retained title does not make a replacement form ready, and a lost reply reports an error', async () => {
+    const transport = new StubTransport(new StubCore(), 0);
+    render(<App transport={transport} initial={{ screen: 'MSG-COMPOSE' }} />);
+    const shown = screen.getByTestId('shown');
+    await screen.findByTestId('shown-routing');
+    await waitFor(() => expect(shown.getAttribute('data-lists')).toBe('read'));
+    const caption = screen.getByTestId('shown-caption').textContent;
+    transport.muteReplies = true;
+    transport.muteCmds = ['compose_form'];
+    transport.muteMs = 100;
+    fireEvent.change(screen.getByTestId('f-template'), { target: { value: 'PLAIN' } });
+    expect(screen.getByTestId('shown-caption').textContent).toBe(caption);
+    fireEvent.keyDown(screen.getByTestId('f-text'), { key: 'Enter', ctrlKey: true });
+    expect(screen.getByTestId('help-line').textContent).toBe(sheetT('compose-say-form-loading'));
+    expect(shown.getAttribute('data-compose-ready')).toBe('loading');
+    await screen.findByTestId('compose-error');
+    expect(shown.getAttribute('data-compose-ready')).toBe('blind');
+    transport.muteReplies = false;
+    fireEvent.change(screen.getByTestId('f-template'), { target: { value: 'FREE_FORM' } });
+    await waitFor(() => expect(shown.getAttribute('data-compose-ready')).toBe('ready'));
+  });
+
   it('a draft (COMTRAFICSUM, W2) opens on its template with its words', async () => {
     setup({ draft: { template: 'FREE_FORM', subject: 'COMTRAFICSUM', text: 'PRACTICE SUMMARY', prec: 'P' } });
     await screen.findByTestId('shown-routing');

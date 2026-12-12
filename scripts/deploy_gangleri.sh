@@ -50,6 +50,7 @@ done
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 say() { echo "[deploy_gangleri] $*" >&2; }
+python3 -I "$REPO/tools/fresh_station.py" saga-main --ref "$REF" || exit 2   # a commit not on saga main is not deployed (#230)
 SHA=$(git -C "$REPO" rev-parse --short "$REF")
 VECTORS=sources/external/wave-owl__ale-core/vectors
 HAVE_VECTORS=0

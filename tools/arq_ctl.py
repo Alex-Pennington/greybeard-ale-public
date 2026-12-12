@@ -66,6 +66,7 @@ No node address is logged or put in status: they are station values (docs/deploy
 address")."""
 
 import hashlib
+import math
 import collections
 import datetime
 import os
@@ -171,6 +172,9 @@ def decode(raw):
         d.update(full_reset=bool(th[0] & 0x08), reset_ack=bool(th[0] & 0x01))
     elif t in (NON_ARQ_DATA, EXP_NON_ARQ_DATA):
         if len(th) != 9:
+            return None
+    elif t == MANAGEMENT:
+        if not 2 <= len(th) <= 25 or not th[0] & 3:
             return None
     elif t == WARNING:
         if len(th) != 1:
@@ -311,7 +315,7 @@ class Kinds:
 
     def kind(self, d):
         t = d["type"]
-        if t in (ACK_ONLY, EXP_ACK_ONLY, WARNING):
+        if t in (ACK_ONLY, EXP_ACK_ONLY, WARNING, MANAGEMENT):
             return ANSWER
         if t == RESET:
             return ANSWER if d.get("reset_ack") and not d.get("full_reset") else START
@@ -319,6 +323,8 @@ class Kinds:
             return ANSWER if d.get("cas") in (CAS_ACCEPTED, CAS_REJECTED, CAS_BREAK_CONFIRM) else START
         if t not in DATA_TYPES:
             return START  # non-ARQ data, expedited data, management: never on a link this station answered
+        if not d["segment"] and not d["drop"]:
+            return ANSWER
         fsn = d["fsn"]
         if d["start"] and len(d["segment"]) >= 3 and d["segment"][0] >> 4 == 0:
             st, src_sap = d["segment"][1] >> 4, d["segment"][2] >> 4
@@ -352,7 +358,7 @@ HISTORY = ("ack_timeouts", "requests", "tx", "rx", "refused", "resent", "turnaro
 NODE_DEFAULTS = {"data_rate": 600, "max_segment": 200, "max_window": 128, "max_tx_ms": 20000, "ack_wait_ms": 9000,
                  "ack_wait_tx_pct": 0, "rx_guard_ms": 1500, "link_timeout_ms": 120000, "link_idle_ms": 0,
                  "confirm_wait_ms": 60000, "link_tries": 10, "break_tries": 3, "ack_repeats": 2,
-                 "shutdown_wait_ms": 3000}
+                 "shutdown_wait_ms": 3000, "drc_enabled": 0, "drc_retries": 3}
 ADDR_RE = re.compile(r"0x[0-9A-Fa-f]{1,7}")
 OWN_FILE, PEERS_FILE = "own_5066_address.txt", "peer_5066_addresses.txt"
 DROP_RE = re.compile(r"(data3|ack1|break1)(?:x([1-9]))?")
@@ -369,6 +375,16 @@ HOLD_MAX_S = 60  # arq_test_hold, the T1 stand's: the most a held frame waits
 BREAK_KEY_S = 10.0  # on the end key, the most the BREAK may take to reach the air before the TWAS goes without it
 TX_ARQ = 1
 CONFIRM_CLIENT = 2
+
+
+def tx_mode_error(mode):
+    if mode == "":
+        return ""
+    if appa_tx is None:
+        return "tools/appa_tx.py is not installed"
+    if not isinstance(mode, str) or mode not in appa_tx.MODES:
+        return f"mode must be empty or one of {', '.join(appa_tx.MODES)}"
+    return ""
 
 
 def now_text():
@@ -587,7 +603,22 @@ class RadioAir:
         return "appa-tx is not set in gale-rx.conf: no Appendix A transmitter"
 
     def poll(self, mono):
+        # Slow bursts can span ale-link's Twa before the decoder or PTT owner reports completion.
+        # Count only the original claim, and never extend a stuck order beyond its audio duration.
+        b = self.busy
+        until = self.m.live_carrier_until
+        active = self.m.live_carrier_link if until is not None and mono < until else None
+        if b and not b.get("cancel") and mono < b.get("ordered_until", 0):
+            active = (b["peer"], b["claim"])
+        if active:
+            peer, _, c, _ = self.m.link()
+            if c and active == (peer, c["claim"]):
+                self.m.activity(peer, mono)
+        if self.busy is not None and "built_wait" in self.busy and self.m.live_carrier_until is None:
+            self.built(*self.busy.pop("built_wait"))
         if self.busy is None and self.queue:
+            if self.m.live_carrier_until is not None:
+                return
             self.start(*self.queue.popleft())
 
     def fds(self):
@@ -602,8 +633,7 @@ class RadioAir:
     def take(self, dpdus, entry, c, control, standing, peer):
         """A transmission the gate passed: built and keyed in turn. Its result comes later (done)."""
         self.queue.append((dpdus, entry, c, control, standing, peer))
-        if self.busy is None:
-            self.start(*self.queue.popleft())
+        self.poll(time.monotonic())
 
     def start(self, dpdus, entry, c, control, standing, peer):
         data = b"".join(dpdus)
@@ -624,7 +654,10 @@ class RadioAir:
         wav = os.path.join(outbox, f"arq-{os.getpid()}-{n}.wav")
         self.busy["wav"] = wav
         entry["state"] = "building"
-        threading.Thread(target=self.build, args=(n, data, wav, dict(self.m.r.conf)), daemon=True).start()
+        conf = dict(self.m.r.conf)
+        entry["mode"] = self.m.tx_mode_setting() or entry.get("node_mode") or "600S"
+        conf["appa-tx-burst-mode"] = entry["mode"]
+        threading.Thread(target=self.build, args=(n, data, wav, conf), daemon=True).start()
 
     def build(self, n, data, wav, conf):
         """In a thread: the burst through the Appendix A transmitter; the result to the controller's loop."""
@@ -645,6 +678,10 @@ class RadioAir:
             if t is not None:
                 self.m.r.remove_spool(t.wav)
             return
+        if why is None and self.m.live_carrier_until is not None:
+            b["built_wait"] = (n, t, why, build_s)
+            b["entry"]["state"] = "receive busy"
+            return
         b["entry"]["build_s"] = build_s
         if why is None:
             peer, _, c, _ = self.m.link()
@@ -657,6 +694,7 @@ class RadioAir:
             b["entry"].update(state="ordered", air_s=round(t.seconds, 3))
             why = self.m.r.arq_order(n, c, t.wav, t.sha256, t.seconds, b["control"], b["standing"], b["peer"])
             if why is None:
+                b["ordered_until"] = time.monotonic() + t.seconds
                 b["entry"]["ordered_at"] = now_text()  # ordered to the PTT owner (the set-up's breakdown, ale_leg)
                 return  # keyed or refused by the PTT owner: done comes from the controller's loop
         self.done(n, False, why)
@@ -692,6 +730,8 @@ class RadioAir:
         if b is None or still_up(b["peer"], b["claim"]):
             return
         if b["entry"].get("state") != "ordered":
+            if "built_wait" in b:
+                self.m.r.remove_spool(b["built_wait"][1].wav)
             self.done(b["n"], False, LINK_ENDED_WHY + ": not ordered", cancelled=True)
             return
         if b.get("cancel"):
@@ -760,12 +800,14 @@ class Manager:
         self.turnarounds = collections.deque(maxlen=KEEP_TX)
         self.live_timing = None
         self.live_carrier_until = None
+        self.live_carrier_link = None
         self.in_burst = False
         self.burst_acks = 0
         self.ack_bursts = 0
         self.lock = threading.Lock()
         self.made = {}           # peer ALE address: the 5066 link its node made to ours is up (the called side)
         self.activity_at = {}    # peer ALE address: when ale-link was last told ACTIVITY
+        self.tx_mode = None      # arq_tx_mode override, cleared by a controller restart
         self.test_drop = None    # set at run time by arq_test_drop (choice 6); None: gale-rx.conf's
         self.phys = {}           # peer ALE address: the node's physical link to it {"state", "claim", "since"}
         self.breaking = {}       # peer ALE address: the end key's BREAK under way {"claim", "asked", "key_end"}
@@ -791,6 +833,28 @@ class Manager:
 
     def air_setting(self):
         return (self.r.conf.get("s5066-air") or "").strip()
+
+    def tx_mode_setting(self):
+        return self.tx_mode or self.r.conf.get("s5066-tx-mode") or ""
+
+    def tx_mode_view(self):
+        setting = self.tx_mode_setting()
+        return {"setting": setting or None, "from": "request" if self.tx_mode else "conf" if setting else None}
+
+    def set_tx_mode(self, mode):
+        why = tx_mode_error(mode)
+        if why:
+            return False, f"arq_tx_mode: {why}"
+        self.tx_mode = mode or None
+        self.send_tx_mode()
+        self.r.log("arq-tx-mode-set", mode=mode or "none")
+        return True, ""
+
+    def send_tx_mode(self):
+        if self.air_setting() == "radio":
+            mode = self.tx_mode_setting()
+            rate, long_il = (int(mode[:-1]), mode.endswith("L")) if mode else (0, False)
+            self.to_node(put_record("X", struct.pack(">HB", rate, long_il)))
 
     def drop_setting(self):
         """The test drop's setting: the one choice 6 set at run time (arq_test_drop, in memory: a restart clears
@@ -860,6 +924,8 @@ class Manager:
         conf = dict(self.node_conf(), link_records=1, address=f"0x{own:07X}",
                     listen=f"127.0.0.1:{self.port('s5066-port', SIS_PORT)}",
                     channel=f"127.0.0.1:{self.port('s5066-channel-port', CHANNEL_PORT)}")
+        if self.air_setting() != "radio":
+            conf["drc_enabled"] = 0
         lines = [f"{k} = {v}" for k, v in conf.items()] + [f"peer = 0x{a:07X}" for _, a in peers]
         try:
             self.open_srv()
@@ -1030,6 +1096,7 @@ class Manager:
                 if self.node is not None:
                     self.node.close()
                 self.node, self.node_rec = Conn(s), Records()
+                self.send_tx_mode()
                 self.r.log("arq-node-channel", ok=True)
         for sap, x in list(self.sis.items()):
             if x["conn"].fileno() not in readable:
@@ -1064,6 +1131,12 @@ class Manager:
                             break
                         if rec[0] == "T":
                             self.on_transmission(transmission_dpdus(rec[1]))
+                        elif rec[0] == "M" and len(rec[1]) >= 3:
+                            rate, long_il = struct.unpack(">HB", rec[1][:3])
+                            mode = f"{rate}{'L' if long_il else 'S'}"
+                            if appa_tx is None or mode not in appa_tx.MODES:
+                                raise ValueError("unsupported DRC transmit mode")
+                            self.on_transmission(transmission_dpdus(rec[1][3:]), mode=mode)
                         elif rec[0] == "S" and len(rec[1]) == 5:
                             self.on_link_state(struct.unpack(">I", rec[1][:4])[0], rec[1][4])
                         elif rec[0] == "A":
@@ -1174,6 +1247,16 @@ class Manager:
         ok = self.air is not None and self.air.kind == "channel" and self.air.transmit(h["dpdus"])
         self.channel_sent(h["entry"], h["peer"], ok, "" if ok else "the air did not take it")
 
+    def log_refusal(self, entry, why):
+        # Only a reason code goes to the public journal. The detail can name a station or channel.
+        code = next((word for word in ("max_key_s", "keys_per_hour", "EOM", "tuner", "outbox", "not keyed",
+                                       "not granted", "radio is keyed", "claim", "grant", "channel", "Appendix A",
+                                       "D_PDU", "ALE link", "no air", "the air", "node") if word in why), "gate")
+        length = re.fullmatch(r"the burst is ([0-9.]+) s, over the .+ table's max_key_s \(([0-9.]+) s\)", why)
+        if length:
+            code = f"max_key_s burst_s={length[1]} limit_s={length[2]}"
+        self.r.log("arq-refused", why_code=code, why=why[:200], frames=len(entry["frames"]))
+
     def channel_sent(self, entry, peer, ok, why):
         entry["result"] = "sent" if ok else "refused"
         entry["why"] = why
@@ -1185,7 +1268,7 @@ class Manager:
                 self.activity(peer, time.monotonic())
         else:
             self.refused.append({"at": entry["at"], "why": why, "frames": [f["type"] for f in entry["frames"]]})
-            self.r.log("arq-refused", why=why[:200], frames=len(entry["frames"]))
+            self.log_refusal(entry, why)
             self.to_node(put_record("D"))
 
     def view_linked(self, entry):
@@ -1353,15 +1436,18 @@ class Manager:
                                       "keys no answer", frames
         return True, "automatic", "ale", "", frames
 
-    def on_transmission(self, dpdus):
+    def on_transmission(self, dpdus, mode=None):
         ok, control, standing, why, frames = self.gate(dpdus)
         peer = self.link()[0]
         entry = {"at": now_text(), "mono": time.monotonic(), "frames": frames, "bytes": sum(len(x) for x in dpdus),
                  "control": control, "standing": standing, "result": None, "why": ""}
+        if self.air is not None and self.air.kind == "radio":
+            entry["mode"] = self.tx_mode_setting() or mode or "600S"
         if ok and (self.air is None or not self.air.ready()):
             ok, why = False, "no air: s5066-air names none (radio, or channel:127.0.0.1:PORT)" if self.air is None else \
                 self.air.why_not() if self.air.kind == "radio" else "the air is not connected"
         if ok and self.air.kind == "radio":
+            entry["node_mode"] = mode
             # built and keyed in turn; its result, and the node's D, come when its key is over (radio_done)
             entry["result"] = "taken"
             self.tx.append(entry)
@@ -1417,7 +1503,7 @@ class Manager:
             self.key_over(entry)
         else:
             self.refused.append({"at": entry["done_at"], "why": why, "frames": [f["type"] for f in entry["frames"]]})
-            self.r.log("arq-refused", why=why[:200], frames=len(entry["frames"]))
+            self.log_refusal(entry, why)
         self.to_node(put_record("D"))
 
     def key_over(self, entry):
@@ -1433,24 +1519,44 @@ class Manager:
                 if b["key_end"] is None:
                     b["key_end"] = time.monotonic()
 
-    def live_carrier(self, radio, active):
+    def live_carrier(self, radio, active, failed=False, rate=None):
         """Hold the node's quiet-channel timers while the live modem receives audio."""
         if self.air is None or self.air.kind != "radio" or self.node is None:
             return
         ale = self.r.ale
         if ale is None or radio != ale.radio()[0]:
             return
+        peer, _, claim, _ = self.link()
+        link = (peer, claim["claim"]) if peer is not None else None
         if not active:
             if self.live_carrier_until is not None:
                 self.live_carrier_until = None
+                # A decoded preamble has no DTS address. Attribute a failed
+                # reception only to the same claim that owned the radio at sync.
+                if failed and link is not None and link == self.live_carrier_link:
+                    self.burst_quality(rate, None, failed=True)
+                self.live_carrier_link = None
                 self.to_node(put_record("c"))
-        elif self.link()[0] is not None:
+        elif link is not None:
             # Recover if the receive process exits before NO CARRIER. This is
             # the modem's own longest burst (m110_lan --rx-max default).
             self.live_carrier_until = time.monotonic() + 120
+            self.live_carrier_link = link
             self.to_node(put_record("C"))
 
-    def heard_burst(self, radio, data, carrier_utc=None):
+    def burst_quality(self, rate, quality, failed=False):
+        if self.tx_mode_setting() or not self.node_conf()["drc_enabled"]:
+            return
+        _, addr, _, _ = self.link()
+        if addr is None:
+            return
+        rate = rate if type(rate) is int and 0 < rate <= 65535 else 0
+        score = -32768
+        if type(quality) in (int, float) and math.isfinite(quality):
+            score = round(max(-327.67, min(327.67, quality)) * 100)
+        self.to_node(put_record("Q", struct.pack(">IHBh", addr, rate, int(failed), score)))
+
+    def heard_burst(self, radio, data, carrier_utc=None, rate=None, quality=None):
         """A burst live-110a decoded on radio, not our own transmission (gale_rx live_burst): True when it holds
         D_PDUs and goes to the node, as carrier on, its D_PDUs and carrier off (the receive filter and the test
         drop in received()); "withheld" when it starts with the D_PDU sync and yet holds no D_PDU that deframes
@@ -1467,6 +1573,7 @@ class Manager:
             self.rx.append({"at": now_text(), "type": None, "fsn": None, "bytes": len(data),
                             "result": f"withheld: {WITHHELD_WHY}"})
             self.r.log("arq-withheld", why=WITHHELD_WHY, bytes=len(data))
+            self.burst_quality(rate, None, failed=True)
             return "withheld"
         if not got:
             return False
@@ -1487,6 +1594,10 @@ class Manager:
             self.on_air("C", b"")
             for raw, _ in got:
                 self.on_air("F", raw)
+            _, addr, _, _ = self.link()
+            own = self.proc_key[1] if self.proc_key else None
+            if any(d["src"] == addr and d["dst"] == own for _, d in got):
+                self.burst_quality(rate, quality)
             self.on_air("c", b"")
         finally:
             self.live_timing = None
@@ -1719,10 +1830,11 @@ class Manager:
                "ack_wait_ms": self.node_conf()["ack_wait_ms"],
                "ack_timeouts": list(self.ack_timeouts),
                "data_rate": self.node_conf()["data_rate"],
+               "tx_mode": self.tx_mode_view(),
                "test_drop": {"setting": self.drop_setting() or None,
                              "spec": f"{spec[0]}x{spec[1]}" if spec else None, "dropped": list(self.drops)},
                "requests": list(self.requests),
-               "tx": [{k: v for k, v in e.items() if k not in ("mono", "done_mono")} for e in self.tx],
+               "tx": [{k: v for k, v in e.items() if k not in ("mono", "done_mono", "node_mode")} for e in self.tx],
                "rx": list(self.rx), "refused": list(self.refused), "resent": list(self.resent),
                "turnarounds": list(self.turnarounds), "bursts": list(self.bursts),
                "physical": [{"to": p, **{k: v for k, v in ph.items()}} for p, ph in sorted(self.phys.items())],

@@ -202,6 +202,10 @@
       }
     },
     "guide": {
+      "ask-next": {
+        "help": "Go to the box. Then ask the next question.",
+        "label": "Ask more"
+      },
       "back": {
         "help": "Back to the screen you came from.",
         "label": "Back"
@@ -225,6 +229,10 @@
       "end": {
         "help": "To the end.",
         "label": "End"
+      },
+      "new-conversation": {
+        "help": "Start a new conversation. The answers so far go away. Then ask a new question.",
+        "label": "New conversation"
       },
       "next": {
         "help": "The next first-start step: {title}.",

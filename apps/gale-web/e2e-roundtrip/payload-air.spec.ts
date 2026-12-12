@@ -9,14 +9,16 @@
 //                     of the same bytes fails the walk.
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { createConnection } from 'node:net';
 import { expect, test } from '@playwright/test';
+import { FREQ } from '../src/core/paths';
 import { screenDef } from '../src/screens';
 import { SCREEN_KEYS } from '../src/screens/msg/keys';
 import { sendQuestion } from '../src/screens/msg/text';
 import { KioskRelay, RelayUI } from './relay';
 import { COMPOSE_READY_EXPR } from './roundtrip';
 import {
-  ACTIVE_EXPR, body, decodedId, MARK, optionsExpr, payloadModes, savePayload, sendInMode, TEMPLATE, valueExpr,
+  ACTIVE_EXPR, body, decodeCheck, decodedId, MARK, optionsExpr, payloadModes, runTag, savePayload, sendInMode, TEMPLATE, usesHeard, valueExpr,
 } from './payload-air';
 import { lineApi, type Reply, type Station, type StationAPI, type StationUI } from './station';
 import { words } from './sheet';
@@ -27,6 +29,35 @@ const env = (k: string, d = '') => process.env[k] || d;
 const OUT = () => env('GALE_RT_OUT', join('test-results', 'roundtrip'));
 const STEP = process.env.GALE_RT_PAYLOAD_STEP === '1';
 const W = 60_000;
+
+function selectedModes(selection: string, listed: string[]): string[] {
+  const modes = selection.split(',');
+  const unlisted = modes.find((mode) => !listed.includes(mode));
+  if (unlisted !== undefined) throw new Error(`services_list does not offer payload mode ${unlisted || '(empty)'}`);
+  return modes;
+}
+
+async function heardByDigest(path: string, service: string, sha: string): Promise<Record<string, unknown> | undefined> {
+  const reply = await new Promise<string>((resolve, reject) => {
+    const socket = createConnection(path);
+    socket.setEncoding('utf8');
+    socket.setTimeout(15_000, () => socket.destroy(new Error('controller status timed out')));
+    socket.once('error', reject);
+    socket.once('connect', () => socket.write('{"cmd":"status"}\n'));
+    let response = '';
+    socket.on('data', (chunk) => {
+      response += chunk;
+      const end = response.indexOf('\n');
+      if (end >= 0) {
+        socket.destroy();
+        resolve(response.slice(0, end));
+      }
+    });
+    socket.once('close', () => reject(new Error('controller closed before replying')));
+  });
+  const status = JSON.parse(reply) as { heard?: Record<string, unknown>[] };
+  return status.heard?.find((row) => row.sha256 === sha && row.service === service && Number(row.delivered) > 0);
+}
 
 test('T3 payload modes: A keys each payload mode of its table to B, and B decodes each, byte for byte', async () => {
   test.skip(!STEP || !process.env.GALE_A_RELAY || !process.env.GALE_B_RELAY, 'T3 only: GALE_RT_PAYLOAD_STEP and both relays');
@@ -39,8 +70,12 @@ test('T3 payload modes: A keys each payload mode of its table to B, and B decode
     const a: Station = { name: A.name, addr: A.addr, ui: new RelayUI(await relays[0].attach(new URL(A.url).origin)), api: lineApi(A.name, A.api) };
     const b: Station = { name: B.name, addr: B.addr, ui: new RelayUI(await relays[1].attach(new URL(B.url).origin)), api: lineApi(B.name, B.api) };
     const list = await a.api.call('services_list');
-    const modes = (list.services as { service: string; payload_modes?: string[] }[]).find((r) => r.service === service)?.payload_modes ?? [];
-    const r = await payloadModes(a, b, modes, W, join(OUT(), 'payload-air'));
+    const listed = (list.services as { service: string; payload_modes?: string[] }[]).find((r) => r.service === service)?.payload_modes ?? [];
+    const modes = selectedModes(env('GALE_RT_PAYLOAD_MODES'), listed);
+    const ctl = env('GALE_RT_PAYLOAD_RX_CTL');
+    if (modes.some(usesHeard) && !ctl) throw new Error('Appendix C and Appendix D require the receiver controller status socket');
+    const r = await payloadModes(a, b, modes, W, join(OUT(), 'payload-air'), undefined,
+      ctl ? (sha) => heardByDigest(ctl, service, sha) : undefined);
     savePayload(OUT(), 'payload-air', r);
     expect(r.steps.filter((s) => !s.ok).map((s) => s.name)).toEqual([]);
   } finally {
@@ -195,6 +230,18 @@ class Pair {
 test.describe('payload walk logic', () => {
   test.setTimeout(60_000);
 
+  test('the step number and run tag never read as a frequency', () => {
+    // The core also recognizes KC and MC before a digit (tools/core_channels.py FREQ_SHAPE).
+    const unit = /\b\d+\s*(?:MHZ|KHZ|HZ|MC|KC)(?![A-Z])/;
+    const tag = runTag(Date.parse('2026-12-12T11:29:57Z'));
+    expect(tag).toBe('KC1Y4O');
+    for (const t of [tag, 'MC0ABC', 'HZ1234', '123456']) {
+      const sent = body('D12S', 1, t);
+      expect(sent).not.toMatch(unit);
+      expect(sent).not.toMatch(FREQ);
+    }
+  });
+
   test('every mode keyed as picked and decoded byte for byte by the far core passes, with no rx_log verdict', async () => {
     const p = new Pair();
     const [a, b] = p.stations();
@@ -208,6 +255,61 @@ test.describe('payload walk logic', () => {
     expect(r.steps[0].note).toContain(`holds ${decodedId(body('600S', 1, 'T1TAG'))}: all `);
     // Each row was first read while its reception still waited on the controller's report.
     expect([...p.reports.values()].every((x) => x.reads > REPORT_AFTER_READS)).toBe(true);
+  });
+
+  test('Harris and digital voice sends require the modem’s shared preamble label', () => {
+    const text = 'test payload';
+    const sha = createHash('sha256').update(text).digest('hex');
+    const reception = { report: 'controller', waveform: '110A', mode: '' };
+    const row = { ok: true, reception, events: [{ text: `modem decode: 12 bytes sha256 ${sha}` }] };
+    for (const rate of [600, 1200]) {
+      reception.mode = `${rate}H`;
+      expect(decodeCheck(row, text, `${rate}H`)?.passed).toBe(true);
+      expect(decodeCheck(row, text, `${rate}V`)?.passed).toBe(true);
+      reception.mode = `${rate}S`;
+      expect(decodeCheck(row, text, `${rate}V`)?.passed).toBe(false);
+    }
+  });
+
+  test('110D uses the controller mode and the core bytes', () => {
+    const text = 'test payload';
+    const sha = createHash('sha256').update(text).digest('hex');
+    const row = { ok: true, events: [{ text: `modem decode: 12 bytes sha256 ${sha}` }] };
+    expect(decodeCheck(row, text, 'D7S')).toBeNull();
+    expect(decodeCheck(row, text, 'D7S', { waveform: '110D', mode: 'D7S' })?.passed).toBe(true);
+    expect(decodeCheck(row, text, 'D7S', { waveform: '110D', mode: 'D8S' })?.passed).toBe(false);
+  });
+
+  test('Appendix C uses the controller mode and the core bytes', () => {
+    const text = 'test payload';
+    const sha = createHash('sha256').update(text).digest('hex');
+    const row = { ok: true, events: [{ text: `modem decode: 12 bytes sha256 ${sha}` }] };
+    expect(decodeCheck(row, text, 'C3200VL')).toBeNull();
+    expect(decodeCheck(row, text, 'C3200VL', { waveform: '110B-AppC', mode: 'C3200VL' })?.passed).toBe(true);
+    expect(decodeCheck(row, text, 'C3200VL', { waveform: '110B-AppC', mode: 'C3200L' })?.passed).toBe(false);
+  });
+
+  test('Appendix C looks up the keyed payload digest in the receiver controller', async () => {
+    const p = new Pair({ noReport: true });
+    const [a, b] = p.stations();
+    const mode = 'C3200VL';
+    p.options['f-payload-mode'] = [...MODES, mode];
+    const tag = 'T1TAG';
+    const digest = hex(body(mode, 1, tag));
+    const got = await sendInMode(a, b, mode, 1, 2_000, 2_000, tag, async (sha) => {
+      expect(sha).toBe(digest);
+      return { waveform: '110B-AppC', mode };
+    });
+    expect(got.note).toContain('110B-AppC C3200VL');
+  });
+
+  test('the runner selection keys only the requested modes in order', async () => {
+    const p = new Pair();
+    const [a, b] = p.stations();
+    const modes = selectedModes('1200S,75L', MODES);
+    expect((await payloadModes(a, b, modes, 2_000)).ok).toBe(true);
+    expect(p.sent.map((s) => s.mode)).toEqual(['1200S', '75L']);
+    expect(() => selectedModes('600S,4800L', MODES)).toThrow('does not offer payload mode 4800L');
   });
 
   test('two runs send different bytes, so the decode of an earlier run never stands for this one', async () => {

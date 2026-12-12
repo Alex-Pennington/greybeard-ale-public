@@ -254,6 +254,11 @@
       }
     },
     "guide": {
+      "ask-next": {
+        "help": "Go to the box to ask the next question.",
+        "key": "Enter",
+        "label": "Ask more"
+      },
       "back": {
         "help": "Back to the screen you came from.",
         "key": "Escape",
@@ -286,6 +291,11 @@
         "help": "To the end.",
         "key": "End",
         "label": "End"
+      },
+      "new-conversation": {
+        "help": "Start a new conversation: forget the answers so far and ask a fresh question.",
+        "key": "N",
+        "label": "New conversation"
       },
       "next": {
         "help": "The next first-start step: {title}.",

@@ -26,7 +26,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import station_devices as sd  # noqa: E402
 
-WORK = tempfile.mkdtemp(prefix="test_station_devices.")
+WORK = tempfile.mkdtemp(prefix="test_station_devices.", dir=os.path.realpath(tempfile.gettempdir()))
 SERIAL = "ZZ00TEST1"       # made up
 SDR_SERIAL = "SDR0FAKE77"  # made up
 

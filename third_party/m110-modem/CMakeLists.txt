@@ -48,6 +48,7 @@ target_link_libraries(m110a_tx PRIVATE m110a_modem)
 
 # MIL-STD-188-110D Appendix D (3 kHz) receiver: WAV -> WID, interleaver, text
 add_executable(m110d_rx m110d_rx/main.cpp)
+target_link_libraries(m110d_rx PRIVATE Threads::Threads)
 
 # MIL-STD-188-110D Appendix D (3 kHz) transmitter: message -> WAV, every WID 0-13 and interleaver
 # (docs/110d-appd-tx.md; test/110d/interop.py runs it against m110d_rx)
@@ -55,6 +56,10 @@ add_executable(m110d_tx m110d_tx/main.cpp)
 
 # MIL-STD-188-110D Appendix E channel simulator for test WAVs (test/110d/channel.py drives it)
 add_executable(m110d_chan m110d_chan/main.cpp)
+
+# Synthetic data for the optional Appendix D BER bench.
+add_executable(wid0_ber_fixture EXCLUDE_FROM_ALL test/110d/wid0_ber_fixture.cpp)
+target_link_libraries(wid0_ber_fixture PRIVATE Threads::Threads)
 
 # test_gui is Windows-only (test/test_gui/brain_client.h uses winsock without a
 # POSIX fallback); build.ps1 builds it on Windows.
@@ -82,6 +87,14 @@ set_target_properties(m110a_server hfchansim m110a_rx m110a_tx m110d_rx m110d_tx
 
 # ---- tests ----
 enable_testing()
+
+add_executable(test_appd_preamble test/110d/test_appd_preamble.cpp)
+add_test(NAME test_appd_preamble COMMAND test_appd_preamble)
+set_tests_properties(test_appd_preamble PROPERTIES LABELS "fast;unit;110d")
+
+add_executable(test_serial_acquisition test/test_serial_acquisition.cpp)
+add_test(NAME test_serial_acquisition COMMAND test_serial_acquisition)
+set_tests_properties(test_serial_acquisition PROPERTIES LABELS "fast;unit;rx")
 
 # MELP parameter-domain synthesiser, its CLI and its fast tests (docs/melp-synth.md)
 add_subdirectory(src/melp_synth)
@@ -435,9 +448,15 @@ endif()
 add_executable(test_appa_proto test/lan/test_appa_proto.cpp)
 add_test(NAME test_appa_proto COMMAND test_appa_proto)
 set_tests_properties(test_appa_proto PROPERTIES LABELS "fast;unit;lan")
-# A DTE over TCP and over UDP against the running server: handshake, second DTE refused,
-# transmit to WAV, that WAV back as receive audio, every packet type checked byte by byte
 if(Python3_Interpreter_FOUND)
+  add_executable(rx_block_errors test/lan/rx_block_errors.cpp)
+  target_link_libraries(rx_block_errors PRIVATE m110a_modem)
+  add_test(NAME appa_rx_block_errors
+           COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/test/lan/test_rx_block_errors.py
+                   $<TARGET_FILE:rx_block_errors>)
+  set_tests_properties(appa_rx_block_errors PROPERTIES LABELS "fast;lan")
+  # A DTE over TCP and over UDP against the running server: handshake, second DTE refused,
+  # transmit to WAV, that WAV back as receive audio, every packet type checked byte by byte
   add_test(NAME appa_lan_dte
            COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/test/lan/appa_dte.py
                    --server $<TARGET_FILE:m110_lan> --work ${CMAKE_BINARY_DIR}/lan_work)

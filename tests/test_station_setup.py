@@ -13,6 +13,7 @@ here needs root, and nothing writes outside the repo.
 import os
 import re
 import subprocess
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -164,17 +165,15 @@ class Helpers(unittest.TestCase):
         self.assertEqual(sh('opts_have noexec', "")[0], 1)
 
     def test_points_at(self):
-        d = os.path.join(REPO, ".tmp")
-        os.makedirs(d, exist_ok=True)
-        f = os.path.join(d, "points_at.conf")
-        with open(f, "w") as fh:
-            fh.write("# GANGLERI_RUN_ROOT=/srv/greybeard-store/greybeard-ale/gangleri/wwv-runs\n"
-                     "ExecStart=/x --words /srv/greybeard-store/greybeard-ale/gangleri/words/w\n")
-        base = "/srv/greybeard-store/greybeard-ale/gangleri"
-        self.assertEqual(sh(f'points_at {base}/words {f} /no/such/file')[0], 0)
-        self.assertEqual(sh(f'points_at {base}/wwv-runs {f}')[0], 1)   # only in a comment
-        self.assertEqual(sh(f'points_at {base}/captures /no/such/file')[0], 1)
-        os.remove(f)
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "points_at.conf")
+            with open(f, "w") as fh:
+                fh.write("# GANGLERI_RUN_ROOT=/srv/greybeard-store/greybeard-ale/gangleri/wwv-runs\n"
+                         "ExecStart=/x --words /srv/greybeard-store/greybeard-ale/gangleri/words/w\n")
+            base = "/srv/greybeard-store/greybeard-ale/gangleri"
+            self.assertEqual(sh(f'points_at {base}/words {f} /no/such/file')[0], 0)
+            self.assertEqual(sh(f'points_at {base}/wwv-runs {f}')[0], 1)   # only in a comment
+            self.assertEqual(sh(f'points_at {base}/captures /no/such/file')[0], 1)
 
 
 class Kiosk(unittest.TestCase):
@@ -1171,10 +1170,26 @@ class Guards(unittest.TestCase):
             self.assertNotIn("uror", f.read().lower())
 
     def test_become_check_host_and_packages_modes(self):
-        r = subprocess.run(["bash", BECOME, "--check-host", "--nvme-serial", "NOT-THIS", "--dmi-product", "X"],
+        # Reach the serial guard even on overlay and non-NVMe development hosts.
+        fixture = """
+        findmnt() {
+            case "$3" in FSTYPE) echo ext4 ;; SOURCE) echo /dev/nvme0n1p2 ;; *) return 1 ;; esac
+        }
+        lsblk() {
+            case "$3" in
+                /dev/nvme0n1p2) echo 'nvme0n1 disk' ;;
+                /dev/nvme0n1) echo FIXTURE ;;
+                *) return 1 ;;
+            esac
+        }
+        export -f findmnt lsblk
+        exec bash "$0" "$@"
+        """
+        r = subprocess.run(["bash", "-c", fixture, BECOME, "--check-host",
+                            "--nvme-serial", "NOT-THIS", "--dmi-product", "X"],
                            capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
         self.assertEqual(r.returncode, 1)
-        self.assertIn("not voror's NVMe NOT-THIS", r.stderr)
+        self.assertIn("nvme0n1 with serial 'FIXTURE', not voror's NVMe NOT-THIS", r.stderr)
         self.assertNotIn("mode:", r.stdout)
         r = subprocess.run(["bash", BECOME, "--packages", "nfs-kernel-server;reboot"],
                            capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)

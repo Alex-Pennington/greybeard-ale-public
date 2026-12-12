@@ -47,6 +47,7 @@ TEST_SUFFIXES = (".test.ts", ".test.tsx")
 # A module path that ends in .test, .test.ts or .test.tsx, in an import, export or require.
 # Proper names, by their exact text and only in their own file: never a service rule.
 REPO_NAME = "phoenix_nest_mars"            # the core's repository
+SUITE_REPO = "mars-suite"                  # the guide docs repository name, not a service rule
 CORE_NAME = "MARS message core"            # the core's own description of itself (its unit, its install)
 SHARE_FOLDER = "MARS-S4538-3G-ALE"         # a folder on the uror share (the 3G ALE test bursts)
 PROGRAM_NAME = "MARS-ALE"                  # the program whose database dump a .qrg file is
@@ -74,8 +75,9 @@ ALLOWED = {
     "tools/rtp_send.py": (REPO_NAME,),            # reference to the unit wire implementation
     "tools/sis.py": (REPO_NAME,),                 # reference to the address packing implementation
     "tools/ale_leg.py": ("what a real MARS link does",),  # the roadmap quotation
-    "tools/fresh_station.py": (REPO_NAME,),
+    "tools/fresh_station.py": (REPO_NAME, SUITE_REPO),
     "tools/t1_inputs.py": (REPO_NAME,),
+    "tools/harness.py": (REPO_NAME,),             # --remote archives the core from its saga repository
     "tools/build_pi_scan.sh": (REPO_NAME,),
     "scripts/m4_measure.sh": (REPO_NAME,),   # the core's repository: the Pi 5 build's toolchain (lines 35 and 101)
     "tools/station_char.py": ("plans/amateur/hfn-rtlsdr",),  # the fixed receiver replay plan

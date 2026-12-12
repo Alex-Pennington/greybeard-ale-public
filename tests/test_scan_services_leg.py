@@ -318,6 +318,11 @@ class FakeStation:
         r = sl.answer(p)
         if op in ("install", "remove"):
             self.restarted(op)
+        if op in ("remove", "unblock"):   # the scanner's start takes the one-shot skip
+            once = os.path.join(self.station_dir, "local", "scan", "wwv-defer-once")
+            self.skips = getattr(self, "skips", []) + [os.path.exists(once)]
+            if os.path.exists(once):
+                os.unlink(once)
         return r
 
     def key_refused(self, service, dial_hz):
@@ -348,7 +353,7 @@ class TestService(unittest.TestCase):
         import tempfile
         tmp = os.environ.get("TMPDIR") or os.path.join(ROOT, ".t", "tmp")
         os.makedirs(tmp, exist_ok=True)
-        self.home = tempfile.mkdtemp(prefix="scan-leg.", dir=tmp)
+        self.home = tempfile.mkdtemp(prefix="scan-leg.", dir=os.path.realpath(tmp))
         import shutil
         self.addCleanup(shutil.rmtree, self.home, True)
 
@@ -392,6 +397,34 @@ class TestService(unittest.TestCase):
         self.assertEqual(io.snapshot(), before)
         self.assertEqual(io.on, {BASE})
 
+    def _remove_fails(self, io):
+        real = io.test_service
+
+        def broken(op, **extra):
+            if op == "remove":
+                io.ops.append(op)
+                return {"ok": False, "why": "gale-rx.service did not restart: Job for gale-rx.service failed."}
+            return real(op, **extra)
+        io.test_service = broken
+
+    def test_a_removal_that_fails_after_a_passing_check_is_a_harness_fault(self):
+        """Finding 5 (choice 6, 2026-12-10, #202): every check passed and the fixture's removal failed: exit 5, not 1."""
+        io = FakeStation(self.home)
+        self._remove_fails(io)
+        rc, out = self.check(io)
+        self.assertEqual(rc, sl.HARNESS, out)
+        self.assertIn("HARNESS FAULT gangleri: test service", out)
+        self.assertIn("it rejoined the scan", out)
+
+    def test_a_failed_check_outranks_a_removal_that_fails(self):
+        io = FakeStation(self.home, fail_on=2)
+        self._remove_fails(io)
+        rc, out = self.check(io)
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(sl.merge(sl.HARNESS, 1), 1)
+        self.assertEqual(sl.merge(0, sl.HARNESS), sl.HARNESS)
+        self.assertEqual(sl.merge(0, 0), 0)
+
     def test_the_test_service_never_keys(self):
         io = FakeStation(self.home)
         seen = {}
@@ -434,6 +467,187 @@ class TestService(unittest.TestCase):
         self.assertIn(f"gangleri: a test service from an earlier run is left ({svc}): removed first", out)
         self.assertEqual(io.snapshot(), before, out)
         self.assertEqual(io.on, {BASE})
+
+    def test_a_kiosk_restore_that_fails_is_a_failure_not_a_note_on_a_pass(self):
+        """#203 item 5: the services could not be set back first went into the PASS line's note."""
+        io = FakeStation(self.home)
+        r = io.test_service("install", candidates=sl.test_candidates())
+        svc = r["service"]
+        io.pick({BASE, svc})
+
+        def broken(want):
+            raise RuntimeError("the kiosk did not answer")
+        io.pick = broken
+        lines = []
+        left = sl.cleanup({"gangleri": io, "har": Run.NoScanner()}, lines.append, sleep=lambda s: None, clock=Ticks())
+        out = "\n".join(lines)
+        self.assertEqual(left, {"gangleri": sl.HARNESS}, out)   # a fixture's restore: a harness fault (finding 5)
+        self.assertIn("FAIL gangleri: test service", out)
+        self.assertIn("HARNESS FAULT gangleri: test service", out)
+        self.assertIn("the services could not be set back first: RuntimeError: the kiosk did not answer", out)
+        self.assertNotIn("PASS gangleri: test service", out)
+
+    def _removal_after(self, gone):
+        """Install a test service on a station whose scan folder holds wwv-defer-once and other.txt; the scanner's
+        restart takes `gone` from the folder; then the removal and the settle's comparison with the snapshot (its answer)."""
+        io = FakeStation(self.home)
+        scan = os.path.join(io.station_dir, "local", "scan")
+        for n in ("wwv-defer-once", "other.txt"):
+            with open(os.path.join(scan, n), "w") as f:
+                f.write(n)
+        r = io.test_service("install", candidates=sl.test_candidates())
+        self.assertTrue(r.get("ok"), r)
+        os.unlink(os.path.join(scan, gone))
+        r = io.test_service("remove")
+        self.assertTrue(r.get("ok"), r)
+        return io.test_service("settle")
+
+    def test_a_removal_whose_only_difference_is_the_taken_wwv_defer_file_is_clean(self):
+        r = self._removal_after("wwv-defer-once")
+        self.assertTrue(r.get("ok"), r)
+
+    def _scan_file(self, io, name):
+        return os.path.join(io.station_dir, "local", "scan", name)
+
+    def test_the_removal_restarts_the_scanner_past_its_opening_wwv_block(self):
+        """The removal's scanner restart must start with the one-shot wwv-defer-once (30 min), as --fresh leaves it."""
+        io = FakeStation(self.home)
+        self.assertTrue(io.test_service("install", candidates=sl.test_candidates()).get("ok"))
+        self.assertEqual(getattr(io, "skips", []), [], "the install restarts no scanner")
+        self.assertTrue(io.test_service("remove").get("ok"))
+        self.assertEqual(io.skips, [True], "the skip was in place when the scanner restarted")
+        self.assertTrue(io.test_service("settle").get("ok"))
+
+    def test_the_removal_leaves_a_wwv_off_hold_alone_and_writes_no_skip(self):
+        io = FakeStation(self.home)
+        with open(self._scan_file(io, "wwv-off"), "w") as f:
+            f.write("hold\n")
+        self.assertTrue(io.test_service("install", candidates=sl.test_candidates()).get("ok"))
+        self.assertTrue(io.test_service("remove").get("ok"))
+        with open(self._scan_file(io, "wwv-off")) as f:
+            self.assertEqual(f.read(), "hold\n")
+        self.assertEqual(io.skips, [False])
+
+    def test_a_removal_with_any_other_file_gone_from_the_scan_folder_still_fails(self):
+        r = self._removal_after("other.txt")
+        self.assertFalse(r.get("ok"), r)
+        self.assertIn("other.txt", r.get("why", ""))
+
+    def test_run_switches_in_the_scan_folder_are_no_station_state(self):
+        """wwv-off (tools/wwv_hold.py) and wwv-defer-once belong to the run: a snapshot taken while they were there,
+        by this code or by an earlier run's (state.json written before they were left out), compares clean once they
+        are gone."""
+        import json
+        io = FakeStation(self.home)
+        scan = os.path.join(io.station_dir, "local", "scan")
+        for n in ("wwv-off", "wwv-defer-once"):
+            with open(os.path.join(scan, n), "w") as f:
+                f.write(n)
+        r = io.test_service("install", candidates=sl.test_candidates())
+        self.assertTrue(r.get("ok"), r)
+        marks = [os.path.join(d, "state.json") for d, _, fs in os.walk(os.path.join(io.station_dir, "local"))
+                 if "state.json" in fs]
+        self.assertEqual(len(marks), 1, marks)
+        with open(marks[0]) as f:
+            st = json.load(f)
+        st["snapshot"]["scan"].update({"wwv-off": "x", "wwv-defer-once": "y"})   # an older run's snapshot
+        with open(marks[0], "w") as f:
+            json.dump(st, f)
+        for n in ("wwv-off", "wwv-defer-once"):
+            os.unlink(os.path.join(scan, n))
+        self.assertTrue(io.test_service("remove").get("ok"))
+        r = io.test_service("settle")
+        self.assertTrue(r.get("ok"), r)
+
+    FAKE_SYSTEMCTL = """#!/bin/sh
+# a unit with StartLimitBurst=5: the sixth restart since the last reset-failed is refused (start-limit-hit)
+d="$HOME/sysd"; mkdir -p "$d"
+[ "$1" = --user ] && shift
+verb="$1"; shift
+for u in "$@"; do :; done
+case "$verb" in
+  reset-failed) [ -n "$FAKE_NO_RESET" ] || rm -f "$d/n-$u" ;;
+  restart) n=$(cat "$d/n-$u" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$d/n-$u"
+           echo "$verb $u" >> "$d/calls"
+           if [ $n -gt 5 ]; then echo "Result=start-limit-hit" > "$d/result"; echo "Job for $u failed." >&2; exit 1; fi ;;
+  show) echo "Result=$(sed s/Result=// "$d/result" 2>/dev/null || echo success)"; echo "ActiveState=failed" ;;
+esac
+exit 0
+"""
+
+    def limited(self, restarted_before, no_reset=False):
+        """A station whose gale-rx has been restarted restarted_before times in the window: the removal's and the
+        install's restarts go through a fake systemctl that refuses the sixth."""
+        io = FakeStation(self.home)
+        b = os.path.join(self.home, "bin")
+        os.makedirs(os.path.join(self.home, "sysd"))
+        os.makedirs(b)
+        with open(os.path.join(b, "systemctl"), "w") as f:
+            f.write(self.FAKE_SYSTEMCTL)
+        os.chmod(os.path.join(b, "systemctl"), 0o755)
+        with open(os.path.join(self.home, "sysd", "n-gale-rx.service"), "w") as f:
+            f.write(f"{restarted_before}\n")
+        env = {"HOME": self.home, "PATH": b + os.pathsep + os.environ["PATH"]}
+        if no_reset:
+            env["FAKE_NO_RESET"] = "1"
+        patch = __import__("unittest.mock").mock.patch.dict(os.environ, env)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return io
+
+    def test_the_harness_restarts_cannot_trip_the_start_limit(self):
+        """#202: choice 6 restarted gale-rx five times before the install and the removal; the sixth was refused and
+        gale-rx stayed down. reset-failed before each restart (the unit's limits are left alone)."""
+        io = self.limited(5)
+        r = io.test_service("install", candidates=sl.test_candidates(), restart=["gale-rx.service"])
+        self.assertTrue(r.get("ok"), r)
+        r = io.test_service("remove", restart=["gale-rx.service"])
+        self.assertTrue(r.get("ok"), r)
+        with open(os.path.join(self.home, "sysd", "calls")) as f:
+            self.assertEqual(f.read().split("\n")[:-1], ["restart gale-rx.service"] * 2)
+
+    def test_a_restart_systemd_still_refuses_is_reported_with_its_result(self):
+        io = self.limited(5, no_reset=True)
+        r = io.test_service("install", candidates=sl.test_candidates(), restart=["gale-rx.service"])
+        self.assertFalse(r.get("ok"), r)
+        self.assertIn("gale-rx.service did not restart", r["why"])
+        self.assertIn("Result=start-limit-hit", r["why"], "systemctl show's Result is in the report")
+
+    def test_a_scanner_inside_a_wwv_block_is_restarted_past_it_not_waited_out(self):
+        io = FakeStation(self.home)
+        real, calls = io.scan_status, []
+        in_block = lambda: len(calls) < 400 and not getattr(io, "skips", [])
+
+        def status(state=None):
+            calls.append(1)
+            r = real()
+            r["receivers"][0]["scanner"]["state"] = state or ("wwv" if in_block() else "scan")
+            return r
+        io.scan_status = status
+        self.assertEqual(sl.wait_ready(io, 180, lambda s: None, Ticks()), "")
+        self.assertEqual(io.skips, [True], "the scanner is restarted past the block, once")
+        self.assertLess(len(calls), 20, "and the block is not waited out")
+        io.skips = []
+        io.scan_status = lambda: status("wwv")
+        why = sl.wait_ready(io, 180, lambda s: None, Ticks())
+        self.assertIn("reads state wwv", why, "a block that survives the restart fails at the ordinary cap")
+        self.assertEqual(io.skips, [True])
+
+    def test_no_wait_is_over_the_ordinary_cap_for_a_wwv_block(self):
+        """#203 item 7: WWV_WAIT_S (1600 s) is gone, and wait_ready takes no cap of its own for a block."""
+        self.assertFalse(hasattr(sl, "WWV_WAIT_S"))
+        import inspect
+        self.assertEqual(list(inspect.signature(sl.wait_ready).parameters), ["io", "cap_s", "sleep", "clock"])
+
+    def test_any_other_state_still_fails_at_the_cap(self):
+        io = FakeStation(self.home)
+        real = io.scan_status
+        io.scan_status = lambda: dict(real(), receivers=[dict(real()["receivers"][0], scanner=dict(
+            real()["receivers"][0]["scanner"], state="idle"))])
+        t = Ticks()
+        why = sl.wait_ready(io, 180, lambda s: None, t)
+        self.assertIn("reads state idle", why)
+        self.assertLess(t.t, 400)
 
     def test_two_services_worked_keep_today_s_path(self):
         io = FakeStation(self.home)

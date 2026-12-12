@@ -76,6 +76,7 @@ struct Config {
     int udp_port = 3002;
     std::string mode_name = "600S";
     std::string mode_file;
+    bool local_tx_mode = false;
     Mode mode = Mode::M600_SHORT;
     std::string tx_out;   // file (may hold %d) or "-" for stdout
     std::string tx_format;  // wav | raw
@@ -85,7 +86,7 @@ struct Config {
     double rx_max = 120.0;  // longest burst, seconds
     double rx_threshold = 0.45;  // preamble correlation metric that starts a burst (0..1)
     bool rx_low_quality = false;  // deliver bytes the decoder scores below its quality gate
-    bool rx_110d = false;       // the 110D receiver runs: --mode is a 110D waveform
+    bool rx_110d = false;       // also run the 110D receiver
     int rx_verdict_fd = -1;     // private socket to the local receive process
     bool rx_realtime = true;   // pace delivery at the over-the-air rate
     Duplex duplex = Duplex::FULL;
@@ -292,12 +293,13 @@ uint8_t udp_tx_state(TxSt s) {  // Table A-XIV
 // (DECODING, data growing); READY once no more will come; FAILED with none. The carrier stays
 // up until the burst is also over on the air (air_done): the data can be complete, at the EOM,
 // while the far transmitter is still sending its flush bits and tail.
-enum class RxVerdict : uint8_t { ACCEPTED = 1, QUALITY_REJECTED = 2, DECODE_FAILED = 3, ABORTED = 4 };
+enum class RxVerdict : uint8_t { ACCEPTED = 1, QUALITY_REJECTED = 2, DECODE_FAILED = 3, ABORTED = 4, NO_EOM = 5 };
 
 struct Reception {
     uint64_t id = 0;  // the scanner's burst number; 0 for none
     Mode mode = Mode::AUTO;
     std::string label;            // a 110D reception's waveform name (mode is not used)
+    long long appd_start = 0;     // preamble, in input samples
     uint32_t rate = 0, bf = 0;
     uint32_t pk = 0;              // bits of one TCP data packet when bf is too many for one; 0 is bf
     Clock::time_point sync_at;  // when the preamble was synchronised
@@ -568,6 +570,15 @@ public:
             const int n = snprintf(record.data() + size, record.size() - size, "%.6g", *cur.quality_db);
             if (n > 0 && static_cast<size_t>(n) < record.size() - size) size += n;
         }
+        if (!cur.label.empty()) {
+            const int n = snprintf(record.data() + size, record.size() - size, " %s %lld",
+                                   cur.label.c_str(), cur.appd_start);
+            if (n > 0 && static_cast<size_t>(n) < record.size() - size) size += n;
+        } else if (cur.mode == Mode::M600_HARRIS || cur.mode == Mode::M1200_HARRIS) {
+            // Carrier Detect gives these preambles the same rate and span as short data.
+            const int n = snprintf(record.data() + size, record.size() - size, " %s", mode_name(cur.mode).c_str());
+            if (n > 0 && static_cast<size_t>(n) < record.size() - size) size += n;
+        }
         if (::send(cfg.rx_verdict_fd, record.data(), size, MSG_DONTWAIT | MSG_NOSIGNAL)
                 != static_cast<ssize_t>(size))
             logf("rx: could not report the local decode verdict");
@@ -632,7 +643,7 @@ public:
     }
     // The decoder's verdict on burst id (a whole-burst decode). A burst no longer held is ignored.
     void rx_result(uint64_t id, bool ok, std::vector<uint8_t> data,
-                   std::optional<float> quality = {}) {
+                   std::optional<float> quality = {}, bool no_eom = false) {
         Reception* r = held(id);
         if (!r) return;
         if (!udp_rx_room(*r, data.size())) {
@@ -641,7 +652,7 @@ public:
             return;
         }
         r->st = ok ? Reception::READY : Reception::FAILED;
-        r->verdict = ok ? RxVerdict::ACCEPTED : RxVerdict::DECODE_FAILED;
+        r->verdict = no_eom ? RxVerdict::NO_EOM : ok ? RxVerdict::ACCEPTED : RxVerdict::DECODE_FAILED;
         if (ok && quality && std::isfinite(*quality)) r->quality_db = *quality;
         if (ok && cfg.serial_framed()) {
             ok = r->serial_reader.append(cfg.serial, data, r->data) && r->serial_reader.complete();
@@ -743,7 +754,12 @@ public:
             start_reception(std::move(r));
         }
         if (cur.st == Reception::FAILED || (cur.st == Reception::READY && cur.data.empty() && !cur.data_started)) {
-            if (cur.air_done) end_reception();  // no data packets
+            if (cur.air_done) {
+                // Give the private capture client an ID for an empty Appendix D reception.
+                if (!cur.label.empty() && tcp_established && cfg.rx_verdict_fd >= 0)
+                    rx_tcp_data(tcp::FIRST_AND_LAST, nullptr, 0);
+                end_reception();
+            }
             return;
         }
         const bool complete = cur.st == Reception::READY;
@@ -1282,6 +1298,18 @@ void tcp_session(int fd) {
         uint8_t cmd = p[0];
         bool fail = false;
         switch (cmd) {
+            case 0x80: {  // Local modem control for Annex C §C.6.4, never sent over the air.
+                if (!cfg.local_tx_mode || p.size() < 4 || p.size() > 6) { fail = true; break; }
+                const auto mode = parse_wave(std::string(p.begin() + 1, p.end()));
+                if (!mode || mode->d() || wave_rate(*mode) > 2400) { fail = true; break; }
+                // Return the current setup even if busy so the local DTE can retry.
+                if (M.tx == TxSt::FLUSHED && !M.tx_output_active && M.rx == RxSt::NO_CARRIER) {
+                    M.tx_wave = *mode;
+                    g_tx_d110 = false;
+                }
+                M.tcp_send(tcp::transmit_setup(wave_rate(M.tx_wave), wave_bf(M.tx_wave)));
+                break;
+            }
             case tcp::DATA_TRANSFER:
                 if (p.size() < 14 || p[1] < tcp::FIRST_ONLY || p[1] > tcp::LAST) { fail = true; break; }
                 if (!M.tcp_data(lk, p)) ok = false;
@@ -1783,6 +1811,18 @@ bool mode_from_d1d2(int d1, int d2, Mode& m) {
 }
 
 // A whole-burst decode (a 75 bps finder burst)
+void log_rx_blocks(uint64_t burst, const DecodeResult& result) {
+    for (size_t b = 0; b < result.block_fec_mismatches.size(); ++b) {
+        if (result.block_fec_quality_db[b]) {
+            logf("rx: burst %llu block %zu: block quality %.1f dB, FEC hard-decision mismatches %zu",
+                 (unsigned long long)burst, b, *result.block_fec_quality_db[b], result.block_fec_mismatches[b]);
+        } else {
+            logf("rx: burst %llu block %zu: block quality unavailable, FEC hard-decision mismatches %zu",
+                 (unsigned long long)burst, b, result.block_fec_mismatches[b]);
+        }
+    }
+}
+
 void rx_decode_whole(DecodeJob& j) {
     std::vector<float> x;
     for (auto& c : j.chunks) x.insert(x.end(), c.begin(), c.end());
@@ -1792,6 +1832,7 @@ void rx_decode_whole(DecodeJob& j) {
     rc.equalizer = Equalizer::DFE;
     auto t = Clock::now();
     DecodeResult r = decode(x, rc);
+    log_rx_blocks(j.id, r);
     double took = std::chrono::duration<double>(Clock::now() - t).count();
     double len = double(x.size()) / kFs;
     // below the gate: bytes decoded, quality scored under the mode's threshold
@@ -1898,12 +1939,13 @@ void rx_decode_stream(DecodeJob& j) {
     DecodeResult r = rx.finish();
     handle(rx.take_blocks());
     busy += std::chrono::duration<double>(Clock::now() - t).count();
+    log_rx_blocks(j.id, r);
     const double len = j.t1 - j.t0;
     if (r.success) {
         logf("rx: burst %llu (%.2f-%.2f s of input) decoded in %.2f s: %s, %zu bytes, quality %.1f dB; "
-             "streamed, %zu blocks, %zu bytes delivered%s",
+             "streamed, %zu blocks, %zu bytes delivered, %s%s",
              (unsigned long long)j.id, j.t0, j.t1, busy, mode_name(r.mode).c_str(), r.data.size(), r.quality_db,
-             blocks, delivered, cut ? " (cut at a block below the quality gate)" : "");
+             blocks, delivered, r.eom_sequence ? "EOM found" : "no EOM", cut ? " (cut at a block below the quality gate)" : "");
     } else {
         logf("rx: burst of %.2f s not decoded (%s), decode %.2f s; streamed, %zu blocks, %zu bytes delivered", len,
              r.error ? r.error->message.c_str() : "quality below threshold", busy, blocks, delivered);
@@ -2013,7 +2055,8 @@ private:
             const long t = scan_t_;
             // the 10 ms level block that ends at t
             if ((t + 1) % kBlock == 0 && st_ == St::BURST) burst_block(t + 1 - kBlock);
-            if (st_ == St::BURST && t * kDecim - a0_ >= long(cfg.rx_max * kFs)) close_burst(t * kDecim, "longest burst");
+            if (st_ == St::BURST && cfg.rx_max > 0 && t * kDecim - a0_ >= long(cfg.rx_max * kFs))
+                close_burst(t * kDecim, "longest burst");
             if (have_cand_ && t > cand_t_ + kHold) {
                 have_cand_ = false;
                 on_hit(cand_t_, cand_m_);
@@ -2436,10 +2479,11 @@ void rx_scan() {
 // which finds a transmission by its preamble (a valid down-count and a WID with a good checksum),
 // decodes it and hands it over complete. The reception is then delivered as a 110A one is when
 // it is decoded whole: CARRIER DETECTED comes with the decoded transmission, not with its
-// preamble. A transmission without an EOM is not delivered (its length is unknown).
+// preamble. D.5.4.3 and D.5.4.5.3 allow complete blocks without EOM. Deliver the decoded
+// blocks with a private no-EOM verdict because the final block may contain fill.
 void rx_d110() {
     m110d::RxOptions opt;
-    m110d::StreamRx srx(opt, int(kFs), cfg.rx_max,
+    m110d::StreamRx srx(opt, int(kFs), cfg.rx_max > 0 ? cfg.rx_max : 120.0,
                         [](const m110d::RxResult& r, long long seg0, int fs, const std::string& note) {
         if (!r.acquired || !r.wid.checksum_ok) return;
         const auto* ip = m110d::interleaver_params(r.wid.waveform, r.wid.interleaver);
@@ -2448,19 +2492,20 @@ void rx_d110() {
         rc.id = ++g_rx_ids;
         const Wave w{Mode::AUTO, r.wid.waveform, r.wid.interleaver};
         rc.label = wave_name(w);
+        rc.appd_start = seg0 + r.preamble_start_sample;
         rc.rate = wave_rate(w);
         rc.bf = wave_bf(w);
         rc.pk = rc.bf;
         while (rc.pk / 8 > tcp::kMaxData) rc.pk /= 2;
         rc.sync_at = Clock::now();
         rc.st = Reception::DECODING;
-        const bool ok = r.eom && !r.bytes.empty();
+        const bool ok = !r.bytes.empty();
         logf("rx: 110D %s %u bps at %.2f s of input: %zu bytes, %s%s%s; burst %llu", rc.label.c_str(), rc.rate,
              double(seg0) / fs + r.acq_time, r.bytes.size(), r.eom ? "EOM found" : "no EOM",
              note.empty() ? "" : ", ", note.c_str(), (unsigned long long)rc.id);
         std::lock_guard<std::mutex> lk(M.mu);
         if (!M.rx_sync(rc)) return;
-        M.rx_result(rc.id, ok, r.bytes);
+        M.rx_result(rc.id, ok, r.bytes, {}, !r.eom);
     });
     std::vector<float> x;
     if (!cfg.rx_110d) return;
@@ -2547,6 +2592,7 @@ void rx_reader() {
             "               4800S (default 600S), or a 110D waveform D<wid 0-13><U|S|M|L>, e.g. D3S.\n"
             "               4800L is refused: no data path.\n"
             "               Appendix A gives the DTE no rate select: the mode is set here (A.5.1.2.1)\n"
+            "  --local-tx-mode  enable local per-burst 110A transmit mode control on 127.0.0.1\n"
             "  --socket-mode data-only (default), synchronous or async-standard\n"
             "  --async-data-bits 5|6|7|8, --async-stop-bits 1|2, --async-parity none|even|odd\n"
             "               framing options apply only to async-standard\n"
@@ -2558,6 +2604,7 @@ void rx_reader() {
             "  --rx-threshold  preamble correlation that starts a burst, 0..1 (default 0.45)\n"
             "  --rx-low-quality  deliver bytes the decoder scores below its quality gate (default off;\n"
             "               Appendix A has no field to mark them, so only the log says so)\n"
+            "  --rx-110d    also receive Appendix D (automatic WID and interleaver).\n"
             "  --rx-verdict-fd FD   send decode verdicts to a private local datagram socket\n"
             "  --rx-squelch is accepted and has no effect: bursts are found by their preamble\n");
     exit(2);
@@ -2567,6 +2614,7 @@ void rx_reader() {
 
 int main(int argc, char** argv) {
     bool async_options = false;
+    bool also_rx_110d = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto val = [&]() -> std::string { if (++i >= argc) usage("missing value"); return argv[i]; };
@@ -2596,6 +2644,7 @@ int main(int argc, char** argv) {
             cfg.serial.odd = parity == "odd";
             async_options = true;
         }
+        else if (a == "--local-tx-mode") cfg.local_tx_mode = true;
         else if (a == "--mode-file") cfg.mode_file = val();
         else if (a == "--tx-out") cfg.tx_out = val();
         else if (a == "--tx-format") cfg.tx_format = val();
@@ -2604,6 +2653,7 @@ int main(int argc, char** argv) {
         else if (a == "--rci-port") cfg.rci_port = atoi(val().c_str());
         else if (a == "--udp-port") cfg.udp_port = atoi(val().c_str());
         else if (a == "--bind") cfg.bind = val();
+        else if (a == "--rx-110d") also_rx_110d = true;
         else if (a == "--rx-fast") cfg.rx_realtime = false;
         else if (a == "--rx-verdict-fd") cfg.rx_verdict_fd = atoi(val().c_str());
         else if (a == "--verbose") cfg.verbose = true;
@@ -2643,17 +2693,18 @@ int main(int argc, char** argv) {
              "that Appendix D defines at 3 kHz", cfg.mode_name.c_str());
         return 2;
     }
-    cfg.rx_110d = m->d();
+    cfg.rx_110d = also_rx_110d || m->d();
     cfg.mode = m->d() ? Mode::M600_SHORT : m->a;
     M.tx_wave = *m;
     g_tx_d110 = m->d();
+    if (cfg.local_tx_mode && cfg.bind != "127.0.0.1") usage("--local-tx-mode needs --bind 127.0.0.1");
     sigset_t reload_signals;
     if (!cfg.mode_file.empty()) {
         auto mode = load_tx_mode(cfg.mode_file);
         if (!mode) usage("--mode-file must contain one supported transmit mode");
         M.tx_wave = *mode;
         g_tx_d110 = mode->d();
-        cfg.rx_110d = mode->d();
+        cfg.rx_110d = also_rx_110d || mode->d();
         sigemptyset(&reload_signals);
         sigaddset(&reload_signals, SIGHUP);
         if (pthread_sigmask(SIG_BLOCK, &reload_signals, nullptr))

@@ -11,8 +11,8 @@
 #                                                       the same, run on HOST over ssh against HOST's own checkouts
 #   scripts/deploy_station.sh --ssh HOST --host STATION  deploy on HOST from here, sending the runtimes its map pins
 #   scripts/deploy_station.sh --fresh [--dry-run] [--bare-from DIR|HOST:DIR] --host STATION
-#                                                       from saga: set STATION up from blank from its bare files
-#                                                       (ROADMAP 4.1 rule 12), deploy, then T2; one command, its exit
+#                                                       from saga: deploy the build, install bare files, start the core
+#                                                       once, restart and check the guide runner, then run T2 (ROADMAP 4.1 rule 12); one command, its exit
 #                                                       code the gate (tools/fresh_station.py; docs/deploy-station.md,
 #                                                       "A fresh station"). Default bare files: the master on saga,
 #                                                       ~/.local/share/greybeard-ale/station-bare-files
@@ -76,6 +76,7 @@ fi
 # names that HOST does not have (fetched into this checkout's local/runtimes and checked against
 # its pin first), on one stdin (docs/deploy-station.md, "The deploy-owned runtime").
 if [ "$ACTION" = deploy ]; then
+  [ -n "$DRY" ] || python3 -I "$REPO/tools/fresh_station.py" saga-main || exit 2   # a commit not on saga main is not deployed (#230); a dry run changes nothing
   exec python3 -I "$HELPER" ssh-deploy --ssh "$SSH" $DRY --map "$MAP" --map-name "deploy/stations/$STATION.map" "${EXTRA[@]}"
 fi
 

@@ -138,11 +138,16 @@ def sha(p):
         r = subprocess.run(SUDO + ["sha256sum", "--", p], capture_output=True, text=True)
         w = r.stdout.split()
         return w[0] if r.returncode == 0 and w else "unreadable"
+# Run switches in the scan folder, owned by the run (tools/wwv_hold.py writes wwv-off, --fresh and the deploy leave
+# wwv-defer-once, the scanner's start takes it): never station state, so neither the snapshot nor its comparison counts them.
+SWITCHES = ("wwv-off", "wwv-defer-once")
 def listing(d):
     if not os.path.isdir(d):
         return None
     out = {}
     for n in sorted(os.listdir(d)):
+        if n in SWITCHES:
+            continue
         p = os.path.join(d, n)
         out[n] = "link" if os.path.islink(p) else "dir" if os.path.isdir(p) else sha(p)
     return out
@@ -196,15 +201,42 @@ def user_units(extra=()):
     if not A.get("units_live", True):
         return list(A["restart_user"])
     return list(A["restart_user"]) + [u for u in extra if u not in A["restart_user"]]
+def defer_wwv():
+    """The one-shot file (minutes) that has the scanner's next start skip its opening WWV block, as --fresh, the deploy
+    and wwv_hold.py release leave it (the launcher takes it at that start). Not written while a wwv-off hold is in
+    place (that start has no WWV block anyway, and the hold is left as found); a file that cannot be written is no
+    failure: the restart then opens with a WWV block, which the readiness wait outlasts."""
+    if not A.get("defer_wwv") or os.path.lexists(os.path.join(SCAN, "wwv-off")):
+        return
+    try:
+        os.makedirs(SCAN, exist_ok=True)
+        with open(os.path.join(SCAN, "wwv-defer-once"), "w") as f:
+            f.write("30\n")
+    except OSError:
+        pass
+def restart_unit(u, user=False):
+    """One restart of u (a user unit when user). "" or why not. The harness's restarts must not be able to trip the
+    unit's start limit (#202: choice 6's late steps restarted gale-rx more than its StartLimitBurst=5 in 10 min allows,
+    and the removal's restart was refused with start-limit-hit): reset-failed first, which clears the unit's failed
+    state and its start-rate counter. The unit's own limits are left as they are. A restart that still fails names
+    what systemd holds (Result, ActiveState)."""
+    base = ["systemctl", "--user"] if user else SUDO + ["systemctl"]
+    run(base + ["reset-failed", u])
+    rc, err = run(base + ["restart", u])
+    if not rc:
+        return ""
+    _, held = run(base + ["show", "-p", "Result", "-p", "ActiveState", u])
+    return f"{u} did not restart: {err}; systemd holds " + (" ".join(held.split()) or "nothing readable")
 def restart(extra=()):
+    defer_wwv()
     for u in A["restart"]:
-        rc, err = run(SUDO + ["systemctl", "restart", u])
-        if rc:
-            return f"{u} did not restart: {err}"
+        w = restart_unit(u)
+        if w:
+            return w
     for u in user_units(extra):
-        rc, err = run(["systemctl", "--user", "restart", u])
-        if rc:
-            return f"{u} did not restart: {err}"
+        w = restart_unit(u, user=True)
+        if w:
+            return w
     w = ready()
     return f"not within {A['wait_s']} s of the restart: {w}" if w else ""
 def core_check():
@@ -405,6 +437,11 @@ if op == "remove":
             bad.append(w)
     say(ok=not bad, removed=True, service=st.get("service"), why="; ".join(bad) or "taken out")
 
+if op == "unblock":
+    # a scanner found inside a WWV block by a step that does not test WWV: restarted past the block (one-shot skip)
+    w = restart()
+    say(ok=not w, why=w or "the scanner restarted past its WWV block")
+
 if op == "settle":
     st = load_state() if os.path.lexists(MARK) else None
     if st is None:
@@ -412,6 +449,9 @@ if op == "settle":
             shutil.rmtree(MARK)
         say(ok=True, why="nothing to settle")
     snap = st["snapshot"]
+    for g in snap:   # a snapshot an earlier run took before the switches were left out
+        if isinstance(snap[g], dict):
+            snap[g] = {n: v for n, v in snap[g].items() if n not in SWITCHES}
     was = snap["scan"] or {}
     now = listing(SCAN) or {}
     for n in now:
@@ -445,16 +485,17 @@ def test_args(op, local_home=None, **extra):
     if local_home is None:
         a = {"station_dir": "~/greybeard-ale", "tools_dir": "~/greybeard-ale/tools", "services_dir": SERVICES_DIR,
              "channels_dir": CHANNELS_DIR, "sudo": ["sudo", "-n"], "owner": ["-o", "root", "-g", "root"],
-             "restart": list(RESTART_UNITS), "restart_user": list(SCANNER_UNITS) if op == "remove" else [],
+             "restart": [] if op == "unblock" else list(RESTART_UNITS), "restart_user": list(SCANNER_UNITS) if op in ("remove", "unblock") else [],
              "core_check": True, "wait_s": RESTART_S,
-             "ready": {"units": list(RESTART_UNITS), "user_units": list(SCANNER_UNITS) if op == "remove" else [],
+             "ready": {"units": list(RESTART_UNITS), "user_units": list(SCANNER_UNITS) if op in ("remove", "unblock") else [],
                        "socket": "/run/gale-rx/control.sock", "port": 4100}}
     else:
         a = {"station_dir": os.path.join(local_home, "station"), "tools_dir": HERE,
              "services_dir": os.path.join(local_home, "services"), "channels_dir": os.path.join(local_home, "channels"),
              "sudo": [], "owner": [], "restart": [], "restart_user": [], "core_check": False, "wait_s": 1,
              "ready": {}, "units_live": False}
-    a.update(op=op, test_dir=TEST_DIR, candidates=[], label_prefix=TAKE_LABEL_PREFIX)
+    # the removal restarts the scanner outside a WWV hold: that start skips its opening WWV block (up to 25 min)
+    a.update(op=op, test_dir=TEST_DIR, candidates=[], label_prefix=TAKE_LABEL_PREFIX, defer_wwv=(op in ("remove", "unblock")))
     a.update(extra)
     return a
 

@@ -321,6 +321,7 @@ struct RxOut {
     double p = 0.5;           // channel bit disagreement over the message
     double p_block = 0.5;     // the same over the worst interleaver block of it
     std::vector<double> p_blocks;  // the same per interleaver block
+    std::vector<size_t> block_fec_mismatches;
     double unreliable = 1e9;  // sum of exp(-|L| / reliability_scale) over the bits scored
     double snr_db = 0.0;      // estimated, 3 kHz noise bandwidth
     long excised_frames = 0;  // excision frames hit (0: the input went in untouched)
@@ -493,12 +494,16 @@ inline long demod_decode(const std::vector<std::complex<float>>& y, int sps, lon
     r.p_block = 0.0;
     for (size_t b0 = 0; b0 < n; b0 += B) {
         const size_t b1 = std::min(n, b0 + B);
-        if (b1 - b0 < B / 4) continue;
+        size_t mismatches = 0;
         double d = 0.0;
         for (size_t i = b0; i < b1; i++) {
             const int hard = code[i] < 0 ? 1 : 0;
-            d += code[i] == 0 ? 0.5 : (hard != re[i] ? 1.0 : 0.0);
+            const bool mismatch = code[i] != 0 && hard != re[i];
+            mismatches += mismatch;
+            d += code[i] == 0 ? 0.5 : (mismatch ? 1.0 : 0.0);
         }
+        r.block_fec_mismatches.push_back(mismatches);
+        if (b1 - b0 < B / 4) continue;
         r.p_block = std::max(r.p_block, d / (b1 - b0));
         r.p_blocks.push_back(d / (b1 - b0));
     }
@@ -738,12 +743,17 @@ inline api::DecodeResult decode(const std::vector<float>& rf, const api::RxConfi
     res.freq_offset_hz = r.acq.freq_offset_hz;
     res.snr_db = static_cast<float>(r.snr_db);
     res.ber_estimate = static_cast<float>(r.p);
+    res.block_fec_mismatches = r.block_fec_mismatches;
     double quality = 0.0, q_block = 0.0;
     const bool pass = gate_passes(r, mode, t, &quality, &q_block);
     res.quality_db = static_cast<float>(quality);
     res.quality_threshold_db = quality_threshold_db(t);
-    for (double pb : r.p_blocks)
-        res.block_quality_db.push_back(static_cast<float>(10.0 * std::log10((1.0 - pb) / std::max(pb, 1e-4))));
+    for (double pb : r.p_blocks) {
+        const auto quality_db = static_cast<float>(10.0 * std::log10((1.0 - pb) / std::max(pb, 1e-4)));
+        res.block_quality_db.push_back(quality_db);
+        res.block_fec_quality_db.push_back(quality_db);
+    }
+    res.block_fec_quality_db.resize(res.block_fec_mismatches.size());
     res.block_quality_min_db = res.block_quality_db.empty()
                                    ? res.quality_db
                                    : *std::min_element(res.block_quality_db.begin(), res.block_quality_db.end());

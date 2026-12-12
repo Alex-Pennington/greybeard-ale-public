@@ -393,10 +393,10 @@ WORKED=$(IFS=,; echo "${SVCS[*]}")
 
 WWV=()
 [ -x "$WWV_LIVE" ] && WWV=(--wwv-live "$WWV_LIVE") || say "no wwv_live at $WWV_LIVE: host clock only"
-# WWV off (Alex, 2026-12-01: "The wwv needs to be disabled while we proof the rest of the system. It is just for
-# engineering, development, debug and as a feature for the user added after the current road map items."): --fresh
-# leaves local/scan/wwv-off, and while it is there every ale-scan run of this start gets --no-wwv: no clock-sync
-# block, so the scan never leaves the ALE channels for WWV. It stays until the WWV feature comes back.
+# WWV off by file (Alex, 2026-12-01: "The wwv needs to be disabled while we proof the rest of the system"): while
+# local/scan/wwv-off is there every ale-scan run of this start gets --no-wwv: no clock-sync block, so the scan never
+# leaves the ALE channels for WWV. --fresh now removes the file it wrote (ROADMAP landing order item 9), so WWV runs;
+# a file of an operator's own stays until the operator removes it.
 if [ -f "$SCANDIR/wwv-off" ]; then
   WWV+=(--no-wwv)
   say "WWV off: no clock-sync block in this start ($SCANDIR/wwv-off, set by --fresh)"

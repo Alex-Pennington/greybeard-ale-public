@@ -940,6 +940,18 @@ old text is in this file's git history.*
 
 ### Heard: the details of each burst sent up [4, D.4.2.8, D.4.2.8.3]
 
+The SIS payload send path selects Appendix D for `D<wid><U|S|M|L>` modes in the
+service table. The live decoder starts `m110_lan --rx-110d`, which gives both
+receivers the same PCM. Appendix D identifies the WID and interleaver from its
+checksummed preamble. A complete burst with an EOM appears in `events.jsonl`
+and follows the live SIS payload path with its `D` mode in `status.heard`.
+Appendix D uses the modem's decode verdict and EOM. The existing live
+re-encode content check covers 110A.
+
+Rebuild the checkout's `m110_lan` used by the live unit before deploying this
+version of the live decoder. The controller installer builds `m110d_tx` for
+gale-tx.
+
 On received traffic, D.4.2.8.3 says only this: "Received messages delivered by link controllers
 to an HFNC shall be accompanied by the link layer address of the sender of the message" [4]. It
 says nothing of the channel, the radio or the modem. Every `heard` field beyond the sender is an
@@ -968,12 +980,12 @@ indication by the U_PDU's sha256.
 | `service` | The service whose SIS socket carried the indication: the radio's current channel's |
 | `channel` | The radio's current channel by its label, as `status.radios` names it (`radio_at`). Never a frequency. `null` when it has none |
 | `radio` | The radio table's name for the radio that heard it |
-| `waveform` | `110A` |
-| `rate_bps` | Rx rate from the modem's Carrier Detect (110D Appendix A, A.5.1.1.8) |
-| `interleave` | The blocking factor over the rate, from the same Carrier Detect: 0.6 s is `S`, 4.8 s is `L`. `null` for any other span |
-| `mode` | `rate_bps` and `interleave` together, as gale-tx names a mode (`600S`). `null` with no interleave |
-| `quality_db` | The modem's quality figure. `null` today: m110_lan reports it only in its free-text log, not through Appendix A |
-| `carrier_utc`, `last_data_utc`, `no_carrier_utc` | ISO UTC with milliseconds, by the radio head's clock through RTCP sender reports. Each is an upper bound: the sample time of the newest sample the modem had been given when that event came (`docs/live-110a.md`, "Sample time"). `null` before the first sender report |
+| `waveform` | `110A`, `110B-AppC` or `110D` |
+| `rate_bps` | Rx rate from Carrier Detect (110D Appendix A, A.5.1.1.8) for 110A and 110D, or the decoded mode header for Appendix C |
+| `interleave` | For 110A, the blocking factor over the rate from Carrier Detect gives `S` at 0.6 s and `L` at 4.8 s. For 110D, the preamble gives `U`, `S`, `M` or `L`. For Appendix C it gives `US`, `VS`, `S`, `M`, `L` or `VL`. |
+| `mode` | gale-tx mode such as `600S` for 110A, `C3200L` for Appendix C or `D7S` for 110D. `null` with no mode. |
+| `quality_db` | The modem's quality figure. For Appendix C this is the lowest reported block SNR in dB. |
+| `carrier_utc`, `last_data_utc`, `no_carrier_utc` | ISO UTC with milliseconds, by the radio head's clock through RTCP sender reports. Appendix C uses the decoded burst offsets. For the Appendix A events the latest sample fed supplies an upper bound where the modem has no exact position (`docs/live-110a.md`, "Sample time"). `null` before the first sender report |
 | `time_basis` | `rtcp` when the times come from sender reports; `null` with no time |
 | `delivered` | How many SIS clients the indication was written to: 1 when the core's operator SAP is bound, 0 when not |
 
@@ -982,6 +994,23 @@ indication by the U_PDU's sha256.
 entry there. The indication never waits on the entry or on a `status` read. A burst not sent up
 (heard while keyed, no service, no SIS socket, over the MTU) gets no entry. Its line is in the
 log as `live-burst`.
+
+A SIS payload send selected with a `C<rate><interleaver>` mode renders through
+`gale-tx --waveform 110b-appc`. For receive, live-110a gives the same 48 kHz
+PCM stream to m110_lan and the Appendix C burst buffer. The buffer keeps
+200 ms of audio before an energy rise and starts a background appc_rx decode
+after roughly 160 ms at idle power. `--appc-rx` or `GALE_APPC_RX` can select the
+decoder. The default is `~/.local/lib/greybeard-ale/rx-sched/bin/appc_rx`.
+
+Each Appendix C detection appears in `events.jsonl`. Clean bursts with EOM
+and payload bytes take the live feed to SIS, with the modem's sample offsets
+mapped through RTCP when available. The earliest delivery is one burst
+duration from the start, plus the quiet interval, decoding and feed time.
+The local shared-stream test checks delivery less than two seconds after
+the decoded end of an over-eight-second C3200VL burst. Timing depends on the
+host and channel. The energy cut needs a detectable rise and a return to
+idle. Sustained energy can defer decode until the 120 s capture limit, and
+an overloaded decoder queue logs dropped captures.
 
 **Departures.**
 - The times are upper bounds, not the sample times of the events themselves, until the modem
@@ -1037,6 +1066,17 @@ These are not offered to the networking controller.
   `{"ok":true,"dial_hz":0,"mode":"DIG","radio":"ft897d","channel":"<LABEL>","service":"S","claim":"C-1a2b"}`
   (`dial_hz` is a placeholder here). It is the only reply that carries a frequency, and it stays
   below the interface.
+
+### Local requests: audio, audio_set
+
+The sound card of each radio and its levels (issues #122 and #123; `docs/audio-setup.md`). `{"cmd":"audio"}` is read only
+and open to the station user: it answers `{"ok":true,"radios":[...]}`, one row per radio of the table, with the card read from
+the live system, `kind`, `where`, `source`, `stream`, `ok`, `why`, `differs`, and `capture` and `playback`, each
+`{control, percent, muted, balanced, controls, held}` or `null`. `{"cmd":"audio_set","radio":R,"direction":"capture"|"playback",
+"percent":N[,"control":C]}` sets one control and answers `{"ok":true,"radio","direction","control","percent","card"}` from what
+the card read back. It is taken only from the core's unit (the check of the steps), refused while a claim on the radio is
+keyed, and kept in `audio-levels.json` in the private directory and set again at start. Both run in a thread: a radio head's
+card is read over the unit's ssh. Neither carries a frequency or a call.
 
 ### Local requests: the steps (Network management, with Data link)
 
@@ -1289,9 +1329,11 @@ ale-link is started again. A linked claim whose peer two `STATUS` replies runnin
 ("ale-link's STATUS lists no such link"): ale-link reports `UNLINKED` when a link ends, so this is an end that was
 lost. An ale-link that exits, or closes its socket, ends every link at once, as before.
 
-The limits on a single transmission are unchanged and still refuse or cut an over-long key: the service table's
-`max_key_s` (30 s in the amateur table), gale-key's cap (`MAX_KEY_CAP_S`, 120 s) and the 857Draws unit's
-`TX_MAX_SECONDS`. The cap on one key is a safety limit; a link is not a key.
+By default the service table's `max_key_s` (30 s for amateur), gale-key's host setting and its
+`MAX_KEY_CAP_S` (120 s) bound a single transmission. Alex, 2026-12-07, "during dev there is no key limit
+on dummy loads". On the dev stations `max-key-s = off` in Gangleri's `gale-key.conf` lifts all three limits
+and the same setting in Har's `gale-rx.conf` skips the controller's table check. The hourly setting
+`key-per-hour = off` is independent. The 857Draws unit keeps `TX_MAX_SECONDS`.
 
 **The operator's ALE call from the kiosk.** The core sends this `claim` on the operator's y, and
 only then (phoenix_nest_mars `docs/api.md`, "ALE calls"): gale-web's station book (BOOK, `l` on the
@@ -1487,6 +1529,8 @@ Every gate stays per key: the automatic-control segments, EMCON, the caps and th
 - **A grant lives in gale-key's memory only** (`tools/gale_key.py`, `Service.grants`). A restart of
   gale-key ends it, as EMCON, a silent core, an unreadable keying file or the hourly cap do. The
   operator grants it again after a deploy.
+  gale-rx reads gale-key's grants every 2 s (`GRANTS_POLL_S`), so the steps' ALE ANSWER row and the status
+  stop reporting a grant gale-key has ended (a core restart ends it: "the core does not answer").
 - **The kiosk** turns it on (`standing_prepare` with mode `ale`, then `key_confirm`) and off
   (`standing_off`, which the core passes down as `revoke`), on SETTINGS (`a`). The test harness grants
   it through the ALE ANSWER step ("Local requests: the steps"), as it confirms DUMMY LOAD.
@@ -1516,7 +1560,7 @@ which do not apply on a radio head.
   - the held-open ssh connection is configured (`draws-ssh-hold = yes`);
   - the service's table transmits and lists `ale` in `automatic_modes`;
   - EMCON is off (the core's `status`; a core that does not answer counts as on);
-  - the table's `max_key_s` against the frame's length, and its `keys_per_hour` against the
+  - unless disabled on the host, the table's `max_key_s` against the frame's length, and its `keys_per_hour` against the
     controller's count of orders to draws-send;
   - no send is halted after a "may have gone out";
   - at the grant only: the operator's DUMMY LOAD attestation, read back from the Pi's marker.
@@ -1711,7 +1755,9 @@ fails a station where it is set, or holds a frame.
 Every passed transmission tells ale-link the link has traffic (ACTIVITY, at most once a second), so Twa starts over.
 On the radio air it is told when the gate passes the transmission and again when its key is over, so a build and key
 of several seconds never lets Twa run out under it (choice 6b, 2026-12-02: told only at the key's end, Twa ended the
-link 30 s after the key before, mid-key).
+link 30 s after the key before, mid-key). On slow modes the controller also reports activity during live modem
+reception and while a transmit order is outstanding (up to the audio duration), only for the same link claim.
+This keeps Twa from expiring before the decoded frame or key completion arrives.
 The radio path keys through the single PTT owner, with the same busy check and own-transmission handling as the ALE
 answer (the air, below). 5066 has no separate path to PTT. gale-key's own check of an order under `ale`
 (`ale_answer_check`) reads only the form of `ale_answer` (this station's own address and the peer). The check that
@@ -1801,9 +1847,19 @@ far-TWAS case). Choice 6 sets it on gale-rx's control socket (`{"cmd":"arq_test_
 clears it). It lives in memory only, so a restart or a deploy clears it. The T1 stand sets it the same way, or with
 `arq-test-drop` in its own `gale-rx.conf`. T2 fails a station while a drop is set (its `arqdrop` check).
 
+**Fixed radio transmit mode.** `s5066-tx-mode` in `gale-rx.conf` is empty by default. It accepts
+`75S`, `75L`, `150S`, `150L`, `300S`, `300L`, `600S`, `600L`, `1200S`, `1200L`, `2400S`,
+and `2400L`. Invalid settings are refused at startup. Send `{"cmd":"arq_tx_mode","mode":"600L"}`
+on the control socket to override it in memory. Send an empty `mode` to clear the override.
+Restarting the controller also clears it. Each 5066 radio burst uses the request mode first,
+then the configured mode, then DRC if enabled, then 600S. A fixed mode suspends DRC while
+it is set. The receiving modem detects the mode from the preamble.
+
 **Status.** `status.arq` holds:
 
 - whether the node runs, and why not;
+- `tx_mode` with the fixed `setting` and its source in `from` (`"request"` or `"conf"`), both null
+  when there is no fixed setting;
 - the link it may use, its role, and CAS-1's set-up on it (`setup_ms`, PHYSICAL LINK REQUEST to FULL RESET ACK);
 - the air (its kind, `radio` or `channel`, and whether it is ready) and the test drop, with the D_PDUs it dropped;
 - for each transmission, its D_PDUs (type, sequence number, kind), the gate's verdict, its control and standing;
@@ -2024,7 +2080,7 @@ installed as `/etc/greybeard-ale/radios.json`.
 | gale-key's keyed guard before a tune | None. The guard is draws-setfreq's own: exit 6 while a transmission runs, exit 7 while the PTT line is high or cannot be read |
 | A dial off the unit's authorised list | draws-setfreq exit 8: the tune and the send are refused, and the dial is not changed |
 | A read back that differs (exit 4, 5) | As for any radio: CAT-DESYNC, and no tune until a restart |
-| Order the key (step 6) | `draws-send WAV`, from a thread. The burst is in the controller's own spool, `PRIVATE/unit-tx` (0700). The WAV is checked against the sha256 taken when it was built, and draws-send then checks the Pi's copy against the file. Before the claim, the controller appends the station ID to the WAV (below, "What the controller does in gale-key's place"), then checks the service table's `max_key_s` against the WAV's length, ID included, and its `keys_per_hour` against its own count, because no gale-key keys this radio. Just before draws-send it asks the core for EMCON and reads the dummy-load interlock back from the Pi (below, "The dummy-load interlock"). The Pi's `TX_MAX_SECONDS` stays the hard limit |
+| Order the key (step 6) | `draws-send WAV`, from a thread. The burst is in the controller's own spool, `PRIVATE/unit-tx` (0700). The WAV is checked against the sha256 taken when it was built, and draws-send then checks the Pi's copy against the file. Before the claim, the controller appends the station ID to the WAV (below, "What the controller does in gale-key's place"), then checks the enabled caps from the service table, `max_key_s` against the WAV's length, ID included, and its `keys_per_hour` against its own count, because no gale-key keys this radio. Just before draws-send it asks the core for EMCON and reads the dummy-load interlock back from the Pi (below, "The dummy-load interlock"). The Pi's `TX_MAX_SECONDS` stays the hard limit |
 | The key result (step 7) | Exit 0 on a non-ARQ send produces the local transmission indication. Exits 2, 3 (no `tx-enabled` on the Pi) and 10 (the copy failed) are rejected as not keyed. Every other exit, 11 or 1 for example, or no answer within 150 s, means the burst may have gone out |
 | May have gone out | **No SIS answer.** `status.last` says `unknown`, with the sentence, and the core settles the message as "result unknown: check the log before resending" (core `docs/api.md`, "Transmit: written, then sent"). It is never sent again. No send goes to the unit until gale-rx is restarted, after a person has checked the radio and the Pi. Departure from part 3's "exactly one confirm or reject": a reject would say "not keyed", and that would not be known |
 | Automatic sends (SAP 14) | Refused. No gale-key holds a standing grant for this radio |
@@ -2143,7 +2199,7 @@ head the controller does them, with gale-key's own rules:
 **An operator's ALE call from the unit** (Alex, 2026-12-01: Har calls, Gangleri scans). A claim with `to` from
 the operator (the core's claim on BOOK's y) is granted on the unit as on a gale-key radio; an automatic one is
 refused. Its frames, the call, the acknowledgment and the TWAS, key through draws-send under `unit_call_gate`:
-the held-open ssh connection, the table transmits, no send halted, `max_key_s` and `keys_per_hour`, and EMCON.
+the held-open ssh connection, the table transmits, no send halted, `max_key_s` and `keys_per_hour` where enabled, and EMCON.
 The operator's y is the claim's, so no `ale` grant is asked. The DUMMY LOAD attestation is not on the call's path
 (Alex, 2026-12-01: *"if the DUMMY LOAD thing is causing problems drop it, it is a dev only hook and will not be a
 production feature"*). The frames go by `draws-send --ale-answer`, the answer's path, because the acknowledgment
@@ -2175,7 +2231,7 @@ gale-key becomes a small PTT gate under the controller [2]. It keeps:
   steps are retired [2, "The steps on the screen"].
 - **EMCON** (radio silence), read from the core.
 - **The hourly cap**: the service's `keys_per_hour`, inside gale-key's own hard cap.
-- **The maximum key time**: the service's `max_key_s`, inside gale-key's own hard cap.
+- **The maximum key time** is the service's `max_key_s` inside gale-key's own hard cap unless the host sets `max-key-s = off`.
 - **The station ID audio**, appended when the order says the ID is due. Whether it is due is
   decided in Data link, from the service's `station_id`. Stage 1 does not yet send that decision
   in the order. Until it does, gale-key decides it as it does today, and every order from a SIS

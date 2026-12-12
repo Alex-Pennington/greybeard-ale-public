@@ -69,6 +69,7 @@
 //   --out-latency-ms MS  audio held after our stdout pipe (the sound card's buffer, or the test
 //                      relay's 20 ms): a transmission ends this long after the pipe has drained
 //                      (default 30)
+//   --lqa-poll         enable individual POLL and request LQA in its response
 //   --no-lqa           no CMD LQA in calls and acknowledgments
 //   --no-phase         replies start when ready, not at the received word phase
 //   --tx-dir DIR       each frame is written whole as a WAV in DIR and announced (TX), never to
@@ -158,7 +159,7 @@ void usage() {
                  "usage: ale-link --self ADDR [--control IPv4:PORT] [--rate 8000|48000] [--amplitude N]\n"
                  "                [--offsets LIST] [--soft] [--max-fec N] [--twr-ms MS] [--tt-ms MS] [--twt-ms MS]\n"
                  "                [--twa-ms MS] [--tries N] [--retry-jitter-ms MS] [--busy-max-ms MS]\n"
-                 "                [--busy-db DB] [--out-latency-ms MS] [--no-lqa]\n"
+                 "                [--busy-db DB] [--out-latency-ms MS] [--no-lqa|--lqa-poll]\n"
                  "                [--aqc-resource N]... [--no-phase] [--tx-dir DIR [--tx-wait-ms MS]] [-v]\n"
                  "2G ALE link controller on raw s16le audio: receive on stdin, transmit on stdout\n"
                  "(docs/ale-link.md).\n");
@@ -241,6 +242,7 @@ int main(int argc, char** argv) {
             cfg.aqc_enabled = true;
             cfg.aqc_resources |= 1u << *resource;
         } else if (a == "--no-lqa") cfg.lqa = false;
+        else if (a == "--lqa-poll") cfg.poll_lqa = true;
         else if (a == "--no-phase") cfg.phase = false;
         else if (a == "-v") verbose = true;
         else if (a == "-h" || a == "--help") {
@@ -376,6 +378,13 @@ int main(int argc, char** argv) {
                     logf("CHANNEL_OFFER %s", e.peer.c_str());
                     broadcast("CHANNEL_OFFER " + e.peer + " " + e.text);
                     break;
+                case al::Event::POLLED: {
+                    const std::string report = "POLLED " + e.peer + " " + e.text +
+                        " rx=" + lqa_text(e.rx) + " tx=" + lqa_text(e.tx);
+                    logf("%s", report.c_str());
+                    broadcast(report);
+                    break;
+                }
                 case al::Event::FAILED:
                 case al::Event::UNLINKED:
                 case al::Event::AMD:
@@ -496,7 +505,7 @@ int main(int argc, char** argv) {
             c.out += "ERROR bad address '" + addr + "'\n";
             return;
         }
-        if (verb == "LINK") {
+        if (verb == "LINK" || verb == "POLL") {
             std::string rest, amd;
             double scan_ms = 0;
             is >> rest;
@@ -514,6 +523,10 @@ int main(int argc, char** argv) {
                 is >> rest;
                 for (auto& ch : rest) ch = char(std::toupper(ch));
             }
+            if (verb == "POLL" && (!rest.empty() || !cfg.poll_lqa || !cfg.lqa)) {
+                c.out += "ERROR POLL requires enabled LQA polling and accepts only SCAN\n";
+                return;
+            }
             std::optional<unsigned> resource;
             if (rest == "AMD") {
                 std::getline(is, amd);
@@ -530,8 +543,9 @@ int main(int argc, char** argv) {
                 c.out += "ERROR LINK expects SCAN, AMD or AQC\n";
                 return;
             }
-            logf("command LINK %s%s%s", addr.c_str(), scan_ms > 0 ? " (scanning call)" : "", amd.empty() ? "" : " (with AMD)");
-            ctl.link(addr, now, amd, scan_ms, resource.has_value(), resource.value_or(al::aqc::undeclared_resource));
+            logf("command %s %s%s%s", verb.c_str(), addr.c_str(), scan_ms > 0 ? " (scanning call)" : "", amd.empty() ? "" : " (with AMD)");
+            ctl.link(addr, now, amd, scan_ms, resource.has_value(), resource.value_or(al::aqc::undeclared_resource),
+                     verb == "POLL");
         } else if (verb == "CHANNEL") {
             std::string receive, transmit, rx_mode, tx_mode, extra;
             al::aqc::MeetMe channel{};

@@ -1211,8 +1211,13 @@ public:
             no_steps_ = dec.config_.unknown_data_len <= 0 || dec.config_.known_data_len <= 0;
         }
 
+        struct Step {
+            long frame, shift;
+            complex_t rotation{1, 0};
+        };
+
         long data_start() const { return ds_; }
-        const std::vector<std::pair<long, long>>& steps() const { return steps_; }
+        const std::vector<Step>& steps() const { return steps_; }
 
         /**
          * Steps in the data's timing: (first frame, grid shift in samples), in frame order.
@@ -1223,8 +1228,8 @@ public:
          * coherence 0.25 and the W after fall under 0.1, and a grid MIN_STEP..MAX_STEP symbols
          * away reaches 0.25 on both the 2W frames from f and its second W alone. Noise gives
          * about 1/(W K) = 0.006-0.008 per window (K = 20 or 16 probes), the largest of the 400 grids
-         * searched about 0.04. Steps under MIN_STEP are left to the DFE (+-5 symbols), so an
-         * echo inside the equalizer's span never moves the grid. A fade or the end of the signal
+         * searched about 0.04. Leave smaller steps to the equalizer unless strong probes
+         * before and after a jump confirm the new timing. A fade or the end of the signal
          * leaves no other grid at 0.25 and changes nothing. The step takes effect at the first
          * frame from f whose probes the new grid reads better than the old.
          *
@@ -1234,6 +1239,27 @@ public:
             if (done_) return;
             const long size = static_cast<long>(filtered.size());
             if (no_steps_) { done_ = true; return; }
+            if (!initial_grid_) {
+                // 5.3.2.3.7.1.2: the first probes are known. After a long
+                // preamble, fix any symbol-clock drift before tracking it.
+                const long last = ds_ + W * p_ * d_.sps_ + d_.sps_;
+                const bool long_preamble = d_.config_.preamble_symbols > 3 * brain::P_FRAME_LENGTH;
+                if (long_preamble && !eof && size < last) return;
+                if (long_preamble && size >= last) {
+                    const double original = d_.grid_coherence(filtered, r_, ds_, 0, W, 0);
+                    double best = original;
+                    long offset = 0;
+                    for (long s = -d_.sps_; s <= d_.sps_; ++s) {
+                        const double c = d_.grid_coherence(filtered, r_, ds_, 0, W, s);
+                        if (c > best) { best = c; offset = s; }
+                    }
+                    if (best >= ON && best - original >= 0.1) {
+                        shift_ = offset;
+                        steps_.push_back({0, shift_});
+                    }
+                }
+                initial_grid_ = true;
+            }
             for (;;) {
                 if (eof) {
                     const long nf = (size - ds_) / (p_ * d_.sps_);
@@ -1248,6 +1274,7 @@ public:
                     wait_ = (2 * W) * p_ * d_.sps_;
                     return;
                 }
+                if (it.clean_before) last_clean_ = f_;
                 for (const auto& st : it.steps) steps_.push_back(st);
                 shift_ = it.shift;
                 f_ = it.next_f;
@@ -1259,7 +1286,10 @@ public:
         bool pre_data_done() const { return pre_done_; }
 
         /// Data frames whose grid no later step can move: all with eof (after advance(eof))
-        long settled_frames() const { return done_ ? std::numeric_limits<long>::max() : f_; }
+        long settled_frames() const {
+            if (done_) return std::numeric_limits<long>::max();
+            return initial_grid_ ? f_ : 0;
+        }
 
         /**
          * Append to out every data symbol from the next one on whose grid is settled and
@@ -1275,7 +1305,7 @@ public:
                 if (!eof && settled_frames() < 1) return;
                 if (!eof && ds_ > size) return;
                 long shift0 = 0;
-                for (const auto& st : steps_) if (st.first * p_ <= 0) shift0 = st.second;
+                for (const auto& st : steps_) if (st.frame == 0) shift0 = st.shift;
                 std::vector<complex_t> pre;
                 for (int i = brain::P_ZERO_LENGTH; i > 0; i--) {
                     const long idx = ds_ - static_cast<long>(i) * d_.sps_ + shift0;
@@ -1289,25 +1319,29 @@ public:
             const long settled = settled_frames();
             for (;; n_++) {
                 if (!eof && n_ / p_ >= settled) return;
-                while (next_step_ < steps_.size() && steps_[next_step_].first * p_ <= n_)
-                    shift_ex_ = steps_[next_step_++].second;
+                while (next_step_ < steps_.size() && steps_[next_step_].frame * p_ <= n_) {
+                    const auto& step = steps_[next_step_++];
+                    shift_ex_ = step.shift;
+                    rotation_ex_ *= step.rotation;
+                }
                 const long idx = ds_ + n_ * d_.sps_ + shift_ex_;
                 if (idx >= size) {
                     if (eof) ended_ = true;
                     return;
                 }
-                out.push_back(filtered[idx] * d_.derotation(r_, (idx - r_.start_sample) / d_.sps_));
+                out.push_back(rotation_ex_ * filtered[idx] * d_.derotation(r_, (idx - r_.start_sample) / d_.sps_));
             }
         }
 
     private:
         static constexpr long W = 8, MIN_STEP = 8, MAX_STEP = 50, TW = 32;
-        static constexpr double ON = 0.25, OFF = 0.1;
+        static constexpr double ON = 0.25, OFF = 0.1, CLEAN = 0.75;
 
         struct Iteration {
             bool need_more = false;
+            bool clean_before = false;
             long need = 0;  // the filtered sample count that would have let it finish
-            std::vector<std::pair<long, long>> steps;
+            std::vector<Step> steps;
             long shift = 0;
             long next_f = 0;
         };
@@ -1332,8 +1366,11 @@ public:
             };
             it.next_f = f + 1;
             it.shift = shift;
-            if (coh(f - W, f, shift) < ON) return it;
+            const double before = coh(f - W, f, shift);
             if (it.need_more) return it;
+            it.clean_before = before >= CLEAN;
+            const bool recently_clean = it.clean_before || f - last_clean_ <= 2 * W;
+            if (before < ON && !recently_clean) return it;
             // Clock drift: the sender's and recorder's sample clocks differ (36 ppm on air
             // moved a 300L burst's probes 1.5 symbols in 18 s). Every W frames, fit a parabola
             // to the last TW frames' coherence on the grid and a quarter symbol either side;
@@ -1343,29 +1380,36 @@ public:
                 const double cm = coh(f0, f, shift - d), c0 = coh(f0, f, shift), cp = coh(f0, f, shift + d);
                 if (it.need_more) return it;
                 const double v = cm >= 0.0 && cp >= 0.0 && cm - 2 * c0 + cp < 0.0 ? 0.5 * d * (cm - cp) / (cm - 2 * c0 + cp) : 0.0;
-                if (std::fabs(v) >= 1.0) it.steps.emplace_back(f, shift += v > 0 ? 1 : -1);
+                if (std::fabs(v) >= 1.0) it.steps.push_back({f, shift += v > 0 ? 1 : -1});
             }
             it.shift = shift;
             const double after = coh(f, f + W, shift);
             if (it.need_more) return it;
-            if (after < 0.0 || after >= OFF) return it;
+            if (after < 0.0 || after >= (recently_clean ? ON : OFF)) return it;
             long best = shift;
             double bc = ON;
+            auto fit = [&](long s) {
+                const long distance = std::labs(s - shift);
+                if (distance < (recently_clean ? 2 : MIN_STEP) * d_.sps_) return 0.0;
+                const double both = coh(f, f + 2 * W, s);
+                if (both < bc) return 0.0;
+                // A window can straddle several short deletions. Confirm each
+                // candidate against the later probes before choosing a grid.
+                const bool small_or_recent = distance < MIN_STEP * d_.sps_ || after >= OFF || before < ON;
+                return coh(f + W, f + 2 * W, s) >= (small_or_recent ? CLEAN : ON) ? both : 0.0;
+            };
             for (long s = shift - MAX_STEP * d_.sps_; s <= shift + MAX_STEP * d_.sps_; s += std::max(1, d_.sps_ / 4)) {
-                if (std::labs(s - shift) < MIN_STEP * d_.sps_) continue;
-                const double c = coh(f, f + 2 * W, s);
+                const double c = fit(s);
                 if (it.need_more) return it;
                 if (c >= bc) { bc = c; best = s; }
             }
             if (best == shift) return it;
-            for (long s = best - d_.sps_ / 4; s <= best + d_.sps_ / 4; s++) {
-                const double c = coh(f, f + 2 * W, s);
+            const long coarse = best;
+            for (long s = coarse - d_.sps_ / 4; s <= coarse + d_.sps_ / 4; s++) {
+                const double c = fit(s);
                 if (it.need_more) return it;
                 if (c > bc) { bc = c; best = s; }
             }
-            const double second = coh(f + W, f + 2 * W, best);
-            if (it.need_more) return it;
-            if (second < ON) return it;
             long g = f;
             for (;;) {
                 if (!(g + 1 < f + W)) break;
@@ -1381,7 +1425,22 @@ public:
                       << static_cast<double>(best - shift) / d_.sps_ << " symbols ("
                       << 1000.0 * (best - shift) / d_.config_.sample_rate << " ms), coherence "
                       << cg << " on the new grid, " << after << " on the old" << std::endl;
-            it.steps.emplace_back(g, best);
+            complex_t rotation(1, 0);
+            if (recently_clean) {
+                // Recorder deletions also step the carrier phase. Keep the
+                // equalizer's reference using the reliable probes on each side.
+                const long old_end = it.clean_before ? f : last_clean_;
+                complex_t old_probe, new_probe;
+                const double old_fit = d_.grid_coherence(filtered, r_, ds_, old_end - W, old_end,
+                                                         shift_, &old_probe);
+                const double new_fit = d_.grid_coherence(filtered, r_, ds_, f + W, f + 2 * W,
+                                                         best, &new_probe);
+                if (old_fit >= CLEAN && new_fit >= CLEAN) {
+                    const complex_t turn = old_probe * std::conj(new_probe);
+                    rotation = turn / std::abs(turn);
+                }
+            }
+            it.steps.push_back({g, best, rotation});
             it.shift = best;
             it.next_f = g + 1;
             return it;
@@ -1392,16 +1451,19 @@ public:
         long ds_;
         long p_ = 0;
         bool no_steps_ = false;
+        bool initial_grid_ = false;
         // the search
         long f_ = W;
+        long last_clean_ = -2 * W;
         long shift_ = 0;
         long wait_ = 0;  // input past frame f_'s start the last attempt needed
         bool done_ = false;
-        std::vector<std::pair<long, long>> steps_;
+        std::vector<Step> steps_;
         // the extraction
         long n_ = 0;
         size_t next_step_ = 0;
         long shift_ex_ = 0;
+        complex_t rotation_ex_{1, 0};
         bool pre_done_ = false;
         bool ended_ = false;
     };
@@ -1436,7 +1498,7 @@ private:
      * probes counted). -1 when a probe falls before the buffer, -2 when one falls past its end.
      */
     double grid_coherence(const std::vector<complex_t>& filtered, const BrainDecodeResult& r,
-                          long data_start, long f0, long f1, long shift) const {
+                          long data_start, long f0, long f1, long shift, complex_t* correlation = nullptr) const {
         const long u = config_.unknown_data_len, p = u + config_.known_data_len;
         complex_t num(0, 0);
         double pw = 0.0;
@@ -1452,6 +1514,7 @@ private:
             pw += std::norm(x);
             k++;
         }
+        if (correlation) *correlation = num;
         return pw > 0.0 ? std::norm(num) / (pw * k) : 0.0;
     }
 

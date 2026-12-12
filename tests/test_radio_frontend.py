@@ -170,6 +170,69 @@ class EepromReadRequest(unittest.TestCase):
         self.assertEqual(bytes(port.written), bytes.fromhex("006A0000BB" "01480000BB"))
 
 
+class TxReadRequest(unittest.TestCase):
+    """{"cmd":"tx_read"} on gale-rx's control socket (issue #88): opcode 10, F7 and BD read in the loop;
+    never a dial, a key, a tune or a drop."""
+
+    def runner(self, fail=None, offers=True):
+        r = T.StatusRadioMode.runner(self)
+        r.unit = lambda: False
+        r.cat_stopped = False
+        r.cat_radio = lambda: "ft897d"
+        r.clock = types.SimpleNamespace(now=lambda: T.t("2026-12-09T12:00:00Z"))
+        self.calls = []
+
+        def probe():
+            self.calls.append("probe")
+            if fail:
+                raise fail
+            return {"keyed": False, "keyed_hex": "00", "f7": {"ptt_tx": False, "po": 15, "hi_swr": None, "hex": "ff"},
+                    "bd": {"hex": "00"}}
+        r.cat = types.SimpleNamespace(offers_tx_meter=offers, read_tx_probe=probe,
+                                      read=lambda: self.fail("tx_read reads no dial"))
+        r.tune = lambda *a, **k: self.fail("tx_read tunes nothing")
+        r.cat_drop = lambda: self.fail("tx_read drops nothing")
+        return r
+
+    def test_answers_the_three_reads(self):
+        rep = self.runner().control_answer({"cmd": "tx_read"})
+        self.assertTrue(rep["ok"], rep)
+        self.assertEqual((rep["radio"], rep["keyed"], rep["keyed_hex"], rep["bd"]), ("ft897d", False, "00", {"hex": "00"}))
+        self.assertEqual(rep["at"], "2026-12-09T12:00:00.000Z")
+        self.assertEqual(self.calls, ["probe"])
+
+    def test_refused_when_it_cannot_be_read(self):
+        cases = (("closed", dict(), "CAT is not open"), ("desync", dict(), "stopped after CAT-DESYNC"),
+                 ("no meter", dict(offers=False), "offers no TX read"),
+                 ("fails", dict(fail=gale_rx.CatError("Read TX metering: a reply byte was left unread")), "CAT read failed"),
+                 ("unit", dict(), "857Draws"))
+        for name, kw, why in cases:
+            with self.subTest(name):
+                r = self.runner(**kw)
+                if name == "closed":
+                    r.cat = None
+                elif name == "desync":
+                    r.cat_stopped = True
+                elif name == "unit":
+                    r.unit = lambda: True
+                rep = r.control_answer({"cmd": "tx_read"})
+                self.assertFalse(rep["ok"])
+                self.assertIn(why, rep["reason"])
+
+    def test_through_the_real_driver_only_10_f7_bd_reach_the_port(self):
+        port = T.RecordingPort()
+        replies = {0x10: b"\x00", 0xF7: b"\xff", 0xBD: b"\x00"}
+        port.write = lambda b, _w=port.write: (_w(b), port.pending.extend(replies.get(b[4], b"")))[0]
+        c = radio_drivers.open_driver(T.FT897D, port=port)
+        c._idle_until = 0.0
+        r = self.runner()
+        r.cat = c
+        rep = r.control_answer({"cmd": "tx_read"})
+        self.assertTrue(rep["ok"], rep)
+        self.assertEqual(bytes(port.written), bytes.fromhex("0000000010" "00000000F7" "00000000BD"))
+        self.assertFalse(any(b in port.written for b in (0xBE, 0xBC)))
+
+
 class SendRaw(unittest.TestCase):
     """rigctld's answer to \\send_raw 2 (Hamlib 4.6.2): each byte as 0x%02x and a space, then a newline."""
 

@@ -701,6 +701,32 @@ static void arq_transfer(double loss, unsigned seed) {
     if (loss == 0) CHECK("no retransmission without loss", st.data_retx == 0);
 }
 
+static void arq_slow_modes() {
+    for (unsigned rate : {75u, 150u}) {
+        auto ca = cfg(0x101), cb = cfg(0x102);
+        ca.max_tx_ms = cb.max_tx_ms = 20000;
+        Sim s(ca, cb, 0, 1, rate);
+        for (auto& node : s.n) node->set_fixed_tx_mode(rate, true, s.t);
+        const Bytes msg(600, 42);
+        s.n[0]->submit(cb.address, msg, true, true, s.t + std::chrono::hours(1));
+        const auto limit = s.t + std::chrono::minutes(10);
+        while (s.done[0].empty() && s.t < limit) {
+            s.step();
+            for (const auto& tx : s.air) {
+                size_t bytes = 0;
+                for (const auto& f : tx.frames) bytes += f.second.size();
+                CHECK("slow ARQ transmission fits max_tx_ms", bytes * 8000 <= rate * ca.max_tx_ms);
+                if (rate == 75) {
+                    const size_t blocks = (bytes * 8 + 32 + 144 + 359) / 360;
+                    CHECK("75L preamble and whole blocks fit the service key", (1 + blocks) * 4800 <= 30000);
+                }
+            }
+        }
+        CHECK("slow ARQ confirmed", s.done[0].size() == 1 && s.done[0][0].ok);
+        CHECK("slow ARQ complete", s.got[1].size() == 1 && s.got[1][0].cpdu == msg);
+    }
+}
+
 static void arq_in_order_and_window() {
     // 100 C_PDUs of 600 bytes (300 segments of 200) through a window of 16: the window fills
     // and drains, sequence numbers wrap past 255, and in-order delivery holds at 30% loss.
@@ -1158,7 +1184,231 @@ static void gated() {
                 (unsigned long long)s.n[0]->stats().data_retx);
 }
 
+static void drc_eow() {
+    // Annex C Figures C-37 to C-39 and C-41.
+    auto req = d::decode_drc_request(0x12a);
+    CHECK("DRC advisory: 300 bps, long, independent", req && req->rate == 2 &&
+          req->interleaving == 2 && req->other == 2);
+    auto resp = d::decode_drc_response(0x222);
+    CHECK("DRC response: refuse, cannot change rate", resp && resp->response == 1 && resp->reason == 2);
+    CHECK("DRC confirmation", d::encode_drc_response({3, 0}) == 0x260);
+    CHECK("DRC request: 2400 bps, short, equal Tx/Rx", d::encode_drc_request({5, 1, 1}) == 0x155);
+    CHECK("DRC reserved rate and interleaver",
+          !d::decode_drc_request(0x1c4) && !d::decode_drc_request(0x12c));
+    CHECK("DRC reserved response and reason",
+          !d::decode_drc_response(0x280) && !d::decode_drc_response(0x206));
+    CHECK("DRC wrong type", !d::decode_drc_request(0x204) && !d::decode_drc_response(0x100));
+    CHECK("DRC invalid encoding fields",
+          !d::encode_drc_request({12, 1, 0}) && !d::encode_drc_request({0, 3, 0}) &&
+          !d::encode_drc_request({0, 1, 4}) &&
+          !d::encode_drc_response({4, 0}) && !d::encode_drc_response({0, 6}));
+    const auto caps = d::encode_capability_advertisement(d::CAP_DRC | d::CAP_110A);
+    CHECK("DRC and 110A capability bits", caps == 0x4a0 &&
+          d::decode_capability_advertisement(caps) == 0xa0 &&
+          !d::decode_capability_advertisement(0x200));
+
+    d::Dpdu frame;
+    frame.type = d::ACK_ONLY;
+    frame.eow = d::encode_drc_request({2, 2, 2}).value();
+    const auto wire = d::encode(frame);
+    CHECK("DRC advisory occupies the ACK D_PDU EOW field",
+          wire.size() > 3 && wire[2] == 0x11 && wire[3] == 0x2a);
+    d::Status status;
+    const auto decoded = d::decode(wire, &status);
+    CHECK("DRC advisory survives D_PDU framing", decoded && decoded->eow == 0x12a &&
+          d::decode_drc_request(decoded->eow).has_value());
+}
+
+static void management_codec() {
+    // Annex C v1.2 §C.3.9 Figure C-17, with one byte of addresses.
+    auto frame = [](const std::string& header) {
+        auto wire = hex(header);
+        const auto crc = d::crc16(wire.data() + 2, wire.size() - 2);
+        wire.push_back(uint8_t(crc));
+        wire.push_back(uint8_t(crc >> 8));
+        return wire;
+    };
+    const auto request = frame("90eb612400281202ff");
+    const auto extended = frame("90eb6124002a120700abcd");
+    const auto ack = frame("90eb60000028120100");
+    d::Status status;
+    for (const auto& wire : {request, extended, ack}) {
+        const auto decoded = d::decode(wire, &status);
+        CHECK("MANAGEMENT wire round trip", decoded && status == d::Status::OK &&
+              d::encode(*decoded) == wire);
+    }
+    CHECK("MANAGEMENT requires frame ID", !d::decode(frame("90eb600000271201"), &status));
+    CHECK("MANAGEMENT requires extension flag", !d::decode(frame("90eb61240029120200ab"), &status));
+    CHECK("MANAGEMENT requires extension bytes", !d::decode(frame("90eb61240028120600"), &status));
+    CHECK("MANAGEMENT without a valid message must ACK", !d::decode(frame("90eb60000028120000"), &status));
+}
+
+static void drc_exchange() {
+    namespace r = gale::s5066::drc;
+    unsigned high = 0;
+    CHECK("weak 600S advises one step down", r::advise(3, 6.99, false, high) == 2);
+    CHECK("sync without delivery advises one step down", r::advise(2, {}, true, high) == 1);
+    CHECK("no rate below 75", !r::advise(0, {}, true, high));
+    for (int n = 0; n < 2; ++n)
+        CHECK("up requires three good bursts", !r::advise(3, 14.0, false, high));
+    CHECK("a lower score resets the streak", !r::advise(3, 13.99, false, high) && high == 0);
+    for (int n = 0; n < 2; ++n)
+        CHECK("up requires three consecutive good bursts", !r::advise(3, 14.0, false, high));
+    CHECK("up advises exactly one step", r::advise(3, 14.0, false, high) == 4);
+
+    // §C.6.4.3 Figure C-52: a refusal is acknowledged in CANCEL, and
+    // both ends retain the old mode through loss of the final DT_ACK.
+    r::Exchange requesting, refusing;
+    auto transfer = [](r::Exchange& to, const r::Exchange::Message& message, bool enabled) {
+        d::Dpdu frame;
+        frame.management_frame_id = message.id;
+        frame.management_valid = message.eow != 0;
+        frame.management_ack = message.ack;
+        frame.eow = message.eow;
+        to.receive(frame, enabled);
+    };
+    requesting.accept_advice({2, 1, 2});
+    transfer(refusing, *requesting.pending, false);
+    CHECK("DRC disabled refuses a management request", refusing.phase == r::Exchange::REFUSE);
+    transfer(requesting, *refusing.pending, true);
+    CHECK("refusal is acknowledged with cancel", requesting.phase == r::Exchange::CANCEL &&
+                                               requesting.pending->ack);
+    transfer(refusing, *requesting.pending, false);
+    CHECK("slave returns to data after cancel", refusing.phase == r::Exchange::IDLE && refusing.null_data);
+    refusing.reply.reset();  // lost ACK
+    transfer(refusing, *requesting.pending, false);
+    CHECK("duplicate cancel recovers the ACK", refusing.reply && refusing.reply->ack);
+    if (refusing.reply) transfer(requesting, *refusing.reply, true);
+    CHECK("cancel leaves both rates unchanged", requesting.phase == r::Exchange::IDLE &&
+                                               requesting.tx == r::initial && refusing.rx == r::initial);
+    requesting.accept_advice({2, 1, 2});
+    CHECK("modem capability refusal suppresses further rate changes", !requesting.active());
+
+    r::Exchange extended;
+    d::Dpdu extension;
+    extension.management_valid = true;
+    extension.eow = *d::encode_drc_request({2, 1, 0});
+    extension.management_extension = {0xff};
+    extended.receive(extension, true);
+    CHECK("extended management is acknowledged without interpreting its EOW as DRC",
+          extended.phase == r::Exchange::IDLE && extended.reply && extended.reply->ack);
+
+    // Drop each leg of Figure C-50 once. All retries must finish, and the
+    // other direction stays at 600S. Drop all requests to exercise link loss.
+    for (int drop = 0; drop <= 7; ++drop) {
+        a::Config ac, bc;
+        ac.address = 1;
+        bc.address = 2;
+        ac.ack_wait_ms = bc.ack_wait_ms = 120;
+        ac.drc_enabled = true;
+        bc.drc_enabled = drop != 6;
+        a::Dts master(ac), slave(bc);
+        a::TimePoint t{};
+        master.connection_made(2, true);
+        slave.connection_made(1, false);
+        auto air = [&](a::Dts& tx, a::Dts& rx, int leg, bool lost = false) {
+            const auto frames = tx.poll_transmission(t);
+            if (frames.empty()) return false;
+            rx.on_carrier(true, t);
+            t += a::Ms(20);
+            tx.on_tx_done(t);
+            std::optional<uint8_t> management_id;
+            uint8_t preceding_eot = 255;
+            for (const auto& bytes : frames) {
+                d::Status st;
+                const auto frame = d::decode(bytes, &st);
+                CHECK("DRC exchange emits valid D_PDUs", frame && st == d::Status::OK);
+                if (!frame) continue;
+                if (leg && leg <= 4) CHECK("management has precedence over queued data", frame->type == d::MANAGEMENT);
+                if (frame->type == d::MANAGEMENT) {
+                    if (management_id) CHECK("packed repetitions reuse the management ID",
+                                             frame->management_frame_id == *management_id);
+                    CHECK("management EOT counts down to the end of the burst",
+                          frame->eot > 0 && frame->eot <= preceding_eot);
+                    management_id = frame->management_frame_id;
+                    preceding_eot = frame->eot;
+                }
+                if (!lost) rx.on_frame(*frame, true, t);
+            }
+            rx.on_carrier(false, t);
+            return true;
+        };
+        CHECK("send reset at 600S", air(master, slave, 0) && master.transmit_mode().first == 600);
+        CHECK("send reset acknowledgement at 600S", air(slave, master, 0) && slave.transmit_mode().first == 600);
+        CHECK("queue first data", master.submit(2, {1, 2}, true, false, t + a::Ms(5000)));
+        CHECK("send data at 600S", air(master, slave, 0) && master.transmit_mode().first == 600);
+        slave.burst_quality(1, 600, 6.0, false);
+        CHECK("send ACK with advisory when both support DRC", air(slave, master, 0));
+        if (drop == 6) {
+            CHECK("legacy peer causes no change", !master.would_transmit(t));
+            continue;
+        }
+        CHECK("queue during MANAGEMENT", master.submit(2, {3}, true, false, t + a::Ms(5000)));
+        if (drop == 7) {
+            master.set_fixed_tx_mode(600, true, t);
+            const auto burst = master.poll_transmission(t);
+            CHECK("fixed mode uses the selected rate and interleaver",
+                  master.transmit_mode() == std::make_pair(600u, true));
+            d::Status st;
+            const auto frame = burst.empty() ? std::nullopt : d::decode(burst.front(), &st);
+            CHECK("fixed mode discards a pending DRC exchange and sends queued data",
+                  frame && frame->type == d::DATA_ONLY);
+            CHECK("fixed mode does not advertise DRC",
+                  frame && d::decode_capability_advertisement(frame->eow) == d::CAP_110A);
+            continue;
+        }
+        if (drop == 5) {
+            for (int n = 0; n < 4; ++n) {
+                CHECK("management request sent or retried", air(master, slave, 1, true));
+                t += a::Ms(150);
+                master.tick(t);
+            }
+            auto events = master.take_events();
+            CHECK("DRC timeout reports connection lost after three retries",
+                  events.size() == 1 && events[0].kind == a::Event::CONNECTION_LOST);
+            continue;
+        }
+        if (drop == 1) {
+            CHECK("lost request", air(master, slave, 1, true));
+            t += a::Ms(150);
+            master.tick(t);
+        }
+        CHECK("request at old rate", air(master, slave, 1) && master.transmit_mode().first == 600);
+        if (drop == 2) {
+            CHECK("lost accept", air(slave, master, 2, true));
+            t += a::Ms(150);
+            slave.tick(t);
+        }
+        CHECK("accept at old rate", air(slave, master, 2) && slave.transmit_mode().first == 600);
+        if (drop == 3) {
+            CHECK("lost DT_ACK after accept", air(master, slave, 3, true));
+            t += a::Ms(150);
+            slave.tick(t);
+            CHECK("slave repeats accept", air(slave, master, 2));
+        }
+        CHECK("DT_ACK after accept uses old mode", air(master, slave, 3) && master.transmit_mode().first == 600);
+        if (drop == 4) {
+            CHECK("lost confirm", air(slave, master, 4, true));
+            t += a::Ms(150);
+            slave.tick(t);
+        }
+        CHECK("slave confirms without changing independent TX", air(slave, master, 4) && slave.transmit_mode().first == 600);
+        CHECK("lost final DT_ACK", air(master, slave, 0, true) && master.transmit_mode().first == 300);
+        t += a::Ms(150);
+        slave.tick(t);
+        CHECK("slave repeats confirm", air(slave, master, 4));
+        CHECK("master repeats final DT_ACK", air(master, slave, 0) && master.transmit_mode().first == 300);
+        CHECK("slave resumes with required null DATA", air(slave, master, 0));
+        CHECK("master sends queued data at new mode", air(master, slave, 0) && master.transmit_mode().first == 300);
+        auto got = slave.take_delivered();
+        CHECK("only real data reaches CAS", got.size() == 2 && got.back().cpdu == d::Bytes{3});
+    }
+}
+
 int main() {
+    drc_eow();
+    management_codec();
+    drc_exchange();
     crcs();
     addresses();
     data_only();
@@ -1174,6 +1424,7 @@ int main() {
     arq_transfer(0, 1);
     arq_transfer(0.1, 7);
     arq_transfer(0.3, 3);
+    arq_slow_modes();
     arq_in_order_and_window();
     arq_both_ways();
     arq_ttl_and_dead_peer();

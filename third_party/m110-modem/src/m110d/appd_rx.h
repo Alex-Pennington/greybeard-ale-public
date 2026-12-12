@@ -30,6 +30,8 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <future>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -216,7 +218,7 @@ inline bool depuncture(const std::vector<double>& in, int n_input, const Wavefor
 // pairs at each end, keep the middle. Soft input: positive = bit 0. Returns v[] where pair j
 // was produced with v[j] as the newest register bit.
 inline std::vector<int> viterbi_tb(const std::vector<double>& s1, const std::vector<double>& s2,
-                                   const ConvCode& code, double* metric_out = nullptr) {
+                                   const ConvCode& code, double* metric_out = nullptr, double* weighted_out = nullptr) {
     const int N = (int)s1.size();
     const int W = std::min(N, 96);
     const int T = N + 2 * W;
@@ -248,17 +250,25 @@ inline std::vector<int> viterbi_tb(const std::vector<double>& s1, const std::vec
     }
     std::vector<int> v(N);
     for (int j = 0; j < N; j++) v[j] = bits[W + j];
-    if (metric_out) {
+    if (metric_out || weighted_out) {
+        double correct = 0, weight = 0;
         // fraction of soft decisions the decoded path re-encodes to the same sign
         int agree = 0, tot = 0;
         for (int j = 0; j < N; j++) {
             int state = 0;
             for (int d = 1; d <= 6; d++) state |= v[((j - d) % N + N) % N] << (d - 1);
             int o = code.out(state, v[j]);
-            if (s1[j] != 0) { tot++; agree += ((o & 1) ? -1 : 1) * s1[j] > 0; }
-            if (s2[j] != 0) { tot++; agree += ((o & 2) ? -1 : 1) * s2[j] > 0; }
+            const double x = o & 1 ? -s1[j] : s1[j];
+            const double y = o & 2 ? -s2[j] : s2[j];
+            tot += (x != 0) + (y != 0);
+            agree += (x > 0) + (y > 0);
+            if (weighted_out) {
+                correct += std::max(0.0, x) + std::max(0.0, y);
+                weight += std::abs(x) + std::abs(y);
+            }
         }
-        *metric_out = tot ? (double)agree / tot : 0;
+        if (metric_out) *metric_out = tot ? (double)agree / tot : 0;
+        if (weighted_out) *weighted_out = weight ? correct / weight : 0;
     }
     return v;
 }
@@ -273,6 +283,7 @@ struct RxOptions {
     int psk_scr_shifts = 3;    // scrambler iterations per QPSK/8PSK symbol (D.5.1.3), see appd_qam.h
     double qam_scale = 1.0;    // QAM constellation scale vs mini-probe; 0 = per-frame RMS match (appd_qam.h)
     int eq = 1;                // WID 1-13: 1 probe-aided block MMSE-DFE (appd_eq.h), 0 one-tap gain
+    bool phase_retry = false; // offline recovery of uncertain WID 10 Short blocks
     int eq_passes = 2;         // 2: add the data-aided pass per frame (appd_rx.h equalise_frame)
     // Preamble search range: start positions (input samples) acq_lo .. acq_hi; acq_hi < 0 is the
     // end of the input. The streaming front end (appd_stream.h) narrows it; files search it all.
@@ -297,6 +308,7 @@ struct RxResult {
     std::string payload_skip_reason;
     int blocks_decoded = 0;
     int code_reversed = -1;
+    double retry_weighted_agree = 0; // confidence-weighted agreement, used only to rank retries
     double reencode_agree = 0;
     double probe_quality = 0;  // mean normalised probe correlation over the data
     bool eom = false;
@@ -343,23 +355,25 @@ public:
         y_ = to_baseband(audio, fs, sps_);
         if (!acquire_and_read(r)) return r;
         r.data_start_sample = spos((double)data_start_sym_);
+
         r.end_sym = data_start_sym_;
         if (r.wid.waveform == 0) {  // WID 0: Walsh data, no frames or probes (Tables D-XI, D-XII)
             decode_walsh({[this](double n, double tau) { return sample(n, tau); }, data_start_sym_, h_last_,
-                          (long)(((double)y_.size() - spos(0)) / (sps_ * rate_)), sps_, opt_.verbose}, r);
+                          (long)(((double)y_.size() - spos(0)) / (sps_ * rate_)), sps_, opt_.verbose, [this] { return recovery_path_delay(); }, rate_}, r);
         } else {
-            decode_payload(r);
+            if (opt_.eq && r.wid.waveform == 10 && r.wid.interleaver == 1)
+                decode_payload_with_phase_retry(r);
+            else
+                decode_payload(r);
         }
         r.end_sample = spos((double)r.end_sym);
         return r;
     }
 
-    // Preamble detector for the streaming front end (appd_stream.h). Searches the input as run()
-    // does, then reads the preamble at each lock: the nine-symbol shape from kNineMin, the
-    // single-symbol shape from single_min (its 32 chips reach 0.5 on noise several times a
-    // second). Returns 1 when a lock reads a valid down-count and WID checksum, with t its
-    // sample index; 2 when a lock's super-frame is not complete in the input yet (t its index:
-    // call again with more input); 0 otherwise. metric: the best search metric.
+    // The streaming detector checks the down-count and WID checksum at each lock.
+    // A single-symbol lock below single_min also needs the first mini-probe.
+    // Returns 1 and t at a valid lock, 2 and t if a strong lock needs more samples,
+    // or 0. metric is the best search metric.
     int detect(const std::vector<double>& audio, int fs, long& t, double& metric, double single_min = 0.7) {
         RxResult r;
         t = -1;
@@ -376,15 +390,27 @@ public:
         if (single.c && sig(single) > sig(nine)) order = {single, nine};
         else order = {nine, single};
         int st = 0;
+        bool single_complete = false;
         for (const Lock& lk : order) {
-            if (!lk.c || lk.metric < (lk.c->nfix == 1 ? single_min : kNineMin)) continue;
-            RxResult rt;
-            lock_on(lk, rt);
-            if ((double)lk.t + (double)(sf_len_ + 8) * sps_ >= (double)y_.size()) {
-                if (!st) { st = 2; t = lk.t; }
+            if (!lk.c || lk.metric < gate(lk.c->nfix)) continue;
+            const bool weak_single = lk.c->nfix == 1 && lk.metric < single_min;
+            const int sf_symbols = (lk.c->nfix + kCountSyms + kWidSyms) * kWalshLen;
+            if ((double)lk.t + (double)(sf_symbols + 8) * sps_ >= (double)y_.size()) {
+                if (!weak_single && !st) { st = 2; t = lk.t; }
                 continue;
             }
-            if (read_preamble(rt) && rt.wid.checksum_ok) { t = lk.t; return 1; }
+            RxResult rt;
+            if (read_checked_preamble(lk, rt) && (!weak_single || stream_probe_present(rt))) {
+                t = lk.t;
+                return 1;
+            }
+            if (lk.c->nfix == 1) single_complete = true;
+        }
+        RxResult rt;
+        if (single_complete && read_checked_preamble(single, rt, false) &&
+            (single.metric >= single_min || stream_probe_present(rt))) {
+            t = single.t;
+            return 1;
         }
         return st;
     }
@@ -415,7 +441,8 @@ private:
     // Sample index of symbol position sym_pos (from t0_) under the clock ratio, plus tau samples.
     double spos(double sym_pos, double tau = 0) const { return (double)t0_ + t0f_ + sym_pos * sps_ * rate_ + tau; }
 
-    cplx sample(double sym_pos, double tau = 0) const { return at(spos(sym_pos, tau)); }
+    double phase_offset_ = 0;
+    cplx sample(double sym_pos, double tau = 0) const { return at(spos(sym_pos, tau + phase_offset_)); }
 
     // Normalised non-coherent correlation of chips, 32-chip coherent parts, starting at
     // sample t (fractional), frequency-corrected by fo_.
@@ -476,10 +503,39 @@ private:
         int bbin = kAcqBins;
         const long step = std::max(1, sps_ / 4);
         const long t_lo = std::max(0L, opt_.acq_lo), t_hi = opt_.acq_hi < 0 ? (long)y_.size() : opt_.acq_hi;
-        for (long t = t_lo; t + span < (long)y_.size() && t <= t_hi; t += step) {
-            double m; int b;
-            eval(t, 0, NB - 1, m, b);
-            if (m > best) { best = m; bt = t; bbin = b; }
+        struct Peak {
+            double metric = 0;
+            long time = -1;
+            int bin = 0;
+        };
+        auto scan = [&](long first, long count) {
+            Peak peak;
+            for (long i = first; i < first + count; ++i) {
+                const long t = t_lo + i * step;
+                double metric;
+                int bin;
+                eval(t, 0, NB - 1, metric, bin);
+                if (metric > peak.metric) peak = {metric, t, bin};
+            }
+            return peak;
+        };
+        const long end = std::min(t_hi, (long)y_.size() - span - 1);
+        const long count = end >= t_lo ? (end - t_lo) / step + 1 : 0;
+        const unsigned workers = count < 1000000 ? 1 : std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
+        auto take_peak = [&](const Peak& peak) {
+            if (peak.metric > best) { best = peak.metric; bt = peak.time; bbin = peak.bin; }
+        };
+        if (workers == 1) {
+            take_peak(scan(0, count));
+        } else {
+            std::vector<std::future<Peak>> scans;
+            for (unsigned i = 0; i < workers; ++i) {
+                const long first = count * i / workers;
+                const long next = count * (i + 1) / workers;
+                scans.push_back(std::async(std::launch::async, scan, first, next - first));
+            }
+            // Merge in grid order to preserve the serial search's first-position tie break.
+            for (auto& future : scans) take_peak(future.get());
         }
         if (bt < 0) return bt;
         long c = bt;
@@ -546,31 +602,59 @@ private:
         // preamble; its state is restored before returning.
         const RxResult r0 = r;
         int tried = 0;
-        bool first_ok = false;
         Lock first_lk;
         for (const Lock& lk : order) {
             if (!lk.c || lk.metric < gate(lk.c->nfix)) continue;
             RxResult rt = r0;
-            lock_on(lk, rt);
-            bool ok = read_preamble(rt);
-            if (ok && rt.wid.checksum_ok) { r = rt; return true; }
-            if (tried++ == 0) { r = rt; first_ok = ok; first_lk = lk; }
+            if (read_checked_preamble(lk, rt)) { r = rt; return true; }
+            if (tried++ == 0) first_lk = lk;
+        }
+        if (nine.c && nine.metric >= gate(nine.c->nfix)) {
+            RxResult rt = r0;
+            lock_on(nine, rt);
+            if (read_preamble(rt, true) && rt.wid.checksum_ok && rt.wid.waveform == 0 &&
+                rt.superframes_seen >= 2) {
+                r = rt;
+                return true;
+            }
+            rt = r0;
+            lock_on(nine, rt);
+            if (read_joint_walsh_preamble(rt)) { r = rt; return true; }
+        }
+        // Try the search bin only after the refined locks have failed. The
+        // residual from a single 32-chip symbol can be noisier than the bin.
+        if (single.c && single.metric >= kSingleMin) {
+            RxResult rt = r0;
+            if (read_checked_preamble(single, rt, false)) { r = rt; return true; }
         }
         if (!tried) { r.payload_skip_reason = "no preamble found"; return false; }
-        if (tried > 1) {  // restore the first lock's state for the caller
-            RxResult rt = r0;
-            lock_on(first_lk, rt);
-            first_ok = read_preamble(rt);
-            r = rt;
-        }
+        // A retry may have changed the clock and gain state. Restore the reported lock.
+        RxResult rt = r0;
+        lock_on(first_lk, rt);
+        const bool first_ok = read_preamble(rt);
+        r = rt;
         return first_ok;
     }
 
-    void lock_on(const Lock& lk, RxResult& r) {
+    bool read_checked_preamble(const Lock& lk, RxResult& r, bool refine_frequency = true) {
+        lock_on(lk, r, refine_frequency);
+        return read_preamble(r) && r.wid.checksum_ok;
+    }
+
+    bool stream_probe_present(const RxResult& r) const {
+        const WaveformParams* wp = waveform_params(r.wid.waveform);
+        if (!wp || wp->K == 0 || spos(data_start_sym_ + wp->K) >= (double)y_.size()) return false;
+        double fit = 0.0;
+        probe_gain(data_start_sym_, mini_probe(wp->K, false), &fit);
+        return fit >= probe_q_track(wp->K);
+    }
+
+    void lock_on(const Lock& lk, RxResult& r, bool refine_frequency = true) {
         r.acq_metric = lk.metric;
         r.acquired = true;
         r.preamble_shape = lk.c->shape;
         r.pn_restart = lk.c->restart ? 1 : 0;
+        recovery_frames_.clear();
         nfixed_ = lk.c->nfix;
         sf_len_ = (nfixed_ + kCountSyms + kWidSyms) * kWalshLen;
         t0_ = lk.t;
@@ -579,7 +663,7 @@ private:
         fixed_chips_ = lk.c->chips;
         restart_ = lk.c->restart;
         r.acq_time = (double)lk.t / fs_;
-        estimate_freq(lk.t, lk.c->chips, lk.f);
+        fo_ = refine_frequency ? estimate_freq(lk.t, lk.c->chips, lk.f) : lk.f;
         r.freq_offset_hz = fo_;
     }
 
@@ -647,6 +731,30 @@ private:
         }
     }
 
+    void walsh_scores_rake(long sf, long start, int index, const int* pn, double sc[4]) const {
+        constexpr int radius = 7;
+        std::array<double, 2 * radius + 1> gains{};
+        for (int offset = -radius; offset <= radius; ++offset)
+            gains[offset + radius] = std::abs(fixed_gain(sf + offset));
+        const double peak = *std::max_element(gains.begin(), gains.end());
+        for (int d = 0; d < 4; ++d) sc[d] = 0;
+        for (int offset = -radius; offset <= radius; ++offset) {
+            const int finger = offset + radius;
+            if (gains[finger] < 0.5 * peak) continue;
+            if (finger > 0 && gains[finger] <= gains[finger - 1]) continue;
+            if (finger < 2 * radius && gains[finger] < gains[finger + 1]) continue;
+            for (int d = 0; d < 4; ++d) {
+                cplx acc = 0;
+                for (int j = 0; j < kWalshLen; ++j) {
+                    const int chip = (pn[pn_index(index, j, restart_)] + kWalsh4[d][j % 4]) % 8;
+                    acc += sample(start + offset + j) * std::conj(psk8(chip));
+                }
+                sc[d] += std::norm(acc);
+            }
+        }
+    }
+
+    std::vector<long> recovery_frames_;
     long data_start_sym_ = 0;  // symbol offset (from t0_) of the first mini-probe
 
     // Peak position, relative to index c, of a least-squares parabola through v[c-4..c+4]
@@ -724,7 +832,31 @@ private:
         r.clock_ppm = (rate_ - 1) * 1e6;
     }
 
-    bool read_preamble(RxResult& r) {
+    // Use the known fixed preamble, averaged across accepted superframes. Keep this
+    // off the normal receive path until a Short block needs multipath recovery.
+    int recovery_path_delay() const {
+        if (recovery_frames_.empty() || nfixed_ != 9) return 0;
+        const int radius = 8 * sps_;
+        std::vector<double> profile(2 * radius + 1);
+        for (int delay = -radius; delay <= radius; ++delay) {
+            for (const long sf : recovery_frames_)
+                profile[delay + radius] += corr_at(spos(sf) + delay, fixed_chips_);
+            profile[delay + radius] /= recovery_frames_.size();
+        }
+        int path_delay = 0;
+        double strongest = 0.45 * profile[radius];
+        for (int delay = 1 - radius; delay < radius; ++delay) {
+            const int i = delay + radius;
+            const double peak = profile[i];
+            if (std::abs(delay) < 2 * sps_ || peak <= strongest ||
+                peak <= profile[i - 1] || peak <= profile[i + 1]) continue;
+            strongest = peak;
+            path_delay = delay;
+        }
+        return path_delay;
+    }
+
+    bool read_preamble(RxResult& r, bool rake = false) {
         fit_clock(r);
         // Walk super-frames backwards and forwards from the acquired one while the fixed
         // subsection correlates; decode count and WID in each.
@@ -733,7 +865,8 @@ private:
         long last_sf = 0;
         bool parity_all = true;
         std::vector<std::pair<long, int>> seen;
-        for (long m = -31; m <= 31; m++) {
+        constexpr int max_count = 31;
+        for (long m = -max_count; m <= max_count; m++) {
             long sf = m * (long)sf_len_;
             double t = spos((double)sf);
             if (t < 0 || spos((double)(sf + sf_len_)) >= (double)y_.size()) continue;
@@ -743,7 +876,8 @@ private:
             int b = 0;
             for (int s = 0; s < kCountSyms; s++) {
                 double sc[4];
-                walsh_scores(sf + (nfixed_ + s) * kWalshLen, s, kCountPN, h, sc);
+                if (rake) walsh_scores_rake(sf, sf + (nfixed_ + s) * kWalshLen, s, kCountPN, sc);
+                else walsh_scores(sf + (nfixed_ + s) * kWalshLen, s, kCountPN, h, sc);
                 int d = (int)(std::max_element(sc, sc + 4) - sc);
                 b = (b << 2) | d;
             }
@@ -752,7 +886,8 @@ private:
             if (!ok) { parity_all = false; continue; }
             for (int s = 0; s < kWidSyms; s++) {
                 double sc[4];
-                walsh_scores(sf + (nfixed_ + kCountSyms + s) * kWalshLen, s, kWidPN, h, sc);
+                if (rake) walsh_scores_rake(sf, sf + (nfixed_ + kCountSyms + s) * kWalshLen, s, kWidPN, sc);
+                else walsh_scores(sf + (nfixed_ + kCountSyms + s) * kWalshLen, s, kWidPN, h, sc);
                 for (int d = 0; d < 4; d++) wid_sc[s][d] += sc[d];
             }
             seen.push_back({sf, cnt});
@@ -773,8 +908,107 @@ private:
         // The super-frame with down-count c is followed by c more super-frames (D.5.2.1.3);
         // the mini-probe that ends the preamble follows the last (D.5.2.2).
         data_start_sym_ = last_sf + (long)(last_c + 1) * sf_len_;
+        if (r.wid.waveform <= 1 && r.wid.checksum_ok) {
+            // A frequency sweep can leave a late count parity-valid but put
+            // its proposed final super-frame at odds with the earlier ones.
+            std::array<int, 3 * max_count + 1> votes{};
+            for (const auto& [sf, count] : seen)
+                ++votes[(size_t)(sf / sf_len_ + count + max_count)];
+            const auto best = std::max_element(votes.begin(), votes.end());
+            if (*best >= 2 && std::count(votes.begin(), votes.end(), *best) == 1) {
+                const long final_frame = best - votes.begin() - max_count;
+                data_start_sym_ = (final_frame + 1) * sf_len_;
+            }
+        }
         (void)first_c;
         check_chips(r);
+        if (r.wid.waveform == 0 && r.wid.checksum_ok) {
+            // Use the final super-frame as the carrier reference for
+            // the first Walsh data symbols when it has a strong fixed section.
+            const long final_sf = data_start_sym_ - sf_len_;
+            const double start = spos(final_sf);
+            if (start >= 0 && spos(data_start_sym_) < (double)y_.size()) {
+                const double initial = fo_;
+                const double before = corr_at(start, fixed_chips_);
+                estimate_freq(std::lround(start), fixed_chips_, initial);
+                const double after = corr_at(start, fixed_chips_);
+                if (after >= gate(nfixed_) && after > before + 0.05)
+                    h_last_ = fixed_gain(final_sf);
+                else
+                    fo_ = initial;
+            }
+        }
+        recovery_frames_.clear();
+        if (nfixed_ == 9 && r.wid.checksum_ok && r.wid.waveform == 0)
+            for (const auto& sf : seen) recovery_frames_.push_back(sf.first);
+        return true;
+    }
+
+    // Retry a weak Walsh header using one downcount geometry across its visible frames.
+    // The lower per-frame threshold is used only after a normal fixed-section lock.
+    bool read_joint_walsh_preamble(RxResult& r) {
+        fit_clock(r);
+        struct FrameScores {
+            long frame;
+            double count[kCountSyms][4];
+            double wid[kWidSyms][4];
+        };
+        std::vector<FrameScores> frames;
+        for (long frame = -31; frame <= 31; ++frame) {
+            const long sf = frame * sf_len_;
+            if (spos(sf) < 0 || spos(sf + sf_len_) >= double(y_.size())) continue;
+            const double presence = corr_at(spos(sf), fixed_chips_);
+            if (presence < 0.29) continue;
+            FrameScores f{};
+            f.frame = frame;
+            for (int s = 0; s < kCountSyms; ++s)
+                walsh_scores_rake(sf, sf + (nfixed_ + s) * kWalshLen, s, kCountPN, f.count[s]);
+            for (int s = 0; s < kWidSyms; ++s)
+                walsh_scores_rake(sf, sf + (nfixed_ + kCountSyms + s) * kWalshLen, s, kWidPN, f.wid[s]);
+            frames.push_back(f);
+        }
+        if (frames.size() < 2 || frames.back().frame - frames.front().frame > 31) return false;
+        std::array<int, 32> count_fields{};
+        for (int field = 0; field < 256; ++field) {
+            int count;
+            if (count_from_bits(field, count)) count_fields[count] = field;
+        }
+        long terminal = frames.back().frame;
+        double best = -1;
+        for (long last = frames.back().frame; last <= frames.front().frame + 31; ++last) {
+            double score = 0;
+            for (const auto& f : frames) {
+                const int raw = count_fields[last - f.frame];
+                for (int s = 0; s < kCountSyms; ++s) {
+                    const auto* row = f.count[s];
+                    const double total = row[0] + row[1] + row[2] + row[3];
+                    if (total != 0) score += row[(raw >> (2 * (kCountSyms - 1 - s))) & 3] / total;
+                }
+            }
+            if (score > best) { best = score; terminal = last; }
+        }
+        double totals[kWidSyms][4]{};
+        for (const auto& f : frames) {
+            for (int s = 0; s < kWidSyms; ++s) {
+                const auto* row = f.wid[s];
+                const double total = row[0] + row[1] + row[2] + row[3];
+                for (int d = 0; total != 0 && d < 4; ++d) totals[s][d] += row[d] / total;
+            }
+        }
+        int raw = 0;
+        for (const auto& row : totals)
+            raw = (raw << 2) | (std::max_element(row, row + 4) - row);
+        const auto wid = wid_from_bits(raw);
+        if (!wid.checksum_ok || wid.waveform != 0) return false;
+        r.wid = wid;
+        r.superframes_seen = r.wid_votes = frames.size();
+        r.preamble_start_sample = spos(frames.front().frame * sf_len_);
+        for (const auto& f : frames) {
+            r.counts.push_back(terminal - f.frame);
+            recovery_frames_.push_back(f.frame * sf_len_);
+        }
+        data_start_sym_ = (terminal + 1) * sf_len_;
+        h_last_ = fixed_gain(frames.back().frame * sf_len_);
         return true;
     }
 
@@ -849,7 +1083,34 @@ private:
         return acc / (double)p.size();
     }
 
-    void decode_payload(RxResult& r) {
+    void decode_payload_with_phase_retry(RxResult& r) {
+        const RxResult acquired = r;
+        decode_payload(r);
+        if (r.blocks_decoded == 0 || (r.eom && r.reencode_agree >= 0.985)) return;
+        // Realtime has four trials for an uncertain complete one-block burst.
+        // Recordings can also retry partial and multi-block decodes.
+        if (!opt_.phase_retry && (!r.eom || r.blocks_decoded != 1)) return;
+        // Keep the same acquisition. Good mini-probe fits can still mask residual timing error.
+        // Search either side of the tracked phase and rank complete decodes by
+        // the fraction of soft-bit confidence that supports the re-encoded path.
+        // The two decision orders propagate errors in opposite directions through a fade.
+        for (bool forward : {false, true}) {
+            for (int step : {0, 3, -3, 6, -6, 10, -10, 12, -12}) {
+                if (!forward && step == 0) continue;
+                if (!opt_.phase_retry && (forward || std::abs(step) > 6)) continue;
+                phase_offset_ = step * sps_ / 32.0;
+                RxResult trial = acquired;
+                decode_payload(trial, forward);
+                // In realtime require both forms of agreement to improve.
+                if (!opt_.phase_retry && trial.reencode_agree <= r.reencode_agree) continue;
+                if (trial.eom && (!r.eom || trial.retry_weighted_agree > r.retry_weighted_agree))
+                    r = std::move(trial);
+            }
+        }
+        phase_offset_ = 0;
+    }
+
+    void decode_payload(RxResult& r, bool forward_dfe = false) {
         const WidField& w = r.wid;
         if (!w.checksum_ok) { r.payload_skip_reason = "WID checksum failed"; return; }
         if (w.constraint != 7) { r.payload_skip_reason = "K=9 not implemented"; return; }
@@ -870,7 +1131,7 @@ private:
 
         // Pass 1: frequency and timing tracking on the mini-probes; every probe is recorded.
         std::vector<ProbeRec> recs;
-        track_probes(U, K, probe, probe_b, recs);
+        track_probes(U, K, probe, probe_b, recs, w, ip->frames);
         if (opt_.verbose) {
             std::fprintf(stderr, "probes tracked: %zu, one-tap quality:", recs.size());
             for (const ProbeRec& p : recs) std::fprintf(stderr, " %.2f", p.q);
@@ -894,7 +1155,8 @@ private:
         r.end_sym = recs.back().pos + K;
 
         int code_rev = opt_.code_reversed;
-        double agree_sum = 0;
+        const bool score_retry = opt_.eq && w.waveform == 10 && w.interleaver == 1;
+        double agree_sum = 0, weighted_sum = 0;
         double qsum = recs[0].q;
         int qn = 1;
         for (int frame = 0; frame < nframes; frame++) {
@@ -907,7 +1169,7 @@ private:
             std::vector<cplx> zf;
             std::vector<double> wf;
             if (use_eq) {
-                equalise_frame(*wp, K, frame, recs, eqs, zf, wf);
+                equalise_frame(*wp, K, frame, recs, eqs, forward_dfe, zf, wf);
             } else {
                 // one complex gain per probe: magnitude and the rotation-removed gain linearly,
                 // phase ramp on top
@@ -941,18 +1203,20 @@ private:
                 std::vector<double> s1, s2;
                 if (!depuncture(coded, ip->input_bits, *wp, s1, s2)) { r.payload_skip_reason = "puncture length mismatch"; return; }
                 std::vector<int> v;
-                double ag = 0;
+                double ag = 0, wg = 0;
                 if (code_rev < 0) {
-                    double a0, a1;
-                    std::vector<int> v0 = viterbi_tb(s1, s2, ConvCode::make(false), &a0);
-                    std::vector<int> v1 = viterbi_tb(s1, s2, ConvCode::make(true), &a1);
+                    double a0, a1, w0 = 0, w1 = 0;
+                    std::vector<int> v0 = viterbi_tb(s1, s2, ConvCode::make(false), &a0, score_retry ? &w0 : nullptr);
+                    std::vector<int> v1 = viterbi_tb(s1, s2, ConvCode::make(true), &a1, score_retry ? &w1 : nullptr);
                     code_rev = a1 > a0 ? 1 : 0;
                     v = code_rev ? v1 : v0;
                     ag = std::max(a0, a1);
+                    wg = code_rev ? w1 : w0;
                 } else {
-                    v = viterbi_tb(s1, s2, ConvCode::make(code_rev == 1), &ag);
+                    v = viterbi_tb(s1, s2, ConvCode::make(code_rev == 1), &ag, score_retry ? &wg : nullptr);
                 }
                 agree_sum += ag;
+                weighted_sum += wg;
                 // D.5.3.2.3: pair j carries input bit (j + K-1) mod N as its newest bit
                 int Nin = ip->input_bits;
                 for (int i = 0; i < Nin; i++) outbits.push_back(v[((i - 6) % Nin + Nin) % Nin]);
@@ -966,6 +1230,7 @@ private:
         }
         if (!r.eom && lost_b) r.boundary_frames.push_back(nframes);
         r.code_reversed = code_rev;
+        r.retry_weighted_agree = r.blocks_decoded ? weighted_sum / r.blocks_decoded : 0;
         r.reencode_agree = r.blocks_decoded ? agree_sum / r.blocks_decoded : 0;
         r.probe_quality = qn ? qsum / qn : 0;
         long nb = r.eom ? r.eom_bit : (long)outbits.size();
@@ -1000,16 +1265,54 @@ private:
     // +-1000 ppm.
     // Every probe position up to the end of the input is recorded.
     void track_probes(int U, int K, const std::vector<cplx>& probe, const std::vector<cplx>& probe_b,
-                      std::vector<ProbeRec>& recs) const {
+                      std::vector<ProbeRec>& recs, const WidField& w, int frames_per_block) const {
+        const bool wid10_long = w.waveform == 10 && w.interleaver == 3;
+        const bool hold_freq_on_fade = (w.waveform >= 1 && w.waveform <= 4) || wid10_long;
         ProbeRec p0;
         p0.pos = data_start_sym_;
-        p0.h = probe_gain(p0.pos, probe, &p0.q);
+        const double Tf = (double)(U + K);  // symbols between probe centres
+        double fr = 0, dfr = 0;
+        // Within-probe correlation distinguishes offsets that alias between
+        // probe centres. Start with four unshifted probes. If they are in
+        // a fade, longer interleavers allow a second estimate before their
+        // first shifted boundary probe.
+        auto initial_frequency = [&](int probes) {
+            if (spos(p0.pos + (probes - 1) * Tf + K) >= (double)y_.size()) return 0.0;
+            auto quality = [&](double residual) {
+                double sum = 0;
+                for (int j = 0; j < probes; ++j) {
+                    double q = 0;
+                    probe_gain(p0.pos + (long)(j * Tf), probe, &q, residual);
+                    sum += q;
+                }
+                return sum / probes;
+            };
+            const double initial = quality(0);
+            double best = initial, residual = 0;
+            for (int i = -15; i <= 15; ++i) {
+                const double trial = i * 2.5 / kSymbolRate;
+                const double q = quality(trial);
+                if (q > best) { best = q; residual = trial; }
+            }
+            return best < initial + 0.05 || best < probe_q_track(K) ? 0.0 : residual;
+        };
+        if (w.waveform == 1) {
+            constexpr int fade_probes = 32;
+            fr = initial_frequency(4);
+            if (fr == 0 && frames_per_block >= fade_probes)
+                fr = initial_frequency(fade_probes);
+        }
+        p0.fr = fr;
+        p0.h = probe_gain(p0.pos, probe, &p0.q, fr);
         recs.push_back(p0);
         long pos = p0.pos + K;
         cplx h_prev = p0.h;
-        const double Tf = (double)(U + K);  // symbols between probe centres
-        double fr = 0, dfr = 0;
-        const double kFrA = 0.5, kFrB = 0.15;
+        // WID 1's 40 ms probe spacing makes rapid loop updates follow path
+        // rotation in a fade instead of the residual carrier. Keep a slower loop.
+        // WID 10 Long also needs the slower loop to hold lock over sustained fading.
+        const bool slow_frequency_loop = w.waveform == 1 || wid10_long;
+        const double kFrA = slow_frequency_loop ? 0.15 : 0.5;
+        const double kFrB = slow_frequency_loop ? 0.01 : 0.15;
         double tau = 0, dtau = 0;
         // Low gains: the preamble fit carries the clock ratio, the loop only trims it. Gains of
         // 0.5 / 0.1 cost seeds on the fading channels, where multipath moves the probe peak
@@ -1062,6 +1365,9 @@ private:
             if (pr_.q < 0.3) {
                 recs.back().th = th_pred;
                 fr = fr_pred;
+                // In closely spaced BPSK probes, extrapolating a noisy drift
+                // estimate through a fade can lose lock as the signal returns.
+                if (hold_freq_on_fade) dfr = 0;
                 h_prev *= std::polar(1.0, th_pred);  // phase reference advanced by the prediction
                 tau = tau_next;
                 pos = next_probe + K;
@@ -1378,8 +1684,33 @@ private:
             }
         }
         eq.nprobes = M;
-        for (int j = 1; j < M; j++)
-            if (qfit[j] < fit_end && (j + 1 >= M || qfit[j + 1] < fit_end)) { eq.nprobes = j; break; }
+        // WIDs 1–4 place probes 40–53 ms apart. At the Poor test SNR a
+        // short fade can suppress several consecutive fits inside valid data.
+        // Keep the original cutoff position once low fits persist for 200 ms.
+        const int low_fits = wp.wid >= 1 && wp.wid <= 4
+            ? (int)std::ceil(0.2 * kSymbolRate / (wp.U + K)) : 2;
+        int first_low = 0;
+        for (int j = 1; j < M; ++j) {
+            if (!(qfit[j] < fit_end)) {
+                first_low = 0;
+                continue;
+            }
+            if (first_low == 0) first_low = j;
+            if (j - first_low + 1 >= low_fits || j + 1 == M) {
+                eq.nprobes = first_low;
+                break;
+            }
+        }
+        if (wp.wid == 1) {
+            // Resume on the existing symbol grid when two ultra-short blocks'
+            // worth of consecutive probes support it beyond a candidate cutoff.
+            const int resume_fits = 2 * interleaver_params(1, 0)->frames;
+            int supported = 0;
+            for (int j = eq.nprobes; j < M; ++j) {
+                supported = qfit[j] >= fit_end ? supported + 1 : 0;
+                if (supported >= resume_fits) eq.nprobes = j + 1;
+            }
+        }
         if (opt_.verbose) {
             std::fprintf(stderr, "eq fit quality:");
             for (int j = 0; j < M; j++) std::fprintf(stderr, " %.2f", qfit[j]);
@@ -1416,7 +1747,7 @@ private:
     // Equalise data frame `frame` (between probes frame and frame+1): equalised symbols zf at
     // unit gain, and per-symbol reliability wf (inverse error variance).
     void equalise_frame(const WaveformParams& wp, int K, int frame, const std::vector<ProbeRec>& recs,
-                        const EqState& eq, std::vector<cplx>& zf, std::vector<double>& wf) const {
+                        const EqState& eq, bool forward_dfe, std::vector<cplx>& zf, std::vector<double>& wf) const {
         const int U = wp.U;
         const ProbeRec& pa = recs[frame];
         const ProbeRec& pb = recs[frame + 1];
@@ -1496,8 +1827,23 @@ private:
             }
             return qpts[(size_t)bk];
         };
+        auto equalise = [&](std::vector<cplx>& z, std::vector<double>& variance) {
+            if (!forward_dfe)
+                return mmse_dfe_block(U, taps, rv, hrow, eq.lambda, decide, z, variance);
+            // Reverse x and r together: n becomes U-1-n and every tap changes sign.
+            std::vector<int> reversed_taps;
+            for (auto it = taps.rbegin(); it != taps.rend(); ++it) reversed_taps.push_back(-*it);
+            std::vector<cplx> reversed_rx(rv.rbegin(), rv.rend());
+            auto reversed_row = [&](int n, int t) { return hrow(U - 1 - n, T - 1 - t); };
+            auto reversed_decide = [&](int i, cplx value) { return decide(U - 1 - i, value); };
+            if (!mmse_dfe_block(U, reversed_taps, reversed_rx, reversed_row, eq.lambda, reversed_decide, z, variance))
+                return false;
+            std::reverse(z.begin(), z.end());
+            std::reverse(variance.begin(), variance.end());
+            return true;
+        };
         std::vector<double> var;
-        if (!mmse_dfe_block(U, taps, rv, hrow, eq.lambda, decide, zf, var)) {
+        if (!equalise(zf, var)) {
             zf.assign(U, 0.0);
             wf.assign(U, 0.0);
             return;
@@ -1541,7 +1887,7 @@ private:
                 subtract_known();
                 std::vector<cplx> z2;
                 std::vector<double> var2;
-                if (mmse_dfe_block(U, taps, rv, hrow, eq.lambda, decide, z2, var2) && dec_error(z2) < dec_error(zf)) {
+                if (equalise(z2, var2) && dec_error(z2) < dec_error(zf)) {
                     zf.swap(z2);
                     var.swap(var2);
                 } else {

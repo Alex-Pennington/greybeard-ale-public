@@ -61,9 +61,12 @@ def endpoint(test, prepare=True, lead_ms=100.0):
     setattr(args, "self", SELF)
     e = ale_rlsu.Endpoint(args)
     e.client = Client()
-    render = unittest.mock.patch.object(
-        ale_rlsu.subprocess, "check_output",
-        lambda cmd, timeout: json.dumps({"start_s": 0.01, "symbols_n": 1216, "seconds": 0.53}).encode())
+    e.rendered = []
+
+    def check_output(cmd, timeout):
+        e.rendered.append(cmd)
+        return json.dumps({"start_s": 0.01, "symbols_n": 1216, "seconds": 0.53}).encode()
+    render = unittest.mock.patch.object(ale_rlsu.subprocess, "check_output", check_output)
     render.start()
     test.addCleanup(render.stop)
     return e
@@ -183,7 +186,8 @@ class ReplyKeysInItsSlot(unittest.TestCase):
         self.assertIsNone(e.frame, "not ordered before REPLY_S less the lead")
         order_at = end + ale_rlsu.REPLY_S - 0.1
         time.sleep(max(0.0, order_at - time.time()) + 0.005)
-        s.blocks(0.04, NOISE + 4.5)
+        for _ in range(10):
+            s.blocks(0.04, NOISE + 4.5)   # the listen runs on to ORDER_LISTEN_S, then the reply is ordered
         self.assertLess(time.time(), end + ale_rlsu.REPLY_MAX_S - 0.1, "still inside the window to order it")
         self.assertIsNotNone(e.frame, "ordered at its time, the listen busy throughout")
         self.assertEqual(e.frame["state"], "responding")
@@ -206,7 +210,7 @@ class TheListenIsLogged(unittest.TestCase):
         lines = [ln for ln in e.client.lines if ln.startswith("RLSU_CLEAR ")]
         self.assertTrue(lines)
         self.assertRegex(lines[-1], r"^RLSU_CLEAR \d+ until=\d+\.\d{6} quiet_since=(-|\d+\.\d{6}) "
-                                    r"quiet_end=(-|\d+\.\d{6}) max_dbfs=(-|-?\d+\.\d) busy_dbfs=-?\d+\.\d$")
+                                    r"quiet_end=(-|\d+\.\d{6}) max_dbfs=(-|-?\d+\.\d) busy_dbfs=-?\d+\.\d busy=[01] final=[01]$")
         listen = m.rlsu_listen(e.frame["number"])
         self.assertEqual(listen["max_dbfs"], NOISE + 6.0, "the 0.44 s block over the threshold")
         self.assertEqual(listen["busy_dbfs"], BUSY)
@@ -270,7 +274,115 @@ class TheListenIsLogged(unittest.TestCase):
         m.on_line("RLSU_CLEAR 5 until=0.000000 quiet_since=- quiet_end=- max_dbfs=- busy_dbfs=-46.0")
         self.assertEqual(events, [("ale-rlsu-listen", {"frame": "5", "clear": False, "until_ms": None,
                                                        "quiet_since_ms": None, "quiet_end_ms": None,
-                                                       "max_dbfs": None, "busy_dbfs": -46.0})])
+                                                       "max_dbfs": None, "busy_dbfs": -46.0,
+                                                       "busy": None, "final": False})])
+
+
+def commands(e):
+    """The (command, argument) of each handshake the endpoint rendered."""
+    out = []
+    for cmd in e.rendered:
+        out.append(tuple(int(next(a for a in cmd if a.startswith(k + "=")).split("=")[1])
+                         for k in ("command", "argument")))
+    return out
+
+
+class BusyListenSendsContinue(unittest.TestCase):
+    """141B Appendix C, R_Listen (Table C-XXXI in the standard's copy): FinishedListening with the traffic channel
+    occupied sends LE_Hshake(CONTINUE, NO_TRAF_CHAN, Table C-XXIV reason 2) and goes to R_Continue, then Scanning:
+    the responder is not linked. Vacant sends COMMENCE with the traffic channel."""
+
+    def test_both_replies_are_rendered_at_once_and_announced_together(self):
+        go, e, m, events, end = run_reply(self, NOISE)
+        self.assertEqual(commands(e), [(1, 3), (0, 2)], "COMMENCE on channel 3, then CONTINUE NO_TRAF_CHAN")
+        tx = [ln for ln in e.client.lines if ln.startswith("TX ")]
+        self.assertEqual(len(tx), 1)
+        self.assertIn(" alt=", tx[0])
+
+    def test_the_verdict_is_final_once_the_listen_has_run_and_clear_when_quiet(self):
+        go, e, m, events, end = run_reply(self, NOISE)
+        last = [ln for ln in e.client.lines if ln.startswith("RLSU_CLEAR ")][-1]
+        self.assertTrue(last.endswith(" busy=0 final=1"), last)
+        self.assertFalse(m.rlsu_busy(e.frame["number"]) if "alt" in m.frames[e.frame["number"]] else False)
+
+    def test_a_busy_listen_reads_busy_and_final(self):
+        go, e, m, events, end = run_reply(self, NOISE + 4.5)
+        last = [ln for ln in e.client.lines if ln.startswith("RLSU_CLEAR ")][-1]
+        self.assertTrue(last.endswith(" busy=1 final=1"), last)
+
+    def test_the_controller_selects_the_other_reply_on_a_busy_listen(self):
+        for floor, busy in ((NOISE, False), (NOISE + 4.5, True)):
+            with self.subTest(busy=busy):
+                e = endpoint(self)
+                s = Stream(e, time.time() - 0.86 - 3.04)
+                s.blocks(2.0, NOISE)
+                end = s.call()
+                e.tick()
+                n = e.frame["number"]
+                m = manager([])
+                m.frames[n] = {"claim": "C-1", "file": "f", "peer": PEER, "state": "responding", "ms": 530,
+                               "rlsu_latest": end + 1.012, "rlsu_end": end, "rlsu_target": end + 0.92, "alt": "a"}
+                self.assertFalse(m.rlsu_ready(n, "C-1"), "the listen has not run: the go waits for its verdict")
+                sent = len(e.client.lines)
+                s.blocks(0.9, floor)
+                for line in e.client.lines[sent:]:
+                    if line.startswith("RLSU_CLEAR "):
+                        m.on_line(line)
+                self.assertTrue(m.rlsu_ready(n, "C-1"))
+                self.assertEqual(m.rlsu_busy(n), busy)
+
+    def test_the_go_does_not_wait_past_the_slot_for_a_verdict(self):
+        m = manager([])
+        m.frames["5"] = {"claim": "C-1", "rlsu_latest": time.time() + 0.05, "rlsu_end": time.time() - 0.9,
+                         "rlsu_target": time.time() - 0.01, "alt": "a"}
+        self.assertTrue(m.rlsu_ready("5", "C-1"))
+        self.assertFalse(m.rlsu_busy("5"), "no verdict: COMMENCE, as before")
+
+    def test_the_busy_reply_is_not_a_link(self):
+        for floor, linked in ((NOISE, True), (NOISE + 4.5, False)):
+            with self.subTest(linked=linked):
+                go, e, m, events, end = run_reply(self, floor)
+                number = e.frame["number"]
+                e.client.lines.clear()
+                e.command(f"TXDONE {number} start={end + 0.920 - 0.01:.6f}")
+                self.assertEqual(e.linked is not None, linked)
+                if not linked:
+                    self.assertTrue(any(ln.startswith(f"FAILED {PEER}") and "CONTINUE, NO_TRAF_CHAN" in ln
+                                        for ln in e.client.lines), e.client.lines)
+
+    def test_an_unprepared_reply_is_rendered_for_what_the_listen_read(self):
+        for floor, want in ((NOISE, (1, 3)), (NOISE + 4.5, (0, 2))):
+            with self.subTest(want=want):
+                e = endpoint(self, prepare=False, lead_ms=100.0)
+                s = Stream(e, time.time() - 0.5 - 3.04)
+                s.blocks(2.0, NOISE)
+                end = s.call()
+                s.blocks(0.5, floor)
+                time.sleep(max(0.0, end + ale_rlsu.REPLY_S - 0.1 - time.time()) + 0.005)
+                for _ in range(10):
+                    s.blocks(0.04, floor)   # the listen runs on to ORDER_LISTEN_S, then the reply is ordered
+                self.assertEqual(commands(e), [want])
+
+    def test_the_caller_records_a_continue_no_traf_chan_reply_as_a_failure(self):
+        e = endpoint(self)
+        e.attempt = {"peer": PEER, "role": "caller", "phase": "reply", "call_end": 100.0, "until": 1e12}
+        e.clock = lambda sample: sample
+        pdu = {"pdu": "RLSU_Handshake", "link_id": ale_rlsu.link_id(NUMBERS[SELF], NUMBERS[PEER]),
+               "command": 0, "argument": 2}
+        e.receive({"verdict": "pass", "pdu": pdu, "start_sample": 100.92, "end_sample": 101.5})
+        self.assertIsNone(e.linked)
+        self.assertIsNone(e.attempt)
+        self.assertTrue(any(ln.startswith(f"FAILED {PEER}") and "NO_TRAF_CHAN" in ln for ln in e.client.lines),
+                        e.client.lines)
+
+    def test_the_caller_still_links_on_commence(self):
+        e = endpoint(self)
+        e.attempt = {"peer": PEER, "role": "caller", "phase": "reply", "call_end": 100.0, "until": 1e12}
+        e.clock = lambda sample: sample
+        pdu = {"pdu": "RLSU_Handshake", "link_id": ale_rlsu.link_id(NUMBERS[SELF], NUMBERS[PEER]),
+               "command": 1, "argument": 3}
+        e.receive({"verdict": "pass", "pdu": pdu, "start_sample": 100.92, "end_sample": 101.5})
+        self.assertEqual(e.linked["role"], "caller")
 
 
 if __name__ == "__main__":

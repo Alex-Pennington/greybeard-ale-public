@@ -95,28 +95,30 @@
               "why": "MSGID, SUBJ and GENTEXT, the sets the form fills and the view shows"
             },
             {
-              "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)",
-              "section": "J.1.3 The ACP Schematic",
-              "page": "J-3 (PDF 4)",
-              "why": "the message as ACP format lines, as the view shows it"
-            },
-            {
               "doc": "ACP 127(G)",
               "section": "paras 142-144, schematic diagram and PLAINDRESS format lines",
               "page": "1-15 (PDF 25)",
-              "why": "the message as format lines (routing line, FM, TO, BT, text, BT, NNNN); lines 1, 2, 3, 11, 12, 13 and 16 mandatory"
-            },
-            {
-              "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)",
-              "section": "Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams",
-              "page": "J-5 (PDF 6)",
-              "why": "the precedence and DTG the screens show"
+              "why": "the message as format lines (routing line, FM, TO, BT, text, BT, NNNN); lines 1, 2, 3, 11, 12, 13 and 16 mandatory; para 142b: \"All format lines do not necessarily appear in every message.\"; Annex B: line 6 \"Prosign FM; originator's designation\", line 7 \"Prosign TO\", line 12 text"
             },
             {
               "doc": "ACP 127(G)",
               "section": "para 114, End-of-Message indicator",
               "page": "1-4 (PDF 14)",
               "why": "NNNN ends the message"
+            },
+            {
+              "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016; locator only)",
+              "locator": true,
+              "section": "J.1.3 The ACP Schematic",
+              "page": "J-3 (PDF 4)",
+              "why": "the message as ACP format lines, as the view shows it"
+            },
+            {
+              "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016; locator only)",
+              "locator": true,
+              "section": "Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams",
+              "page": "J-5 (PDF 6)",
+              "why": "the precedence and DTG the screens show"
             }
           ]
         }
@@ -232,28 +234,30 @@
               "why": "MSGID, SUBJ and GENTEXT, the sets the form fills and the view shows"
             },
             {
-              "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)",
-              "section": "Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams",
-              "page": "J-5 (PDF 6)",
-              "why": "the precedence and DTG the screens show"
-            },
-            {
               "doc": "ACP 127(G)",
               "section": "paras 150-151, Precedence",
               "page": "1-17 (PDF 27)",
-              "why": "four degrees of precedence; routine is R, repeated in the routing line (RR)"
-            },
-            {
-              "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)",
-              "section": "Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams",
-              "page": "J-5 (PDF 6)",
-              "why": "the precedence and DTG the screens show"
+              "why": "four degrees of precedence; routine is R, repeated in the routing line (RR); para 150b: FLASH Z, IMMEDIATE O, PRIORITY P, ROUTINE R; Annex B format line 5 is \"Precedence; Date-Time Group\""
             },
             {
               "doc": "ACP 127(G)",
               "section": "para 113, Date-Time Group",
               "page": "1-4 (PDF 14)",
-              "why": "the DTG of the message"
+              "why": "the DTG of the message: \"six digits followed by a zone suffix and the month expressed by the first three letters\""
+            },
+            {
+              "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016; locator only)",
+              "locator": true,
+              "section": "Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams",
+              "page": "J-5 (PDF 6)",
+              "why": "the precedence and DTG the screens show"
+            },
+            {
+              "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016; locator only)",
+              "locator": true,
+              "section": "Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams",
+              "page": "J-5 (PDF 6)",
+              "why": "the precedence and DTG the screens show"
             }
           ]
         },
@@ -271,7 +275,14 @@
           "key": "Control+Enter",
           "standards": [
             {
-              "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)",
+              "doc": "AM 6 Net Plan of 4 Jan 2021",
+              "section": "section 3, messages are sent by text",
+              "page": "",
+              "why": "\"Messages are sent by text using the HQs MARS provided MSC software\""
+            },
+            {
+              "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016; locator only)",
+              "locator": true,
               "section": "J.1.4.1 PLAINDRESS",
               "page": "J-4 (PDF 5)",
               "why": "the message type the station sends"
@@ -352,16 +363,17 @@
           "key": "o",
           "standards": [
             {
-              "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)",
-              "section": "J.1.2.4 ACP-131; J.2 Common operating signals used in the handling of messages",
-              "page": "J-3 (PDF 4); J-8 (PDF 9)",
-              "why": "the operating signals the screens name"
-            },
-            {
               "doc": "ACP 131(F)",
               "section": "operating signal QSL",
               "page": "2-25 (PDF 35); also 3-54 (PDF 138)",
               "why": "QSL: \"I am acknowledging receipt\""
+            },
+            {
+              "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016; locator only)",
+              "locator": true,
+              "section": "J.1.2.4 ACP-131; J.2 Common operating signals used in the handling of messages",
+              "page": "J-3 (PDF 4); J-8 (PDF 9)",
+              "why": "the operating signals the screens name"
             }
           ],
           "note": "Arrived? names the three marks apart: Frame ACK, Delivery, Station receipt (QSL); the last names the addressee"
@@ -387,16 +399,17 @@
           "key": "Enter",
           "standards": [
             {
-              "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)",
-              "section": "J.1.2.4 ACP-131; J.2 Common operating signals used in the handling of messages",
-              "page": "J-3 (PDF 4); J-8 (PDF 9)",
-              "why": "the operating signals the screens name"
-            },
-            {
               "doc": "ACP 131(F)",
               "section": "operating signal QSL",
               "page": "2-25 (PDF 35); also 3-54 (PDF 138)",
               "why": "QSL: \"I am acknowledging receipt\""
+            },
+            {
+              "doc": "AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016; locator only)",
+              "locator": true,
+              "section": "J.1.2.4 ACP-131; J.2 Common operating signals used in the handling of messages",
+              "page": "J-3 (PDF 4); J-8 (PDF 9)",
+              "why": "the operating signals the screens name"
             }
           ]
         }

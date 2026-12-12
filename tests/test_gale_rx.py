@@ -39,12 +39,18 @@ import tty
 import unittest
 import unittest.mock
 
+# socketserver.shutdown() waits for the serve_forever poll even when the
+# fixture is idle. Its default 0.5 s is paid each time a test replaces or
+# closes a server, without exercising any receive or radio timing.
+SERVER_POLL_S = 0.02
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 TOOL = os.path.join(REPO, "tools", "gale_rx.py")
 sys.path.insert(0, os.path.join(REPO, "tools"))
 
 import gale_rx  # noqa: E402
+from m4_measure import free_base  # noqa: E402
 import radio_drivers  # noqa: E402
 import sis  # noqa: E402
 sys.path.insert(0, HERE)
@@ -509,7 +515,7 @@ class FakeFT897:
     """The FT-897D's CAT side on a pty: every byte received is kept in .wire."""
 
     def __init__(self, freq=PARK_HZ, mode=0x01, mute=False, fault=None, ack=True, ack_delay=0.02, mode_flag=0,
-                 dig_shift=0, band_stack=None):
+                 dig_shift=0, band_stack=None, eeprom=None, eeprom_stuck=False):
         """The reply shape seen on munin's live start: each set command (01, 07) is answered with one
         00 byte, ack_delay after it arrives, and frames are handled in order, so a reply always
         follows the acknowledgements before it. mode_flag is ORed into the 03 reply's mode byte.
@@ -519,8 +525,18 @@ class FakeFT897:
         dig_shift: how far a mode change into or out of DIG moves the frequency it reports, as
         munin's FT-897D did with menu 038 not at USER-U (ft897_fake.shifted).
         band_stack: None, no band stack; {Hz: mode byte}, a set frequency onto another band loads
-        that band's stored mode (ft897_fake.band_change)."""
+        that band's stored mode (ft897_fake.band_change).
+        eeprom: None, the radio answers no Read EEPROM (BB); a dict {address: byte} over an all-zero 8 KB image,
+        BB answers the pair and BC (the EEPROM write) stores its two bytes; eeprom_stuck: BC is taken from the
+        wire and stores nothing (a radio that does not take the write)."""
         self.dig_shift = dig_shift
+        self.eeprom = None
+        if eeprom is not None:
+            self.eeprom = bytearray(0x2000)
+            for a, v in eeprom.items():
+                self.eeprom[a] = v
+        self.eeprom_stuck = eeprom_stuck
+        self.eeprom_silent = False  # BB is not answered (a read that fails)
         self.stack = band_stack_model(band_stack)
         self.ack, self.ack_delay, self.mode_flag = ack, ack_delay, mode_flag
         self.master, self.slave = os.openpty()
@@ -575,6 +591,12 @@ class FakeFT897:
                 self.mute = True
         elif op == 0xE7 and not self.mute:
             os.write(self.master, bytes([0x05]))
+        elif op == 0xBB and self.eeprom is not None and not self.mute and not self.eeprom_silent:
+            a = f[0] << 8 | f[1]
+            os.write(self.master, bytes(self.eeprom[a:a + 2]))
+        elif op == 0xBC and self.eeprom is not None and not self.eeprom_stuck:
+            a = f[0] << 8 | f[1]
+            self.eeprom[a], self.eeprom[a + 1] = f[2], f[3]
 
     def ops(self):
         return [f[4] for f in self.frames]
@@ -688,7 +710,7 @@ class FakeKeyer:
 
         self.srv = socketserver.ThreadingUnixStreamServer(path, H)
         self.srv.daemon_threads = True
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        threading.Thread(target=self.srv.serve_forever, args=(SERVER_POLL_S,), daemon=True).start()
 
     def orders(self, cmd):
         out = []
@@ -840,7 +862,7 @@ class Base(unittest.TestCase):
     def conf(self, **kw):
         c = {"cat-baud": "4800", "scu17-serial": "TEST", "audio-card": "CODEC", "decode": "no", "health-every-s": "1",
              "rx-status-every-s": "1", "disk-check-s": "1",
-             "cat-retry-s": "1", "min-free-gb": "0", "schedule-refresh-h": "1000",
+             "cat-retry-s": "1", "frontend-set": "no", "min-free-gb": "0", "schedule-refresh-h": "1000",
              "bin-dir": os.path.dirname(self.fakes["m110a_rx"]),
              "decode-unit": "none",  # the decode unit is tested on its own (Recorder.test_decode_unit_*)
              # The data store is a scratch folder, unusable unless GALE_RX_TEST_STORE_USABLE=1; the
@@ -1418,7 +1440,7 @@ class Recorder(Base):
             os.unlink(f)
             os.unlink(f[:-5] + ".flac")
         os.unlink(self.env["FAKE_ARECORD_LOG"])
-        group, port = "239.192.85.254", 15050
+        group, port = "239.192.85.254", free_base(2, socket.SOCK_DGRAM)
         raw = os.path.join(self.d, "stream.raw")
         n = 48000 * 8
         with open(raw, "wb") as f:
@@ -1734,7 +1756,8 @@ class Recorder(Base):
 
     def test_mute_radio_no_tuning_until_park_read(self):
         self.radio.mute = True
-        self.run_for(4, clock="2026-11-23T01:00:00Z,1")
+        self.run_for(0, clock="2026-11-23T01:00:00Z,1", until=lambda: self.radio.ops() and any(
+            e["event"] == "segment-open" for e in self.log_events()))
         self.assertEqual(set(self.radio.ops()), {0x03}, "nothing is set before park is read")
         self.assertFalse(os.path.exists(os.path.join(self.priv, "park.txt")))
         sides = [m for _, m in self.sidecars()]
@@ -2090,6 +2113,55 @@ class Refresh(Base):
 
 
 # ---- decoding ------------------------------------------------------------------------------------
+
+class DecodeCut(unittest.TestCase):
+    def test_parallel_offset_sweep_matches_serial(self):
+        import m110a_check as mc
+        import numpy as np
+        from recorded_decode import OFFSETS
+
+        audio = np.zeros(32, dtype=np.int16)
+        message = "msg=1 start_s=0 end_s=0.001 success=0\n"
+        success = message.replace("success=0", "success=1")
+        for outputs, winner in (({0: message, -25: success + message, 25: success}, -25),
+                                ({0: message, -25: message}, 0), ({}, None)):
+            with self.subTest(outputs=outputs):
+                def decode(jobs):
+                    calls = []
+                    finished = threading.Event()
+                    paths = {}
+                    main = threading.current_thread()
+
+                    def fake_run(argv, **kwargs):
+                        off = float(argv[argv.index("--offset") + 1]) - mc.OFFSET
+                        path = pathlib.Path(argv[-1])
+                        self.assertGreater(path.stat().st_size, 0)
+                        calls.append(off)
+                        paths[off] = path
+                        if jobs == 1:
+                            self.assertIs(threading.current_thread(), main)
+                        elif off in (0, -25):
+                            self.assertTrue(finished.wait(3), "later offset did not run concurrently")
+                        elif off == 25:
+                            finished.set()
+                        return subprocess.CompletedProcess(argv, 1, outputs.get(off, ""), "")
+
+                    with unittest.mock.patch.object(mc.subprocess, "run", side_effect=fake_run):
+                        result = gale_rx.decode_cut(mc, "fake-m110a", audio, 8000, 0.001, 0.003,
+                                                    OFFSETS, offset_jobs=jobs)
+                    self.assertEqual(len(set(paths.values())), len(calls))
+                    self.assertTrue(all(not path.exists() for path in paths.values()))
+                    return result, calls
+
+                serial, calls = decode(1)
+                self.assertEqual(calls, OFFSETS[:2] if winner == -25 else OFFSETS)
+                expected = None if winner is None else [
+                    {"start_s": 0.001, "end_s": 0.002, "success": int(winner == -25), "offset_hz": winner}
+                ]
+                self.assertEqual(serial, expected)
+                parallel, _ = decode(3)
+                self.assertEqual(parallel, serial)
+
 
 class Decode(Base):
     def burst_recording_decoded(self, keep_conf=False, **env_extra):
@@ -3807,6 +3879,35 @@ class Store(Base):
                 }])
                 self.assertFalse(recorded.with_suffix(".results.json").exists())
 
+    def test_worker_handoff_follows_recorded_decode_services_beside_the_table(self):
+        """A service whose table keeps its scan windows local (overflow_engine false) still reaches the worker when
+        the station names it in recorded-decode-services; a service not named and not allowed by its table stays."""
+        self.conf(decode="yes", **{"recorded-decode-worker": "yes", "recorded-decode-services": SVC_B})
+        for service in (SVC_A, SVC_B):
+            table = service_table(service, **SERVICES[service])
+            table["receive"]["overflow_engine"] = False
+            write(os.path.join(self.services, service + ".json"), json.dumps(table), 0o644)
+        sample = datetime.datetime(2026, 11, 20, 0, 1, 1, tzinfo=datetime.timezone.utc).timestamp()
+        for index, (service, moved) in enumerate(((SVC_A, False), (SVC_B, True))):
+            stem = f"20261120T0{index}0100Z_park"
+            _, flac, files = self.buffered_set(day="2026-11-20", stem=stem, results=False, age=3600)
+            side = pathlib.Path(flac).with_suffix(".json")
+            side.write_text(json.dumps(dict(json.loads(side.read_text()), service=service, radio="bench",
+                                           start_utc=rx_events.utc_ms(sample - 1), end_utc=rx_events.utc_ms(sample + 2))))
+            proc = self.run_tool("flush-buffer")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(os.path.exists(flac), not moved)
+            if moved:
+                meta = json.loads(pathlib.Path(self.rx897, "rec", "2026-11-20", stem + ".json").read_text())
+                self.assertEqual(meta["decode_pending"], files[stem + ".flac"])
+
+    def test_recorded_decode_services_refuses_what_is_not_a_service_name(self):
+        for bad in ("Svc A", "a/b", "x;y"):
+            self.conf(**{"recorded-decode-services": bad})
+            self.assertEqual(self.run_tool("flush-buffer").returncode, 2, bad)
+        self.conf(**{"recorded-decode-services": "svc-a, svc-b"})
+        self.assertEqual(self.run_tool("flush-buffer").returncode, 0)
+
     def test_only_the_set_in_decode_waits(self):
         """A decoder holding decode.lock holds back only the recording it decodes (decoding.json);
         without that file every set waits."""
@@ -4908,10 +5009,12 @@ class InstallRender(unittest.TestCase):
     def test_without_options_the_old_unit(self):
         p, f = self.render()
         self.assertEqual(p.returncode, 0, p.stderr)
-        # No host option, so no host setting: the one Environment= line is gale-tx's backend, which
-        # every install names (roadmap #18 stage 1 item 7; tests/test_install_rx_sched.py).
+        # Every install names all three transmit backends (f77c81ec, 533b3d7d), with no host settings.
+        bindir = "%h/.local/lib/greybeard-ale/rx-sched/bin"
         self.assertEqual([ln for ln in f["gale-rx.service"].splitlines() if ln.startswith("Environment=")],
-                         ["Environment=GALE_M110A_TX_FILE=%h/.local/lib/greybeard-ale/rx-sched/bin/m110a_tx_file"])
+                         [f"Environment=GALE_M110A_TX_FILE={bindir}/m110a_tx_file",
+                          f"Environment=GALE_APPC_TX={bindir}/appc_tx",
+                          f"Environment=GALE_M110D_TX={bindir}/m110d_tx"])
         self.assertNotIn("CPUQuota", f["gale-rx.service"])
         self.assertNotIn("ExecStartPre", f["gale-rx.service"])
         self.assertNotIn("User=", f["gale-rx.service"])
@@ -5524,7 +5627,7 @@ class FakeCore:
         self.srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), H)
         self.srv.daemon_threads = True
         self.port = self.srv.server_address[1]
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        threading.Thread(target=self.srv.serve_forever, args=(SERVER_POLL_S,), daemon=True).start()
 
     def close(self):
         self.srv.shutdown()
@@ -5555,7 +5658,7 @@ class FakeTuner:
 
         self.srv = socketserver.ThreadingUnixStreamServer(path, H)
         self.srv.daemon_threads = True
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        threading.Thread(target=self.srv.serve_forever, args=(SERVER_POLL_S,), daemon=True).start()
 
     def close(self):
         self.srv.shutdown()
@@ -6110,6 +6213,25 @@ class Round5(Base):
         t0 = time.monotonic()
         self.assertEqual(gale_rx.keyer_guard(self.keyer_sock), "gale-key not answering")
         self.assertLess(time.monotonic() - t0, 1.5)
+
+    def test_guard_silent_at_start_is_asked_again_and_the_park_is_tuned(self):
+        """A gale-key that is restarting when the park tune is made (choice 6, 2026-12-10) leaves the radio untuned
+        until it answers: the controller asks again, and the radio is on the park, with one tune-deferred logged."""
+        self.keyer.close()
+        os.unlink(self.keyer_sock)
+        state = {"up": False}
+
+        def until():
+            if not state["up"] and any(e["event"] == "tune-deferred" for e in self.log_events()):
+                self.keyer = FakeKeyer(self.keyer_sock)
+                state["up"] = True
+            return state["up"] and any(e["event"] == "tune" and e.get("ok") for e in self.log_events())
+        self.run_for(0, clock="2026-11-23T01:00:00Z,1", after=0.5, until=until, timeout=60)
+        self.assertTrue(state["up"], "the first tune was deferred while gale-key was silent")
+        ev = self.log_events()
+        self.assertEqual(len([e for e in ev if e["event"] == "tune-deferred"]), 1, "logged once per silence")
+        self.assertTrue(any(e["event"] == "tune" and e.get("ok") for e in ev), "tuned once gale-key answered")
+        self.assertIn(0x07, self.radio.ops())
 
     def test_guard_lets_a_tune_through_when_not_keyed(self):
         self.assertIsNone(gale_rx.keyer_guard(self.keyer_sock))
@@ -7362,6 +7484,48 @@ for _n in [n for n in vars(Controller) if n.startswith("test_")]:
     setattr(StepsOnScreen, _n, None)  # the controller's own tests run once, in Controller
 
 
+class GrantsFollowGaleKey(unittest.TestCase):
+    """gale-key ends a standing grant by itself (the core does not answer: the install step of choice 6's LQA step
+    restarts the core), and no reply told the controller: steps and status read an ale grant that gale-key had
+    revoked, and the station refused its own answer frames ("no standing grant for ale"), so a call went
+    unanswered. The controller reads gale-key's grants every GRANTS_POLL_S."""
+
+    def runner(self, unit=False):
+        r = object.__new__(gale_rx.Runner)
+        r.grants = {"amateur": {"ale"}}
+        r.grants_due = 0.0
+        r.lock = threading.Lock()
+        r.done = []
+        r.unit = lambda: unit
+        r.asked = []
+        r.ask_thread = lambda tag, ident, req, timeout: r.asked.append((tag, req))
+        return r
+
+    def run_poll(self, r, mono):
+        gale_rx.Runner.poll_grants(r, mono)
+        time.sleep(0.1)  # the ask runs in a thread
+
+    def test_a_revoked_grant_is_read_back_from_gale_key(self):
+        r = self.runner()
+        self.run_poll(r, 100.0)
+        self.assertEqual(r.asked, [("grants", {"cmd": "status"})], "the controller asks gale-key for its grants")
+        gale_rx.Runner.note_grants(r, {"ok": True, "grants": []})  # gale-key's status after GRANT-REVOKED
+        self.assertEqual(r.grants, {}, "the controller no longer reports ale as granted")
+
+    def test_it_asks_again_after_the_interval_and_not_before(self):
+        r = self.runner()
+        self.run_poll(r, 100.0)
+        self.run_poll(r, 100.0 + gale_rx.GRANTS_POLL_S - 0.1)
+        self.assertEqual(len(r.asked), 1)
+        self.run_poll(r, 100.0 + gale_rx.GRANTS_POLL_S)
+        self.assertEqual(len(r.asked), 2)
+
+    def test_a_radio_head_holds_its_own_grants_and_asks_nothing(self):
+        r = self.runner(unit=True)
+        self.run_poll(r, 100.0)
+        self.assertEqual(r.asked, [])
+
+
 class StepsOnARadioHead(unittest.TestCase):
     """A radio-head station (Har's 857Draws unit) keys itself and has no gale-key: the controller
     makes the dummy-load step in gale-key's place, and the other steps do not apply there, each with
@@ -7582,6 +7746,19 @@ class UnitAleGrant(unittest.TestCase):
         self.assertIn("draws-ssh-hold", self.call("unit_ale_gate", SVC_A))
 
     # ---- each gate ----
+    def test_max_key_s_off(self):
+        table = self.r.tables[SVC_A]
+        table["keying"]["max_key_s"] = 30
+        why = "the burst is 34.0 s, over the svc-a table's max_key_s (30 s)"
+        self.r.conf.pop("max-key-s", None)
+        self.assertEqual(self.call("unit_key_refusal", table, 34), why)
+        self.r.conf["max-key-s"] = "120"
+        self.assertEqual(self.call("unit_key_refusal", table, 34), why)
+        self.r.conf["max-key-s"] = "off"
+        self.assertIsNone(self.call("unit_key_refusal", table, 34))
+        self.r.unit_keys = [(time.time(), SVC_A)] * 3
+        self.assertIn("keys_per_hour", self.call("unit_key_refusal", table, 34))
+
     def test_each_gate_refuses_with_its_reason(self):
         self.assertIsNone(self.call("unit_ale_gate", SVC_A))
         t = self.r.tables[SVC_A]
@@ -7986,12 +8163,15 @@ class UnitAleGrant(unittest.TestCase):
         listen = {"rlsu_clear": "absent"}
         self.r.ale.rlsu_ready = lambda frame, claim: True
         self.r.ale.rlsu_listen = lambda frame: listen
+        self.r.ale.rlsu_busy = lambda frame: False
         self.assertEqual(self.call("req_radio", {"cmd": "radio", "rlsu_reply": "7", "claim": "C-1"}),
-                         {"ok": True, "ready": True, "listen": listen})
+                         {"ok": True, "ready": True, "listen": listen, "busy": False})
+        self.r.ale.rlsu_busy = lambda frame: True   # the listen read occupied: gale-key plays CONTINUE, NO_TRAF_CHAN
+        self.assertTrue(self.call("req_radio", {"cmd": "radio", "rlsu_reply": "7", "claim": "C-1"})["busy"])
         self.r.ale.rlsu_ready = lambda frame, claim: None
         self.r.ale.rlsu_listen = lambda frame: None
         self.assertEqual(self.call("req_radio", {"cmd": "radio", "rlsu_reply": "7", "claim": "C-1"}),
-                         {"ok": False, "ready": None, "listen": None})
+                         {"ok": False, "ready": None, "listen": None, "busy": False})
 
     def test_a_prepared_reply_cancelled_before_its_go_is_stopped_at_once(self):
         said, at, _kw, sched = self.prepared(lambda frame, claim: None)
@@ -8741,6 +8921,16 @@ class RxStatusRequest(unittest.TestCase):
                 self.assertEqual(self.writes, [], "nothing is dropped, closed or written")
 
 
+class ArqTxModeStartup(Base):
+    def test_invalid_mode_is_refused_at_start(self):
+        self.conf(**{"s5066-tx-mode": "4800S"})
+        p = self.run_tool("run")
+        self.assertEqual(p.returncode, gale_rx.EXIT_REFUSED, p.stderr)
+        self.assertIn("s5066-tx-mode: mode must be empty or one of", p.stderr)
+        for mode in gale_rx.arq_ctl.appa_tx.MODES:
+            self.assertIn(mode, p.stderr)
+
+
 class ArqRadio(unittest.TestCase):
     """The 5066 node's transmissions on the radio (tools/arq_ctl.py RadioAir), the controller's side: each one ordered
     as an ALE frame is, under the link's claim, through the frame checks; its end back to the air; and the D_PDUs
@@ -8770,6 +8960,44 @@ class ArqRadio(unittest.TestCase):
         r.ale = Ale()
         r.claims = {}
         return r
+
+    def test_arq_refusal_in_journal(self):
+        import contextlib
+        import io
+
+        r = self.runner(unit=True)
+        table = {"service": "private-service", "keying": {"max_key_s": 30}}
+        # 218 bytes plus 110A EOM and flush need six long blocks at 75 bps.
+        why = r.unit_key_refusal(table, 4.8 + 6 * 4.8 + 0.4)
+        self.assertIn("max_key_s", why)
+        journal = io.StringIO()
+        with tempfile.TemporaryDirectory() as root, contextlib.redirect_stderr(journal):
+            r.log = gale_rx.Log(os.path.join(root, "events"))
+            m = gale_rx.arq_ctl.Manager(r)
+            m.radio_done({"frames": []}, None, False, why)
+        self.assertIn("arq-refused why_code=max_key_s burst_s=34.0 limit_s=30", journal.getvalue())
+        self.assertNotIn(table["service"], journal.getvalue())
+
+    def test_fixed_mode_request_and_readback(self):
+        r = self.runner()
+        r.scan = None
+        r.conf["s5066-tx-mode"] = "1200S"
+        r.arq = gale_rx.arq_ctl.Manager(r)
+
+        def set_mode(mode):
+            return r.control_answer({"cmd": "arq_tx_mode", "mode": mode})
+
+        self.assertEqual(set_mode("600L"), {"ok": True, "tx_mode": {"setting": "600L", "from": "request"}})
+        for mode in ("4800S", [], None):
+            reply = set_mode(mode)
+            self.assertFalse(reply["ok"])
+            for allowed in gale_rx.arq_ctl.appa_tx.MODES:
+                self.assertIn(allowed, reply["reason"])
+            self.assertEqual(r.arq.tx_mode_view(), {"setting": "600L", "from": "request"})
+        self.assertEqual(set_mode(""), {"ok": True, "tx_mode": {"setting": "1200S", "from": "conf"}})
+        set_mode("300L")
+        r.arq = gale_rx.arq_ctl.Manager(r)
+        self.assertEqual(r.arq.tx_mode_view(), {"setting": "1200S", "from": "conf"})
 
     def test_ordered_under_the_link_claim_local_or_the_ale_grant(self):
         r = self.runner()
@@ -9035,17 +9263,18 @@ class ArqRadio(unittest.TestCase):
         r.sis = types.SimpleNamespace(why=None, services=lambda: [SVC_A], indicate=lambda *a: up.append(a) or 1)
         r.sis_why, r.ale = "", None
         heard = []
-        r.arq = types.SimpleNamespace(heard_burst=lambda radio, data, t: heard.append((radio, data, t)) or
+        r.arq = types.SimpleNamespace(heard_burst=lambda radio, data, t, rate, q: heard.append((radio, data, t, rate, q)) or
                                       data.startswith(b"\x90\xeb"))
-        m = {"radio": "r1", "burst": 1, "waveform": "110A", "carrier_sample_utc": 1795993000.0}
+        m = {"radio": "r1", "burst": 1, "waveform": "110A", "carrier_sample_utc": 1795993000.0,
+             "rate": 600, "quality_db": 6.25}
         b64 = lambda d: base64.b64encode(d).decode()  # noqa: E731
         self.assertEqual(r.live_burst(dict(m, data_b64=b64(b"\x90\xeb5066"))), (True, None))
-        self.assertEqual((up, heard[-1]), ([], ("r1", b"\x90\xeb5066", 1795993000.0)))
+        self.assertEqual((up, heard[-1]), ([], ("r1", b"\x90\xeb5066", 1795993000.0, 600, 6.25)))
         self.assertEqual(r.events[-1][1].get("to"), "5066 node")
         self.assertEqual(r.live_burst(dict(m, data_b64=b64(b"ZCZC 1\r\nNNNN\r\n")))[0], True)
         self.assertEqual(len(up), 1, "an ordinary burst goes to the core as before")
         # issue #96: the controller withholds a burst with the sync that did not deframe: never the core's, and logged
-        r.arq = types.SimpleNamespace(heard_burst=lambda radio, data, t: "withheld")
+        r.arq = types.SimpleNamespace(heard_burst=lambda radio, data, t, rate, q: "withheld")
         self.assertEqual(r.live_burst(dict(m, data_b64=b64(b"\x90\xebnot a header"))), (True, None))
         self.assertEqual(len(up), 1, "withheld from the core")
         ev, kw = r.events[-1]
@@ -9204,6 +9433,40 @@ class Heard(unittest.TestCase):
     def send(self, r, data=b"ZCZC 1\r\nNNNN\r\n", **over):
         return r.live_burst(dict(self.MSG, data_b64=base64.b64encode(data).decode(), **over))
 
+    def test_appendix_d_reaches_sis_with_preamble_mode(self):
+        data = b"Appendix D test"
+        received = []
+        r = self.runner(lambda _, svc, sap, payload: received.append((svc, sap, payload)) or 1)
+        r.arq = types.SimpleNamespace(heard_burst=lambda *args: self.fail("Appendix D payload entered 5066"))
+        msg = dict(self.MSG, waveform="110D", mode="D7M", rate=4800, bf=9216, complete=True,
+                   modem_verdict="accepted", data_b64=base64.b64encode(data).decode())
+        self.assertEqual(r.live_burst(msg), (True, None))
+        self.assertEqual(received, [(SVC_A, 13, data)])
+        self.assertEqual((r.heard[0]["waveform"], r.heard[0]["mode"], r.heard[0]["interleave"]),
+                         ("110D", "D7M", "M"))
+
+    def test_appendix_c_reaches_sis_with_preamble_mode(self):
+        data = b"Appendix C test"
+        received = []
+        r = self.runner(lambda _, svc, sap, payload: received.append((svc, sap, payload)) or 1)
+        r.arq = types.SimpleNamespace(heard_burst=lambda *args: self.fail("Appendix C payload entered 5066"))
+        msg = dict(self.MSG, waveform="110B-AppC", mode="C3200VL", rate=3200, bf=None, complete=True,
+                   modem_verdict="accepted", data_b64=base64.b64encode(data).decode())
+        self.assertEqual(r.live_burst(msg), (True, None))
+        self.assertEqual(received, [(SVC_A, 13, data)])
+        heard = r.heard[0]
+        self.assertEqual((heard["waveform"], heard["mode"], heard["rate_bps"], heard["interleave"]),
+                         ("110B-AppC", "C3200VL", 3200, "VL"))
+        self.assertEqual(r.recorded_evidence[-1]["why"], "decoded live with Appendix C EOM")
+
+    def test_harris_preamble_mode_reaches_heard_list(self):
+        for rate in (600, 1200):
+            with self.subTest(rate=rate):
+                r = self.runner(lambda *args: 1)
+                mode = f"{rate}H"
+                self.assertEqual(self.send(r, rate=rate, bf=rate * 3 // 5, mode=mode), (True, None))
+                self.assertEqual((r.heard[0]["mode"], r.heard[0]["interleave"]), (mode, "S"))
+
     def test_the_entry(self):
         r = self.runner(lambda r, svc, sap, data: 1)
         data = b"ZCZC 1\r\nNNNN\r\n"
@@ -9221,11 +9484,17 @@ class Heard(unittest.TestCase):
             with self.subTest(verdict=verdict):
                 r = self.runner(lambda *args: self.fail("untrusted modem output reached SIS"))
                 r.recent_payload_copies, r.sends = [], {}
+                lost = []
                 r.arq = types.SimpleNamespace(
-                    heard_burst=lambda *args: self.fail("untrusted modem output reached ARQ"))
+                    heard_burst=lambda *args: self.fail("untrusted modem output reached ARQ"),
+                    live_carrier=lambda *args, **kw: lost.append((args, kw)))
                 ok, why = self.send(r, complete=True, modem_verdict=verdict)
                 self.assertFalse(ok)
                 self.assertIn(verdict, why)
+                if verdict in ("quality-rejected", "decode-failed"):
+                    self.assertEqual(lost, [(("r1", False), {"failed": True, "rate": 600})])
+                else:
+                    self.assertEqual(lost, [])
                 self.assertEqual(r.heard, [])
                 self.assertEqual(r.events[-1][0], "live-burst")
                 self.assertEqual(r.events[-1][1]["why"], why)
@@ -9473,6 +9742,25 @@ class BurstSeam(unittest.TestCase):
             with self.assertRaises(gale_rx.BurstError, msg=repr(bad)):
                 r.keyer_order(dict(s, wav_sha256=bad), {"claim": "C-0001"})
 
+    def test_appendix_d_builder_calls_gale_tx_with_110d(self):
+        self.check_builder_waveform("110d", "D7S")
+
+    def test_appendix_c_builder_calls_gale_tx_with_110b_appc(self):
+        self.check_builder_waveform("110b-appc", "C3200L")
+
+    def check_builder_waveform(self, waveform, mode):
+        with tempfile.TemporaryDirectory() as d:
+            tx = os.path.join(d, "tx.py")
+            write(tx, f"""
+import sys
+assert sys.argv[1:5] == ["--waveform", {waveform!r}, "--mode", {mode!r}]
+with open(sys.argv[-1], "wb") as out:
+    out.write(b"RIFF")
+""", 0o644)
+            wav = os.path.join(d, "burst.wav")
+            gale_rx.build_burst_110a(b"frame", wav, {"gale-tx": tx, "waveform-mode": mode})
+            self.assertEqual(pathlib.Path(wav).read_bytes(), b"RIFF")
+
     def test_the_real_builder_runs_gale_tx(self):
         d = tempfile.mkdtemp(prefix="seam-")
         self.addCleanup(shutil.rmtree, d, True)
@@ -9547,7 +9835,7 @@ class FakeScanner:
             daemon_threads = True
 
         self.server = S(path, H)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, args=(SERVER_POLL_S,), daemon=True).start()
 
     def plan_services(self, name):
         try:
@@ -10312,7 +10600,7 @@ class WwvHold(unittest.TestCase):
         r.__dict__.update({k: v for k, v in vars(self.r).items()})
         r.stop, r.scan, r.arq, r.ale, r.sends, r.sis, r.live = True, None, arq, None, {}, None, None
         r.control, r.rec, r.others, r.refresher, r.mover, r.mover_paused = None, None, [], None, None, False
-        r.frozen = "gale-rx-decode"
+        r.frozen, r.audio = "gale-rx-decode", None  # a Runner without audio setup (#188: run_loop reads self.audio)
         write(self.state, "frozen\n")
         handlers = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
         self.addCleanup(lambda: [signal.signal(s, h) for s, h in handlers.items()])
@@ -10855,6 +11143,76 @@ class AleOutcomes(unittest.TestCase):
         m.on_line("LINKED BENCH2 caller rx=31/31 tx=31/31 aqc_resource=15")
         self.assertEqual(m.linked_view()[0]["aqc_resource"], 15)
         self.assertEqual(m.view()["last"][0]["aqc_resource"], 15)
+    def test_poll_reports_measurements_and_releases_without_creating_a_traffic_link(self):
+        m, r, claims = self.manager()
+        r.conf["ale-lqa-poll"] = "yes"
+        m.scan_call_ms = lambda svc: 0
+        released = []
+        r.release = lambda c, why: released.append(c["claim"])
+        claim = {"claim": "C-8", "to": "PEER", "service": SVC_A, "kind": "operator", "owner": "core",
+                 "ale": "start", "ale_channel": "bench", "caller": True, "lqa_poll": True}
+        r.claims["ft897d"] = claims["C-8"] = claim
+        m.claims(0)
+        self.assertEqual(m.proc.sent, ["POLL PEER"])
+        m.on_line("POLLED PEER caller rx=3/24 tx=2/25")
+        self.assertEqual(released, ["C-8"])
+        self.assertEqual(m.lqa_memory[SVC_A, "PEER", "bench"][1], ((3, 24), (2, 25)))
+        stored = m.view()["lqa"]
+        self.assertEqual([(e["service"], e["to"], e["channel"], e["rx"], e["tx"]) for e in stored],
+                         [(SVC_A, "PEER", "bench", {"ber": 3, "sinad": 24}, {"ber": 2, "sinad": 25})])
+        self.assertEqual(m.linked_view(), [])
+        self.assertEqual(m.view()["last"][0]["result"], "polled")
+
+    def test_recent_bilateral_lqa_selects_an_eligible_channel_and_honors_a_pick(self):
+        m, r, claims = self.manager()
+        now = [100.0]
+        m.clock = lambda: now[0]
+        r.conf["ale-lqa-max-age-s"] = "30"
+        records = {label: {"service": SVC_A, "label": label} for label in ("park", "better", "weak", "blocked")}
+        r.chans = {label: [row] for label, row in records.items()}
+        r.tables = {SVC_A: {}}
+        r.send_channel = lambda svc: "park"
+        r.channel_of = lambda svc, label: (records[label], None)
+        r.table_refusal = lambda table, row, control: "outside service" if row["label"] == "blocked" else None
+        r.pick_radio = lambda row: ("ft897d", None)
+        r.tuner_busy = lambda: False
+        tuned = []
+        r.claim_tune = lambda claim, row: tuned.append(row["label"])
+        claim = {"claim": "C-7", "to": "PEER", "service": SVC_A, "kind": "operator", "owner": "core",
+                 "ale": "linking", "radio": "ft897d"}
+        r.claims["ft897d"] = claims["C-7"] = claim
+
+        for label, rx, tx in (("park", "0/29", "31/31"), ("weak", "9/20", "8/22"),
+                              ("better", "3/24", "2/25"), ("blocked", "0/30", "0/30")):
+            claim["ale_channel"] = label
+            m.on_line(f"LINKED PEER caller rx={rx} tx={tx}")
+        r.ale = m
+        r.service_table = lambda req: r.tables[req["service"]]
+        r.tables[SVC_A]["service"] = SVC_A
+        m.claim_refusal = lambda *args: None
+        query = {"service": SVC_A, "to": "PEER"}
+        self.assertEqual(gale_rx.Runner.req_ale_lqa_channel(r, query),
+                         {"ok": True, "channel": "better", "ranked": True})
+        self.assertEqual(tuned, [])
+        m.set_up(claim)
+        self.assertEqual(tuned[-1], "better")
+
+        claim["channel"] = "weak"
+        m.set_up(claim)
+        self.assertEqual(tuned[-1], "weak")
+        claim.pop("channel")
+
+        claim.update(ale_channel="better", ale="linking")
+        m.on_line("FAILED PEER no response (2 calls)")
+        self.assertIn({"service": SVC_A, "to": "PEER", "channel": "better", "age_s": 0, "failed": True}, m.view()["lqa"])
+        m.set_up(claim)
+        self.assertEqual(tuned[-1], "weak")
+        now[0] += 31
+        self.assertEqual(m.view()["lqa"], [])  # older than ale-lqa-max-age-s: the ranking ignores them, the view leaves them out
+        m.set_up(claim)
+        self.assertEqual(tuned[-1], "park")
+        self.assertEqual(gale_rx.Runner.req_ale_lqa_channel(r, query),
+                         {"ok": True, "channel": "park", "ranked": False})
 
     def test_radio_head_key_orders_mark_the_2g_level_detector_until_completion(self):
         m, r, _ = self.manager()
@@ -11738,6 +12096,26 @@ class FlushCpuAccounting(unittest.TestCase):
             if p.poll() is None:
                 p.kill()
                 p.wait()
+
+
+# Keep the cases and shared fixtures here. Each manifest entry runs its
+# own classes so the long real-time fixtures can run in separate processes.
+TEST_PARTS = {
+    "ale_link": ("AleLinkBase", "AleLinkControl", "ScanCue", "AleOutcomes", "AleTiming"),
+    "controller": ("Controller", "StepsOnScreen", "ScannerUnder", "ServicesOnWithoutScanner",
+                   "ChannelTableOfRecord", "ChannelsReload", "WwvHold", "UnitArqGate", "UnitAleGrant"),
+    "recorder": ("Recorder",),
+    "store": ("Store", "Settled", "MoverHold", "CutEnd", "Overlap"),
+}
+
+
+def load_part(loader, part):
+    return loader.loadTestsFromNames(TEST_PARTS[part], sys.modules[__name__])
+
+
+def load_tests(loader, suite, pattern):
+    moved = {name for group in TEST_PARTS.values() for name in group}
+    return loader.suiteClass(test for cases in suite for test in cases if type(test).__name__ not in moved)
 
 
 if __name__ == "__main__":

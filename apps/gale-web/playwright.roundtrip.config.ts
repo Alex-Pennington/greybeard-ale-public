@@ -15,8 +15,7 @@ export default defineConfig({
   outputDir: 'test-results/roundtrip/playwright',
   use: {
     viewport: { width: 1280, height: 720 },
-    screenshot: 'only-on-failure',
-    trace: 'retain-on-failure',
+    trace: { mode: 'retain-on-failure', screenshots: false },
     ...(process.env.GALE_CHROME ? { launchOptions: { executablePath: process.env.GALE_CHROME } } : {}),
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 720 } } }],

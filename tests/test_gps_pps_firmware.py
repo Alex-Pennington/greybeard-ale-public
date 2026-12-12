@@ -10,20 +10,19 @@
 2. Compiles the sketch for the UNO R4 Minima with arduino-cli, when
    arduino-cli and the arduino:renesas_uno core are installed (else skipped).
 
-Build output goes to build/gps_pps_test/ in the repo (gitignored).
+Build output goes to a temporary directory under TMPDIR.
 """
 import calendar
 import os
 import shutil
 import subprocess
+import tempfile
 import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 FW = os.path.join(REPO, "firmware", "gps_pps_r4")
-BUILD = os.path.join(REPO, "build", "gps_pps_test")
-HARNESS = os.path.join(BUILD, "gps_pps_core_harness")
 
 RMC, GGA, ZDA, OTHER, BAD = 1, 2, 3, 4, 5
 
@@ -47,10 +46,14 @@ def run_harness(cmds):
 
 
 def setUpModule():
+    global BUILD, HARNESS
     gxx = shutil.which("g++")
     if not gxx:
         raise unittest.SkipTest("g++ not found")
-    os.makedirs(BUILD, exist_ok=True)
+    scratch = tempfile.TemporaryDirectory(prefix="gps-pps-firmware-")
+    unittest.addModuleCleanup(scratch.cleanup)
+    BUILD = scratch.name
+    HARNESS = os.path.join(BUILD, "gps_pps_core_harness")
     subprocess.run([gxx, "-std=c++17", "-O1", "-Wall", "-Wextra", "-Werror",
                     "-I", FW, "-o", HARNESS,
                     os.path.join(HERE, "gps_pps_core_harness.cpp")], check=True)
@@ -241,7 +244,7 @@ class FirmwareCompiles(unittest.TestCase):
         cores = subprocess.run([cli, "core", "list"], capture_output=True, text=True).stdout
         if "arduino:renesas_uno" not in cores:
             self.skipTest("arduino:renesas_uno core not installed")
-        out = os.path.join(REPO, "build", "gps_pps_r4")
+        out = os.path.join(BUILD, "gps_pps_r4")
         r = subprocess.run([cli, "compile", "--fqbn", "arduino:renesas_uno:minima",
                             "--warnings", "all", "--build-path", out, FW],
                            capture_output=True, text=True)

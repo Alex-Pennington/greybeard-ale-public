@@ -25,7 +25,7 @@ describe('DIRECT in calls.ts', () => {
     const msg = Object.entries(DIRECT).filter(([, v]) => v.files.includes('screens/msg/direct.ts' as never));
     // 80f5721: report_export (MSG-REPORTS e) joins export; the scanner's hold and release are RADIO's.
     expect(msg.map(([k]) => k).sort()).toEqual(['correct', 'export', 'hold', 'mark', 'qsl', 'report_export', 'tag']);
-    expect(Object.keys(DIRECT).filter((k) => !msg.some(([m]) => m === k)).sort()).toEqual(['bbs_set', 'route_move', 'scanner_hold', 'scanner_release', 'tuner_antenna', 'tuner_bypass', 'tuner_recall']);
+    expect(Object.keys(DIRECT).filter((k) => !msg.some(([m]) => m === k)).sort()).toEqual(['audio_set', 'bbs_set', 'route_move', 'scanner_hold', 'scanner_release', 'tuner_antenna', 'tuner_bypass', 'tuner_recall']);
     for (const [k, v] of msg) {
       expect(v.why, k).toMatch(/^queues, keys and deletes nothing; reversible/);
       expect(v.files, k).toEqual(['screens/msg/direct.ts']);

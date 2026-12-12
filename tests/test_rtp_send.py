@@ -11,11 +11,11 @@ with TTL 0, so it stays on this host. No sound card is opened.
 import json
 import os
 import select
-import shutil
 import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -25,6 +25,7 @@ TOOLS = os.path.join(HERE, "..", "tools")
 sys.path.insert(0, TOOLS)
 import live_110a as L  # noqa: E402
 import rtp_send as S  # noqa: E402
+from m4_measure import free_base  # noqa: E402
 
 GROUP = "239.192.85.252"
 
@@ -54,22 +55,20 @@ class Codec(unittest.TestCase):
 
 
 class Send(unittest.TestCase):
-    PORT = 15030
-
     def setUp(self):
-        self.work = os.path.join(HERE, ".rtp-send-work")
-        shutil.rmtree(self.work, ignore_errors=True)
-        os.makedirs(self.work, mode=0o700)
-        self.addCleanup(shutil.rmtree, self.work, True)
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.work = scratch.name
         self.raw = os.path.join(self.work, "in.raw")
         self.n = 48000 * 2                      # 2 s of audio, sample i = i % 1000
         with open(self.raw, "wb") as f:
             f.write(struct.pack("<%dh" % self.n, *[i % 1000 for i in range(self.n)]))
 
     def test_stream_overrun_and_the_capture_child(self):
-        rtp, rtcp = join(self.PORT)
+        port = free_base(2, socket.SOCK_DGRAM)
+        rtp, rtcp = join(port)
         cat = subprocess.Popen([sys.executable, "-I", os.path.join(TOOLS, "live_110a.py"), "cat", "--group", GROUP,
-                                "--port", str(self.PORT), "--silence-s", "2"],
+                                "--port", str(port), "--silence-s", "2"],
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         pkts, srs, done = [], [], []
 
@@ -82,7 +81,7 @@ class Send(unittest.TestCase):
         reader.start()
         time.sleep(0.4)
         snd = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "rtp_send.py"), "--input", self.raw,
-                              "--group", GROUP, "--port", str(self.PORT), "--test-xrun-at", "50",
+                              "--group", GROUP, "--port", str(port), "--test-xrun-at", "50",
                               "--test-xrun-frames", "4800", "--status", os.path.join(self.work, "st.json")],
                              capture_output=True, text=True, timeout=30)
         out, err = cat.communicate(timeout=10)
@@ -119,15 +118,15 @@ class ReadFailures(unittest.TestCase):
     def test_a_capture_that_never_starts_ends_the_sender(self):
         # Gangleri, 2026-11-30: with the whole-buffer start threshold every read failed and nothing
         # was sent or said. Now the failures are logged, nothing is sent, and the sender exits 4.
-        work = os.path.join(HERE, ".rtp-send-fail")
-        os.makedirs(work, mode=0o700, exist_ok=True)
-        self.addCleanup(shutil.rmtree, work, True)
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        work = scratch.name
         raw = os.path.join(work, "in.raw")
         with open(raw, "wb") as f:
             f.write(bytes(96000))
         st = os.path.join(work, "st.json")
         p = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "rtp_send.py"), "--input", raw, "--group", GROUP,
-                            "--port", "15060", "--test-fail-reads", "--status", st],
+                            "--port", str(free_base(2, socket.SOCK_DGRAM)), "--test-fail-reads", "--status", st],
                            capture_output=True, text=True, timeout=30)
         self.assertEqual(p.returncode, 4, p.stderr)
         self.assertIn('"event": "rtp-send-read-failed"', p.stderr)

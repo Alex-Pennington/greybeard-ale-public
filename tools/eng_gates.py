@@ -14,7 +14,7 @@ key(station, wav, label, scratch) applies every gate, in this order, then keys o
                 service's table (services.key_refusal) allows a data key there; on Har the Pi's
                 authorised list as well, at the send
   max key time  min(the table's max_key_s, gale-key's host-file max-key-s, MAX_KEY_CAP_S); on Har also
-                the Pi's TX_MAX_SECONDS. The WAV plus KEY_MARGIN_S must fit.
+                the Pi's TX_MAX_SECONDS. With max-key-s = off only the Pi's limit remains.
   hourly cap    Gangleri: key-up records in gale-key's own keylog, gale-key's cap and the service's;
                 Har: gale-rx's UNIT_KEYS_FILE, the table's keys_per_hour. None on Gangleri with gale-key's
                 key-per-hour = off, none on Har with gale-rx.conf's key-per-hour = off (the dev stations)
@@ -196,6 +196,8 @@ def _gates(station, wav, label):
     rate, x = station.samples(rate, x)
     seconds = x.size / rate
     max_key_s = station.max_key_s(table)
+    if max_key_s is None:
+        max_key_s = seconds + gale_key.KEY_MARGIN_S  # playback deadline with max-key-s = off
     time_gate(seconds, max_key_s)
     peak = level_gate(x)
     station.cap(table, time.time())
@@ -288,7 +290,7 @@ class Gangleri(Station):
         return gale_key.OUT_RATE, gale_key.to_out_rate(rate, x)
 
     def max_key_s(self, table):
-        return min(float(table["keying"]["max_key_s"]), self.hc.max_key_s, gale_key.MAX_KEY_CAP_S)
+        return gale_key.Service.max_key_s(self.hc, table)
 
     def cap(self, table, now):
         why = gale_key.keylog_refusal(self.log_path)
@@ -417,8 +419,10 @@ class Har(Station):
         return rate, x
 
     def max_key_s(self, table):
+        if self.rx.load_conf(self.pdir).get("max-key-s") == "off":
+            return self.tx_max_s
         m = min(float(table["keying"]["max_key_s"]), gale_key.MAX_KEY_CAP_S, self.tx_max_s)
-        return min(m, self.hc.max_key_s) if self.hc is not None else m
+        return min(m, self.hc.max_key_s) if self.hc is not None and self.hc.max_key_s is not None else m
 
     def times(self, now):
         return [(t, s) for t, s in self.rx.read_unit_keys(self.keys_path) if 0 <= now - t < 3600]

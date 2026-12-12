@@ -14,17 +14,24 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 TOOL = os.path.join(REPO, "tools", "gps_pps.py")
-BUILD = os.path.join(REPO, "build", "gps_pps_test")
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(REPO, "tools"))
 
 from sim_gps_pps_device import SimDevice  # noqa: E402
 import gps_pps  # noqa: E402
+
+
+def setUpModule():
+    global BUILD
+    scratch = tempfile.TemporaryDirectory(prefix="gps-pps-host-")
+    unittest.addModuleCleanup(scratch.cleanup)
+    BUILD = scratch.name
 
 
 def run_tool(dev, name, seconds=18, extra=()):

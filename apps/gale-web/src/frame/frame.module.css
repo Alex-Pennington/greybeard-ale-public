@@ -607,6 +607,34 @@ select.input option {
   padding: 0.3em 1ch;
 }
 
+/* GUIDE Ask (#167): each turn is the question (accent, bold, its own line), then the help's answer indented under "Help:";
+   a blank line and a thin rule in the border colour sit between turns. Text only. */
+.askTurn + .askTurn {
+  margin-top: 1em;
+  padding-top: 1em;
+  border-top: 1px solid var(--line);
+}
+
+.askQuestion {
+  margin: 0;
+  color: var(--bright);
+  font-weight: 700;
+}
+
+.askHelp {
+  margin: 0.4em 0 0;
+  color: var(--fg);
+  font-weight: 700;
+}
+
+.askAnswer p {
+  margin: 0;
+}
+
+.askAnswer > :not(.askHelp) {
+  padding-left: 2ch;
+}
+
 .panel {
   border: 1px solid var(--fg);
   padding: 0.4em 1ch;
@@ -786,4 +814,34 @@ select.input option {
 
 .arrived .arrivedLabel {
   color: var(--dim);
+}
+
+/* GUIDE's answer outlines (frame/help-marks.tsx): over the page, on each named element's own box, in the
+   look's colours so every theme shows them. Nothing under them takes a click. */
+.helpMarks {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+}
+
+.helpOutline {
+  position: fixed;
+  box-sizing: border-box;
+  border: 3px solid var(--magenta);
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px var(--bg);
+}
+
+.helpStep {
+  position: absolute;
+  top: -1.4em;
+  left: -3px;
+  min-width: 1.6em;
+  padding: 0 0.4em;
+  text-align: center;
+  font-weight: 700;
+  color: var(--bg);
+  background: var(--bright);
+  border: 1px solid var(--magenta);
 }

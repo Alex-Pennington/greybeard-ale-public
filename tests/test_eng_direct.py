@@ -229,9 +229,10 @@ class Session(T):
                 self.assertEqual(ed.main([c], env=self.env), 0)
             self.assertEqual(ed.main(["e4", "--since", "2026-12-04T18:00Z"], env=self.env), 0)
         self.assertEqual([a[0].rsplit("/", 1)[1] for a in seen],
-                         ["radio_identify.py", "radio_frontend.py", "ldg_tuner_walk.py", "ldg_tune_walk.py",
-                          "rx_passband.py"])
-        self.assertEqual([a[1:] for a in seen], [["--cat"], ["--cat", "--raw"], ["--take-over"], ["--take-over"],
+                         ["radio_identify.py", "radio_frontend.py", "ldg_tuner_walk.py", "tuner_primitive.py",
+                          "ldg_tune_walk.py", "rx_passband.py"])
+        self.assertEqual([a[1:] for a in seen], [["--cat"], ["--cat", "--raw"], ["--take-over"],
+                                                 ["live", "--take-over"], ["--take-over"],
                                                  ["--since", "2026-12-04T18:00Z"]])
 
     def test_e1_sends_the_card_s_stream_itself_where_the_take_over_stops_the_sender(self):
@@ -908,6 +909,20 @@ class E15(T):
             self.assertIn("e15-send runs on Har or Gangleri", self.records()[-1]["reason"])
             self.assertEqual(len(keyed), 1)
 
+    def test_send_builds_its_station_with_make_station_s_real_signature(self):
+        self.s.station = "har"
+        st = types.SimpleNamespace(tx_max_s=120.0, last={"tx": {"ptt_on": "2026-01-01T00:00:10.000Z"}},
+                                   max_key_s=lambda table: 30.0, services_dir=None, channels_dir=None,
+                                   owner_uid=os.getuid())
+        with unittest.mock.patch.object(ed, "station_cat", lambda: ({}, {}, "x", self.row)), \
+                unittest.mock.patch.object(ed, "read_dial", lambda c, r: 1), \
+                unittest.mock.patch.object(ed, "channel_at", lambda c, hz: ("TEST2B", 1)), \
+                unittest.mock.patch.object(ed, "make_station", lambda session, conf=None: st), \
+                unittest.mock.patch.object(ed.eng_gates, "bench_gate", lambda *args: ({"service": "amateur"}, {})), \
+                unittest.mock.patch.object(ed.eng_gates, "key", lambda *a: (0, "played")), \
+                unittest.mock.patch.object(ed, "chrony_offset", lambda: 0.001):
+            self.assertEqual(ed.c_e15_send(self.s, None, stdin=Pipe("go")), 0, self.text())
+
     def test_gangleri_keys_for_the_cross_station_coupling_its_longest_key_as_tx_max(self):
         self.s.station = "gangleri"
         keyed = []
@@ -1001,7 +1016,7 @@ class E15Own(T):
         import iq_leak
         st = types.SimpleNamespace(tx_max_s=120.0, last=None, max_key_s=lambda table: 30.0,
                                    services_dir=None, channels_dir=None, owner_uid=None)
-        for target, name, value in ((ed, "make_station", lambda *a, **k: st),
+        for target, name, value in ((ed, "make_station", lambda session, conf=None: st),
                                     (ed.eng_gates, "bench_gate", lambda *_: ({}, {})),
                                     (iq_leak, "main", lambda argv: self.seen.append(argv) or 0),
                                     (sys.modules[__name__], "T0", ed.parse_pi_utc("2027-01-15T08:00:00.000Z"))):

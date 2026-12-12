@@ -25,6 +25,11 @@ it, with radio `ft897d`.
 
 The recorder is not in this path. It still records the loopback for nets and debug, as before.
 
+Appendix C receives the same PCM on a worker pipe into `appc_rx --stream-48k`.
+The decoder equalizes frames and decodes interleaver blocks as they arrive. It
+reports each accepted burst at EOM with the first sync and end sample times,
+including transmissions longer than 120 seconds.
+
 ## The indication's fields: a departure
 
 A bare 110A burst carries no 5066 header, so there is no SAP or address of the sender to report.

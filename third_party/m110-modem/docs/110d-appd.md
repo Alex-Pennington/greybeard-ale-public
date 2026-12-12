@@ -14,6 +14,10 @@ checks (WID 1-13)"). The symbol-timing loop's update gate is now sized from the 
 too, and the frequency loop's gate stays at 0.3 (see "Tracking gates (WID 1-13)"). The sections
 below it hold the detail and the full measured tables.
 
+For later #23 results, see [WID 0 on ITU Poor (#23)](#wid-0-on-itu-poor-23),
+[WID 0 BER bench](#wid-0-ber-bench) and
+[WID 1 full-duration synthetic BER runs](#wid-1-full-duration-synthetic-ber-runs).
+
 ### T6 summary (`feat/m110-t6-110d`, 2026-11-28)
 
 - **Score.** Fading at 10 seeds 367 to 389 of 400; default 109 to 110 of 110; held-out fading
@@ -28,12 +32,11 @@ below it hold the detail and the full measured tables.
   extra message at 48 kHz and inside 1 h of noise at 8 kHz; WID 0 AWGN 10/10 at -6 dB; both
   selftests pass; `ctest` 41/56 with the same 15 failures as at `dd4b58a`. Not run:
   `stream.py --pace 1`.
-- **Left open.** WID 0 on ITU Poor at -1 dB, its Table D-LXIV value: 2/10, 7/20 held out, not
-  traced further. Held-out WID 10 Poor cells at 17-18 of 20. WID 10 on ITU good @30 (8/10) is
+- **Left open.** Held-out WID 10 Poor cells at 17-18 of 20. (WID 0 on ITU Poor at -1 dB, open
+  here at 2/10 and 7/20, now meets its Table D-LXIV requirement: "WID 0 on ITU Poor (#23)".) WID 10 on ITU good @30 (8/10) is
   the equaliser limit on a slow notch, not a Table D-LXIV cell. static-wid2 on WID 7, 10 and
   13 is outside Table D-LXV's pairing.
-- **Next** (greybeard-ale #23). Trace the WID 0 Poor -1 dB misses first, then the remaining held-out WID 10 Poor
-  seeds.
+- **Next** (greybeard-ale #23). The remaining held-out WID 10 Poor seeds.
 
 ### State of the receiver
 
@@ -196,8 +199,9 @@ pre-equaliser one-tap path.
   probe carries a residual frequency error (above). Placement of the strongest delay is
   constrained; weak taps are not.
 - WID 0 has no equaliser (it has no probes); a RAKE over chip delays -7 to +7 takes its
-  place. On Poor it passes 10/10 at 30 dB and 2/10 at the Table D-LXIV Poor value (-1 dB),
-  7/20 on held-out seeds 11-30. What fails at -1 dB was not traced further.
+  place. A Short burst at -1 dB Poor still loses a block when one fade covers the block's
+  0.53 s ("WID 0 on ITU Poor (#23)"). The Long interleaver, which Table D-LXIV specifies, has
+  no such loss in 10 hours measured.
 - WID 0 below -6 dB: the misses at -7 to -9 dB are preamble reads (a wrong or missing
   down-count, a failed WID checksum), not payload. The count and WID are decided per
   super-frame, uncoded; a joint decision across super-frames was not tried.
@@ -223,13 +227,10 @@ pre-equaliser one-tap path.
 
 1. 256QAM (WID 12) through a 300 Hz low edge: 300-2700 Hz takes its EVM from -53.9 to
    -23.7 dB (measured). The cause was not investigated.
-2. WID 0 on Poor at -1 dB (2/10, 7/20 held out, with the RAKE): not traced further. Holding
-   one weak block instead of ending the decode at it moved no fading cell at seeds 1-30
-   (tried, not kept).
-3. A BER-style measurement (long runs, LONG interleaver) to compare with Table D-LXIV
-   properly.
-4. K=9 coding.
-5. Streaming: the re-run interval grows with the segment, so a long transmission's block
+2. A BER-style measurement (long runs, LONG interleaver) for the WIDs other than 0, 1 and 10,
+   to compare with Table D-LXIV properly.
+3. K=9 coding.
+4. Streaming: the re-run interval grows with the segment, so a long transmission's block
    comes out up to 0.2 x its length late (3.5 s on a 19 s file, measured). An incremental
    decoder would remove the re-runs.
 
@@ -571,6 +572,164 @@ used to isolate the other impairments:
 | `fading` | good, moderate, Poor at 30 dB; Poor at the file's Table D-LXIV Poor value and +10 dB; Poor with no noise; D.6.4 (Poor, +-75 Hz, 30 dB) |
 | `static` | the three Table D-LXV channels at 50 dB (D.6.2's SNR), each run on every file |
 
+### WID 1 long-interleaver BER smoke test
+
+Run from the modem directory. This generates 15,360 known payload bits with the
+Long interleaver and a 20-super-frame preamble. The fixture and receiver share
+waveform tables, so keep the independent interoperability recordings in the test set.
+
+```sh
+work=$(mktemp -d "$TMPDIR/wid1-ber.XXXXXX")  # TMPDIR outside /tmp
+cmake -S . -B "$work/build" -DCMAKE_BUILD_TYPE=Release
+cmake --build "$work/build" --target wid0_ber_fixture m110d_chan m110d_rx
+"$work/build/wid0_ber_fixture" 1920 13 "$work/clean.wav" "$work/reference.raw" --wid 1
+"$work/build/bin/m110d_chan" --preset poor --seed 1 --snr 3 "$work/clean.wav" "$work/poor.wav"
+python3 test/110d/ber.py --rx "$work/build/bin/m110d_rx" --wav "$work/poor.wav" \
+    --expected "$work/reference.raw" --wid 1 --max-ber 1e-5
+```
+
+At its Table D-LXIV setting of 3 dB, the original receiver stopped early on
+Poor seeds 1–3. The slower WID 1 carrier loop and sustained-probe recovery
+decode all 15,360 payload bits on each of seeds 1–5 with zero bit errors.
+The earlier AWGN smoke test at −3 dB returned zero bit errors on seeds 1–3.
+These captures are shorter than the measurement intervals in D.6.1.
+
+For the frequency-sweep smoke test, generate the impaired capture with
+`--preset poor --seed 1 --snr 24 --sweep 75:3.5:0` and run the same BER
+command. Under this sweep, the old receiver accepted conflicting parity-valid
+down-counts and started off the interleaver grid. The WID 1 receiver now uses
+the final super-frame agreed on by multiple down-counts when there is a unique
+winner. It initializes residual carrier tracking from the first four
+unshifted probes when their combined correlation improves. The short sweep
+test recovered every bit on three seeds each with and without Poor fading.
+
+A 322.66-second fixture with 5,760 payload bytes and payload seed 16
+also passes on Poor channel seed 10. Run the channel simulator at 30 dB
+with `--foff -75` and `--foff 75` for the two fixed offsets, and at 24 dB
+with `--sweep 75:3.5:0` for the sweep. Each case compared 46,080 bits with
+zero errors or missing or extra bits. The first four probes were in a fade
+in this sweep. When those probes supply no reliable correction, WID 1 can
+estimate the carrier over 32 probes if the interleaver has room before its
+first shifted boundary probe.
+
+### WID 1 full-duration synthetic BER runs
+
+Using decoder commit `3e158ef4`, the fixture above with 337,536 payload
+bytes and payload seed 13 produced one 18,017.38-second WAV. The simulator
+applied the Poor preset at 3 dB with channel seed 7. The BER command
+with `--max-ber 1e-5 --timeout 14400` exited 0 with 2,700,288 bits compared,
+zero bit errors, zero missing or extra bits, and the expected WID and
+interleaver.
+
+A second continuous fixture used 67,584 payload bytes and payload seed 14.
+The 3619.94-second WAV used the AWGN preset at −3 dB with channel seed 8.
+The same BER gate exited 0 with 540,672 bits compared, zero bit errors, zero
+missing or extra bits, and the expected WID and interleaver. Both fixtures
+share waveform tables with the decoder. Re-decoding the same two recordings
+on `55ce6048`, after adding recovery from a faded opening probe group,
+produced the same bit counts and zero errors in both runs.
+
+### WID 10 long-interleaver BER smoke test
+
+The fixture also supports `--wid 10`. From the modem directory, use the
+same build commands as the WID 1 smoke test and generate 18,432 payload
+bytes with seed 19.
+
+```sh
+"$work/build/wid0_ber_fixture" 18432 19 "$work/clean10.wav" "$work/reference10.raw" --wid 10
+"$work/build/bin/m110d_chan" --preset poor --seed 2 --snr 31 "$work/clean10.wav" "$work/poor10.wav"
+python3 test/110d/ber.py --rx "$work/build/bin/m110d_rx" --wav "$work/poor10.wav" \
+    --expected "$work/reference10.raw" --wid 10 --max-ber 1e-5
+```
+
+Decoder `de669e3a` compared all 147,456 bits. AWGN at 21 dB on seeds 1–3
+and Poor at 31 dB on seeds 1 and 3 gave zero errors. Poor seed 2 returned
+89 errors (BER about 6.04e-4, exit 1). The fixture and decoder share
+waveform tables, and the captures are shorter than the D.6.1 intervals.
+
+### WID 10 long-interleaver one-hour AWGN check
+
+Using fixture and decoder source `8aa4c7f3`, the commands above with
+4,322,304 payload bytes, payload seed 20, and `--preset awgn --seed 4 --snr 21`
+produced a 3,614.813-second capture. At `--max-ber 1e-5 --timeout 3600`,
+the comparison reported 34,578,432 bits, zero errors, zero missing or extra
+bits, and the expected WID and interleaver (exit 0). This covers the D.6.1
+AWGN duration for one deterministic synthetic capture. The Poor-channel
+smoke failure remains open.
+
+### WID 10 long-interleaver five-hour Poor check
+
+Source `a0fde939` used 21,611,520 payload bytes, payload seed 20, and
+`--preset poor --seed 2 --snr 31`. The simulator produced 18,022.493 seconds
+with zero clipped samples. With `--max-ber 1e-5 --timeout 7200`, the decoder
+reported the expected mode and returned 50,282,496 of the 172,892,160 expected
+bits. A positional comparison counted 19,396,446 disagreements in that
+prefix and 122,609,664 missing bits (exit 1). The prefix disagreement rate
+includes any alignment loss. The full-duration Poor check fails.
+
+A verbose replay of the first 5,600 seconds reproduced the same 682 complete
+blocks and reported no EOM. The equalizer stopped at probe 43,693 when two
+consecutive fits fell below 0.217. Of the following 2,933 fits, 2,110 were below
+the threshold. A separate pre-equalizer trace showed a residual carrier estimate
+of +49.63 Hz at the cutoff, although the simulator applied zero carrier offset.
+The estimate later exceeded 550 Hz in magnitude.
+
+A temporary build reused the WID 1 carrier-loop gains (0.15 proportional and
+0.01 drift) for WID 10 and zeroed the drift term on probes below the existing
+frequency-update gate. The residual estimate stayed within 1.6 Hz after the
+baseline cutoff in the prefix trace. The same build decoded all three short
+WID 10 Long Poor fixtures with zero errors. On the same five-hour capture, the candidate compared all
+172,892,160 bits with 642 errors, zero missing or extra bits, and the expected
+mode (BER 3.7133e-6, exit 0). The production change applies these settings to
+WID 10 Long.
+
+The pushed receiver at `312b9b1a` reproduced the five-hour Poor result
+(642 errors in 172,892,160 bits) and the one-hour AWGN result (zero errors
+in 34,578,432 bits). Both runs used the captures and references above,
+`--max-ber 1e-5 --timeout 7200`, the expected mode, and returned zero
+missing or extra bits (exit 0 for each).
+
+### Short interleaver reproduction of issue #23
+
+Receiver `312b9b1a` ran `channel.py --matrix table --files 1,41 --seeds 30
+--jobs 1 --require-condition "poor @D-LXIV poor"` on the independent test
+set. Both AWGN rows passed 30/30. At the Poor table settings, WID 0
+passed 9/10 on seeds 1–10 and 18/20 on seeds 11–30 (misses 6, 16, 24).
+WID 10 passed 10/10 and 18/20 respectively (misses 12, 22). The Poor
+gate returned 55/60 (exit 1). These counts use the default receiver and
+measure exact Short payload and waveform identification.
+
+Raising the WID 0 Short matched-sample recovery gate from 0.30 to 0.32
+recovered Poor seeds 16 and 24. Their damaged blocks had mean Walsh
+correlations of 0.311 and 0.308. The same table command with `--files 1`
+passed 30/30 AWGN and 29/30 Poor, with no new misses. Seed 6 still
+has 18 wrong bits in one block and keeps the gate at exit 1.
+
+The matched-sample pass now seeds its trellis list from the original soft
+observations, before the decision-directed rescore. It fits the complex
+channel over 20 ms windows and searches one sample either side at the
+48 kHz internal rate. The same WID 0 Short table check passed 30/30 AWGN
+and 30/30 Poor, including seed 6 (exit 0).
+The receiver at `64e03336` also passed all 240 WID 0 Short cases in
+`--matrix fading --files 1 --seeds 30 --jobs 1` (exit 0), including both
+75 Hz offsets, noiseless Poor, and the Good and Moderate profiles.
+
+For WID 10 Short, the recording decoder's existing `--phase-retry` passed
+all 60 cases in the same table matrix with `--files 41` (exit 0). At 31 dB
+Poor, seeds 12 and 22 went from 20 and 83 bit errors respectively to exact
+payloads. The focused recording-worker test passed both cases in its suite
+(exit 0), including exact stored payload checks on five WID 10 Short examples.
+The baseline realtime decode missed seeds 12 and 22.
+
+Realtime now retries up to four nearby timing phases for an uncertain
+WID 10 Short decode with EOM in its first block. Selection requires both
+weighted and unweighted re-encoding agreement to improve. The candidate
+passed all 60 table cases and 233/240 fading cases, including 30/30 at
+31 dB Poor. Replaying the seven remaining misses against the baseline
+confirmed that they predate the change. The repository build passed
+the focused streaming and recorded-worker suite (2/2, exit 0); the new
+streaming assertion failed on the baseline (exit 1).
+
 ### Standard performance targets
 
 Table D-LXIV gives the average SNR in 3 kHz for a coded BER of 1.0E-5. It applies with the
@@ -585,6 +744,123 @@ bits), with a 3-super-frame preamble. Each file carries 3 s of silence around th
 (test-set README). It is not a BER measurement and is not
 comparable with these targets one for one. The matrix shows where a receiver breaks, and
 whether a change moves that point.
+
+### WID 0 BER bench
+
+The optional `wid0_ber_fixture` target generates deterministic payload bytes and a 3 kHz
+WID 0 WAV using the Long interleaver and a 20-super-frame preamble. The generator shares
+waveform tables with the receiver. Use the independent vectors above for interoperability.
+
+From the modem source directory, the AWGN condition runs as follows. At 75 bit/s,
+33,750 payload bytes provide one hour of data.
+
+```sh
+wid0_build=$(mktemp -d "$TMPDIR/wid0-ber.XXXXXX")  # TMPDIR outside /tmp
+cmake -S . -B "$wid0_build" -DCMAKE_BUILD_TYPE=Release
+cmake --build "$wid0_build" --target wid0_ber_fixture m110d_chan m110d_rx
+"$wid0_build/wid0_ber_fixture" 33750 4551001 "$wid0_build/source.wav" "$wid0_build/reference.raw"
+"$wid0_build/bin/m110d_chan" --snr -6 --seed 4551002 "$wid0_build/source.wav" "$wid0_build/awgn.wav"
+python3 -I test/110d/ber.py --rx "$wid0_build/bin/m110d_rx" --wav "$wid0_build/awgn.wav" \
+  --expected "$wid0_build/reference.raw" --wid 0 --max-ber 1e-5 --timeout 3600
+```
+
+For ITU Poor, generate 168,750 payload bytes for five hours and pass `--preset poor --snr -1`
+to `m110d_chan`. Set the decoder timeout for the bench machine. The BER gate requires the
+expected WID, interleaver, and payload length. It reports wrong, missing, and extra bits
+separately. Shorter runs are diagnostics. Keep the generated WAVs and raw references under
+the bench build directory.
+
+The integrated receiver compared 270,000 bits at −6 dB AWGN and 1,350,000 bits at
+−1 dB ITU Poor. Both gates exited 0 with zero wrong, missing, or extra bits.
+Re-decoding those same 3,607.12-second and 18,007.12-second recordings on
+`e9c29459`, with the Walsh carrier-phase alignment, produced the same result.
+The independent SHORT-interleaver regression exposed a block with five wrong bytes on
+one of the 30 bursts at −1 dB ITU Poor. The same burst exposed the error on the
+stream receiver.
+
+For a sustained frequency check, generate 2,880 payload bytes with seed 17
+(320.08 seconds) and use the Poor preset with channel seed 11. At 30 dB, both
+`--foff -75` and `--foff 75` compared 23,040 bits with zero errors, each
+exiting 0. At 24 dB, `--sweep 75:3.5:0` returned 11,512 wrong bits and
+576 extra bits, exiting 1 on decoder `55ce6048`. The same fade with receiver
+noise disabled still failed. Correcting the header-derived start and refreshing
+the carrier from the final preamble frame alone did not recover the Poor sweep.
+
+The Walsh decoder now removes the tracked carrier rotation from each symbol's
+correlation before averaging its neighbors in the decision-aided pass. WID 0
+also uses the agreeing down-count geometry and refreshes the carrier reference
+when the final super-frame provides a stronger fixed-section match.
+The 320.08-second AWGN and Poor sweep captures at 24 dB recovered all
+23,040 payload bits with zero errors on channel seeds 11 and 12.
+
+The Short decoder can retry a low-correlation block when its final Walsh symbol
+supports the block boundary and the fixed preamble supports a separate path. It
+fits two independent complex gains over short intervals and ranks reconstructed
+codewords against the matched-filter samples. The receiver derives the path
+spacing and block timing from the incoming signal. The fixture's expected payload
+is used by the score runner to check the output.
+
+Run the independent fading regression with the same vector set used for the clean
+interoperability check.
+
+```sh
+python3 -I test/110d/channel.py --rx "$wid0_build/bin/m110d_rx" \
+  --chan "$wid0_build/bin/m110d_chan" --set "$interop_set" \
+  --work "$wid0_build/fading" --matrix fading --files 1 --seeds 30 \
+  --require-condition "poor @D-LXIV poor"
+```
+
+### WID 0 on ITU Poor (#23)
+
+**The requirement.** MIL-STD-188-110D D.6.1 and Table D-LXIV: WID 0 on the "Poor" channel
+(ITU-R F.1487 Mid-Latitude Disturbed: two independent equal-power Rayleigh paths, a fixed
+2 ms apart, 1 Hz two-sigma fading) at an average SNR of -1 dB in 3 kHz, with the Long
+interleaver and a 20-super-frame preamble, shall give a coded BER of no more than 1.0E-5,
+measured for at least 5 hours. The sending and receiving modems here are the same make, so the
+table's extra dB for mismatched filters does not apply.
+
+**What the Short misses were.** Traced on `m110d_rx -v`: in each miss the receiver kept its
+acquisition, WID, carrier and timing. Every block after the bad one decoded right and the EOM
+was found. One Short block (40 bits, 80 coded bits, 0.53 s) came out wrong. On the noiseless
+copy of the same channel realization, that block sits inside a fade of both paths of 9-11 dB
+below the average for its whole 0.53 s. No decoder working within one Short block can recover a
+fade that covers the whole block. The Long interleaver spreads each block over 7.68 s.
+
+**What changed** (`fix/23-appd-wid1-16e1`, taken onto main as `t9/m110-23`): the Short matched-sample
+recovery seeded from the original soft observations, the Walsh carrier-phase alignment of the
+training correlations, and the WID 1 and WID 10 tracking work described in the sections above.
+
+**Measured.** On the outside test set, file 1 (`channel.py --matrix table --files 1 --seeds 30`):
+
+| receiver | AWGN -6 dB | Poor -1 dB, seeds 1-30 |
+|---|---|---|
+| main before this change | 30/30 | 9/30 |
+| this change | 30/30 | 30/30 |
+
+The Table D-LXIV cell itself is measured on m110d_tx's Long, 20-super-frame WID 0. Each
+transmission is 2,813 random bytes (300 s at 75 bit/s) with 2 s of silence around it, put through
+`m110d_chan --preset poor --snr -1` with its own channel seed, and scored by `test/110d/ber.py`.
+Seeds 1-10 ran six transmissions each and seeds 11-30 three each, so each group is 5 hours of
+Poor. The transmissions are split because one 5-hour file needs about 34 GB to decode here
+(m110d_rx holds about 1.9 MB per second of audio).
+
+| seeds | transmissions | bits compared | wrong | missing | extra | BER |
+|---|---|---|---|---|---|---|
+| 1-10 | 60 | 1,350,240 | 0 | 0 | 0 | 0 (95% upper bound 2.2E-6) |
+| 11-30 (held out) | 60 | 1,350,240 | 0 | 0 | 0 | 0 (95% upper bound 2.2E-6) |
+
+Main's receiver, before this change, on the first transmission of seeds 1-10 (the same channel
+realizations): 4/10 clean. It got 1,455 bits wrong of 176,456 compared (8.2E-3), and four
+transmissions ended early with 26,080 bits missing.
+
+Short bursts from m110d_tx (about 100 characters, 3 super-frames) at -1 dB Poor still come out
+exact 7/10 at seeds 1-10. Each of the three misses is one Short block in a full-block fade, as
+above. That is the Short interleaver's limit and not a Table D-LXIV cell.
+
+**The T1 gate.** `tests/test_m110d_wid0_poor.py --modem-bin DIR` runs four Long, 20-super-frame
+transmissions of 576 bytes (eight Long blocks each) at -1 dB Poor, seeds 1-4, and passes only
+when every bit is right. T1 runs it on its own modem programs (`tools/agent_walk.py`,
+`run_m110d_wid0_phase`). Main's receiver fails it at seed 4, with 6 wrong bits of 4,608.
 
 ### Baseline (measured)
 
@@ -1068,6 +1344,9 @@ factorisation and weights its soft decisions into the existing Viterbi decoder.
 3. **CIR per probe.** A least-squares fit on that support uses every clean probe sample (K for
    a single path, as the one-tap estimate did). The signal ends at the first two probes in a row
    whose fit explains less than the noise p90 of that fit ("Probe end checks (WID 1-13)").
+   WIDs 1–4 count 200 ms worth of weak probes before using the first weak
+   probe as the cutoff. These modes also stop extrapolating frequency drift
+   during a weak probe, so the next usable probe can update the estimate.
 4. **Per block.** The CIR is interpolated linearly between the two probes, with the rotation
    between probe centres taken from the CIRs and unwrapped about the frequency loop's
    prediction. Block MMSE-DFE. Then a data-aided pass: with the first decisions as data, a

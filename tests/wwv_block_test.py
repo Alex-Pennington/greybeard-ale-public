@@ -174,7 +174,7 @@ class Run:
 
 def write_plan(work, every_min, mins):
     plan = work / "test.plan"
-    plan.write_text("rate %d\nbw_khz 800\ndwell 0.5\nwwv %d %g %g\nwindow %d %s\n"
+    plan.write_text("service amateur\nrate %d\nbw_khz 800\ndwell 0.5\nwwv %d %g %g\nwindow %d %s\n"
                     % (RATE, BAND, every_min, mins, CENTER, " ".join(str(d) for d in DIALS)))
     return plan
 

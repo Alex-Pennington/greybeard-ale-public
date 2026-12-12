@@ -96,12 +96,11 @@ inline int wid_field(int wid, int il) {
     return d;
 }
 
-// D.5.2.1.2: TLC chip j (0..31) of block b. "The complex conjugate of the symbols of the
-// sequence specified for the Fixed section in Table D-XVIII": 8PSK symbol k conjugated is
-// symbol (8 - k) mod 8. The section does not say which 32 of the 256 entries a block takes;
-// this reads it as the first 32, the same in every block (each block is one preamble channel
-// symbol long, Table D-XIII). docs/110d-appd-tx.md records the check against the interop set.
-inline int tx_tlc_chip(int /*block*/, int j) { return (8 - kFixedPN[j % kWalshLen]) % 8; }
+// D.5.2.1.2: conjugate Table D-XVIII using the selected PN progression
+// across blocks of the length specified in Table D-XIII.
+inline int tx_tlc_chip(int block, int j, bool restart) {
+    return (8 - kFixedPN[pn_index(block, j, restart)]) % 8;
+}
 
 inline void tx_walsh_section(std::vector<cplx>& out, const int* pn, const int* dibits, int n, bool restart) {
     std::vector<int> c = walsh_section(pn, dibits, n, restart);
@@ -112,7 +111,7 @@ inline void tx_walsh_section(std::vector<cplx>& out, const int* pn, const int* d
 inline std::vector<cplx> tx_preamble(const TxConfig& c) {
     std::vector<cplx> s;
     for (int b = 0; b < c.tlc_blocks; b++)
-        for (int j = 0; j < kWalshLen; j++) s.push_back(psk8(tx_tlc_chip(b, j)));
+        for (int j = 0; j < kWalshLen; j++) s.push_back(psk8(tx_tlc_chip(b, j, c.pn_restart)));
     const int wf = wid_field(c.wid, c.interleaver);
     int wd[kWidSyms];
     for (int i = 0; i < kWidSyms; i++) wd[i] = (wf >> (2 * (kWidSyms - 1 - i))) & 3;  // w4 first

@@ -46,7 +46,8 @@ MODEM_SOURCES = ('third_party/m110-modem', 'tools/m110a_tx/m110a_tx_file.cpp', '
                  'src/s5066_dts.h', 'src/s5066_arq.h', 'src/s5066_appa.h', 'src/s5066_cas.h', 'src/s5066_sis.h',
                  'CMakeLists.txt')
 MODEM_PROGRAMS = ('m110_lan', 'm110a_tx_file', 'ale-link', 's5066-node', 's5066-channel')
-BUILT_MODEM_PROGRAMS = MODEM_PROGRAMS + ('ale3g-gen', 'ale3g-decode')
+# m110d_tx, m110d_chan, m110d_rx: T1's 110D WID 0 Poor gate (tests/test_m110d_wid0_poor.py, #23).
+BUILT_MODEM_PROGRAMS = MODEM_PROGRAMS + ('ale3g-gen', 'ale3g-decode', 'm110d_tx', 'm110d_chan', 'm110d_rx')
 CORE_NAME = 'appliance-core'
 BROWSER = 'chromium-headless-shell'           # what Playwright's headless Chromium launches
 BROWSER_EXE = 'chrome-headless-shell'         # BROWSER's program, inside its install directory
@@ -254,10 +255,11 @@ def _copy_file(src, dst):
 
 
 def resolve(core_bin=None, services_from=None, modem_bin=None, use_running=False, env=None, logdir='.',
-            core_ref=None, ops=None, cache=None, web=None, out=print):
+            core_ref=None, ops=None, cache=None, web=None, out=print, modem_only=False, core_only=False):
     """Every input T1 needs, given, kept or made. Returns a dict: core_bin, services_from, modem_bin,
     core_commit, env (what the Playwright steps need in their environment) and steps (one per input:
-    label, how, seconds). Raises InputsMissing naming every input that cannot be had."""
+    label, how, seconds). Raises InputsMissing naming every input that cannot be had. modem_only: the modem
+    programs alone (T1's Appendix A and 110D WID 0 cases need no browser, no core and no gale-web)."""
     env = os.environ if env is None else env
     ops = ops or Ops(out)
     cache, web = cache or CACHE, web or GALE_WEB
@@ -273,6 +275,18 @@ def resolve(core_bin=None, services_from=None, modem_bin=None, use_running=False
         gone = [t for t in tools if not ops.which(t)]
         return (f'{", ".join(gone)} not on PATH: apt install '
                 + ' '.join(sorted({TOOL_PACKAGES[t] for t in gone}))) if gone else None
+
+    if core_only:   # the core alone (T1's station tables case: no browser, no gale-web, no modem programs)
+        _resolve_core(core_bin, services_from, env, logdir, core_ref, ops, cache, missing, got, step, no_tools)
+        if missing:
+            raise InputsMissing(missing)
+        return got
+
+    if modem_only:
+        _resolve_modem(modem_bin, env, ops, cache, missing, got, step, no_tools)
+        if missing:
+            raise InputsMissing(missing)
+        return got
 
     # The gale-web dependencies: every Playwright step and the build need them.
     t0 = time.time()

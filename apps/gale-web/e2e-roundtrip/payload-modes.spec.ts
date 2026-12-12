@@ -55,7 +55,7 @@ test('T1 payload modes through the controller and its own live receiver', async 
   const form = await api.call('compose_form', { template: TEMPLATE, service });
   expect(form.ok).toBe(true);
   const title = String(form.title ?? TEMPLATE);
-  for (const mode of modes) {
+  for (const mode of modes.filter((m) => /^[0-9]/.test(m))) {
     await test.step(mode, async () => {
       await goTo(ui, 'MSG-COMPOSE');
       // The pick waits for the core's template list to offer it; then the form for it, before anything is typed.

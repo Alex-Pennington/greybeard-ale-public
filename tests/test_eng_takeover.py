@@ -843,13 +843,13 @@ class SystemdRun(unittest.TestCase):
         """Gangleri's CODEC is root:scu17-audio 0660 and nobody is in the group: the session gets it beside gale-ptt."""
         import getpass
         import unittest.mock
-        gids = {et.PTT_GROUP: 4001, "scu17-audio": 4002}
+        gids = {et.PTT_GROUP: 4001, "scu17-audio": 4002, "audio": 4003}
 
         def getgrnam(name):
             if name not in gids:
                 raise KeyError(name)
             return types.SimpleNamespace(gr_gid=gids[name])
-        for station, want, missing in (("gangleri", {4001, 4002}, False), ("har", {4001}, False),
+        for station, want, missing in (("gangleri", {4001, 4002}, False), ("har", {4001, 4003}, False),
                                        ("gangleri", None, True)):
             with self.subTest(station=station, missing=missing):
                 h = et.Host(station, getpass.getuser())
@@ -867,7 +867,7 @@ class SystemdRun(unittest.TestCase):
                         continue
                     h.spawn(["x"], {}, ())
                 self.assertTrue(want <= set(seen[0]["extra_groups"]))
-                if station == "har":
+                if station == "har":  # Har's cards are root:audio, so it takes audio and never Gangleri's group
                     self.assertNotIn(4002, seen[0]["extra_groups"])
 
     def test_the_transient_unit_s_argv(self):

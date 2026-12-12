@@ -51,6 +51,8 @@ while [ $# -gt 0 ]; do
 done
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 say() { echo "[deploy_engine] $*" >&2; }
+# A commit not on saga main is not deployed (#230); a dry run touches no host and ships nothing.
+[ -n "$DRY" ] || python3 -I "$REPO/tools/fresh_station.py" saga-main || exit 2
 
 # Every host action goes through rsh (a command) and put (a file to ~/PATH on the host).
 # --dry-run writes them down instead.

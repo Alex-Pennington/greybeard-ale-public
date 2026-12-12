@@ -65,6 +65,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
+import link_quality as lq  # noqa: E402
+
 import gale_sheet  # noqa: E402
 from gale_sheet import words  # noqa: E402
 
@@ -483,18 +485,45 @@ def clear_leftovers(ios, stations, out):
 
 # ---- one direction ------------------------------------------------------------------------------------------------
 
-def report(result, code, log, sender, receiver, out):
+# The two over-the-air waits of standing.ts (STANDING_STEPS): the message heard at the far station, and the far station's
+# QSL heard at the sender. A miss at either is link quality only with tools/link_quality.py's evidence; the QSL the far
+# core keys (its own step) and every other step fail as before.
+HEARD_STEP = "the far core has it in, with no operator act there"
+RECEIPT_STEP = "the sender's core has the receipt from the far station"
+
+
+def air_miss(result, watches):
+    """The LINK QUALITY line when the walk's one failed step is an over-the-air wait and the stations' records show the
+    sender keyed and the receiver's decoder delivered nothing for it, else None. watches: (sender to far, far to sender)."""
+    steps = [x for x in (result or {}).get("steps") or [] if isinstance(x, dict)]
+    bad = [x for x in steps if not x.get("ok")]
+    if watches is None or len(bad) != 1 or "not within" not in str(bad[0].get("error") or ""):
+        return None
+    if bad[0].get("name") == HEARD_STEP:
+        return watches[0].judge("the message did not reach the far core", expected=1)
+    if bad[0].get("name") == RECEIPT_STEP:
+        return watches[1].judge("the far station's QSL did not reach the sender's core", expected=1)
+    return None
+
+
+def report(result, code, log, sender, receiver, out, watches=None):
     """The spec's steps as PASS and FAIL lines, and a MEASURED line for the receipt. 0 or 1."""
     if result is None:
         out(f"FAIL {sender} to {receiver}: the walk gave no result "
             f"({'it did not end in time' if code is None else f'exit {code}'}; log: {log})")
         return 1
+    miss = air_miss(result, watches) if code == 1 and result.get("ok") is not True else None
     for s in result.get("steps") or []:
         words = f"{s.get('name')}{': ' + s['note'] if s.get('note') else ''}{': ' + s['error'] if s.get('error') else ''}"
+        if miss and not s.get("ok"):
+            out(miss)
+            continue
         out(f"{'PASS' if s.get('ok') else 'FAIL'} {sender} to {receiver}: {words}")
     if result.get("receipt_ms") is not None:
         out(f"MEASURED {sender} to {receiver}: y on the send question to the receipt at the sender: "
             f"{result['receipt_ms']} ms")
+    if miss:
+        return 0
     if result.get("ok") is True and code == 0:
         return 0
     if result.get("ok") is True:
@@ -502,7 +531,7 @@ def report(result, code, log, sender, receiver, out):
     return 1
 
 
-def direction(sender, receiver, ios, addrs, service, spec, out):
+def direction(sender, receiver, ios, addrs, service, spec, out, watch=None):
     """One direction: the grants on the far kiosk, the sender's format, the spec, then the restore. 0 or 1.
     spec(sender, receiver): (the spec's result or None, its exit code or None, its log)."""
     rx, tx = ios[receiver], ios[sender]
@@ -530,8 +559,9 @@ def direction(sender, receiver, ios, addrs, service, spec, out):
         if not wait_idle(ios, (sender, receiver), f"both stations idle before {sender} composes", out):
             return 1
         prior = set(test_rows_left(tx))
+        both = (watch(sender, receiver).begin(), watch(receiver, sender).begin()) if watch else None
         result, code, log = spec(sender, receiver)
-        rc = report(result, code, log, sender, receiver, out)
+        rc = report(result, code, log, sender, receiver, out, both)
     finally:
         if prior is not None:
             try:
@@ -585,7 +615,7 @@ def read_result(path):
         return None
 
 
-def walk(ios, addrs, service, base, out=print, web=None):
+def walk(ios, addrs, service, base, out=print, web=None, watch=None):
     """Both directions on the stations; the exit code."""
     import agent_walk as aw
     web = web or aw.GALE_WEB
@@ -620,7 +650,7 @@ def walk(ios, addrs, service, base, out=print, web=None):
     rc = clear_leftovers(ios, PAIR, out)   # before any grant
     for sender, receiver in (PAIR, PAIR[::-1]):
         out(f"== {sender} sends, {receiver} receipts by itself")
-        rc = direction(sender, receiver, ios, addrs, service, spec, out) or rc
+        rc = direction(sender, receiver, ios, addrs, service, spec, out, watch) or rc
     return rc
 
 
@@ -652,7 +682,7 @@ def main(argv=None):
             ios[st] = aw.StationIO(st, d, ctl=False)
         service = env.get("GALE_RT_SERVICE") or aw.rt_service(ios, {})
         out(f"== Stage 5, the station runs itself: {PAIR[0]} to {PAIR[1]}, then back, in {service}")
-        rc = walk(ios, addrs, service, base, out=out)
+        rc = walk(ios, addrs, service, base, out=out, watch=lq.Watch)
     except Refused as e:
         out(f"refused: {e}")
         rc = 2

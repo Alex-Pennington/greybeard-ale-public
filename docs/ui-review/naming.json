@@ -2,8 +2,8 @@
  "by_profile": {
   "new": {
    "counts": {
-    "files": 148,
-    "operator_strings": 6637
+    "files": 153,
+    "operator_strings": 6873
    },
    "features": [
     {
@@ -213,7 +213,7 @@
        "receipt"
       ]
      },
-     "standard": "ACP 131(F) pdf p35: QSL = \"I am acknowledging receipt\"; ACP 167(I) pdf p39 defines Acknowledgement. A frame ACK is a 5066/ARQ term (S5066 Main pdf p3). AM 6 Net Plan Annex J (Message Procedures, MAR2016, FOUO) pdf p9.",
+     "standard": "ACP 131(F) pdf p35: QSL = \"I am acknowledging receipt\"; ACP 167(I) pdf p39 defines Acknowledgement. A frame ACK is a 5066/ARQ term (S5066 Main pdf p3). ACP 131(F) ZEV: \"Request you acknowledge message.\" Locator only (FOUO): AM 6 Net Plan Annex J (Message Procedures, MAR2016) pdf p9.",
      "tier": "B"
     },
     {
@@ -364,7 +364,7 @@
        "Resends / RESENDS"
       ]
      },
-     "standard": "ACP 167(I) pdf p174: \"Retransmission. The repetition of a message which was previously transmitted\"; AM 6 Net Plan Annex J (Message Procedures, MAR2016, FOUO) pdf p9; the UI uses RETRANSMIT (View) for whole messages and RESENDS for parts: two names for related acts.",
+     "standard": "ACP 167(I) pdf p174: \"Retransmission. The repetition of a message which was previously transmitted\"; locator only (FOUO): AM 6 Net Plan Annex J (Message Procedures, MAR2016) pdf p9; the UI uses RETRANSMIT (View) for whole messages and RESENDS for parts: two names for related acts.",
      "tier": "B"
     },
     {
@@ -452,7 +452,7 @@
        "call sign"
       ]
      },
-     "standard": "ACP 167(I) pdf p59 spells it \"Call Sign\" (two words), as does AM 6 Net Plan of 4 Jan 2021 pdf p4 (4.1.1). Also cited: AM 6 Net Plan Annex A (Army MARS Call Sign System, APR2018, FOUO) A.1.2, pdf p1.",
+     "standard": "ACP 167(I) pdf p59 spells it \"Call Sign\" (two words), as does AM 6 Net Plan of 4 Jan 2021 pdf p4 (4.1.1; section 4.1 is headed \"Radio Station Call Signs\") and AR 25-6 (3 Jan 2014), which also spells it as two words. Locator only (FOUO): AM 6 Net Plan Annex A (Army MARS Call Sign System, APR2018) A.1.2, pdf p1.",
      "tier": "B"
     },
     {
@@ -573,7 +573,7 @@
        "Urgency"
       ]
      },
-     "standard": "ACP 127(G) pdf p27 (PRECEDENCE: ROUTINE, PRIORITY, IMMEDIATE, FLASH with prosign letters); ACP 121(I) pdf p37-39; ACP 167(I) pdf p160 defines Precedence; AM 6 Net Plan Annex J (Message Procedures, MAR2016, FOUO) pdf p6 and Annex I (Text Message Formats and Reports, SEP 2019, Distribution A) pdf p21. No standard uses \"urgency\" for it.",
+     "standard": "ACP 127(G) pdf p27 (PRECEDENCE: ROUTINE, PRIORITY, IMMEDIATE, FLASH with prosign letters; para 150b: FLASH Z, IMMEDIATE O, PRIORITY P, ROUTINE R) and Annex B, format line 5 \"Precedence; Date-Time Group\"; ACP 121(I) pdf p37-39; ACP 167(I) pdf p160 defines Precedence; AM 6 Net Plan Annex I (Text Message Formats and Reports, SEP 2019, Distribution A) pdf p21; locator only (FOUO): AM 6 Net Plan Annex J (Message Procedures, MAR2016) pdf p6. No standard uses \"urgency\" for it.",
      "tier": "B"
     },
     {
@@ -632,7 +632,7 @@
        ]
       },
       {
-       "count": 4,
+       "count": 8,
        "name": "CAPTURES / captures",
        "surfaces": [
         "body text"
@@ -837,7 +837,7 @@
      "found": "What happened (EVENTS)",
      "found_at": "apps/gale-web/src/screens/msg/View.tsx:37",
      "kind": "cross-reference names a screen with a term that is not its own",
-     "menu_at": "apps/gale-web/lang/en/new/frame.json:360",
+     "menu_at": "apps/gale-web/lang/en/new/frame.json:379",
      "menu_label": "What happened (ACTIVITY)",
      "screen": "MSG-ACTIVITY"
     },
@@ -845,7 +845,7 @@
      "found": "~ (~)",
      "found_at": "apps/gale-web/src/screens/forms/FormEdit.tsx:195",
      "kind": "heading differs from menu/title-bar label",
-     "menu_at": "apps/gale-web/lang/en/new/frame.json:344",
+     "menu_at": "apps/gale-web/lang/en/new/frame.json:363",
      "menu_label": "Fill in a form (FORM)",
      "screen": "FORM-EDIT"
     },
@@ -853,7 +853,7 @@
      "found": "Start|Start",
      "found_at": "apps/gale-web/src/screens/Main.tsx:266",
      "kind": "heading differs from menu/title-bar label",
-     "menu_at": "apps/gale-web/lang/en/new/frame.json:356",
+     "menu_at": "apps/gale-web/lang/en/new/frame.json:375",
      "menu_label": "Start (MAIN)",
      "screen": "MAIN"
     },
@@ -861,7 +861,7 @@
      "found": "{m ? inbound ? `From $~: $~` : `To $~: $~` : `Message $~`}",
      "found_at": "apps/gale-web/src/screens/msg/View.tsx:356",
      "kind": "heading differs from menu/title-bar label",
-     "menu_at": "apps/gale-web/lang/en/new/frame.json:374",
+     "menu_at": "apps/gale-web/lang/en/new/frame.json:393",
      "menu_label": "Read a message (MSG-VIEW)",
      "screen": "MSG-VIEW"
     },
@@ -869,15 +869,15 @@
      "found": "* NO DATA",
      "found_at": "apps/gale-web/src/screens/parity/NoData.tsx:30",
      "kind": "heading differs from menu/title-bar label",
-     "menu_at": "apps/gale-web/lang/en/new/frame.json:378",
+     "menu_at": "apps/gale-web/lang/en/new/frame.json:397",
      "menu_label": "No data (NO DATA)",
      "screen": "NO-DATA"
     },
     {
      "found": "Guide: ~",
-     "found_at": "apps/gale-web/src/screens/guide/Guide.tsx:268",
+     "found_at": "apps/gale-web/src/screens/guide/Guide.tsx:373",
      "kind": "heading differs from menu/title-bar label",
-     "menu_at": "apps/gale-web/lang/en/new/frame.json:400",
+     "menu_at": "apps/gale-web/lang/en/new/frame.json:419",
      "menu_label": "Guide (GUIDE)",
      "screen": "guide"
     }
@@ -908,8 +908,8 @@
   }
  },
  "counts": {
-  "files": 148,
-  "operator_strings": 6637
+  "files": 153,
+  "operator_strings": 6873
  },
  "features": [
   {
@@ -1038,7 +1038,7 @@
      "Resends / RESENDS"
     ]
    },
-   "standard": "ACP 167(I) pdf p174: \"Retransmission. The repetition of a message which was previously transmitted\"; AM 6 Net Plan Annex J (Message Procedures, MAR2016, FOUO) pdf p9; the UI uses RETRANSMIT (View) for whole messages and RESENDS for parts: two names for related acts.",
+   "standard": "ACP 167(I) pdf p174: \"Retransmission. The repetition of a message which was previously transmitted\"; locator only (FOUO): AM 6 Net Plan Annex J (Message Procedures, MAR2016) pdf p9; the UI uses RETRANSMIT (View) for whole messages and RESENDS for parts: two names for related acts.",
    "tier": "A"
   },
   {
@@ -1215,7 +1215,7 @@
      "receipt"
     ]
    },
-   "standard": "ACP 131(F) pdf p35: QSL = \"I am acknowledging receipt\"; ACP 167(I) pdf p39 defines Acknowledgement. A frame ACK is a 5066/ARQ term (S5066 Main pdf p3). AM 6 Net Plan Annex J (Message Procedures, MAR2016, FOUO) pdf p9.",
+   "standard": "ACP 131(F) pdf p35: QSL = \"I am acknowledging receipt\"; ACP 167(I) pdf p39 defines Acknowledgement. A frame ACK is a 5066/ARQ term (S5066 Main pdf p3). ACP 131(F) ZEV: \"Request you acknowledge message.\" Locator only (FOUO): AM 6 Net Plan Annex J (Message Procedures, MAR2016) pdf p9.",
    "tier": "B"
   },
   {
@@ -1496,7 +1496,7 @@
      "call sign"
     ]
    },
-   "standard": "ACP 167(I) pdf p59 spells it \"Call Sign\" (two words), as does AM 6 Net Plan of 4 Jan 2021 pdf p4 (4.1.1). Also cited: AM 6 Net Plan Annex A (Army MARS Call Sign System, APR2018, FOUO) A.1.2, pdf p1.",
+   "standard": "ACP 167(I) pdf p59 spells it \"Call Sign\" (two words), as does AM 6 Net Plan of 4 Jan 2021 pdf p4 (4.1.1; section 4.1 is headed \"Radio Station Call Signs\") and AR 25-6 (3 Jan 2014), which also spells it as two words. Locator only (FOUO): AM 6 Net Plan Annex A (Army MARS Call Sign System, APR2018) A.1.2, pdf p1.",
    "tier": "B"
   },
   {
@@ -1617,7 +1617,7 @@
      "Urgency"
     ]
    },
-   "standard": "ACP 127(G) pdf p27 (PRECEDENCE: ROUTINE, PRIORITY, IMMEDIATE, FLASH with prosign letters); ACP 121(I) pdf p37-39; ACP 167(I) pdf p160 defines Precedence; AM 6 Net Plan Annex J (Message Procedures, MAR2016, FOUO) pdf p6 and Annex I (Text Message Formats and Reports, SEP 2019, Distribution A) pdf p21. No standard uses \"urgency\" for it.",
+   "standard": "ACP 127(G) pdf p27 (PRECEDENCE: ROUTINE, PRIORITY, IMMEDIATE, FLASH with prosign letters; para 150b: FLASH Z, IMMEDIATE O, PRIORITY P, ROUTINE R) and Annex B, format line 5 \"Precedence; Date-Time Group\"; ACP 121(I) pdf p37-39; ACP 167(I) pdf p160 defines Precedence; AM 6 Net Plan Annex I (Text Message Formats and Reports, SEP 2019, Distribution A) pdf p21; locator only (FOUO): AM 6 Net Plan Annex J (Message Procedures, MAR2016) pdf p6. No standard uses \"urgency\" for it.",
    "tier": "B"
   },
   {
@@ -1680,7 +1680,7 @@
      ]
     },
     {
-     "count": 5,
+     "count": 9,
      "name": "CAPTURES / captures",
      "surfaces": [
       "body text"
@@ -1780,7 +1780,7 @@
    "found": "Routing",
    "found_at": "apps/gale-web/sheets/classic/frame.json:91",
    "kind": "F-key bar label differs from the screen's menu label",
-   "menu_at": "apps/gale-web/lang/en/classic/frame.json:324",
+   "menu_at": "apps/gale-web/lang/en/classic/frame.json:343",
    "menu_label": "Pass traffic on (ROUTING)",
    "screen": "BBS-ROUTES"
   },
@@ -1788,7 +1788,7 @@
    "found": "Find",
    "found_at": "apps/gale-web/sheets/classic/frame.json:96",
    "kind": "F-key bar label differs from the screen's menu label",
-   "menu_at": "apps/gale-web/lang/en/classic/frame.json:372",
+   "menu_at": "apps/gale-web/lang/en/classic/frame.json:391",
    "menu_label": "Find a message (SEARCH)",
    "screen": "MSG-SEARCH"
   },
@@ -1796,7 +1796,7 @@
    "found": "Resends",
    "found_at": "apps/gale-web/sheets/classic/frame.json:86",
    "kind": "F-key bar label differs from the screen's menu label",
-   "menu_at": "apps/gale-web/lang/en/classic/frame.json:382",
+   "menu_at": "apps/gale-web/lang/en/classic/frame.json:401",
    "menu_label": "Parts asked for again (RESENDS)",
    "screen": "RESENDS"
   },
@@ -1804,7 +1804,7 @@
    "found": "What happened (IN/OUT)",
    "found_at": "apps/gale-web/src/screens/bbs/acts.ts:103",
    "kind": "cross-reference names a screen with a term that is not its own",
-   "menu_at": "apps/gale-web/lang/en/classic/frame.json:360",
+   "menu_at": "apps/gale-web/lang/en/classic/frame.json:379",
    "menu_label": "What happened (ACTIVITY)",
    "screen": "MSG-ACTIVITY"
   },
@@ -1812,7 +1812,7 @@
    "found": "What happened (IN/OUT)",
    "found_at": "apps/gale-web/src/screens/bbs/acts.ts:152",
    "kind": "cross-reference names a screen with a term that is not its own",
-   "menu_at": "apps/gale-web/lang/en/classic/frame.json:360",
+   "menu_at": "apps/gale-web/lang/en/classic/frame.json:379",
    "menu_label": "What happened (ACTIVITY)",
    "screen": "MSG-ACTIVITY"
   },
@@ -1820,7 +1820,7 @@
    "found": "What happened (EVENTS)",
    "found_at": "apps/gale-web/src/screens/msg/View.tsx:37",
    "kind": "cross-reference names a screen with a term that is not its own",
-   "menu_at": "apps/gale-web/lang/en/classic/frame.json:360",
+   "menu_at": "apps/gale-web/lang/en/classic/frame.json:379",
    "menu_label": "What happened (ACTIVITY)",
    "screen": "MSG-ACTIVITY"
   },
@@ -1828,7 +1828,7 @@
    "found": "~ (~)",
    "found_at": "apps/gale-web/src/screens/forms/FormEdit.tsx:195",
    "kind": "heading differs from menu/title-bar label",
-   "menu_at": "apps/gale-web/lang/en/classic/frame.json:344",
+   "menu_at": "apps/gale-web/lang/en/classic/frame.json:363",
    "menu_label": "Fill in a form (FORM)",
    "screen": "FORM-EDIT"
   },
@@ -1836,7 +1836,7 @@
    "found": "Operate|Station setup",
    "found_at": "apps/gale-web/src/screens/Main.tsx:266",
    "kind": "heading differs from menu/title-bar label",
-   "menu_at": "apps/gale-web/lang/en/classic/frame.json:356",
+   "menu_at": "apps/gale-web/lang/en/classic/frame.json:375",
    "menu_label": "Start (MAIN)",
    "screen": "MAIN"
   },
@@ -1844,7 +1844,7 @@
    "found": "{m ? inbound ? `From $~: $~` : `To $~: $~` : `Message $~`}",
    "found_at": "apps/gale-web/src/screens/msg/View.tsx:356",
    "kind": "heading differs from menu/title-bar label",
-   "menu_at": "apps/gale-web/lang/en/classic/frame.json:374",
+   "menu_at": "apps/gale-web/lang/en/classic/frame.json:393",
    "menu_label": "Read a message (MSG-VIEW)",
    "screen": "MSG-VIEW"
   },
@@ -1852,15 +1852,15 @@
    "found": "* NO DATA",
    "found_at": "apps/gale-web/src/screens/parity/NoData.tsx:30",
    "kind": "heading differs from menu/title-bar label",
-   "menu_at": "apps/gale-web/lang/en/classic/frame.json:378",
+   "menu_at": "apps/gale-web/lang/en/classic/frame.json:397",
    "menu_label": "No data (NO DATA)",
    "screen": "NO-DATA"
   },
   {
    "found": "Guide: ~",
-   "found_at": "apps/gale-web/src/screens/guide/Guide.tsx:268",
+   "found_at": "apps/gale-web/src/screens/guide/Guide.tsx:373",
    "kind": "heading differs from menu/title-bar label",
-   "menu_at": "apps/gale-web/lang/en/classic/frame.json:400",
+   "menu_at": "apps/gale-web/lang/en/classic/frame.json:419",
    "menu_label": "Guide (GUIDE)",
    "screen": "guide"
   }

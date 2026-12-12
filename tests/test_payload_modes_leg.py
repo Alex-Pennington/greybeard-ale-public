@@ -18,6 +18,9 @@ import shutil
 import sys
 import tempfile
 import unittest
+from collections import deque
+from types import SimpleNamespace
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -25,6 +28,8 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import payload_modes_leg as pl  # noqa: E402
 import services  # noqa: E402
+import gale_tx  # noqa: E402
+import gale_rx  # noqa: E402
 
 MODES = ["600S", "75S", "75L", "1200S"]
 SVC = "svc-a"      # a made-up service: the leg takes whatever the tables opt in
@@ -56,6 +61,22 @@ def walk_ok(sender, receiver, service=SVC):
                                   for m in MODES]}, 0, "log"
 
 
+class FakeWatch:
+    """link_quality.Watch without a station: judge() answers what the test set, and records what it was asked."""
+    answer = None
+    asked = []
+
+    def __init__(self, sender, receiver):
+        self.sender, self.receiver = sender, receiver
+
+    def begin(self):
+        return self
+
+    def judge(self, what, expected=1, **kw):
+        FakeWatch.asked.append((self.sender, self.receiver, what, expected))
+        return FakeWatch.answer and FakeWatch.answer.format(pair=f"{self.sender} to {self.receiver}")
+
+
 class Leg(unittest.TestCase):
     def setUp(self):
         self.ios = {st: Core(st) for st in pl.PAIR}
@@ -65,12 +86,13 @@ class Leg(unittest.TestCase):
         self.cancelled.append((io.station, list(ids)))
         return 0
 
-    def run_(self, spec, reports=None):
-        def recorded(sender, receiver, service):
+    def run_(self, spec, reports=None, watch=None):
+        def recorded(sender, receiver, service, modes):
+            self.selected = modes
             self.calls.append((sender, receiver, service))
             return spec(sender, receiver)
         reports = reports or {st: step0() for st in pl.PAIR}
-        rc = pl.run(self.ios, reports, recorded, out=self.lines.append, cancel=self.cancel)
+        rc = pl.run(self.ios, reports, recorded, out=self.lines.append, cancel=self.cancel, watch=watch)
         return rc, "\n".join(self.lines)
 
     def test_both_directions_in_every_mode_pass(self):
@@ -80,6 +102,68 @@ class Leg(unittest.TestCase):
         self.assertIn(f"gangleri: {SVC} payload modes: 600S, 75S, 75L, 1200S", out)
         self.assertIn("PASS har to gangleri in 1200S: decoded", out)
         self.assertEqual(self.cancelled, [("gangleri", []), ("har", [])])
+
+    def test_appendix_c_opens_the_receiver_status_socket_in_both_directions(self):
+        import agent_walk
+        import fresh_station
+        import standing_leg
+
+        mode = "C3200VL"
+        def station_io(station, directory, *, ctl):
+            self.assertTrue(ctl)
+            return SimpleNamespace(ctl=os.path.join(directory, "ctl.sock"), open=lambda: None,
+                                   close=lambda: None, api=lambda _: {"station": "test station"})
+
+        def both_directions(ios, reports, spec, **kwargs):
+            self.assertEqual(kwargs["selected"], (mode,))
+            for sender, receiver in (pl.PAIR, pl.PAIR[::-1]):
+                spec(sender, receiver, SVC, (mode,))
+                self.assertEqual(walk.call_args.args[0]["GALE_RT_PAYLOAD_RX_CTL"], ios[receiver].ctl)
+            return 0
+
+        env = {f"GALE_RT_{st.upper()}_ADDR": "test address" for st in pl.PAIR}
+        with (tempfile.TemporaryDirectory() as scratch,
+              patch.object(pl, "REPO", scratch),
+              patch.object(pl, "step0_on", return_value=step0(modes=(mode,))),
+              patch.object(pl, "run", side_effect=both_directions),
+              patch.object(fresh_station, "read_bare"),
+              patch.object(fresh_station, "t2_env", return_value=env),
+              patch.object(agent_walk, "learn_values"),
+              patch.object(agent_walk, "StationIO", side_effect=station_io),
+              patch.object(agent_walk, "kiosk_home"),
+              patch.object(agent_walk, "t3_env", side_effect=lambda *args, **kwargs: {}),
+              patch.object(agent_walk, "mask_tree"),
+              patch.object(standing_leg, "run_spec", return_value=(0, "log")) as walk,
+              patch.object(standing_leg, "read_result")):
+            self.assertEqual(pl.main(["--modes", mode]), 0)
+        self.assertEqual(walk.call_count, 2)
+
+    def test_explicit_order_and_default_subset_of_the_expanded_table(self):
+        listed = MODES + ["600L", "4800S"]
+        self.ios = {st: Core(st, listed) for st in pl.PAIR}
+        reports = {st: step0(modes=listed) for st in pl.PAIR}
+        selected = ("4800S", "600L")
+        walked = []
+
+        def spec(sender, receiver, service, modes):
+            walked.append((sender, receiver, modes))
+            return walk_ok(sender, receiver)
+
+        self.assertEqual(pl.run(self.ios, reports, spec, selected=selected, out=self.lines.append,
+                                cancel=self.cancel), 0)
+        self.assertEqual(walked, [(*pl.PAIR, selected), (*pl.PAIR[::-1], selected)])
+        self.run_(walk_ok, reports)
+        self.assertEqual(tuple(MODES), self.selected)
+
+    def test_either_stations_table_or_core_can_refuse_before_the_walk(self):
+        for io_modes, table_modes, why in ((MODES, MODES + ["600L"], "core's services_list"),
+                                           (MODES + ["600L"], MODES, "'s table")):
+            self.ios["har"] = Core("har", io_modes)
+            reports = {"gangleri": step0(), "har": step0(modes=table_modes)}
+            reports["gangleri"]["payload_modes"].append("600L")
+            self.ios["gangleri"] = Core("gangleri", MODES + ["600L"])
+            with self.assertRaisesRegex(pl.Refused, f"har: .*{why} does not list payload mode 600L"):
+                pl.run(self.ios, reports, self.fail, selected=("600L",), out=self.lines.append)
 
     def refused(self, reports=None):
         with self.assertRaises(pl.Refused) as c:
@@ -124,6 +208,51 @@ class Leg(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("FAIL gangleri to har in 75S: har: the 75S decode's content check failed", out)
         self.assertEqual(len(self.calls), 2)
+
+    LQ = "LINK QUALITY (to test on air, #190): {pair}: 75S: the far station's core never held the decode: evidence"
+
+    def miss_spec(self, error, fails_at=1):
+        def spec(sender, receiver):
+            if sender == "gangleri":
+                steps = [{"name": f"gangleri to har in {m}", "mode": m, "ok": n < fails_at, "note": "decoded"}
+                         for n, m in enumerate(MODES[:fails_at + 1])]
+                steps[fails_at]["error"] = error
+                steps += [{"name": f"gangleri to har in {m}", "mode": m, "ok": False, "error": pl.NOT_RUN}
+                          for m in MODES[fails_at + 1:]]
+                return {"ok": False, "steps": steps}, 1, "log"
+            return walk_ok(sender, receiver)
+        return spec
+
+    AIR = "har: its core holds the 75S decode of the bytes sent, DEC-X: not within 60000 ms; last seen {\"row\":\"none\"}"
+
+    def test_a_decode_that_never_came_with_the_stations_evidence_is_link_quality_and_passes(self):
+        FakeWatch.answer, FakeWatch.asked = self.LQ, []
+        rc, out = self.run_(self.miss_spec(self.AIR), watch=FakeWatch)
+        self.assertEqual(rc, 0, out)
+        self.assertIn(self.LQ.format(pair="gangleri to har"), out)
+        self.assertNotIn("FAIL", out)
+        self.assertIn("PASS gangleri to har in 600S: decoded", out)
+        self.assertIn(f"not run: gangleri to har in 1200S: {pl.NOT_RUN}", out)
+        self.assertEqual(FakeWatch.asked[0][3], 2, "two modes were sent when the second was missed")
+        self.assertEqual(len(self.calls), 2, "the other direction still runs")
+
+    def test_the_same_miss_without_the_evidence_fails(self):
+        FakeWatch.answer, FakeWatch.asked = None, []
+        rc, out = self.run_(self.miss_spec(self.AIR), watch=FakeWatch)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL gangleri to har in 75S", out)
+        rc, out = self.run_(self.miss_spec(self.AIR), watch=None)
+        self.assertEqual(rc, 1, out)
+
+    def test_a_content_check_a_refusal_or_a_y_question_is_never_link_quality(self):
+        FakeWatch.answer = self.LQ
+        for err in ("har: the 75S decode DEC-X fails the content check: 3 bytes differ",
+                    "gangleri: the y question does not name payload mode 75S: Send?",
+                    "har: its core holds the 75S decode of the bytes sent, DEC-X: refused"):
+            self.lines.clear()
+            rc, out = self.run_(self.miss_spec(err), watch=FakeWatch)
+            self.assertEqual(rc, 1, (err, out))
+            self.assertNotIn("LINK QUALITY", out)
 
     def test_no_result_and_a_bad_exit_fail(self):
         rc, out = self.run_(lambda s, r: (None, None, "log"))
@@ -198,6 +327,32 @@ class Step0Side(unittest.TestCase):
         t = self.table(name)
         self.assertEqual(r, {"ok": True, "service": t["service"], "payload_modes": t["radio"]["payload_modes"]})
         self.assertTrue(r["payload_modes"])
+
+    def test_shipped_and_fixture_tables_list_every_standard_payload_mode(self):
+        modes = self.table("amateur.json")["radio"]["payload_modes"]
+        with open(os.path.join(HERE, "fixtures", "services", "amateur.json")) as f:
+            fixture = json.load(f)["radio"]["payload_modes"]
+        self.assertEqual(modes, fixture)
+        self.assertEqual(modes[:4], MODES)
+        end = len(gale_tx.STANDARD)
+        self.assertCountEqual(modes[:end], gale_tx.STANDARD)
+        appd = [f"D{wid}{il}" for wid in range(14) for il in ("USML" if wid else "SML")]
+        appc = [f"C{rate}{il}" for rate in (3200, 4800, 6400, 8000, 9600)
+                for il in ("US", "VS", "S", "M", "L", "VL")] + ["C12800US"]
+        self.assertEqual(modes[end:], appd + appc)
+
+    def test_controller_accepts_sis_compose_metadata_for_every_listed_mode(self):
+        table = self.table("amateur.json")
+        name = table["service"]
+        queue = deque()
+        client = SimpleNamespace(service=name, sap=13, sock=object(), payload_metadata=queue)
+        runner = SimpleNamespace(tables={name: table}, conf={"sap-automatic": "14"},
+                                 sis=SimpleNamespace(clients={1: client}))
+        with patch.object(gale_rx.sis, "peer_pid", return_value=1):
+            for mode in table["radio"]["payload_modes"]:
+                req = {"service": name, "sap": 13, "sha256": "a" * 64, "payload_mode": mode}
+                self.assertEqual(gale_rx.Runner.req_sis_payload_mode(runner, req, object()), {"ok": True}, mode)
+                self.assertEqual(queue.pop()[1], mode)
 
     def test_none_opted_in_is_refused(self):
         [name] = self.opted()

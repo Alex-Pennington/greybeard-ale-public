@@ -486,9 +486,40 @@ static void test_post_eom_acquisition() {
   }
 }
 
+static void test_streaming() {
+  constexpr double rate = 48000;
+  TxConfig tx;
+  tx.mode = {Rate::R3200, Intlv::L};
+  tx.agc_blocks = 1;
+  const std::vector<uint8_t> payload(50000, 0x63);
+  auto pcm = resample(tx_passband(tx, payload), kTxRate, rate);
+  CHECK(pcm.size() > size_t(120 * rate));
+  pcm.resize(pcm.size() + size_t(3 * rate));
+  size_t cursor = 0;
+  int delivered = 0;
+  decode_stream_48k([&](std::vector<float>& chunk) {
+    const size_t end = std::min(cursor + 9271, pcm.size());
+    chunk.assign(pcm.begin() + cursor, pcm.begin() + end);
+    cursor = end;
+    return cursor < pcm.size();
+  }, RxConfig(), [&](const Burst& burst, size_t) {
+    if (burst.clean) {
+      ++delivered;
+      CHECK(burst.eom_seen && burst.bytes == payload);
+      CHECK(cursor < pcm.size());
+      CHECK(cursor / rate - burst.end_s < 1.0);
+    }
+  });
+  CHECK(delivered == 1);
+}
+
 int main(int argc, char** argv) {
   if (argc > 1 && std::string(argv[1]) == "--post-eom") {
     test_post_eom_acquisition();
+    return g_fail ? 1 : 0;
+  }
+  if (argc > 1 && std::string(argv[1]) == "--stream") {
+    test_streaming();
     return g_fail ? 1 : 0;
   }
   bool quick = argc > 1 && std::string(argv[1]) == "--quick";

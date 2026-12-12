@@ -353,6 +353,34 @@ class StationSwitch(unittest.TestCase):
                                __import__("base64").b64encode(json.dumps(args).encode()).decode())
         return subprocess.run([sys.executable, "-I", "-"], input=script, capture_output=True, text=True, env=env, timeout=30)
 
+    def scan_dir(self):
+        d = os.path.join(self.home, "greybeard-ale", "local", "scan")
+        os.makedirs(d, exist_ok=True)
+        return d
+
+    def switch_on(self):
+        self.running(["ale_rlsu\\.py"])
+        return rl.switch("har", "on", {k: "7" for k in rl.KEYS}, {A: 1}, run=self.run_switch)
+
+    def test_the_restart_resets_the_start_limit_first_and_skips_the_opening_wwv_block(self):
+        """#202 and the 2026-12-10 ruling: reset-failed before gale-rx's restart; the scanner's start skips WWV."""
+        d = self.scan_dir()
+        self.assertTrue(self.switch_on()["ok"])
+        with open(os.path.join(self.home, "sudo.calls")) as f:
+            calls = [ln.strip() for ln in f]
+        self.assertEqual(calls, ["-n systemctl reset-failed gale-rx", "-n systemctl restart gale-rx"])
+        with open(os.path.join(d, "wwv-defer-once")) as f:
+            self.assertEqual(f.read(), "30\n")
+
+    def test_a_wwv_off_hold_is_left_alone_and_no_skip_is_written(self):
+        d = self.scan_dir()
+        with open(os.path.join(d, "wwv-off"), "w") as f:
+            f.write("hold\n")
+        self.assertTrue(self.switch_on()["ok"])
+        self.assertFalse(os.path.exists(os.path.join(d, "wwv-defer-once")))
+        with open(os.path.join(d, "wwv-off")) as f:
+            self.assertEqual(f.read(), "hold\n")
+
     def test_on_keeps_the_original_merges_the_keys_and_waits_for_rlsu(self):
         self.running(["ale_rlsu\\.py"])
         vals = {k: f"~/{k}" if k == "ale-rlsu-generator" else "7" for k in rl.KEYS}
@@ -370,7 +398,7 @@ class StationSwitch(unittest.TestCase):
         with open(os.path.join(self.private, rl.ADDR_FILE)) as f:
             self.assertEqual(json.load(f), {A: 1})
         with open(os.path.join(self.home, "sudo.calls")) as f:
-            self.assertEqual(f.read(), "-n systemctl restart gale-rx\n")
+            self.assertEqual(f.read(), "-n systemctl reset-failed gale-rx\n-n systemctl restart gale-rx\n")
 
     def test_on_where_rlsu_never_starts_fails_and_off_puts_it_back_byte_for_byte(self):
         r = rl.switch("har", "on", {k: "1" for k in rl.KEYS}, {A: 1}, run=self.run_switch)
@@ -567,6 +595,78 @@ class Walk(unittest.TestCase):
                      switcher=self.switcher(), way=lambda *a: 0)
         self.assertEqual(rc, 1)
         self.assertIn("FAIL har: ALE answers still granted after standing_off", self.lines)
+
+
+class LinkQuality(unittest.TestCase):
+    """one_way (#190): an RLSU call that never linked is link quality only with the stations' evidence."""
+
+    LQ = ("LINK QUALITY (to test on air, #190): har to gangleri: the RLSU call did not link and the called station logged "
+          "no call: har keyed (the 857Draws unit logged PTT on for 1 send(s)); gangleri: its ALE controller measured no frame "
+          "and logged no call")
+
+    class Arq:
+        events = []
+
+        def __init__(self, *a, **k):
+            pass
+
+        def stop(self):
+            self.events.append("stop")
+
+        def close(self):
+            self.events.append("close")
+
+        def go(self):
+            self.events.append("go")
+
+    class Watch:
+        def __init__(self, answer):
+            self.answer = answer
+
+        def judge(self, what, expected=1, kind="110a", **kw):
+            return self.answer
+
+    def one_way(self, answer, state="failed"):
+        import ale_leg as al
+        import agent_walk as aw
+        keep = {k: getattr(al, k) for k in ("LinkSend", "traffic_ready", "watch_call")}
+        keep_off = rl.ale_off_verify
+        self.addCleanup(lambda: [setattr(al, k, v) for k, v in keep.items()])
+        self.addCleanup(setattr, rl, "ale_off_verify", keep_off)
+        rl.ale_off_verify = lambda io: (True, "")
+        al.LinkSend = self.Arq
+        al.traffic_ready = lambda *a, **k: True
+        al.watch_call = lambda caller, called: self.Watch(answer)
+        self.Arq.events = []
+        calls = []
+
+        def on_kiosk(io, fn):
+            calls.append(1)
+            if len(calls) == 1:
+                return ["ALE ANSWER granted"], ["F8", "y"]
+            return (state, "ALE call to X: failed: no response"), ["F8", "y"]
+        keep_walk = aw.ale_steps_walk
+        lines = []
+        io = {st: type("IO", (), {"station": st})() for st in rl.PAIR}
+        self.addCleanup(setattr, aw, "ale_steps_walk", keep_walk)
+        base = tempfile.mkdtemp(dir=os.environ.get("TMPDIR"))
+        self.addCleanup(shutil.rmtree, base, True)
+        rc = rl.one_way("har", "gangleri", io, {"har": "A", "gangleri": "B"}, base, lines.append, on_kiosk=on_kiosk)
+        return rc, lines, calls
+
+    def test_an_unheard_call_with_evidence_is_logged_and_passes(self):
+        rc, lines, calls = self.one_way(self.LQ)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn(self.LQ, lines)
+        self.assertFalse(any(x.startswith("FAIL") for x in lines), lines)
+        self.assertEqual(len(calls), 2, "the call was the last act on the kiosks")
+        self.assertEqual(self.Arq.events, ["stop", "close"])
+
+    def test_an_unheard_call_without_evidence_still_fails(self):
+        rc, lines, _ = self.one_way(None)
+        self.assertEqual(rc, 1, lines)
+        self.assertTrue(any(x.startswith("FAIL har: the RLSU call: BOOK: ALE call to") for x in lines), lines)
+        self.assertFalse(any("LINK QUALITY" in x for x in lines), lines)
 
 
 if __name__ == "__main__":

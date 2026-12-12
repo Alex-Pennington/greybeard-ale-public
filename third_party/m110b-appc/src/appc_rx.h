@@ -4,6 +4,7 @@
 // decodes and reports each one. Payloads are returned as bytes and are never interpreted.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -99,6 +100,12 @@ constexpr int kNumVariants = 12;
 
 // Decode every burst in a mono buffer.
 std::vector<Burst> decode_audio(const std::vector<float>& x, double rate, const RxConfig& cfg);
+
+// Read the next chunk of 48 kHz mono audio. Return false on the final chunk
+// (which may be empty). The sink runs as each burst is decoded.
+using AudioSource = std::function<bool(std::vector<float>&)>;
+using BurstSink = std::function<void(Burst&&, size_t)>;
+void decode_stream_48k(const AudioSource& source, const RxConfig& cfg, const BurstSink& sink);
 
 // JSON line for one burst (no payload bytes; those go to files).
 std::string burst_json(const Burst& b, int index, const std::string& payload_path);

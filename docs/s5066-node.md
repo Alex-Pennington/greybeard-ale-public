@@ -177,7 +177,39 @@ DTS dissector (WS) and open5066's `dts.c` (O5); "DTS field table" names all thre
   U_PDU makes a 2054-byte C_PDU.
 - **D_PDU family.** Edition 3 types with 8-bit sequence numbers: DATA-ONLY (0), ACK-ONLY (1),
   DATA-ACK (2), RESET/WIN-RESYNC (3), NON-ARQ-DATA (7) for non-ARQ, EXPEDITED-NON-ARQ-DATA (8)
-  for the CAS C_PDUs, and WARNING (15). EOW is always 0 (EMPTY, MX C-0425).
+  for the CAS C_PDUs, MANAGEMENT (6) for DRC and WARNING (15).
+- **Data Rate Control.** Set `s5066-drc-enabled = 1` in the radio controller's configuration on
+  each DRC node (`drc_enabled` in the generated node configuration). The controller uses the
+  per-burst 110A mode with its local Appendix A transmitter. The adapter confirms the transmit
+  setup before arming. The modem accepts a change only between transmissions with no receive
+  carrier. The radio controller defers DRC builds and key orders while receiving.
+  The starting and fallback mode is 600S under Annex C v1.2 §C.6.4.1 footnote 5,
+  since 110A recognizes coding and interleaving from the received waveform. Fixed-rate channel
+  and direct Appendix A back ends continue to use their configured modes.
+- **Fixed radio transmit mode.** Set `s5066-tx-mode` in `gale-rx.conf` to one of
+  `75S`, `75L`, `150S`, `150L`, `300S`, `300L`, `600S`, `600L`, `1200S`, `1200L`,
+  `2400S`, or `2400L`. The default is empty. The controller refuses an invalid value at startup.
+  On the control socket, `{"cmd":"arq_tx_mode","mode":"600L"}` overrides the setting in memory.
+  An empty `mode` or a controller restart restores the configured setting. The transmit order
+  of precedence is request, configuration, DRC if enabled, then 600S. A fixed setting applies to
+  every radio D_PDU and suspends DRC. The receiver detects the mode from the preamble.
+  `status.arq.tx_mode` reports `setting` and `from` (`"request"` or `"conf"`). Both are null
+  when there is no fixed setting.
+- **DRC exchange.** EOW Type 4 advertises DRC and 110A (§C.5.4). A connected receiver
+  advises the sender with EOW Type 1 (§C.5.1 and §C.6.4.2). The sender negotiates the requested
+  mode in MANAGEMENT(CONNECTED) (§C.6.1), with Type 6 stop-and-wait frames (§C.3.9) carrying
+  DRC Request, Response and Confirm (§C.5.1–§C.5.2 and §C.6.4.2–§C.6.4.3). Management
+  traffic takes precedence over data and defers ARQ replies. Each direction can change
+  independently. A retry reuses the frame ID, and a duplicate can recover a lost ACK.
+  `s5066-drc-retries` sets the retry limit, default 3. Exhaustion reports connection loss.
+- **Receiver advice.** Tyr's 2026-12-11 rule uses MIL-STD-188-110B Table XX fading-channel
+  figures of 2, 5, 7, 7, 11 and 18 dB for 75, 150, 300, 600, 1200 and 2400 bps.
+  Below the current figure, or after preamble sync with no delivery, advise one step
+  down. Advise one step up after three consecutive bursts at least 3 dB above the next
+  rate's figure. The controller compares the modem's reported decode quality with those
+  figures. For rates above 75 bps this quality measures residual error on equalized probes.
+  The 75 bps decoder uses coded-bit mismatch odds. Table XX note 2 specifies signal and
+  noise powers measured over 3 kHz.
 - **Connections.** ARQ runs per peer only while a link to it exists: the CAS tells the DTS
   D_CONNECTION_MADE and D_CONNECTION_TERMINATED (MX C-0041). A new connection starts both
   windows at 0 (MX C-0571). Without one, ARQ U_PDUs wait in the queue, and a DATA-ONLY,
@@ -342,6 +374,7 @@ between node and channel are a type byte, a 4-byte big-endian length and a paylo
 | `F` | channel to node | one D_PDU as received, perhaps with bit errors |
 | `c` | channel to node | none: carrier off, that transmission has ended |
 | `D` | channel to node | none: this node's own transmission has finished on the air |
+| `X` | channel to node | 2-byte big-endian fixed transmit bit rate and one byte for interleaver (0 short, 1 long). A zero rate clears the fixed mode. Only with `link_records` |
 | `L` | channel to node | 4-byte peer address: the link below to that peer is gone. The node declares its physical link to it broken at once, keys nothing for it, and rejects what was in flight to it (reason 3). Only with `link_records` |
 | `B` | channel to node | 4-byte peer address: break the made physical link to that peer, PHYSICAL LINK BREAK reason 1 (Higher-Layer-Request), and wait for its CONFIRM as for any BREAK. Only with `link_records` |
 | `S` | node to channel | 4-byte peer address, then a state byte (0 idle, 1 calling, 2 made, 3 breaking): the physical link to that peer, sent each time it changes. Only with `link_records` |
@@ -1686,9 +1719,9 @@ figures.
   the modem.
 - **Not implemented**: RESET TX WIN RQST and RX WIN CMND resynchronisation (choice 21),
   MX B-0215 (choice 22), the Edition 4 16-bit D_PDUs (types 9 to
-  12), expedited data (types 4 and 5; type 8 carries only the CAS C_PDUs), MANAGEMENT,
-  WARNING reasons other than 1 (received ones are logged and ignored), group and broadcast
+  12), expedited data (types 4 and 5; type 8 carries only the CAS C_PDUs), general-purpose management messages,
+  WARNING reasons other than 1 and 3 (received ones are logged and ignored), group and broadcast
   addresses, non-ARQ with errors (mode 3), priority ordering of the transmit queue, hard
-  links (SIS types 6 to 13), S_SUBNET_AVAILABILITY, data flow on/off, management messages,
+  links (SIS types 6 to 13), S_SUBNET_AVAILABILITY, data flow on/off,
   expedited unidata (24 to 27), S_UNBIND_INDICATION from the node, rank-based pre-emption,
   and keep-alive answers.

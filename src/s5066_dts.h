@@ -97,11 +97,59 @@ inline uint32_t crc32(const uint8_t* p, size_t n, uint32_t crc = 0) {
     return crc;
 }
 
+// ---------------------------------------------------------------- EOW (Annex C v1.2 §C.5)
+
+// §C.5.1, Figure C-38: fields use the wire codes from Tables C-5, C-6 and C-7.
+struct DrcRequest {
+    uint8_t rate, interleaving, other;
+};
+
+inline std::optional<uint16_t> encode_drc_request(DrcRequest request) {
+    if (request.rate > 11 || request.interleaving > 2 || request.other > 3) return std::nullopt;
+    return 0x100 | (request.rate << 4) | (request.interleaving << 2) | request.other;
+}
+
+inline std::optional<DrcRequest> decode_drc_request(uint16_t eow) {
+    if ((eow >> 8) != 1) return std::nullopt;
+    DrcRequest request{uint8_t((eow >> 4) & 0x0f), uint8_t((eow >> 2) & 3), uint8_t(eow & 3)};
+    if (!encode_drc_request(request)) return std::nullopt;
+    return request;
+}
+
+// §C.5.2, Figure C-39: response and reason use the wire codes from Tables C-7 and C-8.
+struct DrcResponse {
+    uint8_t response, reason;
+};
+
+inline std::optional<uint16_t> encode_drc_response(DrcResponse response) {
+    if (response.response > 3 || response.reason > 5) return std::nullopt;
+    return 0x200 | (response.response << 5) | response.reason;
+}
+
+inline std::optional<DrcResponse> decode_drc_response(uint16_t eow) {
+    if ((eow >> 8) != 2) return std::nullopt;
+    DrcResponse response{uint8_t((eow >> 5) & 7), uint8_t(eow & 0x1f)};
+    if (!encode_drc_response(response)) return std::nullopt;
+    return response;
+}
+
+// §C.5.4, Figure C-41 and Table C-9: capability flags relevant to 110A DRC.
+constexpr uint8_t CAP_DRC = 0x80, CAP_110A = 0x20;
+
+inline uint16_t encode_capability_advertisement(uint8_t capabilities) {
+    return 0x400 | capabilities;
+}
+
+inline std::optional<uint8_t> decode_capability_advertisement(uint16_t eow) {
+    if ((eow >> 8) != 4) return std::nullopt;
+    return uint8_t(eow);
+}
+
 // ---------------------------------------------------------------- D_PDU
 
 struct Dpdu {
     uint8_t type = DATA_ONLY;
-    uint16_t eow = 0;  // 12 bits: type 11..8, data 7..0 (MX C-0100 to C-0102). We send 0, EMPTY
+    uint16_t eow = 0;  // §C.5 Figure C-37: type 11..8, contents 7..0. Type 0 is reserved, all bits zero.
     uint8_t eot = 0;   // half seconds left in the transmission (MX C-0104)
     uint32_t dst = 0, src = 0;
     uint8_t addr_nibbles = 0;  // m: each address takes m nibbles. 0 on encode: the fewest that hold both
@@ -123,6 +171,11 @@ struct Dpdu {
     // of the first byte, then NEW RX LWE and RESET FRAME ID NUMBER.
     bool full_reset = false, reset_tx_win_rqst = false, reset_rx_win_cmnd = false, reset_ack = false;
     uint8_t new_rx_lwe = 0, reset_frame_id = 0;
+
+    // MANAGEMENT (§C.3.9 Figure C-17). A nonempty extension sets the Extended Message flag.
+    bool management_valid = false, management_ack = false;
+    uint8_t management_frame_id = 0;
+    Bytes management_extension;
 
     // WARNING (WS:722-728, masks WS:1299-1302).
     uint8_t warn_frame_type = 0, warn_reason = 0;
@@ -206,6 +259,14 @@ inline Bytes encode(const Dpdu& d) {
                                 (d.reset_rx_win_cmnd ? 0x02 : 0) | (d.reset_ack ? 0x01 : 0)));
             b.push_back(d.new_rx_lwe);
             b.push_back(d.reset_frame_id);
+            break;
+        case MANAGEMENT:  // §C.3.9 Figure C-17: flags, frame ID, optional extension.
+            if ((!d.management_valid && !d.management_ack) || d.management_extension.size() > 23)
+                return {};
+            b.push_back(uint8_t((d.management_extension.empty() ? 0 : 0x04) |
+                                (d.management_valid ? 0x02 : 0) | (d.management_ack ? 0x01 : 0)));
+            b.push_back(d.management_frame_id);
+            b.insert(b.end(), d.management_extension.begin(), d.management_extension.end());
             break;
         case NON_ARQ_DATA:      // WS:692-704, MX C-0322. h = 15
         case EXP_NON_ARQ_DATA:  // the same layout, type 8 (WS:707-718, MX C-0358)
@@ -310,6 +371,15 @@ inline std::optional<Dpdu> decode_checked(const uint8_t* p, size_t n, Status* st
             d.reset_ack = t[0] & 0x01;
             d.new_rx_lwe = t[1];
             d.reset_frame_id = t[2];
+            break;
+        case MANAGEMENT:  // §C.3.9: without a valid message this frame is ACK-only.
+            if (th < 2 || th > 25) return fail("MANAGEMENT header size");
+            if (bool(t[0] & 0x04) != (th > 2)) return fail("MANAGEMENT extension flag");
+            d.management_valid = t[0] & 0x02;
+            d.management_ack = t[0] & 0x01;
+            if (!d.management_valid && !d.management_ack) return fail("MANAGEMENT without message or ACK");
+            d.management_frame_id = t[1];
+            d.management_extension.assign(t + 2, t + th);
             break;
         case NON_ARQ_DATA:
         case EXP_NON_ARQ_DATA:

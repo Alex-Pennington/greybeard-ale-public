@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """tools/public_export.sh, the public repo's export (issue #150), run on a stand-in repo made in
 a temporary directory: a few files, a sources/ and a third_party/melpe/ to leave out, a rules
-submodule at .ai-rules and a CLAUDE.md symlink into it. Nothing here reads or writes this repo
-except the exclude list, which is read to check what it names.
+submodule at .ai-rules and a CLAUDE.md symlink into it. The baseline test compares the
+tracked entries selected by both policies at the issue #192 base commit.
 
-  python3 -I -m unittest discover -s tests -p test_public_export.py -v
+  python3 -I tests/test_public_export.py
 """
 import os
 import shutil
@@ -15,7 +15,8 @@ import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(REPO, "tools", "public_export.sh")
-EXCLUDE = os.path.join(REPO, "tools", "public_export.exclude")
+ALLOW = os.path.join(REPO, "tools", "public_export.allow")
+BASE = "a451ecd460e5d11bd8bccb50735ad318f43d5e1b"
 TMP = os.environ.get("TMPDIR") or os.path.join(REPO, ".tmp")
 # The stand-in repos see no global or system git config, so a host's hooks or defaults cannot
 # change what the script does.
@@ -39,12 +40,27 @@ def entries(path):
         return [l.strip().rstrip("/") for l in f if l.strip() and not l.lstrip().startswith("#")]
 
 
+class PublicExportBaseline(unittest.TestCase):
+    def test_allow_list_matches_legacy_snapshot_at_base(self):
+        legacy = git(REPO, "show", BASE + ":tools/public_export.exclude")
+        excluded = [line.strip() for line in legacy.splitlines() if line.strip() and not line.startswith("#")]
+        excluded.append(".gitmodules")  # The old exporter stripped this after archiving.
+        tree_args = ("ls-tree", "-r", "-z", "--full-tree", BASE)
+        old = []
+        for record in git(REPO, *tree_args).split("\0")[:-1]:
+            path = record.split("\t", 1)[1]
+            if not any(path == entry or path.startswith(entry + "/") for entry in excluded):
+                old.append(record)
+        new = git(REPO, "--literal-pathspecs", *tree_args, "--", *entries(ALLOW)).split("\0")[:-1]
+        self.assertEqual(new, old)
+
+
 class StandIn(unittest.TestCase):
     """The stand-in repo and the helpers both test classes share. It holds no tests."""
 
     def setUp(self):
         os.makedirs(TMP, exist_ok=True)
-        self.d = tempfile.mkdtemp(prefix="pubexp.", dir=TMP)
+        self.d = tempfile.mkdtemp(prefix="pubexp.", dir=os.path.realpath(TMP))
         self.addCleanup(shutil.rmtree, self.d)
         rules = os.path.join(self.d, "rules")
         os.makedirs(rules)
@@ -66,8 +82,7 @@ class StandIn(unittest.TestCase):
         write(src, "third_party/keep/k.c", "int k;\n")
         write(src, "third_party/melpe/m.c", "int private_melpe;\n")
         write(src, "sources/external/x.txt", "private source\n")
-        os.makedirs(os.path.join(src, "tools"))
-        shutil.copy(EXCLUDE, os.path.join(src, "tools", "public_export.exclude"))
+        write(src, "tools/public_export.allow", ".ai-rules\nCLAUDE.md\nREADME.md\ndocs\nthird_party/keep\ntools\n")
         os.symlink(".ai-rules/CLAUDE.md", os.path.join(src, "CLAUDE.md"))
         git(src, "submodule", "add", "-q", rules, ".ai-rules")
         git(src, "add", "README.md", "docs/a b.md", "third_party", "sources", "tools", "CLAUDE.md")
@@ -90,18 +105,22 @@ class StandIn(unittest.TestCase):
 class PublicExport(StandIn):
     """The first export: one parentless commit."""
 
-    # ---- the exclude list ---------------------------------------------------------------------
-    def test_exclude_list_names_the_private_paths(self):
-        """The tracked list holds the two private paths Alex ruled, and nothing else."""
-        self.assertEqual(sorted(entries(EXCLUDE)), ["sources", "third_party/melpe"])
-
-    def test_export_leaves_out_the_excluded_paths(self):
+    def test_exports_only_allowed_paths(self):
         r = self.export()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.files(), [".ai-rules/CLAUDE.md", ".ai-rules/rules/P0.md", "CLAUDE.md", "README.md",
-                                        "docs/a b.md", "third_party/keep/k.c", "tools/public_export.exclude"])
+                                        "docs/a b.md", "third_party/keep/k.c", "tools/public_export.allow"])
         for p in ("sources", "third_party/melpe", ".gitmodules"):
             self.assertFalse(os.path.lexists(os.path.join(self.out, p)), p)
+
+    def test_unlisted_top_level_path_stays_out(self):
+        write(self.src, "unreviewed.txt", "unreviewed\n")
+        git(self.src, "add", "unreviewed.txt")
+        git(self.src, "commit", "-q", "-m", "unreviewed path")
+        r = self.export()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("unreviewed.txt", self.files())
+        self.assertFalse(os.path.lexists(os.path.join(self.out, "unreviewed.txt")))
 
     def test_submodule_is_plain_files_and_claude_md_resolves(self):
         r = self.export()
@@ -128,25 +147,32 @@ class PublicExport(StandIn):
 
     # ---- refusals -----------------------------------------------------------------------------
     def test_refuses_a_misspelt_entry(self):
-        """An entry not in the ref would let the real path through: refused, nothing committed."""
-        bad = os.path.join(self.d, "bad.exclude")
-        write(self.d, "bad.exclude", "third_party/melpe\nsource\n")
-        r = self.export("--exclude", bad)
-        self.refused(r, "exclude entry 'source' is not in")
+        """An entry absent from the ref is refused before writing an export."""
+        bad = os.path.join(self.d, "bad.allow")
+        write(self.d, "bad.allow", "README.md\nsource\n")
+        r = self.export("--allow", bad)
+        self.refused(r, "allow entry 'source' is not in")
         self.assertFalse(os.path.exists(os.path.join(self.out, ".git")))
 
     def test_refuses_a_glob_or_absolute_entry(self):
         for entry in ("sources/*", "/sources", "../sources"):
-            write(self.d, "bad.exclude", entry + "\n")
-            self.refused(self.export("--exclude", os.path.join(self.d, "bad.exclude")), "plain repo-relative path")
+            write(self.d, "bad.allow", entry + "\n")
+            self.refused(self.export("--allow", os.path.join(self.d, "bad.allow")), "plain repo-relative path")
+
+    def test_refuses_to_allow_melpe_directly_or_via_its_parent(self):
+        for path in ("third_party/melpe", "third_party/melpe/m.c", "third_party"):
+            with self.subTest(path=path):
+                write(self.d, "bad.allow", path + "\n")
+                self.refused(self.export("--allow", os.path.join(self.d, "bad.allow")), "covers a forbidden path")
+                self.assertFalse(os.path.exists(self.out))
 
     def test_refuses_a_symlink_into_an_excluded_path(self):
         """A symlink to a file under sources/ would point at what was left out: refused."""
-        os.symlink("sources/external/x.txt", os.path.join(self.src, "link"))
-        git(self.src, "add", "link")
+        os.symlink("../sources/external/x.txt", os.path.join(self.src, "docs/link"))
+        git(self.src, "add", "docs/link")
         git(self.src, "commit", "-q", "-m", "link")
         r = self.export()
-        self.refused(r, "symlink link dangles")
+        self.refused(r, "symlink docs/link dangles")
         self.assertEqual(subprocess.run(["git", "-C", self.out, "rev-parse", "--verify", "-q", "HEAD"], env=ENV,
                                         capture_output=True).returncode, 1, "a refused export has no commit")
 
@@ -156,8 +182,8 @@ class PublicExport(StandIn):
         with open(os.path.join(self.out, "keep.txt")) as f:
             self.assertEqual(f.read(), "someone else's\n")
 
-    def test_refuses_without_an_exclude_list(self):
-        self.refused(self.export("--exclude", os.path.join(self.d, "none.exclude")), "no exclude list")
+    def test_refuses_without_an_allow_list(self):
+        self.refused(self.export("--allow", os.path.join(self.d, "none.allow")), "no allow-list")
 
 
 class PublicExportOnto(StandIn):
@@ -255,20 +281,21 @@ class PublicExportOnto(StandIn):
         self.refused(self.onto(), "which this run empties")
         self.assertTrue(os.path.isdir(nested), "the public repo is left alone")
 
-    def test_onto_fails_when_the_public_history_holds_an_excluded_path(self):
-        """The output's reachability check reads the public history too, not only the new commit."""
+    def test_onto_fails_when_public_history_holds_melpe(self):
+        """A tree copied from an allowed path still cannot appear at the MELPe path."""
         work = os.path.join(self.d, "work")
         git(self.d, "clone", "-q", self.pub, work)
         git(work, "config", "user.name", "Test Author")
         git(work, "config", "user.email", "author@example.invalid")
-        write(work, "sources/leak.txt", "leak\n")
-        git(work, "add", "sources/leak.txt")
-        git(work, "commit", "-q", "-m", "leak")
-        git(work, "push", "-q", "origin", "main")
+        os.makedirs(os.path.join(work, "third_party"), exist_ok=True)
+        shutil.copytree(os.path.join(work, "docs"), os.path.join(work, "third_party/melpe"))
+        git(work, "add", "third_party/melpe")
+        git(work, "commit", "-q", "-m", "forbidden copy")
+        git(self.pub, "fetch", "-q", work, "main:main")
         self.commit_src("docs/new.md", "new\n")
         r = self.onto()
         self.assertEqual(r.returncode, 1, r.stderr)
-        self.assertIn("CHECK FAILED: sources", r.stderr)
+        self.assertIn("CHECK FAILED: third_party/melpe", r.stderr)
 
     def test_branch_needs_onto(self):
         self.assertEqual(self.export("--branch", "main").returncode, 2)

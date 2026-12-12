@@ -16,9 +16,9 @@ Alex decides when to sync and from which commit. These instructions say how.
 
 The rulings are in issue #150 (Alex, 2026-12-06). Read them before every sync.
 
-- `tools/public_export.exclude` lists the paths that never go public: `third_party/melpe`
-  and all of `sources/`. The script refuses an entry that does not exist, so a misspelt entry
-  cannot let the real path through.
+- `tools/public_export.allow` lists the paths eligible for export. Directory entries cover
+  their descendants. The script refuses missing entries and any entry covering
+  `third_party/melpe` or `sources/`.
 - Every other group was ruled public, including docs, plans, ROADMAP.md, PROGRESS.md,
   `.ai-rules`, call signs and frequencies ("Leave as is").
 - **The CUI/FOUO call is Alex's, never an agent's.** A group ruling covers the kind of content
@@ -37,6 +37,7 @@ are local and change nothing anywhere else.
 2. **Classify what is new.** Review `git diff BASE REF` minus the excluded paths. Look for:
    - CUI, FOUO, OPSEC or distribution markings, and text quoted or drawn from a marked
      document. The AM 6 Net Plan Annex A and Annex J are FOUO. Annex I is Distribution A.
+     Where a point has a public source, cite that (ACP 121/126/127/131, AM 6 Net Plan 4 Jan 2021); FOUO annexes by locator only.
    - Material about people: testers, members, their stations, call signs, addresses and
      correspondence. Also paths to private briefs or dossiers.
    - Credentials, keys and private hosts or addresses that are not test values.

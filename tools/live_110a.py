@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""live-110a: a live 110A decoder on a radio's RTP receive stream (Physical layer, data modem).
+"""live-110a: a live 110A, 110B Appendix C and 110D Appendix D decoder on a radio's RTP receive stream (Physical layer, data modem).
 
   live_110a.py run --modem PATH/m110_lan --out-dir DIR [--group G] [--port P] [--iface IF]
-                   [--modem-port N] [--run-s S] [--status FILE] [--feed SOCK --radio NAME]
+                   [--appc-rx PATH/appc_rx] [--modem-port N] [--run-s S] [--status FILE] [--feed SOCK --radio NAME]
 
 It joins the radio's RTP L16 multicast group as one more receiver, beside draws-rtp recv, so the
 loopback and gale-rx's recorder are untouched. It feeds the audio, in RTP timestamp order, to
-m110_lan (110A behind MIL-STD-188-110D Appendix A, streaming receive) on its stdin, and holds
+m110_lan (110A and Appendix D streaming receive) on its stdin, and holds
 m110_lan's TCP data socket as the DTE (A.5.1). Each reception (CARRIER DETECTED, data, NO
-CARRIER) is one burst. docs/live-110a.md says how it is wired, with the sources.
+CARRIER) is one burst. The same PCM also goes to appc_rx, which decodes Appendix C
+interleaver blocks as they arrive. See docs/live-110a.md and docs/station-controller.md.
 
 Sample time: RTCP sender reports from the radio head map each RTP timestamp to UTC (the Pi's
 clock on GPS PPS). Every modem event is stamped with the sample time of the newest sample m110_lan
-had been given when the event arrived, beside the wall time it arrived.
+had been given when the event arrived, beside the wall time it arrived. The Appendix D burst
+uses its detected preamble sample for the carrier time.
 
 Output, all in --out-dir (mode 700): events.jsonl (one JSON line per carrier event and per burst,
 no payload bytes), burst-<n>.bin (each burst's bytes, mode 600), modem.log (m110_lan's stderr),
@@ -39,12 +41,14 @@ import json
 import math
 import os
 import queue
+import re
 import select
 import signal
 import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -67,7 +71,7 @@ T_DATA, T_CONNECT, T_CONNECT_ACK, T_ERROR = 0x00, 0x01, 0x02, 0xFF
 C_DATA_TRANSFER, C_TX_STATUS, C_CARRIER, C_TX_SETUP, C_INIT_SETUP, C_PROBE = 0x00, 0x05, 0x08, 0x09, 0x0A, 0x0B
 ORDER_FIRST_ONLY, ORDER_FIRST_AND_LAST, ORDER_CONT, ORDER_LAST = 1, 2, 3, 4
 APPA_VERSION = 12
-MODEM_VERDICTS = {1: "accepted", 2: "quality-rejected", 3: "decode-failed", 4: "aborted"}
+MODEM_VERDICTS = {1: "accepted", 2: "quality-rejected", 3: "decode-failed", 4: "aborted", 5: "no-eom"}
 MISSING_VERDICT = "missing-verdict"
 
 
@@ -253,6 +257,7 @@ class Stream:
 
     def __init__(self):
         self.c = collections.Counter()
+        self.pending_rtcp = collections.OrderedDict()
         self.reset(None)
 
     def reset(self, ssrc):
@@ -279,6 +284,9 @@ class Stream:
                 self.c["new_streams"] += 1
                 self._fold()
             self.reset(ssrc)
+            report, self.cname = self.pending_rtcp.pop(ssrc, (None, None))
+            if report is not None:
+                self.set_sender_report(*report, ref=ts)
         if self.hi_ts is None:
             ext = ts
             self.hi_ts = ext
@@ -318,15 +326,25 @@ class Stream:
         """Keep the totals of a stream that ends (new SSRC or resync)."""
         self.c["expected_prev"] += self.expected()
 
+    def set_sender_report(self, unix, rts, ref):
+        self.sr = (unix, unwrap(rts, ref, 32))
+        self.c["sender_reports"] += 1
+
     def on_rtcp(self, pkt):
-        for ssrc, unix, rts in rtcp_srs(pkt):
-            if ssrc == self.ssrc:
-                ref = self.hi_ts if self.hi_ts is not None else rts
-                self.sr = (unix, unwrap(rts, ref, 32))
-                self.c["sender_reports"] += 1
-        name = rtcp_cnames(pkt).get(self.ssrc)
-        if name is not None:
-            self.cname = name
+        reports = {ssrc: (unix, rts) for ssrc, unix, rts in rtcp_srs(pkt)}
+        names = rtcp_cnames(pkt)
+        report = reports.pop(self.ssrc, None)
+        if report is not None:
+            self.set_sender_report(*report, ref=self.hi_ts if self.hi_ts is not None else report[1])
+        self.cname = names.pop(self.ssrc, self.cname)
+
+        # RTP and RTCP arrive on different sockets. Preserve a report that
+        # precedes its sender's first media packet without switching streams.
+        for ssrc in reports.keys() | names.keys():
+            old_report, old_name = self.pending_rtcp.pop(ssrc, (None, None))
+            self.pending_rtcp[ssrc] = (reports.get(ssrc, old_report), names.get(ssrc, old_name))
+            if len(self.pending_rtcp) > 8:
+                self.pending_rtcp.popitem(last=False)
 
     def utc(self, ext):
         if self.sr is None:
@@ -366,7 +384,7 @@ class Modem:
         self.port = port
         self.q = queue.Queue(maxsize=2000)          # 20 s of 10 ms blocks
         self.log = open(os.path.join(out_dir, "modem.log"), "ab", buffering=0)
-        argv = [path, "--rx-in", "-", "--rx-fast", "--bind", "127.0.0.1",
+        argv = [path, "--rx-in", "-", "--rx-fast", "--rx-max", "0", "--rx-110d", "--bind", "127.0.0.1",
                 "--port", str(port), "--rci-port", str(port + 1), "--udp-port", str(port + 2),
                 "--tx-out", os.path.join(out_dir, "tx-never-%d.wav")]
         self.verdict_socket, modem_verdict_socket = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
@@ -407,33 +425,39 @@ class Modem:
             self.dropped_blocks += 1
 
     def result(self, packet_id):
-        """Match the private verdict and quality to this reception’s final data packet."""
+        """Match the private verdict, quality and mode to this reception’s final data packet."""
         if packet_id is None:
-            return MISSING_VERDICT, None
+            return MISSING_VERDICT, None, None, None
         while True:
             if self.next_verdict is None:
                 try:
                     record = self.verdict_socket.recv(64)
                 except BlockingIOError:
-                    return MISSING_VERDICT, None
+                    return MISSING_VERDICT, None, None, None
                 if not 13 <= len(record) < 64:
                     continue
                 self.next_verdict = record
             record = self.next_verdict
             if record[:12] > packet_id:
-                return MISSING_VERDICT, None
+                return MISSING_VERDICT, None, None, None
             self.next_verdict = None
             if record[:12] == packet_id:
                 verdict = MODEM_VERDICTS.get(record[12], MISSING_VERDICT)
                 quality = None
-                if verdict == "accepted" and record[13:]:
+                quality_text, _, metadata = record[13:].partition(b" ")
+                if verdict == "accepted" and quality_text:
                     try:
-                        number = float(record[13:])
+                        number = float(quality_text)
                         if math.isfinite(number):
                             quality = number
                     except ValueError:
                         pass
-                return verdict, quality
+                if metadata in (b"600H", b"1200H"):
+                    return verdict, quality, metadata.decode("ascii"), None
+                mode, _, start = metadata.partition(b" ")
+                if re.fullmatch(rb"D(?:0[SML]|(?:[1-9]|1[0-3])[USML])", mode) and start.isdigit():
+                    return verdict, quality, mode.decode("ascii"), int(start)
+                return verdict, quality, None, None
 
     def stop(self):
         self.q.put(None)
@@ -552,6 +576,106 @@ class Feed:
                 rec.update(ok=False, why=f"gale-rx's live socket: {type(e).__name__}")
             rec["answer_s"] = round(time.time() - t0, 3)
             self.event(rec)
+
+
+APPC_WAVEFORM = "110B-AppC"
+
+
+class AppC:
+    """Send timestamped PCM to the streaming decoder without blocking RTP."""
+
+    def __init__(self, path, out, event):
+        self.path, self.out, self.event = path, out, event
+        self.audio = queue.Queue(maxsize=2000)
+        self.results = queue.SimpleQueue()
+        self.stopping = threading.Event()
+        self.lock = threading.Lock()
+        self.process = None
+        self.worker = threading.Thread(target=self.decode, daemon=True)
+        self.worker.start()
+
+    def feed(self, ext, data):
+        if not self.worker.is_alive():
+            return
+        try:
+            self.audio.put_nowait((ext, data))
+        except queue.Full:
+            self.event({"event": "appc-drop", "why": "decoder queue full"})
+
+    def read_reports(self, process, origin):
+        try:
+            for line in process.stdout:
+                report = json.loads(line)
+                if report.get("type") != "burst":
+                    continue
+                data = b""
+                if report["clean"] and report["eom"] and report.get("payload_file"):
+                    try:
+                        with open(report["payload_file"], "rb") as f:
+                            data = f.read()
+                    finally:
+                        os.unlink(report["payload_file"])
+                self.results.put((origin, report, data))
+        except (OSError, ValueError) as e:
+            self.event({"event": "appc-error", "why": type(e).__name__})
+
+    def decode(self):
+        try:
+            pending = None
+            while not self.stopping.is_set():
+                if pending is None:
+                    try:
+                        pending = self.audio.get(timeout=0.1)
+                    except queue.Empty:
+                        continue
+                ext, data = pending
+                with tempfile.TemporaryDirectory(prefix=".appc-", dir=self.out) as work:
+                    with self.lock:
+                        if self.stopping.is_set():
+                            return
+                        process = subprocess.Popen([self.path, "--stream-48k", "--out-dir", work],
+                                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                                   stderr=subprocess.DEVNULL)
+                        self.process = process
+                    reader = threading.Thread(target=self.read_reports, args=(process, ext), daemon=True)
+                    reader.start()
+                    try:
+                        expected = ext
+                        while ext == expected and not self.stopping.is_set():
+                            process.stdin.write(data)
+                            process.stdin.flush()
+                            expected = ext + len(data) // 2
+                            while not self.stopping.is_set():
+                                try:
+                                    ext, data = self.audio.get(timeout=0.1)
+                                    break
+                                except queue.Empty:
+                                    if process.poll() is not None:
+                                        raise BrokenPipeError
+                        process.stdin.close()
+                        if not self.stopping.is_set() and process.wait() != 0:
+                            self.event({"event": "appc-error", "why": "stream decoder exited"})
+                    finally:
+                        with self.lock:
+                            if process.poll() is None:
+                                process.kill()
+                            self.process = None
+                        process.wait()
+                        process.stdin.close()
+                        reader.join()
+                        process.stdout.close()
+                # The discontinuous packet starts the next independent input stream.
+                pending = ext, data
+        except (OSError, ValueError) as e:
+            if not self.stopping.is_set():
+                self.event({"event": "appc-error", "why": type(e).__name__})
+
+    def stop(self):
+        with self.lock:
+            self.stopping.set()
+            if self.process is not None and self.process.poll() is None:
+                self.process.kill()
+        self.worker.join()
 
 
 RING_S = 120.0              # audio kept for the content check: the longest burst it checks, preamble included
@@ -691,6 +815,9 @@ def main():
     r = sub.add_parser("run")
     r.add_argument("--modem", required=True, help="m110_lan binary")
     r.add_argument("--out-dir", required=True)
+    r.add_argument("--appc-rx", default=os.environ.get(
+        "GALE_APPC_RX", os.path.expanduser("~/.local/lib/greybeard-ale/rx-sched/bin/appc_rx")),
+        help="Appendix C decoder binary")
     r.add_argument("--group", default="239.192.85.7")
     r.add_argument("--port", type=int, default=5004, help="RTP port; RTCP on port + 1")
     r.add_argument("--iface", default="", help="interface to join the group on")
@@ -852,6 +979,10 @@ def run(a):
 
     feed = Feed(a.feed, a.radio, event) if a.feed else None
     ring = Ring()
+    appc_path = getattr(a, "appc_rx", "")
+    appc = AppC(appc_path, out, event) if os.access(appc_path, os.X_OK) else None
+    if appc_path and appc is None:
+        event({"event": "appc-unavailable", "path": appc_path})
     checker = None
     if feed is not None:
         def sent_check(job, rec):
@@ -924,7 +1055,7 @@ def run(a):
             elif burst is not None:
                 finish_burst(burst, wall, sample)
                 if feed is not None:
-                    feed.put({"carrier": False, "burst": burst.n})
+                    feed.put({"carrier": False, "burst": burst.n, "failed": not burst.data, "rate": burst.rate})
                 burst = None
         elif cmd == C_DATA_TRANSFER and len(p) >= 13 and burst is not None:
             order, data = p[0], p[13:]
@@ -937,8 +1068,24 @@ def run(a):
             if order in (ORDER_FIRST_AND_LAST, ORDER_LAST):
                 burst.last_flag = True
 
-    def finish_burst(b, wall, sample):
-        verdict, quality = modem.result(b.last_packet_id)
+    def finish_burst(b, wall, sample, appc_report=None):
+        if appc_report is not None:
+            waveform = APPC_WAVEFORM
+            mode, il = "C" + appc_report["mode"], appc_report["interleaver"]
+            snr = appc_report["block_snr_db"]
+            quality = min(snr) if snr else None
+            verdict = ("accepted" if b.last_flag and appc_report["clean"] else
+                       "quality-rejected" if b.last_flag else "decode-failed")
+        else:
+            verdict, quality, preamble_mode, start = modem.result(b.last_packet_id)
+            waveform = "110D" if start is not None else "110A"
+            mode, il = mode_of(b.rate, b.bf)
+            if waveform == "110D":
+                mode, il = preamble_mode, preamble_mode[-1]
+            elif mode in ("600S", "1200S") and preamble_mode == mode[:-1] + "H":
+                mode = preamble_mode
+            if start is not None and fed_ext is not None:
+                b.s_carrier = st.utc(fed_ext - fed_frames + start)
         path = None
         if b.data:
             path = os.path.join(out, f"burst-{b.n}.bin")
@@ -946,7 +1093,12 @@ def run(a):
             with os.fdopen(fd, "wb") as f:
                 f.write(b.data)
             os.replace(path + ".tmp", path)
-        event({"event": "burst", "burst": b.n, "rate": b.rate, "bf": b.bf, "bytes": len(b.data),
+        complete = b.last_flag
+        appd_metadata = {}
+        if waveform == "110D":
+            complete = b.last_flag and verdict == "accepted"
+            appd_metadata["eom"] = complete
+        event({"event": "burst", "burst": b.n, "waveform": waveform, "mode": mode, "rate": b.rate, "bf": b.bf, "bytes": len(b.data),
                "chunks": b.chunks, "last_flag": b.last_flag, "modem_verdict": verdict, "quality_db": quality,
                "sha256": hashlib.sha256(b.data).hexdigest() if b.data else None,
                "zczc_nnnn": b"ZCZC" in b.data and b"NNNN" in b.data,
@@ -954,15 +1106,15 @@ def run(a):
                "first_data_wall": b.t_first and round(b.t_first, 3), "first_data_sample_utc": b.s_first,
                "last_data_wall": b.t_last and round(b.t_last, 3), "last_data_sample_utc": b.s_last,
                "no_carrier_wall": round(wall, 3), "no_carrier_sample_utc": sample,
-               "file": os.path.basename(path) if path else None})
+               "file": os.path.basename(path) if path else None, **appd_metadata})
         if feed is not None and b.data:
-            mode, il = mode_of(b.rate, b.bf)
-            feed.put({"burst": b.n, "waveform": "110A", "complete": b.last_flag, "rate": b.rate, "bf": b.bf, "mode": mode, "interleave": il,
+            feed.put({"burst": b.n, "waveform": waveform, "complete": complete, "rate": b.rate, "bf": b.bf, "mode": mode, "interleave": il,
                       "quality_db": quality, "modem_verdict": verdict,
                       "data_b64": base64.b64encode(b.data).decode(),
                       "carrier_sample_utc": b.s_carrier, "last_data_sample_utc": b.s_last,
                       "no_carrier_sample_utc": sample, "no_carrier_wall": round(wall, 3)})
-            check_burst(b, mode)
+            if waveform == "110A":
+                check_burst(b, mode)
 
     def check_burst(b, mode):
         """The burst's content check (Checker), after its feed message: gale-rx has the burst first."""
@@ -1018,8 +1170,23 @@ def run(a):
             for ext, b in st.take():
                 modem.feed(b)
                 ring.write(ext, b)
+                if appc is not None:
+                    appc.feed(ext, b)
                 fed_ext = ext + len(b) // 2
                 fed_frames += len(b) // 2
+            if appc is not None:
+                while not appc.results.empty():
+                    origin, report, data = appc.results.get_nowait()
+                    wall = time.time()
+                    first = st.utc(origin + report["start_sample"])
+                    end = st.utc(origin + round(report["end_s"] * RATE))
+                    nburst += 1
+                    cb = Burst(nburst, report["bps"], None, wall, first)
+                    cb.data, cb.last_flag = data, report["eom"]
+                    if data:
+                        cb.chunks, cb.t_first, cb.t_last = 1, wall, wall
+                        cb.s_first, cb.s_last = first, end
+                    finish_burst(cb, wall, end, report)
             if dte.sock:
                 try:
                     dte.keepalive()
@@ -1033,6 +1200,8 @@ def run(a):
         pass
     finally:
         status(final=True)
+        if appc is not None:
+            appc.stop()
         modem.stop()
     return 0
 

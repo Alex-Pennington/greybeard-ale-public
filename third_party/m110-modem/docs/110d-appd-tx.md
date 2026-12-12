@@ -60,7 +60,7 @@ Not built: K=9 coding (the receiver does not decode it either), the optional EOT
 
 | Question | Reading | How it was checked |
 |---|---|---|
-| Which 32 of the 256 Table D-XVIII entries make a TLC block (D.5.2.1.2) | The first 32, the same in every block, each conjugated (8PSK k becomes (8 - k) mod 8) | Correlation 1.0000 with the set's TLC section (file 07) |
+| Which 32 of the 256 Table D-XVIII entries make a TLC block (D.5.2.1.2) | Conjugate the PN chips, restarting each block by default and advancing across blocks in continuous mode | Correlation 1.0000 for file 07 with restart. All 128 TLC chips match the continuous reading in files 56 and 57. |
 | Scrambler iterations per BPSK and QPSK symbol (D.5.1.3 gives 8PSK and QAM only) | 3, as for 8PSK: three output bits are used for every PSK waveform (Figure D-6) | the receiver's measured reading; every match below |
 | PN alignment in the preamble (the set's STD-AMB-001) | Restart at chip 0 for each Walsh symbol by default; `--pn continuous` runs the index across the subsection and wraps it at 256 | Restart: matches 58 files. Continuous: files 56 and 57 match at 0.9896 and 0.9906. The other transmitter's ninth fixed symbol (chips 256-287) follows no offset of the table (`docs/110d-appd.md`, Open questions) |
 | Where the long-interleaver period of the boundary probe starts | At the first data frame (D.5.3.1): the shifted probe follows data frame f where f mod L = L - 2, L = frames per long block | `boundary_probe_after_frames=254` on file 07 for both transmitters |

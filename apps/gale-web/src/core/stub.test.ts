@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { withYes } from './yes';
 import { CORE_CALLS, encode, makeApi } from './api';
-import { STUB_ROUTE, StubCore, StubTransport } from './stub';
+import { receptionOf, STUB_ROUTE, StubCore, StubTransport } from './stub';
 import { hiddenKey } from './secrets';
 import netCapture from '../../tests/fixtures/core-fdf8b9b4db77/net.jsonl?raw';
 import dutyCapture from '../../tests/fixtures/core-fdf8b9b4db77/duty-log.jsonl?raw';
@@ -400,6 +400,10 @@ describe('reception and the receipt back', () => {
     expect(row).not.toHaveProperty('reception');
     core.practiceDecodes();
     expect(get(core, 'DEC-0a1b2c3d4e5f').reception).toBeNull();
+  });
+  it('a received row with no service: its reception service reads null, as the core writes it', () => {
+    const r = { direction: 'in', unverified: false, created_at: 1, service: '' } as unknown as Parameters<typeof receptionOf>[0];
+    expect(receptionOf(r)).toMatchObject({ report: 'controller', service: null });
   });
   it('an out row is not receipted until its receipt comes back; then the receipt row names it', async () => {
     const core = new StubCore();

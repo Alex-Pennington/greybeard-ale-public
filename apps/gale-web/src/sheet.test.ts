@@ -294,15 +294,28 @@ describe('classic is today (Task 4.2)', () => {
       'follow-on-off': { help: 'Revoke automatic replies to AQC follow-on channel proposals.', key: 'f', label: 'ALE follow-on replies OFF' },
       'follow-on-on': { help: 'Grant automatic replies to AQC follow-on channel proposals, after confirmation.', key: 'f', label: 'ALE follow-on replies ON' },
     };
+    // And the sound-card level keys (#122, #123) on RADIO.
+    const ADDED_AUDIO = {
+      'audio-next': { help: "Pick the next sound-card level: a radio's receive level or transmit drive.", key: 'a', label: 'Pick a level' },
+      'audio-up': { help: 'Raise the picked sound-card level by {n}. Nothing transmits; the station keeps it across a restart.', key: ']', label: 'Level up' },
+      'audio-down': { help: 'Lower the picked sound-card level by {n}. Nothing transmits; the station keeps it across a restart.', key: '[', label: 'Level down' },
+    };
+    // And GUIDE's Ask keys (#167): Enter back to the box, N a new conversation (the profiles hold the same key paths).
+    const ADDED_GUIDE = {
+      'ask-next': { help: 'Go to the box to ask the next question.', key: 'Enter', label: 'Ask more' },
+      'new-conversation': { help: 'Start a new conversation: forget the answers so far and ask a fresh question.', key: 'N', label: 'New conversation' },
+    };
     const without = (o: object, added: object) => Object.fromEntries(Object.entries(o).filter(([k]) => !(k in added)));
     for (const sect of ['keys', 'layout'] as const) {
       const got = SHEETS.classic[sect] as Record<string, unknown>;
       const rest = sect === 'keys'
-        ? { ...got, 'radio-SETTINGS': without(got['radio-SETTINGS'] as object, ADDED_ACTIONS) }
+        ? { ...got, 'radio-SETTINGS': without(got['radio-SETTINGS'] as object, ADDED_ACTIONS), 'radio-RADIO': without(got['radio-RADIO'] as object, ADDED_AUDIO), guide: without(got.guide as object, ADDED_GUIDE) }
         : got;
       expect(without(rest, ADDED[sect])).toEqual(want[sect]);
       for (const [k, v] of Object.entries(ADDED[sect])) expect(got[k], `${sect}.${k}`).toEqual(v);
     }
     expect((SHEETS.classic.keys as Record<string, unknown>)['radio-SETTINGS']).toMatchObject(ADDED_ACTIONS);
+    expect((SHEETS.classic.keys as Record<string, unknown>)['radio-RADIO']).toMatchObject(ADDED_AUDIO);
+    expect((SHEETS.classic.keys as Record<string, unknown>).guide).toMatchObject(ADDED_GUIDE);
   });
 });

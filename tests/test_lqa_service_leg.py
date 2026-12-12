@@ -27,7 +27,7 @@ sys.path.insert(0, HERE)
 
 import lqa_service_leg as ll  # noqa: E402
 
-TMP = os.environ.get("TMPDIR") or os.path.join(ROOT, ".tmp")
+TMP = os.path.realpath(os.environ.get("TMPDIR") or os.path.join(ROOT, ".tmp"))
 LQA = os.path.join(ROOT, "tools", "lqa_db.py")
 RUN, OTHER = "svc-a", "svc-b"      # made-up services; the run's is RUN
 FAR = "QQ9AAA"                     # the far station's address in RUN
@@ -365,6 +365,16 @@ class Lent(unittest.TestCase):
         self.assertIn(f"did not link: nothing to read", out)
         self.assertEqual(io.snapshot(), before, out)
 
+    def test_a_call_that_did_not_link_and_is_link_quality_passes_and_restores(self):
+        """end_key_link logged the miss (#190) and returned None for linked: nothing to read, nothing failed."""
+        io = LentStation(self.home, self.db)
+        io.call = lambda pick: (0, None)
+        before = io.snapshot()
+        rc, out = self.lent(io)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("FAIL", out)
+        self.assertEqual(io.snapshot(), before, out)
+
     def test_no_test_service_sorts_before_the_run_s_refuses_the_install_and_touches_nothing(self):
         io = LentStation(self.home, self.db)
         before = io.snapshot()
@@ -372,8 +382,8 @@ class Lent(unittest.TestCase):
         rc = ll.with_lent_service(io, io, "aaa-first", FAR, lines.append, io.call, sleep=lambda s: None,
                                   clock=tsl.Ticks(), pick_fn=io.pick_fn)
         out = "\n".join(lines)
-        self.assertEqual(rc, 1, out)
-        self.assertIn("the test service was not installed", out)
+        self.assertEqual(rc, 5, out)   # the install is the step's fixture: a harness fault (finding 5)
+        self.assertIn("HARNESS FAULT gangleri: the test service was not installed", out)
         self.assertEqual(io.calls, [], "nothing keyed")
         self.assertEqual(io.snapshot(), before, out)
 

@@ -1,45 +1,43 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Build the public greybeard-ale repo (issue #150) from the tracked tree at REF, minus the paths
-# in tools/public_export.exclude: either the first export, one fresh commit with no parent, or,
+# Build the public greybeard-ale repo (issue #150) from the tracked paths at REF listed
+# in tools/public_export.allow: either the first export, one fresh commit with no parent, or,
 # with --onto, one new commit on top of the public repo's main.
 #
-#   tools/public_export.sh [--ref REF] [--repo DIR] [--exclude FILE] [--onto SRC [--branch NAME]] OUTDIR
+#   tools/public_export.sh [--ref REF] [--repo DIR] [--allow FILE] [--onto SRC [--branch NAME]] OUTDIR
 #
 #   --ref REF       the commit to export (default HEAD)
 #   --repo DIR      the repo to export from (default: the checkout holding this script)
-#   --exclude FILE  the exclude list (default: DIR/tools/public_export.exclude)
+#   --allow FILE  the allow-list (default: DIR/tools/public_export.allow)
 #   --onto SRC      the public repo (a directory or URL) whose branch the new commit goes on top of
 #   --branch NAME   that branch (default main; only with --onto)
 #
 # What it does:
-#   1. Reads the exclude list. Each entry must exist at REF, so a misspelt entry stops the
-#      export instead of letting the real path through.
+#   1. Reads the allow-list. Each entry must exist at REF and must not cover private paths.
 #   2. OUTDIR must be absent, empty, or an earlier export made by this script (which it
 #      empties and rebuilds). Anything else is refused. With --onto, it then fetches SRC's
 #      branch into OUTDIR as refs/heads/NAME (that branch and its history only, no tags, no
 #      remote configured), and refuses when SRC has no such branch: a first export runs
 #      without --onto.
-#   3. Writes the tree at REF, minus the excluded paths, into OUTDIR with git archive.
+#   3. Writes the listed paths at REF into OUTDIR with git archive.
 #   4. Writes each submodule (.ai-rules) as its plain files at the commit REF pins, from the
 #      submodule's own git dir (.git/modules/NAME) or its checkout. .gitmodules is left out,
 #      so no URL of a private repo goes public. A symlink such as CLAUDE.md -> .ai-rules/CLAUDE.md
 #      then resolves to a real file inside the export.
-#   5. Refuses, before committing, when an excluded path is on disk in OUTDIR, when a file to be
-#      committed lies under an excluded path, when a symlink dangles or points outside the
-#      export, or when any .gitmodules or nested .git is left.
+#   5. Refuses, before committing, when a forbidden path would be committed, when a symlink
+#      dangles or points outside the export, or when any .gitmodules or nested .git is left.
 #   6. Commits once, as the repo's configured user, dated as REF. The same REF gives the same
 #      commit. Without --onto: a parentless commit on main with a neutral message. With
 #      --onto: a commit whose one parent is NAME, on a new branch export/<REF's short sha>,
 #      with the message "greybeard-ale at <short sha>" and REF's date. When the tree equals
 #      NAME's tree it says so, makes no commit, and leaves OUTDIR on NAME.
-#   7. Checks the result: the export's index equals REF's tree (minus the excludes, plus the
-#      submodule files) blob for blob; nothing untracked on disk; no remote, no unreachable
+#   7. Checks the result: the export's index equals the allowed paths at REF (with submodules
+#      expanded) blob for blob; nothing untracked on disk; no remote, no unreachable
 #      objects. Without --onto: one commit with no parent and one branch. With --onto: the new
 #      commit's one parent is NAME as fetched, the history is NAME's plus that one commit, the
-#      branches are NAME and the export branch, REF's commit is not in OUTDIR, and no excluded
-#      path or .gitmodules names any object reachable in OUTDIR (git rev-list --objects --all).
+#      branches are NAME and the export branch, REF's commit is not in OUTDIR, and no forbidden
+#      path or .gitmodules occurs in the public history.
 #
 # It never pushes, never touches REF's repo (git archive, ls-tree, cat-file and config reads
 # only) or SRC (one fetch), and writes nothing outside OUTDIR. Its scratch is
@@ -54,12 +52,12 @@ say() { echo "public_export: $*" >&2; }
 die() { echo "public_export: REFUSED: $*" >&2; exit 1; }
 usage() { sed -n '4,14p' "$0" >&2; exit 2; }
 
-REF=HEAD REPO= EXCLUDE= OUT= ONTO= BRANCH=
+REF=HEAD REPO= ALLOW= OUT= ONTO= BRANCH=
 while [ $# -gt 0 ]; do
   case $1 in
     --ref) [ $# -ge 2 ] || usage; REF=$2; shift 2 ;;
     --repo) [ $# -ge 2 ] || usage; REPO=$2; shift 2 ;;
-    --exclude) [ $# -ge 2 ] || usage; EXCLUDE=$2; shift 2 ;;
+    --allow) [ $# -ge 2 ] || usage; ALLOW=$2; shift 2 ;;
     --onto) [ $# -ge 2 ] || usage; ONTO=$2; shift 2 ;;
     --branch) [ $# -ge 2 ] || usage; BRANCH=$2; shift 2 ;;
     -h|--help) usage ;;
@@ -75,32 +73,38 @@ git check-ref-format --branch "$BRANCH" >/dev/null 2>&1 || die "--branch $BRANCH
 [ -n "$REPO" ] || REPO=$(cd "$(dirname "$0")/.." && pwd)
 REPO=$(git -C "$REPO" rev-parse --show-toplevel) || die "$REPO is not a git checkout"
 COMMON=$(cd "$REPO" && cd "$(git rev-parse --git-common-dir)" && pwd)
-[ -n "$EXCLUDE" ] || EXCLUDE=$REPO/tools/public_export.exclude
-[ -f "$EXCLUDE" ] || die "no exclude list at $EXCLUDE"
+[ -n "$ALLOW" ] || ALLOW=$REPO/tools/public_export.allow
+[ -f "$ALLOW" ] || die "no allow-list at $ALLOW"
 COMMIT=$(git -C "$REPO" rev-parse --verify --quiet "$REF^{commit}") || die "$REF is not a commit in $REPO"
 
-# ---- 1. the exclude list --------------------------------------------------------------------
-EXCL=()
-while IFS= read -r line || [ -n "$line" ]; do
-  e=$(printf '%s' "$line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
-  case $e in ''|'#'*) continue ;; esac
-  e=${e%/}
-  case $e in
-    /*|*[*?[]*|..|../*|*/../*|*/..|.|./*) die "exclude entry '$e' in $EXCLUDE: give a plain repo-relative path" ;;
-  esac
-  git -C "$REPO" cat-file -e "$COMMIT:$e" 2>/dev/null \
-    || die "exclude entry '$e' is not in $REF: a misspelt entry would let the real path through"
-  EXCL+=("$e")
-done < "$EXCLUDE"
-[ ${#EXCL[@]} -gt 0 ] || die "$EXCLUDE lists no paths"
+# ---- 1. the allow-list ----------------------------------------------------------------------
+FORBIDDEN=(sources third_party/melpe .gitmodules)
 
-excluded() {  # excluded PATH: true when PATH is an excluded path or lies under one
-  local e
-  for e in "${EXCL[@]}"; do
-    [[ $1 == "$e" || $1 == "$e"/* ]] && return 0
+forbidden() {
+  local entry
+  for entry in "${FORBIDDEN[@]}"; do
+    [[ $1 == "$entry" || $1 == "$entry"/* ]] && return 0
   done
   return 1
 }
+
+PATHS=()
+while IFS= read -r line || [ -n "$line" ]; do
+  path=$(printf '%s' "$line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+  case $path in ''|'#'*) continue ;; esac
+  path=${path%/}
+  case /$path/ in
+    *//*|*/../*|*/./*|*[*?[]*) die "allow entry '$path' in $ALLOW: give a plain repo-relative path" ;;
+  esac
+  ! forbidden "$path" || die "allow entry '$path' covers a forbidden path"
+  for entry in "${FORBIDDEN[@]}"; do
+    [[ $entry != "$path"/* ]] || die "allow entry '$path' covers a forbidden path"
+  done
+  [ -n "$(git -C "$REPO" --literal-pathspecs ls-tree --full-tree "$COMMIT" -- "$path")" ] \
+    || die "allow entry '$path' is not in $REF"
+  PATHS+=("$path")
+done < "$ALLOW"
+[ ${#PATHS[@]} -gt 0 ] || die "$ALLOW lists no paths"
 
 # ---- 2. the output directory ----------------------------------------------------------------
 SHORT=$(git -C "$REPO" rev-parse --short=12 "$COMMIT")
@@ -147,27 +151,21 @@ if [ -n "$ONTO" ]; then
   say "public $BRANCH at $ONTO is ${PARENT:0:12}"
 fi
 
-# ---- 3. the tree at REF, minus the excludes -------------------------------------------------
+# ---- 3. the allowed paths at REF -----------------------------------------------------------
 : > "$S/expect"          # "MODE HASH\tPATH\0" for every file the export commit must hold
 SUBS=()                  # "COMMIT PATH" of each kept gitlink
-n_excl=0 dropped_gitmodules=0
 while IFS= read -r -d '' rec; do
   meta=${rec%%$'\t'*} path=${rec#*$'\t'}
   read -r mode type hash <<<"$meta"
-  if excluded "$path"; then n_excl=$((n_excl + 1)); continue; fi
   case $type in
     commit) SUBS+=("$hash $path") ;;
     blob)
-      if [ "$path" = .gitmodules ]; then dropped_gitmodules=1; continue; fi
       printf '%s %s\t%s\0' "$mode" "$hash" "$path" >> "$S/expect" ;;
     *) die "unexpected $type at $path" ;;
   esac
-done < <(git -C "$REPO" ls-tree -r -z --full-tree "$COMMIT")
+done < <(git -C "$REPO" --literal-pathspecs ls-tree -r -z --full-tree "$COMMIT" -- "${PATHS[@]}")
 
-specs=(.)
-for e in "${EXCL[@]}"; do specs+=(":(exclude)$e"); done
-git -C "$REPO" archive --format=tar "$COMMIT" -- "${specs[@]}" | tar -x -C "$OUT"
-[ "$dropped_gitmodules" = 0 ] || /bin/rm -f -- "$OUT/.gitmodules"
+git -C "$REPO" --literal-pathspecs archive --format=tar "$COMMIT" -- "${PATHS[@]}" | tar -x -C "$OUT"
 
 # ---- 4. submodules as plain files -----------------------------------------------------------
 for s in ${SUBS[@]+"${SUBS[@]}"}; do
@@ -194,19 +192,19 @@ for s in ${SUBS[@]+"${SUBS[@]}"}; do
 done
 
 # ---- 5. refuse anything that would leak -----------------------------------------------------
-for e in "${EXCL[@]}"; do
-  [ ! -e "$OUT/$e" ] && [ ! -L "$OUT/$e" ] || die "excluded path $e is in the export"
+for e in "${FORBIDDEN[@]}"; do
+  [ ! -e "$OUT/$e" ] && [ ! -L "$OUT/$e" ] || die "forbidden path $e is in the export"
 done
 while IFS= read -r -d '' rec; do
   p=${rec#*$'\t'}
-  ! excluded "$p" || die "$p would go into the export under an excluded path"
+  ! forbidden "$p" || die "$p would go into the export under a forbidden path"
   [ "${p##*/}" != .gitmodules ] || die "$p would go into the export: no .gitmodules goes public"
 done < "$S/expect"
 while IFS= read -r -d '' l; do
   t=$(realpath -e -- "$l" 2>/dev/null) || die "symlink ${l#"$OUT"/} dangles in the export"
   case $t in "$OUT"/.git|"$OUT"/.git/*) die "symlink ${l#"$OUT"/} points into .git" ;; "$OUT"/*) ;; *)
     die "symlink ${l#"$OUT"/} points outside the export" ;; esac
-  ! excluded "${t#"$OUT"/}" || die "symlink ${l#"$OUT"/} points at an excluded path"
+  ! forbidden "${t#"$OUT"/}" || die "symlink ${l#"$OUT"/} points at a forbidden path"
 done < <(find "$OUT" -path "$OUT/.git" -prune -o -type l -print0)
 left=$(find "$OUT" -path "$OUT/.git" -prune -o \( -name .git -o -name .gitmodules \) -print | head -1)
 [ -z "$left" ] || die "${left#"$OUT"/} is in the export"
@@ -220,18 +218,23 @@ check_index() {  # the index holds exactly the expected files, blob for blob
     printf '%s %s\t%s\0' "$mode" "$hash" "$p"
   done | sort -z > "$S/got"
   sort -z "$S/expect" > "$S/want"
-  cmp -s "$S/got" "$S/want" || fail "the export's files differ from $REF's tree minus the excludes"
+  cmp -s "$S/got" "$S/want" || fail "the export's files differ from the allowed paths at $REF"
 }
 check_clean() {
   [ -z "$("${G[@]}" status --porcelain --ignored --untracked-files=all)" ] || fail "files on disk that are not in the commit"
   [ -z "$("${G[@]}" remote)" ] || fail "a remote is configured"
   [ -z "$("${G[@]}" fsck --no-progress --unreachable --no-reflogs 2>&1)" ] || fail "objects outside the commit"
 }
-check_public_objects() {  # nothing reachable in OUTDIR names an excluded path or a .gitmodules
-  local p bad=
+check_public_objects() {  # nothing reachable in OUTDIR names a forbidden path or a .gitmodules
+  local p bad= commit
+  # rev-list --objects can show only one name for a blob shared by several paths.
+  for p in "${FORBIDDEN[@]}"; do
+    commit=$("${G[@]}" log --all --full-history -1 --format=%H -- "$p")
+    [ -z "$commit" ] || fail "$p is reachable in $OUT"
+  done
   while IFS= read -r p; do
     [ -n "$p" ] || continue
-    if excluded "$p" || [ "${p##*/}" = .gitmodules ]; then bad=$p; break; fi
+    if [ "${p##*/}" = .gitmodules ]; then bad=$p; break; fi
   done < <("${G[@]}" rev-list --objects --all | sed -n 's/^[0-9a-f]* //p')
   [ -z "$bad" ] || fail "$bad is reachable in $OUT"
   ! "${G[@]}" cat-file -e "$COMMIT^{commit}" 2>/dev/null || fail "$REF's own commit is in $OUT"
@@ -268,7 +271,7 @@ else
     [ "$("${G[@]}" for-each-ref --format='%(refname)')" = "refs/heads/$BRANCH" ] || fail "refs other than $BRANCH"
     check_public_objects
     /bin/rm -rf -- "$S"
-    say "identical, no commit: $SHORT's tree minus the excludes is $BRANCH's tree at ${PARENT:0:12} ($ONTO)"
+    say "identical, no commit: the allowed paths at $SHORT match $BRANCH's tree at ${PARENT:0:12} ($ONTO)"
     exit 0
   fi
   NEW=$("${G[@]}" commit-tree "$TREE" -p "$PARENT" -m "greybeard-ale at $SHORT" \
@@ -292,4 +295,4 @@ fi
 files=$("${G[@]}" ls-files | wc -l)
 bytes=$(find "$OUT" -path "$OUT/.git" -prune -o -type f -printf '%s\n' | awk '{s += $1} END {print s + 0}')
 say "done: $OUT, commit $("${G[@]}" rev-parse --short=12 HEAD) on $EXPORT_BRANCH${PARENT:+ (parent $BRANCH at ${PARENT:0:12})}," \
-    "$files files, $bytes bytes; $n_excl excluded at $SHORT (${EXCL[*]})"
+    "$files files, $bytes bytes"

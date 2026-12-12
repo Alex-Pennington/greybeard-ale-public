@@ -12,7 +12,7 @@
 #
 # Builds, out of tree under $GALE_RX_BUILD (default $CLAUDE_JOB_DIR/tmp/rx-sched-build, else
 # .tmp/rx-sched-build in this checkout), at nice 19:
-#   ale-rx, appc_rx      from this repo at $GALE_RX_REF (default HEAD), by git archive
+#   ale-rx, appc_rx, appc_tx from this repo at $GALE_RX_REF (default HEAD), by git archive
 #   m110a_rx, m110d_rx   from the modem source in this repo, third_party/m110-modem (imported
 #                        from pennington_m110a_demod; third_party/m110-modem/IMPORTED.md), in
 #                        the same archive or tree as the rest: nothing is fetched and no modem
@@ -247,9 +247,10 @@ if [ -n "$PREFLIGHT" ]; then
   # restarted every RestartSec= until the start limit failed the unit.
   env_host GALE_RX_PREFLIGHT yes
 fi
-# gale-tx (gale_tx.py beside gale_rx.py) is run by gale-rx for every burst; its 110A backend is
-# the m110a_tx_file this install builds into bin/.
+# gale-rx runs gale-tx with the transmit backends this install builds into bin/.
 env_host GALE_M110A_TX_FILE "$LIBX/bin/m110a_tx_file"
+env_host GALE_APPC_TX "$LIBX/bin/appc_tx"
+env_host GALE_M110D_TX "$LIBX/bin/m110d_tx"
 QUOTA_LINE=
 [ -z "$UNIT_QUOTA" ] || QUOTA_LINE="CPUQuota=$UNIT_QUOTA"
 
@@ -406,9 +407,9 @@ if [ -z "$NO_BUILD" ]; then
   [ -f "$MSRC/test/rx/reencode_check.py" ] \
     || { say "modem $PIN has no test/rx/reencode_check.py: the 110A content check is missing; nothing installed"; exit 1; }
   # nice 19: on Gangleri the build shares the CPU with the scanner, which comes first.
-  say "building m110a_rx, m110d_rx, modem_tx_wav and the modem library at modem $PIN"
+  say "building m110a_rx, m110d_rx, m110d_tx, modem_tx_wav and the modem library at modem $PIN"
   cmake -S "$MSRC" -B "$MB" -DCMAKE_BUILD_TYPE=Release >/dev/null
-  nice -n 19 cmake --build "$MB" $MCLEAN --target m110a_rx m110d_rx modem_tx_wav m110a_modem -j"${GALE_JOBS:-2}" >/dev/null
+  nice -n 19 cmake --build "$MB" $MCLEAN --target m110a_rx m110d_rx m110d_tx modem_tx_wav m110a_modem -j"${GALE_JOBS:-2}" >/dev/null
   # gale-tx's 110A backend (docs/gale-tx.md, "Backends"), as tools/m110a_tx/build.sh builds it: this
   # repo's source, the modem's headers and library at the one modem commit.
   [ -f "$MB/libm110a_modem.a" ] || { say "the modem build made no libm110a_modem.a in $MB"; exit 1; }
@@ -417,9 +418,9 @@ if [ -z "$NO_BUILD" ]; then
   say "building m110a_tx_file at greybeard-ale $SHA, modem $PIN"
   nice -n 19 g++ -std=c++17 -O2 -D_USE_MATH_DEFINES -I"$MSRC" -I"$MSRC/src" \
     "$SRC/tools/m110a_tx/m110a_tx_file.cpp" "$MB/libm110a_modem.a" -lpthread -o "$TB/m110a_tx_file"
-  say "building ale-rx and appc_rx at greybeard-ale $SHA"
+  say "building ale-rx, appc_rx and appc_tx at greybeard-ale $SHA"
   cmake -S "$SRC" -B "$AB" -DCMAKE_BUILD_TYPE=Release >/dev/null
-  nice -n 19 cmake --build "$AB" $CLEAN --target ale-rx appc_rx -j"${GALE_JOBS:-2}" >/dev/null
+  nice -n 19 cmake --build "$AB" $CLEAN --target ale-rx appc_rx appc_tx -j"${GALE_JOBS:-2}" >/dev/null
   if [ -f "$SRC/third_party/melpe/CMakeLists.txt" ]; then
     VB=$BUILD/melpe-build/$SHA
     cmake -S "$SRC/third_party/melpe" -B "$VB" -DCMAKE_BUILD_TYPE=Release >/dev/null
@@ -427,22 +428,24 @@ if [ -z "$NO_BUILD" ]; then
     install -D -m 755 "$VB/libgale_melpe_stream.so" "$LIB/libgale_melpe_stream.so"
   fi
   mkdir -p "$LIB/bin"
-  install -m 755 "$MB/bin/m110a_rx" "$MB/bin/m110d_rx" "$MB/bin/modem_tx_wav" "$TB/m110a_tx_file" "$LIB/bin/"
+  install -m 755 "$MB/bin/m110a_rx" "$MB/bin/m110d_rx" "$MB/bin/m110d_tx" "$MB/bin/modem_tx_wav" "$TB/m110a_tx_file" "$LIB/bin/"
   # The 110A content check, from the same modem commit as m110a_rx (docs/rx-scheduler.md section 4).
   install -m 644 "$MSRC/test/rx/reencode_check.py" "$LIB/bin/reencode_check.py"
   ALE=$(find "$AB" -maxdepth 2 -type f -name ale-rx -perm -u+x | head -1)
   [ -n "$ALE" ] || { say "the build made no ale-rx in $AB"; exit 1; }
   install -m 755 "$ALE" "$LIB/bin/ale-rx"
   # 110B Appendix C (third_party/m110b-appc); gale-rx runs it when it is in bin/.
-  APPC=$(find "$AB" -maxdepth 2 -type f -name appc_rx -perm -u+x | head -1)
-  [ -n "$APPC" ] || { say "the build made no appc_rx in $AB"; exit 1; }
-  install -m 755 "$APPC" "$LIB/bin/appc_rx"
+  for appc_bin in appc_rx appc_tx; do
+    APPC=$(find "$AB" -maxdepth 2 -type f -name "$appc_bin" -perm -u+x | head -1)
+    [ -n "$APPC" ] || { say "the build made no $appc_bin in $AB"; exit 1; }
+    install -m 755 "$APPC" "$LIB/bin/$appc_bin"
+  done
 fi
 
 mkdir -p "$LIB"
 install -m 644 "$SRC/tools/gale_rx.py" "$SRC/tools/gale_flac.py" "$SRC/tools/m110a_check.py" \
   "$SRC/tools/content_check.py" "$SRC/tools/rx_events.py" "$SRC/tools/daylog.py" \
-  "$SRC/tools/cat_guard.py" "$SRC/tools/radio_mode.py" "$SRC/tools/radio_drivers.py" \
+  "$SRC/tools/cat_guard.py" "$SRC/tools/radio_mode.py" "$SRC/tools/radio_drivers.py" "$SRC/tools/frontend_set.py" "$SRC/tools/radio_frontend.py" \
   "$SRC/tools/services.py" "$SRC/tools/sis.py" "$SRC/tools/gale_tx.py" "$LIB/"
 for voice_module in gale_voice.py gale_melpe.py; do
   if [ -f "$SRC/tools/$voice_module" ]; then
@@ -454,6 +457,9 @@ done
 # scan set it builds from the tables, with the merge and schedule tools that build reads.
 install -m 644 "$SRC/tools/scan_driver.py" "$SRC/tools/scan_set.py" "$SRC/tools/merge_plan.py" "$SRC/tools/channels.py" \
   "$SRC/tools/qrg_plan.py" "$SRC/tools/ale_schedule.py" "$LIB/"
+# The sound cards of the radios and their levels (issues #122, #123): the controller's audio setup and the
+# mixer helper it shares with the radio head.
+install -m 644 "$SRC/tools/audio_setup.py" "$SRC/tools/alsa_inventory.py" "$LIB/"
 # ALE link control under the controller (docs/station-controller.md, "ALE link control").
 install -m 644 "$SRC/tools/ale_ctl.py" "$SRC/tools/ale_rlsu.py" "$SRC/tools/live_110a.py" "$LIB/"
 # repo_source and modem_source say where each tree came from: "git" (git archive of a commit the

@@ -17,7 +17,22 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** A citation: the standard, its section and its page, printed and in the PDF on saga's library. */
-export interface Cite { doc: string; section: string; page: string; why: string }
+export interface Cite {
+  doc: string; section: string; page: string; why: string;
+  /** A FOUO annex: cited by locator only, after the public source that backs the point. */
+  locator?: boolean;
+  /** The public source that backs the point this locator is cited for; written before the locator. */
+  basis?: Cite;
+}
+
+/** The cites as recorded: each public basis first, FOUO locators last, the basis written out beside its locator. */
+export function ordered(cs: Cite[]): Cite[] {
+  const flat = cs.flatMap((c) => {
+    const { basis, ...rest } = c;
+    return basis ? [basis, rest] : [rest];
+  });
+  return [...flat.filter((c) => !c.locator), ...flat.filter((c) => c.locator)];
+}
 
 export interface Read { where: string; expected: string; shown: string }
 
@@ -83,18 +98,19 @@ export function normalise(s: string): string {
 // ~/msc-handoff/standards/ (pdftotext page breaks). ACP 127(G) is in the NISP Baseline 16 catalogue
 // (NISP_Baseline_16_Catalogue_5SEP2024_enclosure_only.pdf, PDF pp. 77 and 185).
 // Alex's authoritative set (munin ~/claude/references/, register authorized-publications.md) comes first:
-// the Army MARS AM 6 Net Plan's Annex I and Annex J before the generic ACPs. Annex J is FOUO: it is cited by
-// title, annex, section and page only, and each "why" below describes the walk's step, not the annex's text.
+// the Army MARS AM 6 Net Plan's Annex I before the generic ACPs. Annex J is FOUO: it is a locator only (title,
+// annex, section and page), written after the public source that backs the point (ACP 127(G), ACP 131(F), the AM 6
+// Net Plan of 4 Jan 2021). Each "why" below describes the walk's step, not the annex's text.
 export const STD = {
-  am6JSchematic: { doc: 'AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)', section: 'J.1.3 The ACP Schematic', page: 'J-3 (PDF 4)', why: 'the message as ACP format lines, as the view shows it' },
-  am6JPlaindress: { doc: 'AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)', section: 'J.1.4.1 PLAINDRESS', page: 'J-4 (PDF 5)', why: 'the message type the station sends' },
-  am6JTable1: { doc: 'AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)', section: 'Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams', page: 'J-5 (PDF 6)', why: 'the precedence and DTG the screens show' },
-  am6JAcp131: { doc: 'AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016)', section: 'J.1.2.4 ACP-131; J.2 Common operating signals used in the handling of messages', page: 'J-3 (PDF 4); J-8 (PDF 9)', why: 'the operating signals the screens name' },
+  am6JSchematic: { doc: 'AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016; locator only)', locator: true, section: 'J.1.3 The ACP Schematic', page: 'J-3 (PDF 4)', why: 'the message as ACP format lines, as the view shows it' },
+  am6JPlaindress: { doc: 'AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016; locator only)', locator: true, section: 'J.1.4.1 PLAINDRESS', page: 'J-4 (PDF 5)', why: 'the message type the station sends', basis: { doc: 'AM 6 Net Plan of 4 Jan 2021', section: 'section 3, messages are sent by text', page: '', why: '"Messages are sent by text using the HQs MARS provided MSC software"' } },
+  am6JTable1: { doc: 'AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016; locator only)', locator: true, section: 'Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams', page: 'J-5 (PDF 6)', why: 'the precedence and DTG the screens show' },
+  am6JAcp131: { doc: 'AM 6 Net Plan Annex J, Message Procedures (FOUO, MAR 2016; locator only)', locator: true, section: 'J.1.2.4 ACP-131; J.2 Common operating signals used in the handling of messages', page: 'J-3 (PDF 4); J-8 (PDF 9)', why: 'the operating signals the screens name' },
   am6IGenadmin: { doc: 'AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019)', section: 'GENADMIN Message, Table 1 GENADMIN Schematic', page: 'I-3 (PDF 3)', why: 'MSGID, SUBJ and GENTEXT, the sets the form fills and the view shows' },
-  acp127Dtg: { doc: 'ACP 127(G)', section: 'para 113, Date-Time Group', page: '1-4 (PDF 14)', why: 'the DTG of the message' },
+  acp127Dtg: { doc: 'ACP 127(G)', section: 'para 113, Date-Time Group', page: '1-4 (PDF 14)', why: 'the DTG of the message: "six digits followed by a zone suffix and the month expressed by the first three letters"' },
   acp127Eom: { doc: 'ACP 127(G)', section: 'para 114, End-of-Message indicator', page: '1-4 (PDF 14)', why: 'NNNN ends the message' },
-  acp127Format: { doc: 'ACP 127(G)', section: 'paras 142-144, schematic diagram and PLAINDRESS format lines', page: '1-15 (PDF 25)', why: 'the message as format lines (routing line, FM, TO, BT, text, BT, NNNN); lines 1, 2, 3, 11, 12, 13 and 16 mandatory' },
-  acp127Prec: { doc: 'ACP 127(G)', section: 'paras 150-151, Precedence', page: '1-17 (PDF 27)', why: 'four degrees of precedence; routine is R, repeated in the routing line (RR)' },
+  acp127Format: { doc: 'ACP 127(G)', section: 'paras 142-144, schematic diagram and PLAINDRESS format lines', page: '1-15 (PDF 25)', why: 'the message as format lines (routing line, FM, TO, BT, text, BT, NNNN); lines 1, 2, 3, 11, 12, 13 and 16 mandatory; para 142b: "All format lines do not necessarily appear in every message."; Annex B: line 6 "Prosign FM; originator\'s designation", line 7 "Prosign TO", line 12 text' },
+  acp127Prec: { doc: 'ACP 127(G)', section: 'paras 150-151, Precedence', page: '1-17 (PDF 27)', why: 'four degrees of precedence; routine is R, repeated in the routing line (RR); para 150b: FLASH Z, IMMEDIATE O, PRIORITY P, ROUTINE R; Annex B format line 5 is "Precedence; Date-Time Group"' },
   acp131Qsl: { doc: 'ACP 131(F)', section: 'operating signal QSL', page: '2-25 (PDF 35); also 3-54 (PDF 138)', why: 'QSL: "I am acknowledging receipt"' },
   s141bAck: { doc: 'MIL-STD-188-141B', section: 'Appendix A, A.5.5.3.4 Acknowledgment', page: '130 (PDF 135)', why: 'both stations enter the linked state and alert the operator' },
   s141bEnd: { doc: 'MIL-STD-188-141B', section: 'Appendix A, A.5.5.3.5 Link termination', page: '131 (PDF 136)', why: 'the link ends and the station returns to the available state' },
@@ -180,7 +196,7 @@ export class TaskWalk {
     const shown = normalise(line);
     const st = this.open ?? (await this.step({}));
     st.read.push({ where: testid, expected: String(expected), shown });
-    if (o.standards) st.standards = [...(st.standards ?? []), ...o.standards];
+    if (o.standards) st.standards = ordered([...(st.standards ?? []), ...o.standards]);
     if (o.note) st.note = st.note ? `${st.note}; ${o.note}` : o.note;
     return all;
   }
@@ -191,7 +207,7 @@ export class TaskWalk {
     await expect(row).toContainText(expected, { timeout: 10_000 });
     const st = this.open ?? (await this.step({}));
     st.read.push({ where: `${prefix}-row (${has})`, expected: String(expected), shown: normalise((await row.innerText()).replace(/\n/g, ' ')) });
-    if (o.standards) st.standards = [...(st.standards ?? []), ...o.standards];
+    if (o.standards) st.standards = ordered([...(st.standards ?? []), ...o.standards]);
     if (o.note) st.note = st.note ? `${st.note}; ${o.note}` : o.note;
   }
 
@@ -254,7 +270,7 @@ function md(list: TaskRecord[]): string {
     '',
     'The record is a measurement. "stopped" says where the screens gave no further step; it is not a test failure.',
     'Standards: document, section, printed page (PDF page). The Army MARS AM 6 Net Plan annexes are cited first, from',
-    'Alex\'s reference set (munin `~/claude/references/`); the FOUO ones by title, annex, section and page only. The',
+    'Alex\'s reference set (munin `~/claude/references/`); the FOUO ones by locator only (title, annex, section and page), after the public source. The',
     'ACPs and MIL-STD-188-141B are from the library in `~/msc-handoff/standards/` on saga.',
     '',
     '| Task | Status | Keys | Typed | Screens |',
@@ -270,7 +286,7 @@ function md(list: TaskRecord[]): string {
     for (const s of r.steps) {
       const act = s.key ? `\`${s.key}\`` : s.typed !== undefined ? `typed "${s.typed.replace(/\n/g, '\\n')}"` : '(no key)';
       const reads = s.read.map((x) => `${x.where}: "${x.shown.replace(/\|/g, '\\|')}"`).join('<br>');
-      const std = (s.standards ?? []).map((c) => `${c.doc} ${c.section}, p. ${c.page}: ${c.why}`).join('<br>');
+      const std = (s.standards ?? []).map((c) => `${c.doc} ${c.section}${c.page ? `, p. ${c.page}` : ''}: ${c.why}`).join('<br>');
       out.push(`| ${s.n} | ${act}${s.note ? `<br>${s.note.replace(/\|/g, '\\|')}` : ''} | ${s.screen} (${s.layer}) | ${reads} | ${std} |`);
     }
     out.push('');

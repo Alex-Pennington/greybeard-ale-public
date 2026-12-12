@@ -497,23 +497,32 @@ class Card(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertFalse(os.path.exists(os.path.join(root, "boot/firmware/vendor-data")))
 
+    def test_a_failing_setup_step_removes_the_boot_copy(self):
+        d = pi_setup(self.card)
+        write(os.path.join(d, "stubs", "systemctl"), "#!/bin/sh\n" + SHELL_EXTRA + "exit 42\n", 0o755)
+        p, root, calls = run_card(self.card, "cloud-init", d=d)
+        self.assertEqual(p.returncode, 42)
+        self.assertIn("systemctl mask ModemManager.service", calls)
+        self.assertFalse(os.path.exists(os.path.join(root, "boot/firmware/vendor-data")))
+        self.assertRegex(p.stderr, r"marscom-card: setup failed at line \d+ \(exit 42\)")
+
     def test_it_prints_no_secret(self):
         p, _, _ = run_card(self.card)
         for secret in (PRIV, PSK, PUB.split()[1]):
             self.assertNotIn(secret, p.stdout + p.stderr)
 
-    def test_no_network_stops_before_the_tunnel_and_keeps_the_card(self):
+    def test_no_network_stops_before_the_tunnel_and_removes_the_boot_copy(self):
         p, root, calls = run_card(self.card, STUB_APT_FAIL="1")
         self.assertEqual(p.returncode, 1)
-        self.assertIn("no network after 15 minutes. Connect the Pi to the internet and run: sudo bash %s\n"
-                      % os.path.realpath(os.path.join(root, "boot/firmware/vendor-data")), p.stdout)
+        self.assertIn("no network after 15 minutes", p.stdout)
+        self.assertIn("rerun setup from a private copy", p.stdout)
         self.assertEqual(calls.count("apt-get update -q"), 90)
         self.assertNotIn(INSTALL, calls)
         self.assertFalse(any(c.startswith("shutdown") for c in calls))
         self.assertFalse(os.path.exists(os.path.join(root, RETRY_COPY)))
         self.assertFalse(os.path.exists(os.path.join(root, RETRY_UNIT)))
         self.assertFalse(os.path.exists(os.path.join(root, "etc/wireguard")))
-        self.assertTrue(os.path.exists(os.path.join(root, "boot/firmware/vendor-data")))
+        self.assertFalse(os.path.exists(os.path.join(root, "boot/firmware/vendor-data")))
 
     def test_second_run_keeps_the_user(self):
         p, _, calls = run_card(self.card, STUB_USER_EXISTS="1")
@@ -537,9 +546,11 @@ class Card(unittest.TestCase):
                                     ("", "marscom", None)):               # no key
             p, root, calls, before = self.pi_with_marscom(gecos, members, key)
             self.assertEqual(p.returncode, 3, (gecos, members, p.stdout + p.stderr))
+            self.assertFalse(os.path.exists(os.path.join(root, "boot/firmware/vendor-data")))
             self.assertEqual(p.stdout.splitlines()[-1], "marscom-card: refused: a user named marscom is already here, "
-                             "and this setup did not make it; it was left as it is. Nothing was changed")
+                             "and this setup did not make it; it was left as it is. Setup did not proceed")
             self.assertTrue(all(c.startswith("getent ") for c in calls), calls)
+            del before["boot/firmware/vendor-data"]
             self.assertEqual(contents(root), before)
 
     def test_the_earlier_cards_marscom_is_adopted_and_marked(self):
@@ -690,11 +701,12 @@ class FirstBoot(unittest.TestCase):
         p, root, calls = run_card(self.card, "retry", d=os.path.dirname(root))
         self.assert_set_up(p, root)
 
-    def test_a_failed_install_by_hand_keeps_the_file_and_names_it(self):
+    def test_a_failed_install_by_hand_removes_the_boot_copy(self):
         p, root, calls = run_card(self.card, STUB_INSTALL_FAIL="1")
         self.assertEqual(p.returncode, 1)
-        self.assertIn("the software did not install. Connect the Pi to the internet and run: sudo bash", p.stdout)
-        self.assertTrue(os.path.exists(os.path.join(root, "boot/firmware/vendor-data")))
+        self.assertIn("the software did not install. Connect the Pi to the internet and rerun setup from a private copy",
+                      p.stdout)
+        self.assertFalse(os.path.exists(os.path.join(root, "boot/firmware/vendor-data")))
         self.assertFalse(os.path.exists(os.path.join(root, RETRY_UNIT)))
 
 

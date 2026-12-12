@@ -34,6 +34,8 @@ import { radioFacts, scannerFit } from '../../frame/fit';
 import own from '../rxlog/rxlog.module.css';
 import { useBackoffPolled } from '../rxlog/poll';
 import { RadioRows } from './RadioRows';
+import { AudioRows } from './AudioRows';
+import { AUDIO_STEP, audioRadios, doAudio, pickLevels } from './audio';
 import { recordLabel, windowLabels } from '../../core/scanner';
 import { askTrim, trimLine } from './trim';
 import { useEngineering, useStationServices } from './engineering';
@@ -96,6 +98,21 @@ export function Radio() {
   const readReceivers = useCallback(() => api.receivers_status(), [api]);
   // Every 60 s instead while the core has no receivers_status (rxlog/poll.ts).
   const receivers = useBackoffPolled(readReceivers, RADIO_POLL_MS);
+  // The sound cards and their levels (issues #122, #123): read from the live system by the controller.
+  const readAudio = useCallback(() => api.audio_status(), [api]);
+  const audio = useBackoffPolled(readAudio, RADIO_POLL_MS);
+  const audioShown = audio.reply?.ok ? audio.reply : audio.last;
+  const audioRows = audioRadios(audioShown);
+  const levels = pickLevels(audioRows);
+  const [pickAt, setPickAt] = useState(0);
+  const pick = levels.length ? levels[Math.min(pickAt, levels.length - 1)] : null;
+  const audioActions: Action[] = pick
+    ? [
+      { ...keyed('radio-RADIO', 'audio-next'), run: () => setPickAt((Math.min(pickAt, levels.length - 1) + 1) % levels.length) },
+      { ...keyed('radio-RADIO', 'audio-up', { n: AUDIO_STEP }), changes: true, run: (k) => void doAudio(api, k, pick, AUDIO_STEP, say, () => void audio.load()) },
+      { ...keyed('radio-RADIO', 'audio-down', { n: AUDIO_STEP }), changes: true, run: (k) => void doAudio(api, k, pick, -AUDIO_STEP, say, () => void audio.load()) },
+    ]
+    : [];
   const [panel, setPanel] = useState<Panel>(null);
   const after = () => void load();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -148,10 +165,11 @@ export function Radio() {
         { ...keyed('radio-RADIO', 'release'), changes: true, run: (k) => void doRelease(api, k, say, after) },
         { ...keyed('radio-RADIO', 'record'), changes: true, run: () => setPanel({ kind: 'record', text: '' }) },
         ...(trim ? [{ ...keyed('radio-RADIO', trim.active ? 'trim-off' : 'trim', { help: trim.help }), changes: true, run: () => askTrim(ask, api, !trim.active, after) }] : []),
-        { ...keyed('radio-RADIO', 'again-scanner'), run: () => void readAgain(say, t('radio.again.scanner'), [load()]) },
+        ...audioActions,
+        { ...keyed('radio-RADIO', 'again-scanner'), run: () => void readAgain(say, t('radio.again.scanner'), [load(), audio.load()]) },
         back,
       ]
-      : [{ ...keyed('radio-RADIO', 'again-table'), run: () => void readAgain(say, t('radio.again.table'), [receivers.load()]) }, back];
+      : [...audioActions, { ...keyed('radio-RADIO', 'again-table'), run: () => void readAgain(say, t('radio.again.table'), [receivers.load(), audio.load()]) }, back];
   useActions(actions);
 
   const enterRuns = (e: React.KeyboardEvent) => {
@@ -172,6 +190,16 @@ export function Radio() {
       {store && <p className={css.errorText} data-testid="radio-store">{store}</p>}
       {!served && fit.fitted && <p className={css.errorText} data-testid="radio-not-served">{notServedText()}</p>}
       <RadioRows reply={rcv} now={now} />
+      {audioShown && audioRows.length > 0 && (
+        <>
+          <p className={css.panelTitle} data-testid="radio-audio-title" {...tt('radio-audio-title')} />
+          <AudioRows rows={audioRows} picked={pick ? { radio: pick.radio, direction: pick.direction } : null} stale={!audio.reply?.ok} />
+          {levels.length > 0 && <p data-testid="radio-audio-keys-hint" className={css.dim} {...tt('radio-audio-keys-hint', { n: AUDIO_STEP })} />}
+        </>
+      )}
+      {audio.reply && !audio.reply.ok && !notServed(audio.reply) && (
+        <p className={css.errorText} data-testid="radio-audio-error" {...tt(audio.last ? 'radio-audio-error.last' : 'radio-audio-error', { why: hidePaths(audio.reply.error ?? noReply()) })} />
+      )}
       {!fit.fitted && <p className={css.dim} data-testid="radio-no-scanner" {...tt('radio-no-scanner', { why: fit.why })} />}
       {fit.fitted && older && receiverRows(rcv).length > 0 && <table className={`${css.list} ${own.fillWhy}`} data-testid="radio-receivers">
         <thead><tr><th data-testid="radio-receivers-head-receiver" {...tt('radio-receivers-head-receiver')} /><th data-testid="radio-receivers-head-state" {...tt('radio-receivers-head-state')} /><th data-testid="radio-receivers-head-plan-window" {...tt('radio-receivers-head-plan-window')} /><th data-testid="radio-receivers-head-why" {...tt('radio-receivers-head-why')} /><th data-testid="radio-receivers-head-since" {...tt('radio-receivers-head-since')} /></tr></thead>

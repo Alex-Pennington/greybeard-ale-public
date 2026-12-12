@@ -124,6 +124,7 @@ class Driver:
     family = None
     offers_rx_status = False
     offers_eeprom_read = False
+    offers_frontend_set = False
     offers_tx_meter = False
 
     def __init__(self, spec, path=None, port=None):
@@ -263,11 +264,28 @@ OP_READ_RX_STATUS = 0xE7
 # the manual's chart (p.65); docs/yaesu-cat-undocumented.md, and Hamlib's FT-857/897 backends send
 # it with the address's low bit cleared (rigs/yaesu/ft857.c ft857_read_eeprom, ft897.c
 # ft897_read_eeprom). A literal, never computed: BC (the EEPROM write) is one above it, and BE (the
-# factory reset) three. Neither is in the allow-list, and no code here builds either.
+# factory reset) three. BE is in no allow-list and no code here builds it; BC is below.
 OP_READ_EEPROM = 0xBB
 # The addresses a read may name: even, as Hamlib reads, and never 0000-0003 (a disturbed value
 # there makes the CPU reinitialise the EEPROM: docs/yaesu-cat-undocumented.md, "Rules for BC").
 EEPROM_READ_RANGE = (0x0004, 0x1FFE)
+# The EEPROM write, BC: MSB LSB D1 D2 BC writes D1 to the address and D2 to the next one; no reply
+# (docs/yaesu-cat-undocumented.md, "Rules for BC"). A literal, never computed: BE (the factory reset) is
+# one above it. Allowed only for an FT-857 or FT-897, and only at the front-end addresses below (issue
+# #116, Alex 2026-12-03: "Read, and set by BC"): every other address is refused, 0000-0003 among them.
+OP_WRITE_EEPROM = 0xBC
+WRITE_EEPROM_SETTLE_S = 0.3  # the radio's time to store the pair before the next frame
+# The front end's own bits, by the even address of the pair they sit in (the byte at that address; its
+# neighbour is never changed): NB (006A bit 5), AGC on (00A8 bit 5) and the IPO and ATT bits (5 and 4) of
+# the third byte of each of the 16 band records of VFO A and of VFO B. AGC mode (006A bits 1-0) is not
+# here: its codes are in dispute between the sources until a panel look proves them.
+_VFO_RECORD_BASE = {"A": 0x00BA, "B": 0x027A}
+_RECORD_BYTES = 28
+FRONTEND_MASKS = {0x006A: 0x20, 0x00A8: 0x20}
+for _vfo, _base in _VFO_RECORD_BASE.items():
+    for _i in range(16):
+        FRONTEND_MASKS[_base + _RECORD_BYTES * _i + 2] = 0x30
+FRONTEND_MODEL_RE = re.compile(r"\bFT-8[59]7")  # the data file's model: FT-857 or FT-897, never the FT-817
 # The transmit meters, FT-857 and FT-897 only (docs/yaesu-cat-undocumented.md, "The TX meters"). F7,
 # Read TX Status, is documented: FT-857D Operating Manual, chart p.117 and Note 4 p.118; FT-897D
 # Operating Manual, chart and Note 4 p.64. One byte: bits 3-0 PO, bit 6 HI SWR, bit 7 PTT (FT-857D
@@ -275,15 +293,20 @@ EEPROM_READ_RANGE = (0x0004, 0x1FFE)
 # radio transmits, one byte otherwise. Both literals, never computed: BE (the factory reset) is BD + 1.
 OP_READ_TX_STATUS = 0xF7
 OP_READ_TX_METER = 0xBD
+# Opcode 10, Read TX keyed state (issue #88): one byte, 00 unkeyed and F0 keyed on the FT-817 (the paste
+# in docs/yaesu-cat-undocumented.md). Undocumented, read only, a literal. Taken like F7 and BD.
+OP_READ_TX_KEYED = 0x10
+TX_KEYED_UNKEYED, TX_KEYED_KEYED = 0x00, 0xF0
 TX_METER_MODEL_RE = re.compile(r"\bFT-8[59]7")  # the data file's model: FT-857 or FT-897, never the FT-817
 ALLOWED_OPCODES = frozenset({OP_SET_FREQ, OP_SET_MODE, OP_READ_FREQ_MODE, OP_READ_RX_STATUS, OP_READ_EEPROM,
-                             OP_READ_TX_STATUS, OP_READ_TX_METER})
-TX_METER_OPCODES = frozenset({OP_READ_TX_STATUS, OP_READ_TX_METER})
+                             OP_READ_TX_STATUS, OP_READ_TX_METER, OP_READ_TX_KEYED, OP_WRITE_EEPROM})
+TX_METER_OPCODES = frozenset({OP_READ_TX_STATUS, OP_READ_TX_METER, OP_READ_TX_KEYED})
 PTT_ON = 0x08  # never sent, in any byte position
 FRAME_READ_FREQ_MODE = bytes([0, 0, 0, 0, OP_READ_FREQ_MODE])
 FRAME_READ_RX_STATUS = bytes([0, 0, 0, 0, OP_READ_RX_STATUS])
 FRAME_READ_TX_STATUS = bytes([0, 0, 0, 0, OP_READ_TX_STATUS])
 FRAME_READ_TX_METER = bytes([0, 0, 0, 0, OP_READ_TX_METER])
+FRAME_READ_TX_KEYED = bytes([0, 0, 0, 0, OP_READ_TX_KEYED])
 
 
 def offers_tx_meter(spec):
@@ -298,6 +321,16 @@ def decode_tx_status(b):
     is None unless ptt_tx: the radio reads every bit set when it is not transmitting."""
     ptt_tx = not b & 0x80
     return {"ptt_tx": ptt_tx, "po": b & 0x0F, "hi_swr": bool(b & 0x40) if ptt_tx else None}
+
+
+def decode_tx_keyed(b):
+    """Opcode 10's one byte: True for F0 (keyed), False for 00 (unkeyed), None for any other value (the
+    reply is not in the documented form on this radio: it is recorded, never taken as a state)."""
+    if b == TX_KEYED_KEYED:
+        return True
+    if b == TX_KEYED_UNKEYED:
+        return False
+    return None
 
 
 def decode_tx_meter(b0, b1):
@@ -326,10 +359,11 @@ def bcd_freq(b):
     return int(digits) * 10
 
 
-def yaesu5_check_frame(frame, set_codes, tx_meter=False):
+def yaesu5_check_frame(frame, set_codes, tx_meter=False, frontend_set=False):
     """The frame as bytes when gale-rx may send it; raises Refused otherwise. The 5-byte family's
-    allow-list: opcodes 01, 07, 03, E7 and BB with exactly the parameters they take; F7 and BD as
-    the exact frames 00 00 00 00 F7 and 00 00 00 00 BD, and only with tx_meter (an FT-857 or FT-897
+    allow-list: opcodes 01, 07, 03, E7 and BB with exactly the parameters they take; BC (the EEPROM write) only
+    with frontend_set (an FT-857 or FT-897) and only at an address of FRONTEND_MASKS; F7 and BD as
+    the exact frames 00 00 00 00 F7, 00 00 00 00 BD and 00 00 00 00 10, and only with tx_meter (an FT-857 or FT-897
     data file); set mode only
     to a code the data file names, read EEPROM (BB) only at an even address in EEPROM_READ_RANGE,
     and no byte 08 (PTT on) in any position, which holds even if the radio and the controller lose
@@ -340,18 +374,23 @@ def yaesu5_check_frame(frame, set_codes, tx_meter=False):
         raise Refused(f"a CAT frame is 5 bytes, not {len(frame)}")
     op, p = frame[4], frame[:4]
     if op not in ALLOWED_OPCODES:
-        raise Refused(f"opcode {op:02X} is not in the receive allow-list (01, 07, 03, E7, BB, F7, BD)")
+        raise Refused(f"opcode {op:02X} is not in the receive allow-list (01, 07, 03, E7, BB, F7, BD, 10, BC)")
+    if op == OP_WRITE_EEPROM and not frontend_set:
+        raise Refused("opcode BC (EEPROM write) is taken for an FT-857 or FT-897 only")
     if op in TX_METER_OPCODES and not tx_meter:
         raise Refused(f"opcode {op:02X} (a TX meter read) is taken for an FT-857 or FT-897 only")
     if PTT_ON in frame:
         raise Refused("frame carries byte 08 (PTT on) and is refused in any position")
-    if op in (OP_READ_FREQ_MODE, OP_READ_RX_STATUS, OP_READ_TX_STATUS, OP_READ_TX_METER):
+    if op in (OP_READ_FREQ_MODE, OP_READ_RX_STATUS, OP_READ_TX_STATUS, OP_READ_TX_METER, OP_READ_TX_KEYED):
         if p != b"\x00\x00\x00\x00":
             raise Refused(f"opcode {op:02X} takes four zero parameter bytes")
     elif op == OP_READ_EEPROM:
         check_eeprom_addr(p[0] << 8 | p[1])
         if p[2:] != b"\x00\x00":
             raise Refused("read EEPROM (BB): P3 and P4 must be zero")
+    elif op == OP_WRITE_EEPROM:
+        if (p[0] << 8 | p[1]) not in FRONTEND_MASKS:
+            raise Refused("write EEPROM (BC): the address is not one of the front end's (issue #116)")
     elif op == OP_SET_MODE:
         if p[0] not in set_codes or p[1:] != b"\x00\x00\x00":
             raise Refused("set mode: P1 must be DIG (0A), P2-P4 zero: gale-rx never sets SSB")
@@ -383,6 +422,38 @@ def frame_read_eeprom(addr):
     return bytes([addr >> 8, addr & 0xFF, 0, 0, OP_READ_EEPROM])
 
 
+def frame_write_eeprom(addr, d1, d2):
+    """MSB LSB D1 D2 BC, for a front-end address (FRONTEND_MASKS) only. The caller has merged the
+    front-end bits into the byte it read there and passes the neighbour byte as it read it."""
+    if addr not in FRONTEND_MASKS:
+        raise Refused("write EEPROM (BC): the address is not one of the front end's (issue #116)")
+    if not all(isinstance(x, int) and not isinstance(x, bool) and 0 <= x <= 255 for x in (d1, d2)):
+        raise Refused("write EEPROM (BC): the data are two bytes")
+    return bytes([addr >> 8, addr & 0xFF, d1, d2, OP_WRITE_EEPROM])
+
+
+def merge_frontend(addr, pair, bits):
+    """The pair to write to addr: the byte read there with only its front-end bits (FRONTEND_MASKS[addr])
+    set from bits, and the neighbour byte exactly as read. bits: {bit number: 0 or 1}; a bit outside the
+    mask is refused. Returns (d1, d2)."""
+    mask = FRONTEND_MASKS.get(addr)
+    if mask is None:
+        raise Refused("write EEPROM (BC): the address is not one of the front end's (issue #116)")
+    d1, d2 = pair
+    for n, v in bits.items():
+        if not isinstance(n, int) or not 0 <= n <= 7 or not mask >> n & 1 or v not in (0, 1):
+            raise Refused(f"write EEPROM (BC): bit {n} of {addr:04X} is not a front-end bit")
+        d1 = (d1 & ~(1 << n) & 0xFF) | (v << n)
+    return d1, d2
+
+
+def offers_frontend_set(spec):
+    """True when the radio's data file names a yaesu-5byte FT-857 or FT-897: the radios whose EEPROM
+    front-end bits the allow-list lets BC write."""
+    return (isinstance(spec, dict) and spec.get("family") == "yaesu-5byte"
+            and bool(FRONTEND_MODEL_RE.search(str(spec.get("model") or ""))))
+
+
 def frame_set_freq(hz):
     return bytes(freq_bcd(hz)) + bytes([OP_SET_FREQ])
 
@@ -404,13 +475,14 @@ class Yaesu5(Driver):
     def __init__(self, spec, path=None, port=None):
         super().__init__(spec, path, port)
         self.offers_tx_meter = offers_tx_meter(spec)
+        self.offers_frontend_set = offers_frontend_set(spec)
         self.set_codes = {m: int(e["code"], 16) for m, e in spec["modes"].items()}
         self.mode_mask = int(spec["quirks"]["mode_mask"], 16)
         self.ack_byte = spec["quirks"]["ack_byte"]
         self.last_mode_byte = 0
 
     def check_frame(self, frame):
-        return yaesu5_check_frame(frame, set(self.set_codes.values()), self.offers_tx_meter)
+        return yaesu5_check_frame(frame, set(self.set_codes.values()), self.offers_tx_meter, self.offers_frontend_set)
 
     def frame_set_mode(self, mode):
         return yaesu5_frame_set_mode(mode, self.set_codes)
@@ -474,6 +546,18 @@ class Yaesu5(Driver):
         self._check_quiet("Read EEPROM")
         return bytes(r)
 
+    def write_eeprom(self, addr, d1, d2):
+        """THE EEPROM WRITE (BC), for the front end only: d1 to addr, d2 to the next byte. The frame passes
+        guard() (no BE) and the allow-list (an FT-857 or FT-897, a front-end address). No reply comes; an
+        acknowledgement byte, when the radio sends one, is read and dropped. The caller read the pair first
+        and re-reads it after (tools/frontend_set.py)."""
+        frame = frame_write_eeprom(addr, d1, d2)
+        self._flush_input()
+        self._write_frame(frame)
+        time.sleep(WRITE_EEPROM_SETTLE_S)
+        self._read(1, self.ack_timeout_s, idle_on_short=False)
+        self._flush_input()
+
     def read_tx_meter(self):
         """One read of the TX meters, read only: F7, then BD only while F7 says the radio transmits
         (BD's reply is two bytes then, one otherwise, and the count is fixed before the read, as
@@ -498,6 +582,39 @@ class Yaesu5(Driver):
         self._check_quiet("Read TX metering")
         out.update(decode_tx_meter(m[0], m[1]), hex=r.hex() + " " + m.hex())
         return out
+
+    def read_tx_probe(self):
+        """One read each of opcode 10 (keyed state), F7 (TX status) and BD (TX metering), read only,
+        for the characterisation of issue #88 (docs/yaesu-cat-undocumented.md, "Opcode 10 and BD on
+        the FT-897D"). Each read is its own: a radio that does not answer 10 (the FT-897D does not)
+        still has F7 and BD read, and the silence is the record. BD's reply length is fixed before
+        the read, by F7's PTT bit as in read_tx_meter: two bytes when F7 says transmitting, one
+        otherwise. Returns {"keyed": 10's decode (True, False, or None for no answer or another
+        value), "keyed_hex": the bytes that came, "" for none, "f7": decode_tx_status's fields plus
+        "hex" (None and "" when F7 did not answer), "bd": {"hex", and decode_tx_meter's fields when
+        two bytes came}}. Only a reply left unread behind a read raises CatError (the port is not
+        quiet)."""
+        if not self.offers_tx_meter:
+            raise Refused("this radio's data file names no FT-857 or FT-897: no TX read")
+        self._flush_input()
+        self._write_frame(FRAME_READ_TX_KEYED)
+        k = self._read(1)
+        self._check_quiet("Read TX keyed state")
+        self._flush_input()
+        self._write_frame(FRAME_READ_TX_STATUS)
+        f = self._read(1)
+        self._check_quiet("Read TX Status")
+        f7 = dict(decode_tx_status(f[0]), hex=f.hex()) if len(f) == 1 else {"ptt_tx": None, "po": None,
+                                                                              "hi_swr": None, "hex": ""}
+        n = 2 if f7["ptt_tx"] else 1
+        self._flush_input()
+        self._write_frame(FRAME_READ_TX_METER)
+        m = self._read(n)
+        self._check_quiet("Read TX metering")
+        bd = {"hex": m.hex()}
+        if len(m) == 2:
+            bd.update(decode_tx_meter(m[0], m[1]))
+        return {"keyed": decode_tx_keyed(k[0]) if len(k) == 1 else None, "keyed_hex": k.hex(), "f7": f7, "bd": bd}
 
     def send_data(self, e):
         raise Refused("the 5-byte family has no data-mode command: DIG is a mode")

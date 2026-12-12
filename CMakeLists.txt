@@ -170,9 +170,9 @@ target_include_directories(ale_link_test PRIVATE src)
 target_compile_options(ale_link_test PRIVATE -Wall -Wextra)
 target_link_libraries(ale_link_test PRIVATE openale_rx)
 
-# MIL-STD-188-110B Appendix C / STANAG 4539 receiver (3200-12800 bit/s), offline and receive
-# only. Vendored as a git subtree from feat/m110b-appc; its own notes are in
-# third_party/m110b-appc/INTEGRATION.md and docs/. gale-rx runs appc_rx on each recording.
+# MIL-STD-188-110B Appendix C / STANAG 4539 modem (3200-12800 bit/s), with a whole-buffer
+# receiver. Vendored as a git subtree from feat/m110b-appc, with notes under third_party/m110b-appc.
+# gale-rx runs appc_rx on recordings and live-110a streams the same audio into it.
 set(APPC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/m110b-appc)
 add_library(appc STATIC
   ${APPC_DIR}/src/appc_rx.cpp ${APPC_DIR}/src/appc_tx.cpp ${APPC_DIR}/src/dsp.cpp
@@ -185,8 +185,7 @@ target_link_libraries(appc_rx PRIVATE appc)
 # (tests/run_all.py row "appc unit and loopback"). The channel simulator is test-only.
 add_executable(appc_test ${APPC_DIR}/tests/test_appc.cpp ${APPC_DIR}/src/channel.cpp)
 target_link_libraries(appc_test PRIVATE appc Threads::Threads)
-# Test WAV writer (file output only; keys no radio), for making test recordings by hand: no test in
-# tests/ runs it.
+# WAV writer used by gale-tx. It writes a file and keys no radio.
 add_executable(appc_tx ${APPC_DIR}/tools/appc_tx.cpp ${APPC_DIR}/src/channel.cpp)
 target_link_libraries(appc_tx PRIVATE appc)
 
@@ -201,6 +200,7 @@ if(BUILD_TESTING)
   target_link_libraries(ale_aqc_audio_test PRIVATE openale_rx)
   add_test(NAME ale_aqc_audio COMMAND ale_aqc_audio_test)
   add_test(NAME ale_aqc_handshake COMMAND ale_link_test --aqc)
+  add_test(NAME ale_lqa_poll COMMAND ale_link_test --lqa-poll)
   add_executable(ale_signal_sinad_test tests/ale_signal_sinad_test.cpp)
   target_include_directories(ale_signal_sinad_test PRIVATE src)
   target_link_libraries(ale_signal_sinad_test PRIVATE openale_rx)

@@ -427,12 +427,34 @@ class Protocol:
         return code
 
     def _run(self):
+        self._frontend()
         self._preconditions()
         self._baseline()
         self._abab()
         self.tn.close()
         self._keyed_steps()
         return EXIT_FAIL if self.rep.failed() else EXIT_OK
+
+    def _frontend(self):
+        """Issue #116: the radio's front end (IPO, ATT, NB, AGC on) is read and set by BC, and read again, before
+        anything else: a read that fails refuses the protocol (exit 2, nothing keyed), a pair that still differs
+        after its write fails it (exit 1, nothing keyed). Alex, 2026-12-03: "Read, and set by BC"."""
+        try:
+            r = self.ctl.ask({"cmd": "frontend"}, 60.0)
+        except CtlError as e:
+            self._refuse("front end", str(e))
+        if r.get("ok"):
+            w = r.get("written") or []
+            self.rep("PASS", "pre", "front end",
+                     f"read, {len(w)} pair(s) written{' (' + ', '.join(x['addr'] for x in w) + ')' if w else ''}, read again")
+            self.rec("frontend", written=[x["addr"] for x in w])
+            return
+        why = r.get("reason") or "no reason given"
+        if r.get("code") == "not-applied":
+            self.rep("FAIL", "pre", "front end", why)
+            self.rec("failed", what="front end", why=why)
+            raise Stop(EXIT_FAIL)
+        self._refuse("front end", why)
 
     # -- helpers
     def _refuse(self, what, why):

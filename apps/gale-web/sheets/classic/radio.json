@@ -205,6 +205,21 @@
         "key": "g",
         "label": "Read again"
       },
+      "audio-down": {
+        "help": "Lower the picked sound-card level by {n}. Nothing transmits; the station keeps it across a restart.",
+        "key": "[",
+        "label": "Level down"
+      },
+      "audio-next": {
+        "help": "Pick the next sound-card level: a radio's receive level or transmit drive.",
+        "key": "a",
+        "label": "Pick a level"
+      },
+      "audio-up": {
+        "help": "Raise the picked sound-card level by {n}. Nothing transmits; the station keeps it across a restart.",
+        "key": "]",
+        "label": "Level up"
+      },
       "back": {
         "help": "Back one screen.",
         "key": "Escape",

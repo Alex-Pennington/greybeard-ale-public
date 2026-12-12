@@ -30,8 +30,9 @@ step and its exit, or `not run`. The stations are updated from saga's main befor
 Choice 6 does not wait for key room. Alex, 2026-12-07: *"during dev there is no key limit on dummy loads"*. The dev
 stations keep no hourly key cap: Gangleri's `gale-key.conf` sets `key-per-hour = off`, which turns off gale-key's own
 cap and the service tables' `keys_per_hour` there, and Har's `gale-rx.conf` sets `key-per-hour = off`, which turns off
-the station controller's count of its orders to draws-send against the table's `keys_per_hour`. The maximum key time
-(`max_key_s`, gale-key's `max-key-s`) is unchanged. The steps list keeps the key room line, as `not waited for`.
+the station controller's count of its orders to draws-send against the table's `keys_per_hour`. The same two dev files
+use `max-key-s = off` to lift the table's `max_key_s` and gale-key's host and 120 s caps. The Pi keeps
+`TX_MAX_SECONDS`. The steps list keeps the key room line, as `not waited for`.
 
 `tools/key_room.py` stays for the engineering kiosk's e12 and `tools/step0_keyed.py`. It reads the hourly key count of
 each station's own controller, read only, and passes at once where the cap is off. Where a cap is on, it waits, with a
@@ -300,7 +301,11 @@ outside the timed window."* After step 3 the leg runs, in this order:
     the same hour.
 6c. A message by STANAG 5066 ARQ on the link. Alex, 2026-12-01: ARQ goes through MIL-STD-188-110D Appendix A in
     both directions, and the resend is proven deterministically: the receiver drops the 3rd data frame of the first
-    message after demodulation and before 5066, set only by choice 6. In order:
+    message after demodulation and before 5066. Set `T6_ARQ_MODE=600L` for choice 6, or pass `--arq-mode 600L`
+    to `tools/ale_leg.py`. Before each ARQ call the leg sets the fixed transmit mode on both controllers and
+    verifies `status.arq.tx_mode`. It includes the selected mode in its verdicts and measurements and clears
+    the request override on both controllers on exit. With no selection the leg leaves the node's transmit
+    mode alone. The 5066 modes are 75, 150, 300, 600, 1200 and 2400 bps, each with S or L interleaving. In order:
     - Both controllers' `status.arq.refused`, read only: nothing refused at either station since 6b's `r` (issue
       #90: a BREAK or a frame of the old link, refused once its ALE link was gone). Each is a `PASS` or `FAIL` line.
     - Both controllers' `status.arq`, read only: the 5066 node ready, its air the radio (`s5066-air radio`, the
@@ -486,6 +491,30 @@ repeated losses and the third station:
 - *A new link after an end*: its first frame is a new PHYSICAL LINK REQUEST, nothing is refused, and no turnaround
   reaches back across the end or past the ACK wait.
 
+**T1's LQA case** (#147; `tools/agent_walk.py` `run_lqa_case`, after the ARQ case; `t1 --lqa` runs it alone). The
+controller stand's controllers run with `ale-lqa-poll = yes` and `ale-lqa-max-age-s` set (`tests/rt_stand.py`
+`LQA_STAND`). The called station is parked where the caller calls: A's park is moved between P, the service's park
+channel, and X, the first other channel of the service where an answer may key, by its service table and a
+controller restart. The stand's air adds noise to every burst on P (`tests/rt_air.py` `--noise-file`) and leaves X
+clean. Every act is a key on a station's page, BOOK `l` with the pick and `y`:
+
+- Both cores advertise polling and choice by LQA, and ALE ANSWER is granted on both stations.
+- A polls B on P. The question says the call measures and ends. BOOK's line is the poll's (`ale.call-polled`, by
+  the element's tag) on P, and the measurement it shows both ways (`ale.lqa`) is A's stored LQA for B on P.
+  `ale_calls` reads it polled on P. A's LQA store holds B on P, and B's holds A on P, each measured both ways.
+  Each later poll checks the same of the caller's BOOK and store.
+- A is parked on X, and B polls A on X. Both stores hold the other on X.
+- A is parked on P, and B polls A on P again, so B's newest measurement is P's. B's store ranks X above P
+  (141B A.5.4.5.1).
+- A is parked on X, and B calls A with the pick's best channel by LQA. The pick offers that row and a poll on each
+  named channel, and no poll on the radio's channel as now or on the best channel by LQA. Beside P and X it shows
+  the LQA B's controller held for A there before the call (`ale.lqa`, by each cell's tag). The question names X
+  with the ranked line, X ranks best in B's store, and X is not B's send channel. The call links on X on BOOK and
+  in `ale_calls`, and B ends it with `r`.
+
+The LQA store is read from each controller's `status.ale.lqa`, and the call from `ale_calls`; both reads only
+confirm. At the end the air is quiet, and A parks on P again.
+
 **T1 does not cover scanning yet.** T1's ALE case runs on the stand: two stations of the real modules with only
 the air faked (ROADMAP 4.1 rule 2). The stand has no scanner, and a fake scanner is not allowed under that rule.
 So T1 shows the call and the link with the called station parked on the channel, not the scanning call heard on
@@ -549,6 +578,53 @@ leg fails a walk that did not run and pass each check by name
 (`tools/ale_leg.py`, `SIS_STEP_*`), so a check the spec skips fails the run.
 T1's reply-windows stand runs the same checks one way, with the ARQ send after
 the link is dropped (#108) failing in MSG-OUTBOX with no plain frame sent.
+
+## Choice 6: link quality, to test on air
+
+Alex, 2026-12-10: *"file the failure as link quality to be tested but not failed until tested on air."* The
+Gangleri-Har dummy-load link is thin (#190: Gangleri's FT-897D receive margin fell from about 20 dB to 9-12 dB while its
+SDR showed no change). A step on the air that misses because the far end could not decode what was sent prints one line
+and does not fail the run:
+
+```
+LINK QUALITY (to test on air, #190): har to gangleri: <what missed>: <sender> keyed (<its record>); <receiver>: <what its decoder logged>
+```
+
+The rule is one module, `tools/link_quality.py`, and a step uses it only after its own retries (ALE calls are retried
+by the standard inside the core; 5066 ARQ retransmits). A miss is link quality only with both of these, read from the
+stations and never from the step's own failure:
+
+1. **The sender keyed.** gale-key's rolling hourly count (`status.key_cap.used`) rose on the sender, or the sender's
+   857Draws unit logged a PTT on for a send of the window (`status.last[].unit_times.ptt_on`). For a payload mode,
+   a new `status.last` send marked `keyed` whose SHA-256 prefix uniquely matches the awaited DEC id also proves
+   keying. An older key can expire from the count during the wait.
+2. **The receiver had nothing decodable for it.** Its live 110A decoder (`local/live-110a/*/events.jsonl`, with the
+   modem's `modem.log` gate line for a rejected burst) delivered fewer bursts than the step sent in the window: a
+   quality-gate rejection, a sync with no delivery, or no burst at all. For an ALE call that never linked: the
+   called station's controller logged no called-side outcome in `status.ale.last` since the call.
+
+Anything else still fails exactly as before: the sender did not key, the stations cannot be read, a refusal, a wrong
+content check, a burst delivered for every send, a crash, a screen step failing. The run's exit does not change for a
+logged miss; choice 6 lists every such line, or none, under `== link quality, to test on air (#190)` just before its
+steps list. #190 stays open until the on-air test.
+
+The steps that use it, each at its own wait only:
+
+- **T3** (`tools/agent_walk.py`, `t3_link_quality`): `B's inbox shows it` (A's message heard at B) and `A's outbox shows
+  the receipt` (B's receipt heard at A), in leg 1 or 2. The line is in `last.txt` and `last.json` (`link_quality`); the
+  step, its phase and the Playwright check read as passed, and leg 2 does not run after a leg 1 miss.
+- **The voice step** (`tools/voice_leg.py`, `link_misses`): a no-decode (the far core has no decoded clip) of any
+  profile, with the evidence; MELPe 2400 either way stays logged on its own (`KNOWN_LINK_FAILS`).
+- **Payload modes** (`tools/payload_modes_leg.py`): the wait for the far core's decode of a mode.
+- **The station runs itself** (`tools/standing_leg.py`): the message heard at the far core, and the far station's QSL
+  heard at the sender's core.
+- **ALE, RLSU and LQA calls** (`tools/ale_leg.py`, `tools/rlsu_leg.py`, `tools/lqa_service_leg.py`): a BOOK call that
+  ends not linked (the ALE leg's call, its ARQ call, the end key's call, the RLSU call, the LQA poll and the call on
+  the LQA-ranked channel, and the LQA by service step's call). Nothing after an unlinked call can run, so the leg
+  stops there with exit 0.
+
+Not covered: the ARQ message and its receipt on a link that came up (a miss there still fails; a frame is sent more
+than once, so one delivered burst cannot show which was missed), and every miss in a step that did not key.
 
 ## Choice 6: the station runs itself
 
@@ -634,6 +710,12 @@ stand runs it after its stage 5 step.
 
 ## Choice 6: services leave and rejoin the scan
 
+The voice step folds its known 2400 bps leg into the link quality rule above ("Choice 6: link quality, to test on
+air"): MELPe 2400 with no decoded clip at the far core, either way, is logged as a `LINK QUALITY (to test on air, #190)`
+line on Alex's 2026-12-10 ruling without the stations' evidence, and every other profile's no-decode is logged the same
+way only with that evidence. Every other failure and every other leg fails the step as before (docs/gale-voice.md,
+"The station voice step").
+
 Choice 6 runs `tools/scan_services_leg.py` after the voice step. It asks nothing, and nothing keys. T3's SETUP turns
 services off and never back on, and it checks the park, not the scan. On each station in turn:
 
@@ -692,6 +774,30 @@ again before the next station is run.
   test service it finds there, with the same removal and read-back. With nothing left, it only reads. A failure
   stops the run there. The scan step also runs this cleanup itself before it checks any station.
 
+## Choice 6: LQA polling
+
+Choice 6 runs `tools/ale_leg.py --lqa` before the LQA-by-service step: the walk T1's LQA case makes on its stand
+(`tools/agent_walk.py` `run_lqa_case`), on the stations, into the dummy loads (#147; MIL-STD-188-141B A.5.6.3.4, the
+individual LQA poll, and A.5.4.5, the channel chosen by LQA). The caller is `GALE_ALE_CALLER` (Har), the called station
+`GALE_ALE_CALLED` (Gangleri), which scans. In order:
+
+1. LQA polling is opt-in. A station whose core does not advertise polling and choice by LQA (`ale_calls`, `ale.lqa_poll`
+   and `ale.lqa_select`) gets `ale-lqa-poll = yes` and `ale-lqa-max-age-s = 3600` in its `gale-rx.conf`, and gale-rx is
+   restarted; the step takes both lines out again, and restarts gale-rx, when it ends. Nothing else in the file is
+   touched.
+2. ALE ANSWER is granted on the called station from its kiosk, as the ALE leg grants it. The channel to poll is a channel
+   of its scan plan that is not its transceiver's park.
+3. The caller's BOOK, `l`, the pick's poll on that channel, `y`. The question says the call measures and ends. BOOK's
+   line is the poll's, with the measurement both ways (rx and tx BER and SINAD codes), and it equals the caller's
+   controller's stored LQA for the called station on that channel (`status.ale.lqa`). `ale_calls` reads the call polled on
+   that channel. The called station's store holds the caller on it, measured both ways.
+4. The caller's BOOK, `l`, the pick's best channel by LQA, `y`. The question says the channel was selected from link
+   quality measurements and names the stored best; the call links on it, and the caller's controller's stored LQA for the called station on that channel (`status.ale.lqa`)
+   is measured both ways and newer than the call, so it holds the call's own rx and tx values (`ale_calls` carries a
+   measurement for a poll only). BOOK `r`, `y` ends it.
+
+A station with no ALE link control is "not run" with the core's reason. No address, call or frequency is printed.
+
 ## Choice 6: LQA by service
 
 Choice 6 runs `tools/lqa_service_leg.py` last, after the bench key and first on-air step, so the other steps run
@@ -732,6 +838,28 @@ services use AMARS, AFMARS, ARS"; the setup can grow with the test):
 Har, working one service as well, is not run and says so. No address is printed, only counts, services and channel
 labels. No station checked fails the step. Exit 0 pass, 1 fail, 2 refused, 3 driver error.
 
+## Choice 6: the radio front end
+
+Alex, 2026-12-03 (#116): "Read, and set by BC". Choice 6 runs `tools/frontend_leg.py` after T2 on both stations and
+before T3, so nothing keys before the radios are set. On each station it asks gale-rx's control socket for `frontend`:
+gale-rx reads the radio's EEPROM (the global bytes and the VFO in use's band records), writes with the radio's BC
+command only the pairs whose front-end bits differ, with the neighbour byte exactly as read, and reads each written pair
+again. A radio that is right is never written. What it sets, the same on both radios (`tools/frontend_set.py`
+`FRONT_END`): IPO, ATT and NB as the doc's "Setting the front end" gives them, and AGC on. BE is refused in every form,
+BC at any address outside the front end's (0000-0003 among them), and any write while a frame is ordered or keyed or the
+radio is in memory mode. It keys and tunes nothing, so it asks neither for Har's DUMMY LOAD nor for key room. The report
+names addresses and counts, never a dial.
+
+Exit 0 pass, 1 fail (a pair still differs after its write: the radio did not take it), 2 refused (a read failed, the
+radio is in memory mode or keyed, or gale-rx did not answer: nothing was written), 3 driver error. T2 runs the same read
+with no write (`frontend` check of `tools/agent_walk.py`): it fails naming the pairs that differ. gale-rx also sets the
+front end at its start, and the tuner protocol (`tools/ldg_tuner_protocol.py`) sets it before anything else and refuses
+(exit 2) or fails (exit 1) before it keys. T1 runs the case on the controller stand
+(`python3 -I tools/agent_walk.py t1 --frontend`): the simulated FT-897D holds an EEPROM with IPO, ATT and NB wrong; the
+case checks the set at start, no write to a right radio, a panel change set again, the neighbour byte kept, a write the
+radio does not take (exit 1) and a read that fails (exit 2, nothing written). The radio head's write is tested against a
+fake rigctld (`tests/test_frontend_set.py`), since the stand's fake Pi holds no EEPROM.
+
 ## Choice 6: word rows carry the channel label
 
 Choice 6 runs `tools/word_label_leg.py` after the scan step. On each station, from its own checkout and read only, it
@@ -755,11 +883,11 @@ the dummy load:
    no payload mode for it. The shipped tables opt in one service only.
 2. Both stations must be idle.
 3. `e2e-roundtrip/payload-air.spec.ts`'s T3 test, through both kiosks' relays, Gangleri to Har and then Har to
-   Gangleri. For each mode in the table's order, the sender's COMPOSE takes the PLAIN template, the far address, a
+   Gangleri. For each selected mode in the requested order, the sender's COMPOSE takes the PLAIN template, the far address, a
    short body carrying the run's tag, and the mode, each by keys. The y question must name the mode, or no y is
    given. The far core must not hold the body's decode before the send. Within 180 s it must hold `DEC-` and the
-   sha256 of the body's bytes, with its decode line giving that full sha256 and byte count, and its reception 110A in
-   that mode. The reception is judged once it holds a report. A live decode's row reads `report: none`, waveform
+   sha256 of the body's bytes, with its decode line giving that full sha256 and byte count, and the receiver must report the requested
+   waveform and mode. For 110A, the core supplies the reception report. A live decode's row reads `report: none`, waveform
    `110A (assumed)`, until the core has read the controller's status, so the step waits through that state. That is the content check: every byte against the bytes sent. The receive path decodes live (ROADMAP
    §3). It writes `rx_log` lines for a far station's burst, a `decoded` line and then the re-encode check's verdict
    (`docs/rx-events.md`, "What the live path writes"), but those are not this step's check. Neither they, the modem's
@@ -767,8 +895,73 @@ the dummy load:
 4. Whatever happened, both kiosks go home. Any of the walk's own messages still waiting to go on the sender are
    cancelled through its kiosk.
 
+The default order is `600S,75S,75L,1200S`. To try 600L, set `T6_PAYLOAD_MODES=600L` for choice 6 or
+pass `--modes 600L` to `tools/payload_modes_leg.py`. Use commas to request several modes in order, for
+example `T6_PAYLOAD_MODES=600L,300L`. A requested mode must appear in both stations' Step 0 service tables
+and in both cores' `services_list` before the payload step can key.
+
+For an Appendix C payload mode such as `C3200L` or an 110D mode such as `D7S`, the harness checks the core's byte count and SHA-256
+and looks up that same digest in the receiver controller's `status.heard`. The controller's
+entry supplies the waveform and the mode read from the preamble. The core's reception
+display needs support for `D<wid><U|S|M|L>` and should use the reported bit rate rather than
+interpreting the WID as a bit rate.
+
+The amateur table lists all 31 Appendix C modes after the Appendix D modes.
+Choice 6 still defaults to `600S,75S,75L,1200S`. T8 provides receive interop
+evidence for 3200L and 3200VL. The local 31-mode transmit and receive check is
+a loopback with our own modems.
+
+Run `scripts/test-menu.sh mode-matrix` on saga to exercise all listed 110A,
+110B Appendix C and 110D Appendix D payload modes and all 5066 transmit modes. The menu takes the station lock and uses choice 6's preflight, station setup through T3,
+and end steps. It runs each payload mode separately and runs step 6c in both call directions for each
+5066 mode. It prints one verdict per mode and direction, including `LINK QUALITY (#190)` when the existing
+link-quality rule applies. A mode failure leaves later modes available to run. Gate on the command's exit
+code, which preserves the first failing step's code and fails if the end steps fail.
+
+Only `mode-matrix` reads `T6_MATRIX_PAYLOAD` and `T6_MATRIX_ARQ`. Leave either unset or empty to run
+all modes in that group, set it to `none` to skip that group, or give a comma-separated list in run order.
+Payload modes must appear in the Step 0 service table and 5066 modes in `tools/appa_tx.py`'s `MODES`.
+An invalid entry in either list refuses the run with exit 2 before setup.
+
+For example, set `T6_MATRIX_ARQ=none` for payload only or `T6_MATRIX_PAYLOAD=none` for 5066 only.
+To run a subset of both groups together, use
+`T6_MATRIX_PAYLOAD=D7S,600S T6_MATRIX_ARQ=600L,75S scripts/test-menu.sh mode-matrix`.
+
 There is no key-room wait (Alex, 2026-12-07: *"during dev there is no key limit on dummy loads"*). Exit 0 pass,
 1 fail, 2 refused before anything keyed, 3 driver error.
+
+## Local modem interop recordings
+
+Run the interop audit on 48 kHz mono PCM recordings with Python, NumPy and SciPy.
+Build `appc_rx` and `appc_tx` from the repository root and `m110_lan`,
+`m110a_rx`, `m110d_rx` and `m110d_tx` from `third_party/m110-modem`.
+Point each binary directory at the directory containing the executables.
+
+```sh
+MODE_INTEROP_APPC_BIN=/path/to/appc/build \
+MODE_INTEROP_MODEM_BIN=/path/to/modem/build/bin \
+MODE_INTEROP_APPC_DIR=/path/to/RM6-recordings \
+MODE_INTEROP_110D_DIR=/path/to/T5-recordings \
+python3 -I tests/test_mode_interop.py -v
+```
+
+An unset recording directory skips that set. The audit replays each WAV at recording speed over
+localhost RTP and RTCP, compares live and offline bytes in scratch space, and prints mode,
+EOM, verdict and timing metadata. Transmit comparisons use synthetic data and compare the
+known waveform sections and framing. The audit fails on unexpected offline misses, live/offline
+disagreements or transmit differences. Use `TMPDIR` for scratch, `MODE_INTEROP_JOBS` to set
+concurrency (default 4), and `MODE_INTEROP_PORT` to change the first localhost port (default 23000).
+Allow time for the longest recordings and their offline decodes.
+
+## Choice 6: the radio's TX state and meters on receive
+
+Choice 6 runs `tools/tx_read_leg.py` after the payload mode step (issue #88). It asks nothing, and nothing keys.
+On each station, over ssh, from the ssh session's own process, one `tx_read` goes to gale-rx's control socket,
+the only CAT writer, which reads opcodes 10, F7 and BD of an FT-857 or FT-897 on its CAT port, read only
+(`docs/yaesu-cat-undocumented.md`, "Opcode 10 and BD on the FT-897D"). A station with no control socket, or a
+radio that offers no TX read (a radio head), is not run, and said so; at least one station must answer. The step
+passes when F7 answers one byte with its PTT bit not transmitting, BD answers one byte, and opcode 10 is silent
+(as the FT-897D is) or reads 00, never F0. Exit 0 pass, 1 fail, 3 driver error.
 
 ## Choice 6: gale-key takes orders from the controller only
 

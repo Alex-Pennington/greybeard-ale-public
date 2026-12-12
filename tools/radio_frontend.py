@@ -37,11 +37,13 @@ byte of two, or nothing, from 1CF2 on). The printed line adds the number of addr
 first of them.
 """
 import argparse
+import contextlib
 import datetime
 import hashlib
 import json
 import os
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -101,6 +103,39 @@ DUMP_PACE_S = 0.5  # between two requests
 DUMP_TRIES = 3  # per request
 DUMP_RETRY_WAIT_S = 10.0
 DUMP_END_RUN = 16  # addresses in a row with no answer: the radio's EEPROM read ends there
+
+
+BEAT_S = 2.0  # the take-over's heartbeat (tools/eng_direct.py BEAT_S): the guard ends a session silent for 30 s
+
+
+@contextlib.contextmanager
+def beating():
+    """Inside the engineering take-over (the guard's environment), beat its heartbeat from a thread while the body
+    runs, as tools/eng_direct.py run_tool does for a tool it starts: a read or a set that takes longer than the guard's
+    30 s without a beat is ended. Outside a take-over, nothing."""
+    sess = None
+    try:
+        import eng_takeover
+        sess = eng_takeover.session()
+    except Exception:  # noqa: BLE001  no guard: nothing to beat
+        sess = None
+    if sess is None:
+        yield
+        return
+    stop = threading.Event()
+
+    def run():
+        while not stop.is_set():
+            if not sess.beat():
+                return
+            stop.wait(BEAT_S)
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        t.join(BEAT_S + 1)
 
 
 def ipo_addr(vfo, band):
@@ -397,7 +432,8 @@ def main(argv=None):
     else:
         reader = Unit(os.path.expanduser(a.draws_unit))
     try:
-        return _run(a, reader, via)
+        with beating():
+            return _run(a, reader, via)
     finally:
         if hasattr(reader, "close"):
             reader.close()

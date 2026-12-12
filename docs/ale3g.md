@@ -908,12 +908,20 @@ its reply:
   at 2208 Tsym (920 ms) after the end of the call, measured at the
   responder. In Table C-XXXII, the state AsyncTrafCheck sends the
   LE_Handshake on FinishedListening, with no branch that withholds it.
-- **The listen decides only the reply's content.** In Table C-XXXII the
-  occupancy result feeds the choice of traffic channel: COMMENCE names
-  it, and a station with no suitable traffic channel answers CONTINUE,
-  NO_TRAF_CHAN. `ale_rlsu.py` sends Commence Traffic Setup on
-  `ale-rlsu-channel` whatever the listen reads. The CONTINUE reply is not
-  built.
+- **The listen decides the reply's content.** In 141B Appendix C the
+  responder's R_Listen state (Table C-XXXI in the standard's own copy; Notice 1
+  numbers it Table C-XXXII) sends LE_Handshake COMMENCE with the traffic channel
+  when the channel reads vacant, and CONTINUE with NO_TRAF_CHAN (Table C-XXIII
+  command 0, Table C-XXIV reason 2) when it reads occupied; that reply goes
+  to R_Continue and then Scanning, so the responder is not linked.
+  `ale_rlsu.py` renders both replies as soon as the call ends and announces
+  the second with the first (`TX ... alt=`). The controller binds each by
+  its sha256. The RLSU_CLEAR line carries `busy=` and `final=`: the listen's
+  verdict, fixed once the listen has run to 760 ms. The go waits for it (not
+  past the reply's target) and gale-key plays the alternative when it says
+  busy. A caller that hears CONTINUE, NO_TRAF_CHAN with its link id records
+  the call as failed (ListenForResponse's other-command branch). A radio head
+  does not take the alternative yet: its reply stays COMMENCE.
 - **The listen is logged.** For each prepared reply, `ale_rlsu.py` sends
   `RLSU_CLEAR` lines. Each line gives `until`, the time the channel reads
   clear to (0 while it does not), the quiet run's `quiet_since` and

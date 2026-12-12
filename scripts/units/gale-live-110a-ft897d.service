@@ -15,6 +15,7 @@ RuntimeDirectory=gale-live-110a-ft897d
 RuntimeDirectoryMode=0700
 UMask=0077
 Environment=HOME=/home/mint
+Environment=GALE_APPC_RX=/home/mint/.local/lib/greybeard-ale/rx-sched/bin/appc_rx
 ExecStartPre=/usr/bin/mkdir -p /home/mint/greybeard-ale/local/live-110a/ft897d
 ExecStart=/usr/bin/python3 -I /home/mint/greybeard-ale/tools/live_110a.py run \
   --modem /home/mint/greybeard-ale/build/m110-lan/bin/m110_lan \

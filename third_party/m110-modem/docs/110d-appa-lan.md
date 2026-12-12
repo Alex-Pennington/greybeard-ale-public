@@ -41,7 +41,7 @@ build/bin/m110_lan --mode 600S --tx-out tx_%d.wav --rx-in -      # receive audio
 | `--rx-fast` | Deliver received data as soon as it is decoded, without the air-rate pacing (see "The modem behind the interface"). |
 | `--rx-verdict-fd FD` | Report each completed TCP reception's decode verdict to a private inherited local datagram socket. The record starts with the last data packet's 12-byte ID and one verdict byte (1 accepted, 2 quality rejected, 3 decode failed, 4 aborted). An available accepted quality score follows as ASCII dB. The modem sends it before NO CARRIER. |
 | `--rx-gap S` | A burst ends after S seconds (default 0.5) below its own end level (see "The modem behind the interface"). |
-| `--rx-max S` | The longest burst, in seconds (default 120). |
+| `--rx-max S` | The longest burst in seconds (default 120). Zero removes the serial receive cap and keeps Appendix D at its 120 s default. |
 | `--rx-threshold X` | Preamble correlation metric, 0 to 1, that starts a burst (default 0.45). |
 | `--rx-low-quality` | Deliver the bytes of a block the decoder scores below its quality gate (default off). See below. |
 | `--rx-squelch X` | Accepted and has no effect: bursts are found by their preamble, not by level. |

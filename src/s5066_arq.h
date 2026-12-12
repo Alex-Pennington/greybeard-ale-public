@@ -22,6 +22,7 @@
 #pragma once
 
 #include "s5066_dts.h"
+#include "s5066_drc.h"
 
 #include <algorithm>
 #include <chrono>
@@ -52,6 +53,8 @@ struct Config {
     unsigned ack_repeats = 2;      // acknowledgement copies per transmission (MX C-0214)
     unsigned data_rate_bps = 600;  // the channel's user data rate, for EOT and the length limit
     int max_tx_ms = 127500;        // longest transmission (MX C-0106, C-0784)
+    bool drc_enabled = false;
+    unsigned drc_retries = 3; // §C.6.4.2
     int rx_guard_ms = 0;           // wait after the channel goes quiet before transmitting
     int nonarq_hold_s = 10;        // reception window margin for NON-ARQ-DATA (MX C-1077)
 };
@@ -109,8 +112,10 @@ public:
     // can never be sent (more segments than the window).
     uint64_t submit(uint32_t dst, Bytes cpdu, bool arq, bool in_order, TimePoint ttd,
                     unsigned copies = 1) {
-        const size_t nseg = std::max<size_t>(1, (cpdu.size() + cfg_.max_segment - 1) / cfg_.max_segment);
-        if (arq && nseg > cfg_.max_window) return 0;
+        if (arq) {
+            const size_t segment = arq_segment(dst);
+            if (cpdu.size() > segment * cfg_.max_window) return 0;
+        }
         if (!arq && cpdu.size() > 0xFFFF) return 0;
         Cpdu c;
         c.handle = ++next_handle_;
@@ -160,6 +165,8 @@ public:
         p.held = false;
         if (!p.connected) {
             clear_arq(p);
+            p.drc = {};
+            p.drc_waiting = p.drc_placed = false;
             p.connected = true;
             p.reset = Reset::NONE;
             p.reset_id = 0;      // MX C-1173: each connection starts the sequence at 0
@@ -185,6 +192,8 @@ public:
         }
         clear_arq(p);
         p.connected = false;
+        p.drc = {};
+        p.drc_waiting = p.drc_placed = false;
         p.held = false;
         p.await_caller = false;
         p.reset = Reset::NONE;
@@ -195,7 +204,13 @@ public:
     // The CAS is breaking the link to `a`: no more ARQ D_PDUs go to it (its PHYSICAL LINK
     // BREAK goes first in the transmission, MX B-0280, and a peer that acts on it would
     // answer anything after with a WARNING). Lifted when the connection ends or is made.
-    void hold(uint32_t a) { peer(a).held = true; }
+    void hold(uint32_t a) {
+        auto& p = peer(a);
+        p.held = true;
+        p.drc.finish();
+        p.drc.reply.reset();
+        p.drc_waiting = p.drc_placed = false;
+    }
 
     // The caller has started over on a link we still hold (it sent PHYSICAL LINK REQUEST
     // again, MX B-0214): its next FULL RESET CMD starts a new FRAME ID sequence at 0
@@ -228,7 +243,7 @@ public:
         for (const auto& [d, c] : expedited_)
             if (d == a) return true;
         auto it = peers_.find(a);
-        return it != peers_.end() && peer_wants(it->second);
+        return it != peers_.end() && peer_wants(a, it->second);
     }
 
     // The peers with a closed gate and a D_PDU waiting for them.
@@ -240,7 +255,7 @@ public:
         for (const auto& [d, c] : expedited_)
             if (!is_open(d)) s.insert(d);
         for (const auto& [a, p] : peers_)
-            if (!is_open(a) && peer_wants(p)) s.insert(a);
+            if (!is_open(a) && peer_wants(a, p)) s.insert(a);
         return s;
     }
 
@@ -293,7 +308,8 @@ public:
         if (it == peers_.end()) return true;
         const Peer& p = it->second;
         return p.queue.empty() && p.active.empty() && p.tx.empty() && p.rx.empty() && !p.ack_owed &&
-               !p.awaiting && p.reset == Reset::NONE && !p.reset_ack_owed;
+               !p.awaiting && p.reset == Reset::NONE && !p.reset_ack_owed &&
+               !in_management(a) && !p.drc.advice && !p.drc.null_data;
     }
 
     // ---- events from the channel
@@ -304,6 +320,7 @@ public:
         for (auto& [a, p] : peers_) {
             p.ack_wait.pause(on, now);
             p.reset_wait.pause(on, now);
+            if (p.drc_waiting) p.drc_wait.pause(on, now);
         }
         if (on) carrier_since_ = now;
         else quiet_since_ = now;
@@ -332,12 +349,83 @@ public:
     }
     TimePoint carrier_since() const { return carrier_since_; }
 
+    void set_fixed_tx_mode(unsigned rate, bool long_il, TimePoint now) {
+        if (fixed_tx_rate_ == rate && fixed_tx_long_ == long_il) return;
+        fixed_tx_rate_ = rate;
+        fixed_tx_long_ = long_il;
+        if (!rate) return;
+        management_ack_peer_.reset();
+        for (auto& [addr, p] : peers_) {
+            if (p.drc.active() && p.awaiting) {
+                p.ack_wait.start(now, wait_ms());
+                if (carrier_) p.ack_wait.pause(true, now);
+                p.wait_from = now;
+            }
+            const uint8_t next_id = p.drc.next_id;
+            const bool heard = p.drc.heard_capability;
+            const bool capable = p.drc.capable;
+            p.drc = {};
+            p.drc.next_id = next_id;
+            p.drc.heard_capability = heard;
+            p.drc.capable = capable;
+            p.drc_waiting = p.drc_placed = false;
+        }
+    }
+
+    void burst_quality(uint32_t addr, unsigned rate, std::optional<double> quality, bool failed) {
+        auto it = peers_.find(addr);
+        if (it == peers_.end()) return;
+        auto& p = it->second;
+        auto& x = p.drc;
+        if (fixed_tx_rate_ || !cfg_.drc_enabled || !p.connected || !x.capable || x.active() ||
+            (rate && rate != drc::rates[x.rx])) return;
+        x.advice = drc::advise(x.rx, quality, failed, x.high);
+    }
+
+    std::pair<unsigned, bool> transmit_mode() const { return {tx_rate_, tx_il_ == 2}; }
+
     void on_frame(const dts::Dpdu& d, bool data_ok, TimePoint now) {
         ++stats_.frames_rx;
         if (!data_ok) ++stats_.rx_bad_data;
         if (d.dst != cfg_.address || d.src == cfg_.address) {
             ++stats_.rx_not_for_us;
             return;
+        }
+        auto existing = peers_.find(d.src);
+        if (existing != peers_.end() && existing->second.connected) {
+            auto& p = existing->second;
+            auto& x = p.drc;
+            if (d.type == dts::MANAGEMENT) {
+                if (fixed_tx_rate_ || p.held) return;
+                const auto phase = x.phase;
+                x.receive(d, cfg_.drc_enabled && x.capable);
+                if (phase != x.phase) {
+                    p.drc_waiting = false;
+                    if (x.phase == drc::Exchange::IDLE && p.awaiting) {
+                        p.ack_wait.start(now, wait_ms());
+                        p.wait_from = now;
+                    }
+                    if (x.phase == drc::Exchange::WAIT_CONFIRM)
+                        p.drc_wait.start(now, wait_ms() * (cfg_.drc_retries + 2));
+                }
+                return;
+            }
+            if (auto cap = dts::decode_capability_advertisement(d.eow)) {
+                x.heard_capability = (*cap & dts::CAP_DRC) != 0;
+                x.capable = (*cap & (dts::CAP_DRC | dts::CAP_110A)) == (dts::CAP_DRC | dts::CAP_110A);
+            }
+            if (!fixed_tx_rate_ && cfg_.drc_enabled && x.capable && p.reset == Reset::NONE) {
+                if (auto req = dts::decode_drc_request(d.eow); req && req->other >= 2)
+                    x.accept_advice(*req);
+            }
+            // §C.6.1.1.8: regular DATA/ACK still update the windows. Reset
+            // and expedited ACK are invalid while MANAGEMENT is in progress.
+            if (in_management(d.src) && (d.type == dts::RESET_WIN_RESYNC || d.type == dts::EXP_ACK_ONLY)) {
+                p.warn_owed = true;
+                p.warn_frame_type = d.type;
+                p.warn_reason = 3;
+                return;
+            }
         }
         switch (d.type) {
             case dts::NON_ARQ_DATA:
@@ -364,6 +452,7 @@ public:
             if (!p.warn_owed) {
                 p.warn_owed = true;
                 p.warn_frame_type = d.type;
+                p.warn_reason = 1;
             }
             return;
         }
@@ -389,6 +478,20 @@ public:
         transmitting_ = false;
         last_tx_len_ = std::chrono::duration_cast<Ms>(now - tx_from_);
         for (auto& [a, p] : peers_) {
+            if (p.drc_placed) {
+                p.drc_placed = false;
+                p.drc_waiting = p.drc.pending.has_value();
+                p.drc_wait.start(now, wait_ms());
+            }
+            if (a == management_ack_peer_) {
+                if (p.drc.phase == drc::Exchange::WAIT_CONFIRM) {
+                    p.drc_waiting = true;
+                    p.drc_wait.start(now, wait_ms() * (cfg_.drc_retries + 2));
+                } else if (!p.drc.active() && p.awaiting) {
+                    p.ack_wait.start(now, wait_ms());
+                    p.wait_from = now;
+                }
+            }
             if (p.sent_data) {
                 p.sent_data = false;
                 p.awaiting = true;
@@ -406,6 +509,17 @@ public:
     // Timers: acknowledgement and reset waits, link loss, time to die, non-ARQ reassembly.
     void tick(TimePoint now) {
         for (auto& [a, p] : peers_) {
+            if (p.drc_waiting && p.drc_wait.expired(carrier_, now)) {
+                p.drc_waiting = false;
+                if (p.drc.pending && p.drc.retries++ < cfg_.drc_retries)
+                    p.drc.ready = true;
+                else
+                    lose_link(a, p); // §C.6.4.2: timeout exits only via D_CONNECTION_LOST.
+            }
+            if (in_management(a)) {
+                expire_arq(p, now);
+                continue;
+            }
             bool expired = false;
             if (p.awaiting && p.ack_wait.expired(carrier_, now)) {
                 ++stats_.ack_timeouts;
@@ -450,8 +564,11 @@ public:
             if (!t || x < *t) t = x;
         };
         for (const auto& [a, p] : peers_) {
-            if (p.awaiting && !carrier_) take(p.ack_wait.deadline);
-            if (p.reset == Reset::WAITING && !carrier_) take(p.reset_wait.deadline);
+            if (p.drc_waiting && !carrier_) take(p.drc_wait.deadline);
+            if (!in_management(a) && !carrier_) {
+                if (p.awaiting) take(p.ack_wait.deadline);
+                if (p.reset == Reset::WAITING) take(p.reset_wait.deadline);
+            }
             for (const auto& c : p.queue) take(c.ttd);
             for (const auto& [h, c] : p.active)
                 if (!c.rejected) take(c.ttd);
@@ -485,7 +602,74 @@ public:
         if (cfg_.rx_guard_ms > 0 && now < quiet_since_ + Ms(cfg_.rx_guard_ms)) return {};
         if (!wants_to_send()) return {};
 
-        auto out = place(now, false, 0);
+        tx_rate_ = fixed_tx_rate_ ? fixed_tx_rate_ : cfg_.data_rate_bps;
+        tx_il_ = fixed_tx_rate_ && fixed_tx_long_ ? 2 : 1;
+        management_ack_peer_.reset();
+        const bool drc_enabled = !fixed_tx_rate_ && cfg_.drc_enabled;
+        std::vector<dts::Dpdu> out;
+        for (auto& [addr, p] : peers_) {
+            auto& x = p.drc;
+            if (!p.connected || p.held || !is_open(addr) || (!x.reply && !x.ready)) continue;
+            const bool reply = x.reply.has_value();
+            auto msg = reply ? *x.reply : *x.pending;
+            if (reply) {
+                x.reply.reset();
+                management_ack_peer_ = addr;
+                if (x.phase == drc::Exchange::WAIT_CONFIRM) p.drc_waiting = false;
+            } else {
+                x.ready = false;
+                p.drc_placed = true;
+                p.drc_waiting = false;
+            }
+            tx_rate_ = drc::rates[msg.rate];
+            tx_il_ = msg.il;
+            auto d = header(dts::MANAGEMENT, addr);
+            d.eow = msg.eow;
+            d.management_valid = msg.eow != 0;
+            d.management_ack = msg.ack;
+            d.management_frame_id = msg.id;
+            // §C.6.4.2 Table C-26 implementation note: pack 110A blocks,
+            // accounting for the 64-bit EOM and flush.
+            const size_t block = tx_rate_ * (tx_il_ == 2 ? 48 : 6) / 10;
+            const size_t bits = wire_size(d) * 8;
+            const size_t copies = std::max<size_t>(1, block > 64 ? (block - 64) / bits : 0);
+            out.assign(d.management_valid ? copies : 1, d);
+            break;
+        }
+        if (out.empty()) {
+            std::optional<uint32_t> only;
+            if (drc_enabled) {
+                for (const auto& [a, p] : peers_)
+                    if (is_open(a) && peer_wants(a, p)) { only = a; break; }
+                if (!only)
+                    for (const auto& [a, c] : expedited_)
+                        if (is_open(a) && !in_management(a)) { only = a; break; }
+                if (!only)
+                    for (const auto& [a, c] : nonarq_)
+                        if (is_open(a) && !in_management(a)) { only = a; break; }
+                if (only) {
+                    auto it = peers_.find(*only);
+                    if (it != peers_.end() && it->second.connected) {
+                        tx_rate_ = drc::rates[it->second.drc.tx];
+                        tx_il_ = it->second.drc.tx_il;
+                    }
+                }
+            }
+            out = place(now, false, only);
+            for (auto& d : out) {
+                auto it = peers_.find(d.dst);
+                if (it == peers_.end() || !it->second.connected) continue;
+                auto& x = it->second.drc;
+                if (drc_enabled && x.advertised && x.advice && (d.type == dts::ACK_ONLY || d.type == dts::DATA_ACK || d.type == dts::DATA_ONLY)) {
+                    d.eow = *dts::encode_drc_request({*x.advice, x.rx_il, 2});
+                    x.advice.reset();
+                } else if (drc_enabled || x.heard_capability) {
+                    d.eow = dts::encode_capability_advertisement(dts::CAP_110A |
+                                                               (drc_enabled ? dts::CAP_DRC : 0));
+                    x.advertised = true;
+                }
+            }
+        }
         if (out.empty()) return {};
 
         // EOT: half seconds from the start of each D_PDU to the end of the transmission,
@@ -495,9 +679,15 @@ public:
         size_t total = 0;
         for (auto& d : out) total += sizes.emplace_back(wire_size(d));
         std::vector<Bytes> frames;
+        uint64_t trailing_bits = 0;
+        if (out.front().type == dts::MANAGEMENT) {
+            const uint64_t block = tx_rate_ * (tx_il_ == 2 ? 48 : 6) / 10;
+            const uint64_t bits = uint64_t(total) * 8;
+            trailing_bits = ((bits + 64 + block - 1) / block) * block - bits;
+        }
         size_t left = total;
         for (size_t i = 0; i < out.size(); ++i) {
-            const uint64_t half_s = (uint64_t(left) * 8 * 2 + cfg_.data_rate_bps - 1) / cfg_.data_rate_bps;
+            const uint64_t half_s = ((uint64_t(left) * 8 + trailing_bits) * 2 + tx_rate_ - 1) / tx_rate_;
             out[i].eot = uint8_t(std::min<uint64_t>(255, half_s));
             if (out[i].type == dts::NON_ARQ_DATA || out[i].type == dts::EXP_NON_ARQ_DATA)
                 out[i].rx_window = uint16_t(std::min<uint64_t>(0xFFFF, half_s + 2u * unsigned(cfg_.nonarq_hold_s)));
@@ -535,10 +725,10 @@ private:
     // The D_PDUs of the next transmission, placed: to every peer whose gate is open, or, for
     // discard(), to `only` alone (`dropping`: nothing goes on the air). The state they leave
     // behind is that of D_PDUs sent.
-    std::vector<dts::Dpdu> place(TimePoint now, bool dropping, uint32_t only) {
+    std::vector<dts::Dpdu> place(TimePoint now, bool dropping, std::optional<uint32_t> only) {
         (void)now;
-        auto sel = [&](uint32_t a) { return dropping ? a == only : is_open(a); };
-        const size_t budget = size_t(uint64_t(cfg_.max_tx_ms) * cfg_.data_rate_bps / 8000);
+        auto sel = [&](uint32_t a) { return (!only || a == *only) && (dropping || is_open(a)); };
+        const size_t budget = size_t(uint64_t(cfg_.max_tx_ms) * (dropping ? cfg_.data_rate_bps : tx_rate_) / 8000);
         std::vector<dts::Dpdu> ctrl, out;
         size_t used = 0, placed = 0;
         // The first D_PDU always fits; every later one within the budget. Counted over every
@@ -555,7 +745,7 @@ private:
             if (!p.warn_owed || !sel(addr)) continue;
             dts::Dpdu w = header(dts::WARNING, addr);
             w.warn_frame_type = p.warn_frame_type;
-            w.warn_reason = 1;
+            w.warn_reason = p.warn_reason;
             take(wire_size(w));
             ctrl.push_back(std::move(w));
             p.warn_owed = false;
@@ -563,7 +753,7 @@ private:
         // RESET/WIN-RESYNC: FULL RESET ACKs owed, then our FULL RESET CMDs (MX C-0804 to
         // C-0809, C-0815 to C-0818).
         for (auto& [addr, p] : peers_) {
-            if (!p.connected || p.held || !sel(addr)) continue;
+            if (!p.connected || p.held || p.drc.active() || !sel(addr)) continue;
             if (p.reset_ack_owed) {
                 dts::Dpdu r = header(dts::RESET_WIN_RESYNC, addr);
                 r.reset_ack = true;  // NEW RX LWE and RESET FRAME ID 0 (MX C-0817, C-1173)
@@ -582,7 +772,7 @@ private:
         }
         // CAS C_PDUs, each whole, in EXPEDITED-NON-ARQ-DATA.
         for (auto it = expedited_.begin(); it != expedited_.end();) {
-            if (!sel(it->first)) {
+            if (!sel(it->first) || (!dropping && in_management(it->first))) {
                 ++it;
                 continue;
             }
@@ -600,29 +790,41 @@ private:
         }
 
         for (auto& [addr, p] : peers_) {
-            if (!p.connected || p.held || p.reset != Reset::NONE || p.await_caller || !sel(addr))
+            if (!p.connected || p.held || p.reset != Reset::NONE || p.await_caller || p.drc.active() || !sel(addr))
                 continue;  // MX C-0257, C-0573
-            const bool ack = p.ack_owed;
+            const bool ack = p.ack_owed || (p.awaiting && p.drc.advice);
             uint8_t rx_lwe = 0;
             Bytes acks;
             if (ack) ack_fields(p, &rx_lwe, &acks);
             size_t data_frames = 0;
             std::vector<dts::Dpdu> mine;
             auto data_pdu = [&](Seg& s) {
-                dts::Dpdu d = header(ack ? dts::DATA_ACK : dts::DATA_ONLY, addr);
+                const bool with_ack = ack && s.handle != 0;
+                dts::Dpdu d = header(with_ack ? dts::DATA_ACK : dts::DATA_ONLY, addr);
                 d.start = s.start;
                 d.end = s.end;
                 d.in_order = s.in_order;
                 d.drop = s.drop;
                 d.fsn = uint8_t(s.abs);
                 if (!s.drop) d.segment = s.data;  // a DROP PDU carries no segment (MX C-0182)
-                if (ack) {
+                if (with_ack) {
                     d.rx_lwe = rx_lwe;
                     d.acks = acks;
                 }
                 return d;
             };
             if (!p.awaiting) {
+                // §C.6.4.2: a slave with no queued traffic sends an empty
+                // DATA after confirm/cancel. A failed burst can also need a
+                // carrier for an advisory when there is no ACK to send.
+                if ((p.drc.null_data || (p.drc.advice && !ack)) && p.queue.empty() &&
+                    p.tx.empty()) {
+                    Seg s;
+                    s.abs = p.tx_next++;
+                    s.start = s.end = true;
+                    p.tx.emplace(s.abs, std::move(s));
+                }
+                p.drc.null_data = false;
                 // Retransmissions, then segments placed earlier and not yet sent.
                 for (int pass = 0; pass < 2; ++pass) {
                     for (auto& [abs, s] : p.tx) {
@@ -633,14 +835,14 @@ private:
                         take(n);
                         s.state = Seg::PLACED;
                         mine.push_back(std::move(d));
-                        ++data_frames;
+                        if (mine.back().type == dts::DATA_ACK) ++data_frames;
                     }
                 }
                 // New C_PDUs, whole, while the window has room (MX C-0775, C-1127).
                 while (!p.queue.empty()) {
                     Cpdu& c = p.queue.front();
-                    const size_t nseg =
-                        std::max<size_t>(1, (c.data.size() + cfg_.max_segment - 1) / cfg_.max_segment);
+                    const size_t segment = arq_segment(addr);
+                    const size_t nseg = std::max<size_t>(1, (c.data.size() + segment - 1) / segment);
                     if (outstanding(p) + nseg > cfg_.max_window) break;
                     // Segment now: consecutive sequence numbers (MX C-0510, C-0850).
                     for (size_t i = 0; i < nseg; ++i) {
@@ -650,11 +852,11 @@ private:
                         s.start = i == 0;
                         s.end = i + 1 == nseg;
                         s.in_order = c.in_order;
-                        const size_t off = i * cfg_.max_segment;
+                        const size_t off = i * segment;
                         // Constructed, not assign()ed: GCC 13 at -O3 warns (-Wnonnull) on the
                         // assign() of a fresh Seg's empty vector once place() has two callers.
                         s.data = Bytes(c.data.begin() + long(off),
-                                       c.data.begin() + long(std::min(c.data.size(), off + cfg_.max_segment)));
+                                       c.data.begin() + long(std::min(c.data.size(), off + segment)));
                         p.tx.emplace(s.abs, std::move(s));
                     }
                     c.nseg = nseg;
@@ -673,7 +875,7 @@ private:
                         take(n);
                         s.state = Seg::PLACED;
                         mine.push_back(std::move(d));
-                        ++data_frames;
+                        if (mine.back().type == dts::DATA_ACK) ++data_frames;
                     }
                     if (full) break;  // no sequence numbers for C_PDUs this transmission cannot carry
                 }
@@ -706,7 +908,7 @@ private:
 
         // Non-ARQ C_PDUs, whole, each copy after the other (MX C-0522 to C-0529).
         for (auto it = nonarq_.begin(); it != nonarq_.end();) {
-            if (!sel(it->first)) {
+            if (!sel(it->first) || (!dropping && in_management(it->first))) {
                 ++it;
                 continue;
             }
@@ -782,6 +984,9 @@ private:
     // and awaiting its ACK.
     enum class Reset { NONE, QUEUED, PLACED, WAITING };
     struct Peer {
+        drc::Exchange drc;
+        QuietTimer drc_wait;
+        bool drc_placed = false, drc_waiting = false;
         bool connected = false;
         bool held = false;  // the link is being broken: no ARQ D_PDUs to this peer
         bool await_caller = false;  // called end: no ARQ data until the caller's reset arrives
@@ -807,7 +1012,7 @@ private:
         bool reset_ack_owed = false;
         // WARNING owed to this peer.
         bool warn_owed = false;
-        uint8_t warn_frame_type = 0;
+        uint8_t warn_frame_type = 0, warn_reason = 1;
     };
     struct RxNonArq {
         Bytes data;
@@ -842,11 +1047,25 @@ private:
             case dts::ACK_ONLY: h += 1 + d.acks.size(); break;
             case dts::DATA_ACK: h += 4 + d.acks.size(); break;
             case dts::RESET_WIN_RESYNC: h += 3; break;
+            case dts::MANAGEMENT: h += 2 + d.management_extension.size(); break;
             case dts::NON_ARQ_DATA:
             case dts::EXP_NON_ARQ_DATA: h += 9; break;
             default: h += 1; break;
         }
         return 2 + m + h + (dts::has_segment(d.type) ? d.segment.size() + 4 : 0);
+    }
+
+    // Size before assigning sequence numbers: the first D_PDU always goes (MX C-0551).
+    // A retry can carry RX LWE and the full selective ACK bitmap (MX C-0194).
+    size_t arq_segment(uint32_t dst) const {
+        unsigned rate = fixed_tx_rate_ ? fixed_tx_rate_ : cfg_.data_rate_bps;
+        if (!fixed_tx_rate_ && cfg_.drc_enabled) {
+            auto it = peers_.find(dst);
+            if (it != peers_.end() && it->second.connected) rate = drc::rates[it->second.drc.tx];
+        }
+        const size_t budget = size_t(uint64_t(cfg_.max_tx_ms) * rate / 8000);
+        const size_t overhead = wire_size(header(dts::DATA_ACK, dst)) + 16;
+        return std::min(cfg_.max_segment, budget > overhead ? budget - overhead : size_t(1));
     }
 
     void count_sent(const dts::Dpdu& d, size_t bytes) {
@@ -888,30 +1107,39 @@ private:
         return segs;
     }
 
+    bool in_management(uint32_t addr) const {
+        if (transmitting_ && management_ack_peer_ == addr) return true;
+        auto it = peers_.find(addr);
+        return it != peers_.end() && it->second.drc.active();
+    }
+
     bool wants_to_send() const {
         for (const auto& [d, c] : nonarq_)
-            if (is_open(d)) return true;
+            if (is_open(d) && !in_management(d)) return true;
         for (const auto& [d, c] : expedited_)
-            if (is_open(d)) return true;
+            if (is_open(d) && !in_management(d)) return true;
         for (const auto& [a, p] : peers_)
-            if (is_open(a) && peer_wants(p)) return true;
+            if (is_open(a) && peer_wants(a, p)) return true;
         return false;
     }
 
     // A D_PDU of the peer's own state is due: a WARNING, a reset D_PDU, an acknowledgement,
     // or ARQ data (non-ARQ and CAS C_PDUs are queued apart).
-    bool peer_wants(const Peer& p) const {
+    bool peer_wants(uint32_t addr, const Peer& p) const {
         if (p.warn_owed) return true;
         if (!p.connected || p.held) return false;
+        if (p.drc.active()) return p.drc.ready || p.drc.reply.has_value();
         if (p.reset_ack_owed || p.reset == Reset::QUEUED) return true;
         if (p.reset != Reset::NONE || p.await_caller) return false;
-        if (p.ack_owed) return true;
+        if (p.ack_owed || p.drc.advice) return true;
         if (p.awaiting) return false;
+        if (p.drc.null_data) return true;
         for (const auto& [abs, s] : p.tx)
             if (s.state == Seg::FAILED || s.state == Seg::UNSENT) return true;
         if (!p.queue.empty()) {
             const auto& c = p.queue.front();
-            const size_t nseg = std::max<size_t>(1, (c.data.size() + cfg_.max_segment - 1) / cfg_.max_segment);
+            const size_t segment = arq_segment(addr);
+            const size_t nseg = std::max<size_t>(1, (c.data.size() + segment - 1) / segment);
             if (outstanding(p) + nseg <= cfg_.max_window) return true;
         }
         return false;
@@ -999,6 +1227,8 @@ private:
         p.queue.clear();
         clear_arq(p);
         p.connected = false;
+        p.drc = {};
+        p.drc_waiting = p.drc_placed = false;
         p.reset = Reset::NONE;
         p.reset_ack_owed = false;
     }
@@ -1134,7 +1364,7 @@ private:
             Bytes c;
             for (auto k = it; k != std::next(end); ++k) c.insert(c.end(), k->second.data.begin(), k->second.data.end());
             it = p.rx.erase(it, std::next(end));
-            if (!drop) delivered_.push_back({src, std::move(c), true, false});
+            if (!drop && !c.empty()) delivered_.push_back({src, std::move(c), true, false});
         }
     }
 
@@ -1186,6 +1416,11 @@ private:
     std::vector<uint8_t> timed_out_;
     uint64_t next_handle_ = 0;
     uint32_t nonarq_id_ = 0, exp_id_ = 0;
+    unsigned fixed_tx_rate_ = 0;
+    bool fixed_tx_long_ = false;
+    unsigned tx_rate_ = 600;
+    uint8_t tx_il_ = 1;
+    std::optional<uint32_t> management_ack_peer_;
     bool carrier_ = false, transmitting_ = false;
     bool gated_ = false;          // channel access per peer: only open peers go in a transmission
     std::set<uint32_t> open_;

@@ -19,7 +19,8 @@ refuses, exit 2, and touches nothing. scripts/test-menu.sh eN STATION runs it th
        (a station with no SDR of its own: n/a, as tools/sdr_overload.py says it)
   e4   receive passband: tools/rx_passband.py, files only
   e5   radio front end: tools/radio_frontend.py --cat --raw
-  e6   LDG tuner read-only walk: tools/ldg_tuner_walk.py --take-over (the guard's port state for gale-key's)
+  e6   LDG tuner read-only walk: tools/ldg_tuner_walk.py --take-over (the guard's port state for gale-key's), then the
+       tuner primitive on the LDG, unkeyed: tools/tuner_primitive.py live --take-over (#111)
   e7   TX passband, a 110A burst built by gale_tx.py at -6 dBFS (file only); its transfer over the sent file
   e8   TX passband, make_sweep 300-3000 Hz: tx_passband's sweep reading (edges and top-edge loss) and iq_leak
   e9   PTT timing, a 1000 Hz tone: ptt_timing's reading
@@ -774,7 +775,12 @@ def c_e5(s, a):
 
 
 def c_e6(s, a):
-    return run_tool(s, py("ldg_tuner_walk.py", "--take-over"))
+    code = run_tool(s, py("ldg_tuner_walk.py", "--take-over"))
+    if code != 0:
+        return code
+    # the tuner primitive (#111) through the LDG, unkeyed, into the dummy load: it runs after the read-only walk has
+    # confirmed ANT1 and RF off
+    return run_tool(s, py("tuner_primitive.py", "live", "--take-over"))
 
 
 def c_e13(s, a):
@@ -1325,6 +1331,8 @@ def e15_limits(st, label):
     table, _row = eng_gates.bench_gate(label, st.services_dir, st.channels_dir, st.owner_uid)
     import gale_key
     max_key_s = st.max_key_s(table)
+    if max_key_s is None:
+        return SWEEP["seconds"], SWEEP["seconds"] + gale_key.KEY_MARGIN_S
     secs = min(SWEEP["seconds"], max_key_s - gale_key.KEY_MARGIN_S - 1.0)
     if secs < 5:
         raise Refused("the maximum key time leaves no room for a sweep of 5 s")
@@ -1370,7 +1378,7 @@ def c_e15(s, a, **kw):
     def body(r):
         need_own_sdr(s)
         r.channel()
-        st = make_station(s, r.conf, r.row)
+        st = make_station(s, r.conf)
         secs, _max_key_s = e15_limits(st, r.label)
         wav = e15_sweep(r.scratch, secs)
         rec, info = r.key(wav)
@@ -1420,7 +1428,7 @@ def c_e15_send(s, a, stdin=None, station=None):
             raise Refused("e15-send runs on Har or Gangleri")
         conf, _r, _n, row = station_cat()
         label, _dial = channel_at(conf, read_dial(conf, row))
-        st = station or make_station(s, conf, row)
+        st = station or make_station(s, conf)
         secs, max_key_s = e15_limits(st, label)
         tx_max_s = getattr(st, "tx_max_s", None) or max_key_s
         scratch = job_scratch()

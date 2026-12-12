@@ -4,6 +4,7 @@
 import argparse
 import errno
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -21,7 +22,8 @@ from rx_events import live_recording_observations
 import gale_rx as rx  # noqa: E402
 
 # Recording recovery can afford finer offset searches than the live feed.
-PROFILE = "wide-110a-v1"
+PROFILE = "wide-110a-wid10-v2"
+PREVIOUS_PROFILE = "wide-110a-v1"
 OFFSETS = [0] + [sign * hz for hz in range(25, 201, 25) for sign in (-1, 1)]
 JOB_SECONDS = 3600
 FORBIDDEN_SCRATCH = (Path("/tmp"), Path("/var/tmp"), Path("/dev/shm"))
@@ -32,7 +34,7 @@ def stop(_signum, _frame):
 
 
 def decode(base, conf, directory):
-    """Give the real decoder and its subprocesses one CPU and one deadline."""
+    """Run the decoder and its subprocesses on the worker's CPU set with one deadline."""
     pid = os.fork()
     if pid == 0:
         try:
@@ -100,11 +102,23 @@ def process(recording, captures, scratch, conf, dev, events):
     if listing.exists():
         with listing.open(encoding="utf-8") as stream:
             existing = json.load(stream)
-        if existing.get("recording_sha256") != pending or existing.get("profile") != PROFILE:
+        if existing.get("recording_sha256") != pending or existing.get("profile") not in (PREVIOUS_PROFILE, PROFILE):
             raise ValueError("a different capture listing already exists")
         return
     if recording.stat().st_dev != dev or rx.sha256_file(recording)[0] != pending:
         raise ValueError("the recording does not match its committed digest")
+    if recording.stat().st_size == 0:
+        # The recorder closed the file before it wrote a frame (a service restart). There is no audio to decode and
+        # none will come, so this is not a deferral. Publish the normal listing with no decodes, so the recording
+        # counts as handled and is not found again, and the run stays green.
+        source = side.get("radio") or rx.LEGACY_STREAM_HEAD
+        result = rx.capture_listing(str(recording.with_suffix("")), {}, side, conf, str(captures), recording.stem,
+                                    source, recording.parent.name, dev, stream_radio=source)
+        result.update(recording_sha256=pending, profile=PROFILE, artifacts=[], live_only=[],
+                      modem_binary_sha256=conf["modem-binary-sha256"], note="no audio was written")
+        rx.write_verified(str(listing), (json.dumps(result, indent=1) + "\n").encode(), dev)
+        print("Recording listed without decodes (empty: no audio was written)", file=sys.stderr)
+        return
     with tempfile.TemporaryDirectory(prefix="decode-", dir=scratch) as work:
         directory = Path(work)
         base = directory / recording.stem
@@ -142,7 +156,13 @@ def main():
     parser.add_argument("--scratch", required=True, type=Path, help="dedicated private worker directory")
     parser.add_argument("--bin-dir", required=True, type=Path)
     parser.add_argument("--modem-commit")
+    parser.add_argument("--cpus", type=int, default=6, help="number of allowed CPUs to pin the worker and its decoders to")
+    parser.add_argument("--store-index", type=int, default=0, help="zero-based store index for CPU assignment")
     args = parser.parse_args()
+    if args.cpus < 1:
+        parser.error("--cpus must be positive")
+    if args.store_index < 0:
+        parser.error("--store-index must be nonnegative")
     try:
         recordings = args.recordings.resolve(strict=True)
         scratch = args.scratch.resolve(strict=True)
@@ -156,14 +176,17 @@ def main():
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGINT, stop)
         os.nice(19)
-        os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
+        allowed = sorted(os.sched_getaffinity(0))
+        start = args.store_index * args.cpus
+        os.sched_setaffinity(0, {allowed[(start + i) % len(allowed)] for i in range(min(args.cpus, len(allowed)))})
         serial = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         fd = store_fd = lock_fd = None
         try:
-            # A Linux abstract address holds one worker across scratch paths and stores.
+            # A Linux abstract address holds one worker per store, whatever scratch path it names; workers on
+            # different stores run side by side (Alex, 2026-12-11: "Parallel, more cores").
             # It disappears when the process and any forked decoder close it.
             try:
-                serial.bind("\0gale-recorded-decode")
+                serial.bind("\0gale-recorded-decode:" + hashlib.sha256(str(recordings).encode()).hexdigest()[:32])
             except OSError as exc:
                 if exc.errno == errno.EADDRINUSE:
                     print("Worker stopped: another recorded-decode worker is running", file=sys.stderr)
@@ -176,6 +199,8 @@ def main():
                     shutil.rmtree(stale)
             conf = dict(rx.DEFAULTS, **{"bin-dir": str(args.bin_dir.resolve(strict=True)),
                                         "m110a-offsets": ",".join(map(str, OFFSETS)),
+                                        "m110a-offset-jobs": len(os.sched_getaffinity(0)),
+                                        "m110d-phase-retry": True,
                                         "modem-commit": args.modem_commit})
             events = recordings.parent / "modem-rx"
             store_fd = os.open(recordings, os.O_RDONLY | os.O_DIRECTORY)

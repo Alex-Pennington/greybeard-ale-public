@@ -248,11 +248,35 @@ A MEASURED line gives the time from y on the send question to the far core's
 playback-ready. It never gates. A profile that one station enables and the
 other does not fails.
 
+**One known link quality fail (#190).** Alex, 2026-12-10: *"ok we can just log
+the 2400bps as a link quality fail and move forward, note it for later
+testing"*. Gangleri to Har at MELPe 2400 gets no decoded clip at the far core
+on the dummy-load link. When that one leg ends so, the step logs
+
+```
+LINK QUALITY (to test on air, #190): gangleri to har: MELPe 2400: the far core has no decoded clip (...): known fail #190 (Alex's 2026-12-10 ruling on 2400 bps), logged without the stations' evidence
+```
+
+and the leg does not set the exit code. The leg is keyed by sender station,
+receiver station and profile in `KNOWN_LINK_FAILS` in `tools/voice_leg.py`,
+which cites #190. The no-decode is narrow: the send was made and sent
+locally, and the step "the far core has the decoded clip ready for playback"
+failed with "zero rows match this send's clip". Every other failure of that
+leg still fails: a refused send, a core error, a clip that arrived but has
+wrong speech or label, or a play that fails. Another leg's no-decode is logged
+the same way only with the stations' evidence (the sender keyed and the far
+decoder delivered nothing for it; docs/test-procedure.md, "Choice 6: link
+quality, to test on air"), and fails without it. The walk's own exit 1 (it
+counts failed cases) is accepted only when every failed case is logged so. When the known leg passes, the step prints its PASS and a line
+saying that #190 can be retested and closed. Retest it when the station links
+are checked, and on air when testing goes there. Close #190 when the leg
+decodes again, and then remove its table entry.
+
 **Exit codes.**
 
 | Exit | Meaning |
 |------|---------|
-| 0 | Every direction and profile passed. |
+| 0 | Every direction and profile passed, or only the known link quality fail above did not. |
 | 1 | A check failed. |
 | 2 | Refused before anything went on the air: "no source clip in <folder>", a source clip shorter than 1 s or one that cannot be read, or no profile enabled at either station. A long clip is trimmed, never refused. |
 | 3 | Driver error: a tunnel, the coders, or the test runner. |

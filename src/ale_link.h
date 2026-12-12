@@ -588,6 +588,7 @@ struct Config {
     double end_ms = 150;            // after the last word plus Tlww: decode allowance before a frame is over
     bool aqc_enabled = false;      // accept individual AQC setup frames as well as baseline
     std::uint16_t aqc_resources = 1u << aqc::undeclared_resource;
+    bool poll_lqa = false;           // opt in to the individual poll and its response request
     bool lqa = true;                // calls ask for LQA (KA1 = 1); acknowledgments carry ours
     bool twas_on_twa = true;        // Twa expiry sends a TWAS (A.5.5.3.5.2, recommended)
     bool phase = true;              // replies keep the received redundant word phase (Trwp, Annex B)
@@ -618,7 +619,7 @@ struct ReplyStart {
 };
 
 struct Event {
-    enum Kind { LINKED, FAILED, UNLINKED, CALLED, AMD, TX_START, TX_END, FRAME, STATE, HELD, CHANNEL_OFFER, CHANNEL_RESULT } kind;
+    enum Kind { LINKED, FAILED, UNLINKED, CALLED, AMD, TX_START, TX_END, FRAME, STATE, HELD, CHANNEL_OFFER, CHANNEL_RESULT, POLLED } kind;
     std::string peer;
     std::string text;  // reason, AMD text, or detail
     bool caller = false;
@@ -641,6 +642,7 @@ inline const char* kind_name(Event::Kind k) {
         case Event::HELD: return "HELD";
         case Event::CHANNEL_OFFER: return "CHANNEL_OFFER";
         case Event::CHANNEL_RESULT: return "CHANNEL_RESULT";
+        case Event::POLLED: return "POLLED";
     }
     return "?";
 }
@@ -728,7 +730,8 @@ public:
     // with a scanning call of that length (Tsc, A.5.5.3.1), at most Ts max (Table A-XV), and waits
     // Twrt = Twr + Tt for the response; 0: a single-channel call (Tsc = 0, Annex B).
     void link(const std::string& peer, double now, const std::string& amd = "", double scan_ms = 0,
-              bool use_aqc = false, unsigned resource = aqc::undeclared_resource) {
+              bool use_aqc = false, unsigned resource = aqc::undeclared_resource,
+              bool poll = false) {
         if (use_aqc && !aqc::supports_resource(cfg_.aqc_resources, resource)) {
             fail(peer, "requested AQC resource is unavailable locally", now);
             return;
@@ -739,13 +742,17 @@ public:
             fail(peer, "AQC requires enabled setup, individual AQC addresses and no inline AMD", now);
             return;
         }
+        if (poll && (!cfg_.poll_lqa || !cfg_.lqa || !amd.empty() || use_aqc || links_.count(peer))) {
+            fail(peer, "an LQA poll needs polling enabled and no existing link, AMD or AQC", now);
+            return;
+        }
         if (links_.count(peer)) {
             emit_linked(peer, now);
             return;
         }
         for (auto& r : requests_)
             if (r.peer == peer) return;  // already asked
-        requests_.push_back({peer, amd, now, std::clamp(scan_ms, 0.0, TS_MAX), use_aqc, resource});
+        requests_.push_back({peer, amd, now, std::clamp(scan_ms, 0.0, TS_MAX), use_aqc, resource, poll});
         start_next(now);
     }
 
@@ -874,6 +881,16 @@ public:
                 deadline_ = t_end + cfg_.twr_ms + TDRW + cfg_.end_ms;
                 break;
             case Hs::ACK_TX: {
+                if (hs_poll_) {
+                    const std::string p = hs_peer_;
+                    if (hs_poll_reply_ && peer_lqa_rx_.ber != 31 && peer_lqa_tx_.ber != 31)
+                        push({Event::POLLED, p, "caller", true, peer_lqa_rx_, peer_lqa_tx_, t_end});
+                    else
+                        fail(p, "poll response did not request and supply LQA", t_end);
+                    set_hs(Hs::NONE, t_end);
+                    drop_request(p);
+                    break;
+                }
                 Link& l = links_[hs_peer_];
                 l.caller = true;
                 l.aqc = hs_aqc_;
@@ -1054,6 +1071,7 @@ private:
         double scan_ms = 0;  // the scanning call's length, Tsc; 0: single channel
         bool use_aqc = false;
         unsigned resource = aqc::undeclared_resource;
+        bool poll = false;
     };
 
     bool busy(double) const { return level_busy_ || !frame_.empty() || tx_out_ || held_; }
@@ -1149,13 +1167,16 @@ private:
         if (requests_.empty()) return;
         // A request for a peer we are already linked to (it called us meanwhile) is done.
         while (!requests_.empty() && links_.count(requests_.front().peer)) {
-            emit_linked(requests_.front().peer, now);
+            if (requests_.front().poll) fail(requests_.front().peer, "already linked: no LQA poll", now);
+            else emit_linked(requests_.front().peer, now);
             requests_.pop_front();
         }
         if (requests_.empty()) return;
         hs_peer_ = requests_.front().peer;
         hs_caller_ = true;
         hs_amd_ = requests_.front().amd;
+        hs_poll_ = requests_.front().poll;
+        hs_poll_reply_ = false;
         hs_scan_ms_ = requests_.front().scan_ms;
         hs_aqc_ = requests_.front().use_aqc;
         hs_aqc_resource_ = requests_.front().resource;
@@ -1372,6 +1393,7 @@ private:
             }
             peer_lqa_rx_ = f.measured;
             if (f.has_lqa) peer_lqa_tx_ = f.their_lqa;
+            hs_poll_reply_ = f.has_lqa && f.lqa_ka1;
             reply_ = reply_start(f);
             if (has_aqc) {
                 const auto selected = static_cast<std::uint16_t>(1u << f.aqc_resource);
@@ -1392,7 +1414,7 @@ private:
             // Acknowledgment: TO JOE, TO JOE, [CMD LQA], TIS SAM (A.5.5.3.4, Figure A-31).
             std::vector<uint32_t> w = leading_call(hs_peer_);
             if (cfg_.lqa) w.push_back(lqa_word(f.measured, false));
-            auto c = address_words(PreambleType::TIS, cfg_.self);
+            auto c = address_words(hs_poll_ ? PreambleType::TWAS : PreambleType::TIS, cfg_.self);
             w.insert(w.end(), c.begin(), c.end());
             set_hs(Hs::ACK_TX, now);
             tx_ = TxFrame{w, reply_time(last, now)};
@@ -1403,8 +1425,12 @@ private:
             if (f.t_first_end <= deadline_) {
                 const std::string p = hs_peer_;
                 if (f.concl == PreambleType::TWAS) {
+                    if (hs_poll_reply_ && f.has_lqa && !f.lqa_ka1 && f.their_lqa.ber != 31 && peer_lqa_rx_.ber != 31)
+                        push({Event::POLLED, p, "called", false, peer_lqa_rx_, f.their_lqa, now});
+                    else
+                        fail(p, "acknowledgment ended with TWAS", now);
                     set_hs(Hs::NONE, now);
-                    fail(p, "acknowledgment ended with TWAS", now);
+                    start_next(now);
                     return;
                 }
                 Link& l = links_[p];
@@ -1473,7 +1499,8 @@ private:
         }
         // Response: TO SAM, TO SAM, [CMD LQA], TIS JOE (A.5.5.3.3, Figure A-30).
         std::vector<uint32_t> w = leading_call(f.from);
-        if (f.has_lqa && f.lqa_ka1) w.push_back(lqa_word(f.measured, false));
+        hs_poll_reply_ = cfg_.lqa && cfg_.poll_lqa && f.has_lqa && f.lqa_ka1;
+        if (f.has_lqa && f.lqa_ka1) w.push_back(lqa_word(f.measured, hs_poll_reply_));
         auto c = address_words(PreambleType::TIS, cfg_.self);
         w.insert(w.end(), c.begin(), c.end());
         set_hs(Hs::RESPOND_TX, now);
@@ -1488,6 +1515,7 @@ private:
     bool hs_aqc_ = false;
     bool hs_aqc_refused_ = false;
     unsigned hs_aqc_resource_ = aqc::undeclared_resource;
+    bool hs_poll_ = false, hs_poll_reply_ = false;
     unsigned tries_ = 0;
     double lbt_start_ = 0, lbt_not_before_ = 0, deadline_ = 0, last_tx_end_ = -1e18;
     std::optional<ReplyStart> reply_;  // the response to the call under way: where it started

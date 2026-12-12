@@ -34,7 +34,7 @@ while [ $# -gt 0 ]; do
     case $1 in
       m110a_modem) : > "$B/libm110a_modem.a" ;;
       gale_melpe_stream) : > "$B/libgale_melpe_stream.so" ;;
-      ale-rx|appc_rx) printf '#!/bin/sh\n' > "$B/$1"; chmod 755 "$B/$1" ;;
+      ale-rx|appc_rx|appc_tx) printf '#!/bin/sh\n' > "$B/$1"; chmod 755 "$B/$1" ;;
       *) mkdir -p "$B/bin"; printf '#!/bin/sh\n' > "$B/bin/$1"; chmod 755 "$B/bin/$1" ;;
     esac
     shift
@@ -198,6 +198,12 @@ class ControllerModules(Base):
         tx = os.path.join(self.lib, "bin", "m110a_tx_file")
         env = self.unit_env(self.staged)
         self.assertEqual(env.get("GALE_M110A_TX_FILE"), tx)
+        appd_tx = os.path.join(self.lib, "bin", "m110d_tx")
+        self.assertEqual(env.get("GALE_M110D_TX"), appd_tx)
+        self.assertTrue(os.access(appd_tx, os.X_OK))
+        appc_tx = os.path.join(self.lib, "bin", "appc_tx")
+        self.assertEqual(env.get("GALE_APPC_TX"), appc_tx)
+        self.assertTrue(os.access(appc_tx, os.X_OK))
         # The controller's own burst step (docs/station-controller.md, "The burst"), from the
         # installed set, with the unit's environment: gale-tx beside gale-rx runs its backend.
         wav = os.path.join(self.d, "burst.wav")
@@ -213,7 +219,9 @@ class ControllerModules(Base):
         p = self.install("--render", out)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(self.unit_env(os.path.join(out, "gale-rx.service")),
-                         {"GALE_M110A_TX_FILE": "%h/.local/lib/greybeard-ale/rx-sched/bin/m110a_tx_file"})
+                         {"GALE_M110A_TX_FILE": "%h/.local/lib/greybeard-ale/rx-sched/bin/m110a_tx_file",
+                          "GALE_APPC_TX": "%h/.local/lib/greybeard-ale/rx-sched/bin/appc_tx",
+                          "GALE_M110D_TX": "%h/.local/lib/greybeard-ale/rx-sched/bin/m110d_tx"})
 
     def test_a_user_unit_is_said_to_have_no_control_socket(self):
         """A user unit (no --system-unit) is given no control socket: gale-rx then serves no SIS
@@ -334,7 +342,7 @@ class NoGit(Base):
         p = self.run_tree()
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual([ln for ln in self.fake_log() if ln.startswith("git ")], [], "git is never asked")
-        for n in ("m110a_rx", "m110d_rx", "modem_tx_wav", "m110a_tx_file", "ale-rx", "appc_rx", "reencode_check.py"):
+        for n in ("m110a_rx", "m110d_rx", "m110d_tx", "modem_tx_wav", "m110a_tx_file", "ale-rx", "appc_rx", "appc_tx", "reencode_check.py"):
             self.assertTrue(os.path.isfile(os.path.join(self.lib, "bin", n)), n)
         self.assertEqual(self.build_json(), {
             "repo_commit": "abc1234", "repo_source": "tree", "modem_commit": "abc1234",
@@ -359,7 +367,7 @@ class NoGit(Base):
         p = self.run_tree("--modem-commit", PIN, "--modem-source", self.modem)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual([ln for ln in self.fake_log() if ln.startswith("git ")], [], "git is never asked")
-        for n in ("m110a_rx", "m110d_rx", "modem_tx_wav", "m110a_tx_file", "ale-rx", "appc_rx", "reencode_check.py"):
+        for n in ("m110a_rx", "m110d_rx", "m110d_tx", "modem_tx_wav", "m110a_tx_file", "ale-rx", "appc_rx", "appc_tx", "reencode_check.py"):
             self.assertTrue(os.path.isfile(os.path.join(self.lib, "bin", n)), n)
         self.assertIn("marks the shipped tree", pathlib.Path(self.lib, "daylog.py").read_text())
         self.assertEqual(self.build_json(), {

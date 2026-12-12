@@ -61,7 +61,7 @@
 //    other units deployed and no older cores"): without them a send is refused and nothing is
 //    written. Never an empty prepare. The tune is not a gale-key burst and never prepares.
 
-import type { Api } from '../core/api';
+import type { AleCallPrepare, Api } from '../core/api';
 import type { CoreReply, LinkState } from '../core/types';
 import { burstRoute, isControllerRoute, sendRoute } from './gate';
 import { sentFor, storeWords } from './store';
@@ -138,7 +138,7 @@ export interface ConfirmSpec {
    * the keyboard y ale_call_confirm places the call, an operator claim whose frames gale-key keys
    * under control local. Every other close sends ale_call_cancel. `done` runs after the act.
    */
-  ale?: { to: string; service: string; channel?: string; followOn?: FollowOnRole; done?: () => void };
+  ale?: Omit<AleCallPrepare, 'follow_on'> & { followOn?: FollowOnRole; done?: () => void };
   /**
    * Run first, inside the question's own flight: e.g. compose_check. ok false stops here and
    * shows `text`; nothing opens.
@@ -465,17 +465,24 @@ export class Confirmer {
       } else if (spec.ale) {
         // An ALE call: the core reads the controller's status and holds the y; the summary names the
         // address, the service and the channel the call goes on.
-        const { to, service, channel, followOn } = spec.ale;
-        const p = await this.d.api.ale_call_prepare({ service, to, ...(channel ? { channel } : {}),
-          ...(followOn ? { follow_on: followOn } : {}) });
+        const { done: _done, followOn, ...rest } = spec.ale;
+        const request: AleCallPrepare = { ...rest, ...(followOn ? { follow_on: followOn } : {}) };
+        const p = await this.d.api.ale_call_prepare(request);
         if (!p.ok || typeof p.prepare_id !== 'string' || !p.prepare_id.startsWith(ALE_ID_PREFIX)) {
           if (p.ok && typeof p.prepare_id === 'string') this.keyCancel(p.prepare_id);
           this.d.say(t('confirm.refused', { refused, why: p.ok ? t('confirm.no-ale-dialog') : coreText(p.error ?? noReply()) }), true);
           return;
         }
-        if (followOn && (p.confirm as { follow_on?: unknown } | undefined)?.follow_on !== followOn) {
+        const summary = p.confirm as Record<string, unknown> | undefined;
+        if (followOn && summary?.follow_on !== followOn) {
           this.keyCancel(p.prepare_id);
           this.d.say(t('confirm.refused', { refused, why: t('ale.follow-on.unconfirmed') }), true);
+          return;
+        }
+        if ((request.lqa_poll && summary?.lqa_poll !== true) ||
+            (request.lqa_select && summary?.lqa_select !== true)) {
+          this.keyCancel(p.prepare_id);
+          this.d.say(t('confirm.refused', { refused, why: t('confirm.no-ale-dialog') }), true);
           return;
         }
         prepareIds.push(p.prepare_id);

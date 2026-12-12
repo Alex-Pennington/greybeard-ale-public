@@ -65,7 +65,11 @@ class SimYaesu5(Sim):
         if op == 0xE7:
             return b"\x05"
         if op == 0xF7:  # Read TX Status: one byte (FT-857D Note 4); ff unkeyed, as Har's FT-857D read
-            return bytes([getattr(self, "tx_status", 0xFF)])
+            st = getattr(self, "tx_status", 0xFF)  # None: silent
+            return b"" if st is None else bytes([st])
+        if op == 0x10:  # Read TX keyed state (issue #88): 00 unkeyed, F0 keyed
+            k = getattr(self, "tx_keyed", 0x00)  # None: the radio is silent, as the FT-897D is
+            return b"" if k is None else bytes([k])
         if op == 0xBD:  # Read TX metering: two bytes keyed, one (ff on Har's FT-857D) unkeyed
             return getattr(self, "tx_meter", b"\xff")
         return b""

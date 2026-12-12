@@ -75,6 +75,7 @@ BUSY_RANGE = (-120.0, 0.0)                      # ale_rlsu.py's range for --busy
 CHANNEL_MAX = 127                               # ale_rlsu.py's range for --channel
 ADDRESS = re.compile(r"[A-Z0-9]{1,15}")         # ale_rlsu.py ADDRESS
 ADDRESS_MAX = 60 * 32                           # ale_rlsu.py: an Appendix C address is below this
+SCAN_DIR = "~/greybeard-ale/local/scan"   # the scanner's switches (wwv-off, wwv-defer-once)
 PRIVATE = "~/.local/share/greybeard-ale/private/rx-sched"   # gale-rx.conf's folder on both stations (the maps)
 CONF, BACKUP, ADDR_FILE = "gale-rx.conf", "gale-rx.conf.pre-rlsu", "ale-rlsu-addresses.json"
 STATE_DIR = os.path.expanduser("~/.local/share/greybeard-ale/rlsu-leg")   # the step's own files, never bare files
@@ -271,16 +272,30 @@ def write_state(state, station, values, amap):
 SWITCH_PY = r'''
 import base64, hashlib, json, os, re, shutil, subprocess, sys, time
 ARGS = json.loads(base64.b64decode("__ARGS__"))
-P = os.path.expanduser(ARGS["private"])
+X = os.path.expanduser
+P = X(ARGS["private"])
 conf, bak, amap = (os.path.join(P, n) for n in (ARGS["conf"], ARGS["backup"], ARGS["addr_file"]))
 def say(**k):
     print(json.dumps(k)); sys.exit(0 if k.get("ok") else 1)
 def running(pat):
     return subprocess.run(["pgrep", "-f", pat], capture_output=True).returncode == 0
 def restart_wait(want):
+    # The scanner restarts with gale-rx: its start skips the opening WWV block (the one-shot the launcher takes), unless
+    # a wwv-off hold is in place (that start has no WWV block, and the hold is left as found).
+    scan = X(ARGS["scan_dir"])
+    if not os.path.lexists(os.path.join(scan, "wwv-off")) and os.path.isdir(scan):
+        try:
+            with open(os.path.join(scan, "wwv-defer-once"), "w") as f:
+                f.write("30\n")
+        except OSError:
+            pass
+    # reset-failed first: the run's earlier restarts of gale-rx must not trip its start limit (#202)
+    subprocess.run(["sudo", "-n", "systemctl", "reset-failed", "gale-rx"], capture_output=True, text=True, timeout=60)
     r = subprocess.run(["sudo", "-n", "systemctl", "restart", "gale-rx"], capture_output=True, text=True, timeout=120)
     if r.returncode:
-        return "gale-rx did not restart: " + (r.stderr or r.stdout).strip()[-200:]
+        held = subprocess.run(["sudo", "-n", "systemctl", "show", "-p", "Result", "-p", "ActiveState", "gale-rx"],
+                              capture_output=True, text=True, timeout=60).stdout.split()
+        return "gale-rx did not restart: " + (r.stderr or r.stdout).strip()[-200:] + "; systemd holds " + " ".join(held)
     end = time.time() + ARGS["wait_s"]
     while time.time() < end:
         if want():
@@ -326,7 +341,7 @@ else:
 def switch(station, op, values=None, amap=None, run=subprocess.run):
     """The station's switch, on (op "on") or back (op "off"), over ssh; its JSON answer ({"ok": ...})."""
     args = {"op": op, "private": PRIVATE, "conf": CONF, "backup": BACKUP, "addr_file": ADDR_FILE, "keys": list(KEYS),
-            "values": values or {}, "amap": json.dumps(amap or {}, sort_keys=True) + "\n", "wait_s": SWITCH_S}
+            "scan_dir": SCAN_DIR, "values": values or {}, "amap": json.dumps(amap or {}, sort_keys=True) + "\n", "wait_s": SWITCH_S}
     script = SWITCH_PY.replace("__ARGS__", base64.b64encode(json.dumps(args).encode()).decode())
     argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", station, "python3", "-I", "-"]
     p = run(argv, input=script, capture_output=True, text=True, timeout=SWITCH_S + 180)
@@ -523,6 +538,7 @@ def one_way(caller, called, ios, addrs, base, out, on_kiosk=None):
     try:
         ready = al.traffic_ready(arq, caller, out, what="the message by ARQ")
         since = al.utc(al.now() - 2)
+        w = al.watch_call(caller, called)
         try:
             (state, line), keys = on_kiosk(ios[caller], lambda dr: aw.ale_call_walk(ios[caller], dr, addrs[called]))
         except (aw.NotApplicable,) + al.FAILURES as e:
@@ -531,6 +547,10 @@ def one_way(caller, called, ios, addrs, base, out, on_kiosk=None):
             return 1
         if state != "linked":
             arq.stop()
+            miss = al.call_miss(w, caller, called, "the RLSU call did not link and the called station logged no call")
+            if miss:   # nothing after the call can run without the link: logged, not failed (#190)
+                out(miss)
+                return 0
             out(f"FAIL {caller}: the RLSU call: BOOK: {aw.mask(line)}")
             return 1
         arq.go()
@@ -634,6 +654,7 @@ def walk(ios, addrs, values, amap, base, out=print, switcher=switch, way=None):
 def main(argv=None):
     import agent_walk as aw
     import ale_leg as al
+    import link_quality as lq
     import fresh_station
     ap = argparse.ArgumentParser(prog="rlsu_leg", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bare-from", default=fresh_station.DEFAULT_BARE)
@@ -679,6 +700,7 @@ def main(argv=None):
                 f"40 ms blocks on its live stream, ALE answers off, before the switch), busy threshold "
                 f"{v['ale-rlsu-busy-dbfs']} dBFS; order lead {v['ale-rlsu-order-lead-ms']} ms, from this run's ALE leg")
             write_state(a.state_dir, st, v, amap)
+        al.WATCH = lq.Watch
         rc = walk(ios, addrs, values, amap, base, out=out)
     except Refused as e:
         out(f"refused: {e}")

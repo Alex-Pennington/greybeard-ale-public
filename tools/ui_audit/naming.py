@@ -484,8 +484,8 @@ feature("inbox", "Received messages list",
 feature("precedence", "Precedence (message urgency)",
         "One field: the message precedence (Routine, Priority, Immediate, Flash): Compose's PRECEDENCE field, the INBOX/OUTBOX column, MSG-VIEW's row, the SEARCH field `prec`.",
         [("Urgency", r"\b[Uu]rgency\b"), ("Precedence", r"\b[Pp]recedence\b|\bPRECEDENCE\b")],
-        "ACP 127(G) pdf p27 (PRECEDENCE: ROUTINE, PRIORITY, IMMEDIATE, FLASH with prosign letters); ACP 121(I) pdf p37-39; ACP 167(I) pdf p160 defines Precedence; "
-        "AM 6 Net Plan Annex J (Message Procedures, MAR2016, FOUO) pdf p6 and Annex I (Text Message Formats and Reports, SEP 2019, Distribution A) pdf p21. No standard uses \"urgency\" for it.",
+        "ACP 127(G) pdf p27 (PRECEDENCE: ROUTINE, PRIORITY, IMMEDIATE, FLASH with prosign letters; para 150b: FLASH Z, IMMEDIATE O, PRIORITY P, ROUTINE R) and Annex B, format line 5 \"Precedence; Date-Time Group\"; ACP 121(I) pdf p37-39; ACP 167(I) pdf p160 defines Precedence; "
+        "AM 6 Net Plan Annex I (Text Message Formats and Reports, SEP 2019, Distribution A) pdf p21; locator only (FOUO): AM 6 Net Plan Annex J (Message Procedures, MAR2016) pdf p6. No standard uses \"urgency\" for it.",
         "The standard's name is precedence. \"Urgency\" is a plain-English rename of a standard term: converge on \"Precedence\" everywhere.")
 feature("outbox", "Messages waiting to go",
         "One screen: MSG-OUTBOX (screens.ts:34), F5, status strip counter st-queued.",
@@ -502,7 +502,7 @@ feature("resends", "Parts asked for again",
         "One screen: RESENDS (screens.ts:44), F11.",
         [("Parts asked for again (RESENDS)", r"Parts asked for again"), ("Resends / RESENDS", r"\b(Resends|RESENDS)\b|resend queue"),
          ("send it again", r"[Ss]end (it|them) again")],
-        "ACP 167(I) pdf p174: \"Retransmission. The repetition of a message which was previously transmitted\"; AM 6 Net Plan Annex J (Message Procedures, MAR2016, FOUO) pdf p9; "
+        "ACP 167(I) pdf p174: \"Retransmission. The repetition of a message which was previously transmitted\"; locator only (FOUO): AM 6 Net Plan Annex J (Message Procedures, MAR2016) pdf p9; "
         "the UI uses RETRANSMIT (View) for whole messages and RESENDS for parts: two names for related acts.")
 feature("book", "Station / address book",
         "One store: the core's station book (core/calls.ts book_list); BOOK screen and the address lookups in Compose, FormEdit, BBS-ROUTES read the same call.",
@@ -550,11 +550,11 @@ feature("key-service", "The keying service",
 feature("call-sign", "Call sign",
         "The station identity string.",
         [("call sign", r"\b[Cc]all signs?\b"), ("callsign", r"\b[Cc]allsigns?\b"), ("call (alone)", r"\b(Your|This|its|own|the) call\b|\bcall not set|\bMachine call\b|^Call$")],
-        "ACP 167(I) pdf p59 spells it \"Call Sign\" (two words), as does AM 6 Net Plan of 4 Jan 2021 pdf p4 (4.1.1). Also cited: AM 6 Net Plan Annex A (Army MARS Call Sign System, APR2018, FOUO) A.1.2, pdf p1.")
+        "ACP 167(I) pdf p59 spells it \"Call Sign\" (two words), as does AM 6 Net Plan of 4 Jan 2021 pdf p4 (4.1.1; section 4.1 is headed \"Radio Station Call Signs\") and AR 25-6 (3 Jan 2014), which also spells it as two words. Locator only (FOUO): AM 6 Net Plan Annex A (Army MARS Call Sign System, APR2018) A.1.2, pdf p1.")
 feature("receipt", "Receipt / acknowledgement",
         "One act: the station receipt (QSL) and the frame ACK.",
         [("QSL", r"\bQSL\b|auto QSL"), ("receipt", r"\breceipts?\b"), ("ACK", r"\bACKs?\b"), ("acknowledge", r"[Aa]cknowledg")],
-        "ACP 131(F) pdf p35: QSL = \"I am acknowledging receipt\"; ACP 167(I) pdf p39 defines Acknowledgement. A frame ACK is a 5066/ARQ term (S5066 Main pdf p3). AM 6 Net Plan Annex J (Message Procedures, MAR2016, FOUO) pdf p9.")
+        "ACP 131(F) pdf p35: QSL = \"I am acknowledging receipt\"; ACP 167(I) pdf p39 defines Acknowledgement. A frame ACK is a 5066/ARQ term (S5066 Main pdf p3). ACP 131(F) ZEV: \"Request you acknowledge message.\" Locator only (FOUO): AM 6 Net Plan Annex J (Message Procedures, MAR2016) pdf p9.")
 feature("recordings", "Recordings",
         "One screen: CAPTURES (screens.ts:57).",
         [("Recordings", r"\bRecordings?\b|\brecordings?\b"), ("CAPTURES / captures", r"\bCAPTURES\b|\b[Cc]aptures?\b")],
@@ -981,7 +981,7 @@ NOT_DETERMINABLE = [
     "Text the core sends at run time (guide pages, error replies, message bodies, state words the core supplies) is not in the UI source; the audit cannot see it. The stub core (core/stub-*.ts, core/stub.ts) stands in for the core; its spellings are listed as \"stub core\" and are the real core's only to the extent the stub mirrors docs/api.md. api.md:1132 (read-only, phoenix_nest_mars) says a bool setting's type is yes/no.",
     "Which spelling an operator actually sees on a setting row depends on the core's `choices` for that row; the UI draws the core's value (screens/settings/rows.ts:138 falls back to yes/no for a bool).",
     "Whether a standard binds the on/off or yes/no spelling of a field in a terminal appliance: none found in ACP 121, 125, 127, 131, 167, MIL-STD-188-141B, STANAG 5066 Main or MIL-STD-187-721D text. ACP 131(F) pdf p175-176 fixes AFFIRMATIVE (Yes) and NEGATIVE (No) as operating signals for procedure, which is not a field format. The NISP baseline catalogue (352 pp) was searched only for which standards govern the HF link (STANAG 5066, ACP 127, MIL-STD-188-141); it does not specify UI wording.",
-    "AM 6 documents: several are FOUO. They are cited here by title, annex and PDF page only; no text, frequency or call sign from them is copied into this file. EMCON, radio silence, QSL, inbox/outbox, machine mode and on/off rest on the ACP/MIL-STD basis above.",
+    "AM 6 documents: several are FOUO. Where a public source supports a point it is cited first (ACP 121, 126, 127, 131, AM 6 Net Plan of 4 Jan 2021); the FOUO annexes are cited by locator only (title, annex and PDF page); no text, frequency or call sign from them is copied into this file. EMCON, radio silence, QSL, inbox/outbox, machine mode and on/off rest on the ACP/MIL-STD basis above.",
     "The standards page numbers are PDF page indexes in the library files (pdftotext), not the printed page numbers.",
 ]
 
@@ -1058,7 +1058,7 @@ def render_md(d):
     w("")
     w("## C. Yes/no and on/off spellings")
     w("")
-    w("Standard basis: none found for any on-screen display of a yes/no or on/off value. ACP 131(F) pdf p175-176 fixes AFFIRMATIVE (Yes) / NEGATIVE (No) as operating signals for procedure, not as a field format. For message form fields: AM 6 Net Plan Annex I (Message Forms, DEC 2017, FOUO) pdf p21. See NOT DETERMINABLE.")
+    w("Standard basis: none found for any on-screen display of a yes/no or on/off value. ACP 131(F) pdf p175-176 fixes AFFIRMATIVE (Yes) / NEGATIVE (No) as operating signals for procedure, not as a field format. For message form fields: no public source found; locator only (FOUO): AM 6 Net Plan Annex I (Message Forms, DEC 2017) pdf p21. See NOT DETERMINABLE.")
     w("")
     fam = {}
     for s_ in d["values"]["sites"]:

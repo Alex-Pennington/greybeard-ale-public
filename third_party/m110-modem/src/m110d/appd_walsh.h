@@ -89,6 +89,8 @@ struct WalshInput {
     long max_sym;                      // symbols available after t0
     int sps;                           // samples per symbol
     bool verbose;
+    std::function<int()> path_delay;
+    double clock_ratio;
 };
 
 // D.5.4.5.1: scan the decoded bits for the 32-bit EOM.
@@ -134,7 +136,7 @@ inline void walsh_corr(const WalshInput& in, long pos, int scr_off, bool alt, cp
 #define M110D_WALSH_FING_A 0.25
 #endif
 #ifndef M110D_WALSH_FING_THR
-#define M110D_WALSH_FING_THR 4.0
+#define M110D_WALSH_FING_THR 2.0
 #endif
 constexpr int kWalshRake = 7;  // +-2.9 ms: ITU Poor's 2 ms and Table D-LXV's 3 ms second path
 inline void walsh_corr_rake(const WalshInput& in, long pos, int scr_off, bool alt, cplx* acc, double w, double tau) {
@@ -154,6 +156,241 @@ inline void walsh_corr_rake(const WalshInput& in, long pos, int scr_off, bool al
             for (int j = 0; j < kWalshLen; j++) a += v[j + o + R] * ref[d][j];
             acc[(o + R) * 4 + d] = a;
         }
+}
+
+// The short interleaver is small enough to compare all initial trellis states.
+inline std::vector<int> walsh_closed_path(const std::vector<double>& s1,
+                                          const std::vector<double>& s2, const ConvCode& code) {
+    constexpr int states = 64;
+    const int n = static_cast<int>(s1.size());
+    std::vector<std::array<uint8_t, states>> prev(n);
+    std::array<std::array<int, 2>, states> symbols;
+    for (int q = 0; q < states; ++q)
+        for (int bit = 0; bit < 2; ++bit) symbols[q][bit] = code.out(q, bit);
+    std::vector<int> best(n);
+    double best_metric = -1e300;
+    for (int start = 0; start < states; ++start) {
+        std::array<double, states> metric, next;
+        metric.fill(-1e300);
+        metric[start] = 0;
+        for (int j = 0; j < n; ++j) {
+            for (int q = 0; q < states; ++q) {
+                const int bit = q & 1;
+                const int low = q >> 1;
+                const int high = low + states / 2;
+                auto branch = [&](int from) {
+                    const int pair = symbols[from][bit];
+                    return metric[from] + ((pair & 1) ? -s1[j] : s1[j]) + ((pair & 2) ? -s2[j] : s2[j]);
+                };
+                const double low_score = branch(low), high_score = branch(high);
+                next[q] = std::max(low_score, high_score);
+                prev[j][q] = low_score >= high_score ? low : high;
+            }
+            metric = next;
+        }
+        if (metric[start] <= best_metric) continue;
+        best_metric = metric[start];
+        int q = start;
+        for (int j = n - 1; j >= 0; --j) {
+            best[j] = q & 1;
+            q = prev[j][q];
+        }
+    }
+    return best;
+}
+
+// Visit the best closed K=7 paths for each possible initial state, preserving
+// trellis diversity for the waveform scorer.
+template<class Visit>
+inline void walsh_visit_paths(const std::vector<double>& s1, const std::vector<double>& s2,
+                                        const ConvCode& code, Visit visit) {
+    constexpr int states = 64, width = 24;
+    const int n = static_cast<int>(s1.size());
+    using Row = std::array<double, width>;
+    using Back = std::array<std::array<uint8_t, width>, states>;
+    std::vector<Back> prev(n);
+    int symbols[states][2];
+    for (int q = 0; q < states; ++q)
+        for (int b = 0; b < 2; ++b) symbols[q][b] = code.out(q, b);
+    std::vector<int> bits(n);
+    for (int start = 0; start < states; ++start) {
+        std::array<Row, states> metric, next;
+        for (auto& row : metric) row.fill(-1e300);
+        metric[start][0] = 0;
+        for (int j = 0; j < n; ++j) {
+            for (int q = 0; q < states; ++q) {
+                int bit = q & 1, low = q >> 1, high = low + states / 2;
+                auto branch = [&](int from) {
+                    int p = symbols[from][bit];
+                    return ((p & 1) ? -s1[j] : s1[j]) + ((p & 2) ? -s2[j] : s2[j]);
+                };
+                double a = branch(low), b = branch(high);
+                int lo = 0, hi = 0;
+                for (int rank = 0; rank < width; ++rank) {
+                    if (metric[low][lo] + a >= metric[high][hi] + b) {
+                        next[q][rank] = metric[low][lo] + a;
+                        prev[j][q][rank] = lo++;
+                    } else {
+                        next[q][rank] = metric[high][hi] + b;
+                        prev[j][q][rank] = width + hi++;
+                    }
+                }
+            }
+            metric = next;
+        }
+        for (int rank = 0; rank < width; ++rank) {
+            if (metric[start][rank] < -1e290) break;
+            int q = start, k = rank;
+            for (int j = n - 1; j >= 0; --j) {
+                bits[j] = q & 1;
+                int choice = prev[j][q][k];
+                q = (q >> 1) + (choice >= width ? states / 2 : 0);
+                k = choice % width;
+            }
+            visit(bits);
+        }
+    }
+}
+
+inline std::vector<int> walsh_recover(const WalshInput& in, long block, double timing, int delay,
+        const std::vector<double>& s1, const std::vector<double>& s2,
+        const ConvCode& code, const std::vector<int>& original, int increment) {
+    constexpr int channels = 40;
+    const int timing_radius = std::max(1, in.sps / 20);
+    const int pad = 16 * in.sps, length = channels * kWalshLen * in.sps;
+    const int stride = std::max(1, in.sps / 2);
+    const int guard = 8 * in.sps + std::abs(delay) + timing_radius;
+    const int step = std::max(1, static_cast<int>(0.02 * kSymbolRate * in.sps / stride));
+    const int first = ((guard + stride - 1) / stride) * stride;
+    const int count = (length - guard - first) / (step * stride) * step;
+    if (count < step) return original;
+
+    const auto pulse = srrc_taps(in.sps, 8, kRolloff);
+    std::vector<double> shaped(2 * pulse.size() - 1);
+    for (size_t i = 0; i < pulse.size(); ++i)
+        for (size_t j = 0; j < pulse.size(); ++j) shaped[i + j] += pulse[i] * pulse[j];
+
+    struct ChipGroup { int start; std::vector<cplx> samples; };
+    std::array<std::array<std::array<ChipGroup, 2>, 4>, channels> bank;
+    const auto& scr = walsh_scrambler();
+    for (int i = 0; i < channels; ++i) {
+        const int base = i * kWalshLen * in.sps;
+        for (int d = 0; d < 4; ++d) {
+            for (int path = 0; path < 2; ++path) {
+                auto& group = bank[i][d][path];
+                const int offset = base + path * delay - first;
+                group.start = std::max(0, (offset - pad) / stride);
+                const int end = std::min(count, 1 + (offset + (kWalshLen - 1) * in.sps + pad) / stride);
+                group.samples.resize(std::max(0, end - group.start));
+                for (int j = 0; j < kWalshLen; ++j) {
+                    const auto chip = psk8(scr[(i * kWalshLen + j) % kWalshScrLen] +
+                                          walsh_chip(d, i == channels - 1, j));
+                    const int center = offset + j * in.sps - pad;
+                    for (int k = group.start; k < end; ++k) {
+                        const int index = k * stride - center;
+                        if (index >= 0 && index < static_cast<int>(shaped.size()))
+                            group.samples[k - group.start] += chip * shaped[index];
+                    }
+                }
+            }
+        }
+    }
+
+    const int alignments = timing_radius * 2 + 1;
+    std::vector<std::vector<cplx>> received(alignments);
+    std::vector<double> energy(alignments);
+    for (int j = 0; j < alignments; ++j) {
+        received[j].resize(count);
+        for (int k = 0; k < count; ++k) {
+            received[j][k] = in.sample(block + (first + stride * k) / (in.sps * in.clock_ratio),
+                                       timing + j - timing_radius);
+            energy[j] += std::norm(received[j][k]);
+        }
+    }
+
+    // Compare normalized residuals after fitting independent complex path gains
+    // over 20 ms intervals. This allows the two paths to fade independently.
+    std::vector<cplx> a(count), b(count), ay(alignments), by(alignments);
+    std::vector<double> explained(alignments);
+    auto score = [&](uint64_t word) {
+        std::array<int, channels * 2> interleaved{};
+        for (int j = 0; j < channels; ++j) {
+            int state = 0;
+            for (int n = 1; n <= 6; ++n)
+                state |= ((word >> ((j - n + channels) % channels)) & 1) << (n - 1);
+            const int pair = code.out(state, (word >> j) & 1);
+            interleaved[(2 * j * increment) % interleaved.size()] = pair & 1;
+            interleaved[((2 * j + 1) * increment) % interleaved.size()] = pair >> 1;
+        }
+        std::fill(a.begin(), a.end(), 0.0);
+        std::fill(b.begin(), b.end(), 0.0);
+        for (int i = 0; i < channels; ++i) {
+            const int d = 2 * interleaved[2 * i] + interleaved[2 * i + 1];
+            const auto& direct = bank[i][d][0];
+            const auto& delayed = bank[i][d][1];
+            for (size_t k = 0; k < direct.samples.size(); ++k) a[direct.start + k] += direct.samples[k];
+            for (size_t k = 0; k < delayed.samples.size(); ++k) b[delayed.start + k] += delayed.samples[k];
+        }
+        std::fill(explained.begin(), explained.end(), 0.0);
+        for (int start = 0; start < count; start += step) {
+            double aa = 0, bb = 0;
+            cplx ab{};
+            std::fill(ay.begin(), ay.end(), 0.0);
+            std::fill(by.begin(), by.end(), 0.0);
+            for (int k = start; k < start + step; ++k) {
+                aa += std::norm(a[k]);
+                bb += std::norm(b[k]);
+                ab += std::conj(a[k]) * b[k];
+                for (int j = 0; j < alignments; ++j) {
+                    ay[j] += std::conj(a[k]) * received[j][k];
+                    by[j] += std::conj(b[k]) * received[j][k];
+                }
+            }
+            const double det = aa * bb - std::norm(ab);
+            if (det <= 0) continue;
+            for (int j = 0; j < alignments; ++j)
+                explained[j] += (bb * std::norm(ay[j]) + aa * std::norm(by[j]) -
+                                 2 * std::real(std::conj(ay[j]) * ab * by[j])) / det;
+        }
+        double best = 0;
+        for (int j = 0; j < alignments; ++j)
+            if (energy[j] > 0) best = std::max(best, explained[j] / energy[j]);
+        return best;
+    };
+
+    auto pack = [](const std::vector<int>& v) {
+        uint64_t word = 0;
+        for (int i = 0; i < channels; ++i) word |= static_cast<uint64_t>(v[i]) << i;
+        return word;
+    };
+    std::vector<std::pair<double, uint64_t>> ranked;
+    walsh_visit_paths(s1, s2, code, [&](const auto& bits) {
+        const uint64_t word = pack(bits);
+        const double quality = score(word);
+        ranked.emplace_back(quality, word);
+    });
+    const uint64_t initial = pack(original);
+    ranked.emplace_back(score(initial), initial);
+    std::sort(ranked.rbegin(), ranked.rend());
+    constexpr int shortlist = 8;
+    auto best = ranked.front();
+    for (int i = 0; i < std::min(shortlist, static_cast<int>(ranked.size())); ++i) {
+        const uint64_t parent = ranked[i].second;
+        for (int bit = 0; bit < channels; ++bit) {
+            const uint64_t one = parent ^ (uint64_t{1} << bit);
+            best = std::max(best, std::make_pair(score(one), one));
+            for (int other = 0; other < bit; ++other) {
+                const uint64_t two = one ^ (uint64_t{1} << other);
+                best = std::max(best, std::make_pair(score(two), two));
+            }
+        }
+    }
+    std::vector<int> result(channels);
+    for (int i = 0; i < channels; ++i) result[i] = (best.second >> i) & 1;
+    if (in.verbose)
+        std::fprintf(stderr, "walsh recovery at %ld delay %d score %.6f -> %.6f changed %d\n",
+                     block, delay, score(initial), best.first, initial != best.second);
+    return result;
 }
 
 inline void decode_walsh(const WalshInput& in, RxResult& r) {
@@ -176,11 +413,10 @@ inline void decode_walsh(const WalshInput& in, RxResult& r) {
     // hypothesis with the largest |correlation|, so it does not depend on the phase of h.
     double wr = 0;
     const double kPllA = 0.21, kPllB = 0.0225;  // per channel symbol: wn 0.15, zeta 0.707
-    // Decision-directed symbol timing, second order: tau (samples) and dtau (samples per
-    // channel symbol, residual clock error). The decided hypothesis is correlated at
-    // tau +- sps/4 and |correlation| fitted with a parabola.
-    double tau = 0, dtau = 0;
-    const double kTimA = 0.1, kTimB = 0.005;
+    // The preamble fits the clock rate. Track the residual phase without integrating
+    // advances across fades. Fit the decided symbol's correlation at tau +/- sps/4.
+    double tau = 0;
+    constexpr double kTimA = 0.1;
     const double dl = std::max(1.0, in.sps / 4.0);
     // RAKE: the fingers other than the tracked one (o != 0) keep a gain g, smoothed on the
     // decided hypothesis, and a smoothed power pw. A finger joins the decision (maximal-ratio,
@@ -196,11 +432,22 @@ inline void decode_walsh(const WalshInput& in, RxResult& r) {
     long qn = 0;
     r.walsh_alt_blocks = 0;
     r.end_by_input = false;
+    std::vector<int> pending;
+    double pending_agreement = 0;
+    int pending_alt = 0;
+    double pending_quality = 0;
+    long accepted_end = pos;
+    int recovery_delay = 0;
+    bool recovery_delay_measured = false;
     for (;;) {
         if (pos + (long)nsym * kWalshLen > in.max_sym) { r.end_by_input = true; break; }
-        std::vector<double> blk(nbits);
+        const double recovery_timing = tau;
+        std::vector<double> blk(nbits), evidence(nbits);
+        std::vector<std::array<cplx, NF * 4>> corr(nsym);
+        std::vector<std::array<bool, NF>> used(nsym);
         double bq = 0;
         int alt_wins = 0;
+        double carrier_phase = 0;
         for (int i = 0; i < nsym; i++) {
             bool alt = i == nsym - 1;
             int off = (int)(((long)i * kWalshLen) % kWalshScrLen);
@@ -222,6 +469,12 @@ inline void decode_walsh(const WalshInput& in, RxResult& r) {
                 gn += std::norm(g[o]);
                 for (int d = 0; d < 4; d++) cm[d] += A[(size_t)o * 4 + d] * std::conj(g[o]);
             }
+            // Neighbouring correlations train the second pass. Refer them to
+            // one carrier phase before averaging across the training window.
+            const cplx compensate = std::polar(1.0, -carrier_phase);
+            for (size_t k = 0; k < A.size(); ++k) corr[i][k] = A[k] * compensate;
+            for (int o = 0; o < NF; ++o)
+                used[i][o] = o == R || pw[o] > fing_min;
             const double gs = std::sqrt(gn) + 1e-12;
             for (int d = 0; d < 4; d++) m[d] = std::real(cm[d]) / gs;
             int dh = (int)(std::max_element(m, m + 4) - m);
@@ -236,6 +489,7 @@ inline void decode_walsh(const WalshInput& in, RxResult& r) {
             double pe = std::arg(meas * std::conj(h));
             double mag = 0.8 * std::abs(h) + 0.2 * std::abs(meas);
             wr += kPllB * pe / kWalshLen;
+            carrier_phase = std::remainder(carrier_phase + wr * kWalshLen, 2 * M_PI);
             h = std::polar(mag, std::arg(h) + kPllA * pe + wr * kWalshLen);
             {
                 // other fingers: smoothed on the decided hypothesis, advanced by the residual
@@ -255,14 +509,23 @@ inline void decode_walsh(const WalshInput& in, RxResult& r) {
                 double vl = std::abs(al[dn]), vc = std::abs(acc[dn]), vr = std::abs(ar[dn]);
                 double den = vl - 2 * vc + vr, x = 0;
                 if (den < 0) x = std::max(-1.0, std::min(1.0, 0.5 * (vl - vr) / den)) * dl;
-                dtau += kTimB * x;
-                tau += kTimA * x + dtau;
+                tau += kTimA * x;
             }
+            const double a0 = std::real(cm[0]), a1 = std::real(cm[1]);
+            const double a2 = std::real(cm[2]), a3 = std::real(cm[3]);
+            evidence[2 * i] = std::max(a0, a1) - std::max(a2, a3);
+            evidence[2 * i + 1] = std::max(a0, a2) - std::max(a1, a3);
             // soft bits, positive = bit 0; first bit (MSB) is fetched first (D.5.1.2.3.1).
-            // Maximal-ratio: the combined metric Re(cm) carries the channel power, so a symbol
-            // in a fade weighs less; m (divided by the channel amplitude) decides.
+            // The first pass uses correlation energy because path phase can change in a fade.
+            // Keep the coherent correlations separately to evaluate re-encoding agreement.
             double mw[4];
-            for (int d = 0; d < 4; d++) mw[d] = std::real(cm[d]);
+            for (int d = 0; d < 4; d++) {
+                mw[d] = std::norm(acc[d]);
+                for (int o = 0; o < NF; o++) {
+                    if (o == R || !(pw[o] > fing_min)) continue;
+                    mw[d] += std::norm(A[(size_t)o * 4 + d]);
+                }
+            }
             double b1_0 = std::max(mw[0], mw[1]), b1_1 = std::max(mw[2], mw[3]);
             double b0_0 = std::max(mw[0], mw[2]), b0_1 = std::max(mw[1], mw[3]);
             blk[2 * i] = (b1_0 - b1_1) / kWalshLen;
@@ -282,25 +545,110 @@ inline void decode_walsh(const WalshInput& in, RxResult& r) {
                          alt_wins);
         // No Walsh signal where a block is due. On noise the block mean is 0.183 +- 0.003; a
         // signal at a 3 kHz SNR of -6 dB gives 0.50 and at -12 dB 0.31 (Monte Carlo, 640 symbols).
-        if (bq < 0.25) break;
-        qsum += bq;
-        qn++;
-        r.walsh_alt_blocks += alt_wins;
+        const bool weak_block = bq < 0.25;
+        if (weak_block && (r.blocks_decoded == 0 || !pending.empty())) break;
         pos += (long)nsym * kWalshLen;
         // D.5.3.3.2 load / D.5.3.3.3 fetch: coded bit n sits at (n*inc) mod size
         std::vector<double> coded(nbits);
         for (int n = 0; n < nbits; n++) coded[n] = blk[(size_t)(((long)n * ip->increment) % nbits)];
         std::vector<double> s1, s2;
         if (!depuncture(coded, ip->input_bits, *wp, s1, s2)) { r.payload_skip_reason = "puncture length mismatch"; return; }
-        double ag = 0;
-        std::vector<int> v = viterbi_tb(s1, s2, code, &ag);
-        agree_sum += ag;
+        std::vector<int> v = viterbi_tb(s1, s2, code);
+        // Use the first codeword as training for the second pass. Estimate gain from
+        // neighbouring symbols while excluding the symbol being scored.
+        std::vector<int> interleaved(nbits);
+        for (int j = 0; j < ip->input_bits; ++j) {
+            int state = 0;
+            for (int d = 1; d <= 6; ++d)
+                state |= v[(j - d + ip->input_bits) % ip->input_bits] << (d - 1);
+            const int pair = code.out(state, v[j]);
+            interleaved[(2L * j * ip->increment) % nbits] = pair & 1;
+            interleaved[((2L * j + 1) * ip->increment) % nbits] = (pair >> 1) & 1;
+        }
+        std::vector<double> rescored(nbits);
+        for (int i = 0; i < nsym; ++i) {
+            double m[4]{};
+            for (int o = 0; o < NF; ++o) {
+                if (!used[i][o]) continue;
+                cplx gain = 0;
+                double observations = 0;
+                for (int j = std::max(0, i - 8); j <= std::min(nsym - 1, i + 8); ++j) {
+                    if (j == i) continue;
+                    const int d = 2 * interleaved[2 * j] + interleaved[2 * j + 1];
+                    const double weight = 9 - std::abs(j - i);
+                    gain += weight * corr[j][o * 4 + d];
+                    observations += weight;
+                }
+                if (!observations) continue;
+                for (int d = 0; d < 4; ++d)
+                    m[d] += std::real(corr[i][o * 4 + d] * std::conj(gain)) / observations;
+            }
+            rescored[2 * i] = std::max(m[0], m[1]) - std::max(m[2], m[3]);
+            rescored[2 * i + 1] = std::max(m[0], m[2]) - std::max(m[1], m[3]);
+        }
+        for (int n = 0; n < nbits; ++n)
+            coded[n] = rescored[(static_cast<long>(n) * ip->increment) % nbits];
+        if (!depuncture(coded, ip->input_bits, *wp, s1, s2)) return;
+        auto refined = ip->input_bits == 40 ? walsh_closed_path(s1, s2, code)
+                                            : viterbi_tb(s1, s2, code);
+        // Deep fades can leave a valid Short block boundary while corrupting
+        // enough code bits for the single best trellis path to be unreliable.
+        if (!weak_block && bq < 0.32 && ip->input_bits == 40 && alt_wins) {
+            // A corrupt first codeword can bias the decision-directed rescore.
+            // Seed the candidate list with the original observations.
+            for (int n = 0; n < nbits; ++n)
+                coded[n] = blk[(static_cast<long>(n) * ip->increment) % nbits];
+            if (!depuncture(coded, ip->input_bits, *wp, s1, s2)) return;
+            if (!recovery_delay_measured) {
+                recovery_delay = in.path_delay();
+                recovery_delay_measured = true;
+            }
+            if (recovery_delay)
+                refined = walsh_recover(in, pos - nsym * kWalshLen, recovery_timing, recovery_delay,
+                                        s1, s2, code, refined, ip->increment);
+        }
+        if (weak_block && v != refined) break;
+        v = std::move(refined);
+        for (int n = 0; n < nbits; ++n)
+            coded[n] = evidence[(static_cast<long>(n) * ip->increment) % nbits];
+        if (!depuncture(coded, ip->input_bits, *wp, s1, s2)) return;
+        int observed = 0, agreeing = 0;
+        for (int j = 0; j < ip->input_bits; ++j) {
+            int state = 0;
+            for (int d = 1; d <= 6; ++d)
+                state |= v[(j - d + ip->input_bits) % ip->input_bits] << (d - 1);
+            const int out = code.out(state, v[j]);
+            if (s1[j] != 0) { ++observed; agreeing += ((out & 1) ? -s1[j] : s1[j]) > 0; }
+            if (s2[j] != 0) { ++observed; agreeing += ((out & 2) ? -s2[j] : s2[j]) > 0; }
+        }
+        const double ag = observed ? static_cast<double>(agreeing) / observed : 0;
         int Nin = ip->input_bits;
+        if (weak_block) {
+            for (int i = 0; i < Nin; ++i) pending.push_back(v[((i - 6) % Nin + Nin) % Nin]);
+            pending_agreement = ag;
+            pending_alt = alt_wins;
+            pending_quality = bq;
+            continue;
+        }
+        if (!pending.empty()) {
+            outbits.insert(outbits.end(), pending.begin(), pending.end());
+            pending.clear();
+            agree_sum += pending_agreement;
+            r.walsh_alt_blocks += pending_alt;
+            qsum += pending_quality;
+            ++qn;
+            ++r.blocks_decoded;
+        }
+        agree_sum += ag;
+        r.walsh_alt_blocks += alt_wins;
+        qsum += bq;
+        ++qn;
         for (int i = 0; i < Nin; i++) outbits.push_back(v[((i - 6) % Nin + Nin) % Nin]);
         r.blocks_decoded++;
+        accepted_end = pos;
         if (walsh_find_eom(outbits, r)) break;
     }
-    r.end_sym = pos;  // end of the last block decoded (appd_stream.h)
+    r.end_sym = accepted_end;  // end of the last block decoded (appd_stream.h)
     r.code_reversed = 0;
     r.reencode_agree = r.blocks_decoded ? agree_sum / r.blocks_decoded : 0;
     r.probe_quality = qn ? qsum / qn : 0;  // WID 0 has no probes: mean Walsh correlation

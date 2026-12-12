@@ -19,7 +19,7 @@ the two-station walk, e2e-roundtrip/payload-air.spec.ts's T3 test, Gangleri to H
      template, the far station's address, a short body and the mode, each by keys; the y question must name the mode,
      or no y is given. The body carries the run's tag, and the far core must not hold its decode before the send.
      Within RX_WAIT_MS the far core must hold DEC- and the sha256 of the body's bytes, its decode line giving that
-     full sha256 and byte count, and its reception 110A in that mode, once the controller's report is in (a live
+     full sha256 and byte count, and its reception in that waveform and mode, once the controller's report is in (a live
      row reads report "none" until then): the content check is every byte against the bytes sent. The receive path decodes live (ROADMAP §3); its rx_log lines for a far station's burst (decoded,
      then the re-encode check's verdict, docs/rx-events.md) are not this step's check, and neither the modem's
      quality nor a recording decoded later stands for it. A failure stops the direction there. Each key goes into the dummy load its station's DUMMY
@@ -34,6 +34,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -41,7 +42,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
+import link_quality as lq  # noqa: E402
+
 PAIR = ("gangleri", "har")
+DEFAULT_MODES = ("600S", "75S", "75L", "1200S")
 STEP_TITLE = "the payload mode step"
 CHECKOUT = "~/greybeard-ale"   # each station's own checkout, where the station side runs
 SPEC_T3 = "T3 payload modes"
@@ -123,15 +127,42 @@ def walk_rows_left(io):
             and str(m.get("state") or "").lower() in LEFT_STATES and str(m.get("body") or "").lstrip().startswith(MARK)]
 
 
-def report(result, code, log, sender, receiver, out):
-    """The walk's steps as PASS and FAIL lines. 0 or 1."""
+AIR_WAIT = "its core holds the {mode} decode of the bytes sent"   # payload-air.ts sendInMode: the far decode's wait
+NOT_RUN = "not run: an earlier mode failed"
+
+
+def air_miss(result, watch):
+    """The LINK QUALITY line when the walk's one failed mode is the wait for the far decode and the stations' records
+    show the sender keyed and the far decoder delivered fewer bursts than the modes sent (tools/link_quality.py), else
+    None. A failed content check, a refusal, a y question that did not name the mode and every other step fail."""
+    steps = [x for x in result.get("steps") or [] if isinstance(x, dict)]
+    bad = [x for x in steps if not x.get("ok") and x.get("error") != NOT_RUN]
+    if watch is None or len(bad) != 1 or result.get("ok") is True:
+        return None
+    err, mode = str(bad[0].get("error") or ""), str(bad[0].get("mode") or "")
+    if not mode or AIR_WAIT.format(mode=mode) not in err or "not within" not in err or "content check" in err:
+        return None
+    sent = sum(1 for x in steps if x.get("ok")) + 1
+    dec = re.search(re.escape(AIR_WAIT.format(mode=mode)) + r", DEC-([0-9a-f]{12}):", err)
+    return watch.judge(f"{mode}: the far station's core never held the decode", expected=sent,
+                       payload=dec.group(1) if dec else None)
+
+
+def report(result, code, log, sender, receiver, out, watch=None):
+    """The walk's steps as PASS and FAIL lines. 0 or 1. watch: this direction's link_quality.Watch."""
     if result is None:
         out(f"FAIL {sender} to {receiver}: the walk gave no result "
             f"({'it did not end in time' if code is None else f'exit {code}'}; log: {log})")
         return 1
+    miss = air_miss(result, watch) if code == 1 else None
     for s in result.get("steps") or []:
         words = f"{s.get('name')}{': ' + s['note'] if s.get('note') else ''}{': ' + s['error'] if s.get('error') else ''}"
+        if miss and not s.get("ok"):
+            out(miss if s.get("error") != NOT_RUN else f"not run: {s.get('name')}: {NOT_RUN}")
+            continue
         out(f"{'PASS' if s.get('ok') else 'FAIL'} {words}")
+    if miss:
+        return 0
     if result.get("ok") is True and code == 0:
         return 0
     if result.get("ok") is True:
@@ -139,7 +170,7 @@ def report(result, code, log, sender, receiver, out):
     return 1
 
 
-def direction(sender, receiver, ios, spec, out, cancel=None, home=None):
+def direction(sender, receiver, ios, spec, out, cancel=None, home=None, watch=None):
     """One direction: idle, the walk, then the kiosks home and this walk's messages left waiting cancelled. 0 or 1.
     spec(sender, receiver): (the walk's result or None, its exit code or None, its log)."""
     import standing_leg
@@ -149,9 +180,10 @@ def direction(sender, receiver, ios, spec, out, cancel=None, home=None):
         return 1
     prior = set(walk_rows_left(tx))
     rc = 0
+    w = watch(sender, receiver).begin() if watch else None
     try:
         result, code, log = spec(sender, receiver)
-        rc = report(result, code, log, sender, receiver, out)
+        rc = report(result, code, log, sender, receiver, out, w)
     finally:
         for st in (sender, receiver):
             try:
@@ -167,19 +199,36 @@ def direction(sender, receiver, ios, spec, out, cancel=None, home=None):
     return rc
 
 
-def run(ios, reports, spec, out=print, cancel=None, home=None):
+def run(ios, reports, spec, out=print, cancel=None, home=None, watch=None, selected=DEFAULT_MODES):
     """Both directions in the service the stations' tables opt in for Step 0 (reports: step0_side per station); the
-    exit code. Refused (exit 2) before anything keyed. spec(sender, receiver, service) runs one direction's walk."""
+    exit code. Refused (exit 2) before anything keyed. spec(sender, receiver, service, selected) runs one direction's walk."""
     service, table_modes = opted_in(reports)
     for st in PAIR:
         modes = payload_modes(ios[st].api({"cmd": "services_list"}), service)
         if not modes:
             raise Refused(f"{st}: its core's services_list lists no payload mode for {service}")
+        for mode in selected:
+            if mode not in table_modes[st]:
+                raise Refused(f"{st}: {service}'s table does not list payload mode {mode or '(empty)'}")
+            if mode not in modes:
+                raise Refused(f"{st}: its core's services_list does not list payload mode {mode} for {service}")
         out(f"{st}: {service} payload modes: {', '.join(modes)} (its table: {', '.join(table_modes[st])})")
     rc = 0
     for sender, receiver in (PAIR, PAIR[::-1]):
         out(f"== {sender} keys each payload mode to {receiver}, {receiver} decodes each")
-        rc = direction(sender, receiver, ios, lambda s, r: spec(s, r, service), out, cancel, home) or rc
+        misses = []
+
+        def emit(line):
+            if lq.is_line(line):
+                misses.append(line)
+            out(line)
+
+        result = direction(sender, receiver, ios, lambda s, r: spec(s, r, service, selected),
+                           emit, cancel, home, watch)
+        if len(selected) == 1:
+            verdict = "FAIL" if result else "LINK QUALITY (#190)" if misses else "PASS"
+            out(f"Payload {selected[0]} {sender} to {receiver}: {verdict}")
+        rc = result or rc
     return rc
 
 
@@ -196,7 +245,9 @@ def main(argv=None):
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("where", nargs="?", choices=("step0",), help="on a station: its Step 0 service, one JSON line")
     ap.add_argument("--bare-from", default=fresh_station.DEFAULT_BARE)
+    ap.add_argument("--modes", help="comma-separated payload modes in send order")
     a = ap.parse_args(argv)
+    selected = tuple(a.modes.split(",")) if a.modes is not None else DEFAULT_MODES
     if a.where == "step0":
         print(json.dumps(step0_side()))
         return 0
@@ -211,7 +262,7 @@ def main(argv=None):
         return 2
     aw.learn_values([v for k, v in env.items() if k.endswith("_ADDR") and v])
     out = lambda s: print(aw.mask(str(s)))  # noqa: E731
-    utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     base = os.path.join(REPO, "local", "payload-modes-leg", utc)
     os.makedirs(base, exist_ok=True)
     ios, rc = {}, 3
@@ -219,7 +270,7 @@ def main(argv=None):
         for st in PAIR:
             d = os.path.join(base, st)
             os.makedirs(d, exist_ok=True)
-            ios[st] = aw.StationIO(st, d, ctl=False)
+            ios[st] = aw.StationIO(st, d, ctl=any(m.startswith(("C", "D")) for m in selected))
         names = {}
         for st in PAIR:
             ios[st].open()
@@ -228,20 +279,24 @@ def main(argv=None):
                 raise aw.DriverError(f"{st}: the core's status names no station call")
         reports = {st: step0_on(st) for st in PAIR}
 
-        def spec(sender, receiver, service):
+        def spec(sender, receiver, service, modes):
             rundir = os.path.join(base, f"{sender}-to-{receiver}")
             os.makedirs(rundir, exist_ok=True)
             for st in (sender, receiver):
                 aw.kiosk_home(ios[st], out=lambda s: None)
             e = aw.t3_env(ios, names, service, rundir, addrs, pair=(sender, receiver))
+            if any(m.startswith(("C", "D")) for m in modes):
+                e["GALE_RT_PAYLOAD_RX_CTL"] = ios[receiver].ctl
             e["GALE_RT_PAYLOAD_STEP"] = "1"
+            e["GALE_RT_PAYLOAD_MODES"] = ",".join(modes)
             code, log = standing_leg.run_spec(e, aw.GALE_WEB, rundir, SPEC_T3, timeout_s=30 * 60)
             res = standing_leg.read_result(os.path.join(rundir, "roundtrip", f"{RESULT}.json"))
             aw.mask_tree(rundir)
             return res, code, log
 
         out(f"== payload modes on the air: {PAIR[0]} to {PAIR[1]}, then back, in the Step 0 service, into the dummy loads")
-        rc = run(ios, reports, spec, out=out, home=lambda io: aw.kiosk_home(io, out=lambda s: None))
+        rc = run(ios, reports, spec, out=out, home=lambda io: aw.kiosk_home(io, out=lambda s: None), watch=lq.Watch,
+                 selected=selected)
     except Refused as e:
         out(f"refused: {e}")
         rc = 2

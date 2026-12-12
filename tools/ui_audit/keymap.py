@@ -112,13 +112,14 @@ BASIS_NOTE = (
     "mouse-oriented: no keys); ACP 167 'Function Key' (teletypewriter CR, LF, FIGS: not a screen key); NISP: no "
     "terminal key standard. NOT SEARCHED, no text layer: ACP 127 US SUP-1 (K) Correction 1, STANAG 5066 v1.2 Annexes D "
     "and E, STANAG 4285 (scanned). Not searched, not about operator terms: AM 6 Annex D (frequencies). The FOUO AM 6 annexes are "
-    "cited by title and page only; no text of them is copied here.")
+    "cited by locator only (title and page); no text of them is copied here.")
 QSL = ("ACP 131(F), signal QSL 'Can you acknowledge receipt? / I am acknowledging receipt' (PDF p.35, printed "
        "page 2-25): the term 'QSL', not the key k")
 CANCEL = ("ACP 127(G) para 424 'Method of cancelling transmissions' (PDF p.74): the term 'cancel', not the key x")
-AKNLDG = ("AM 6 Net Plan Annex I, Message Forms (FOUO), the ACKNOWLEDGE MESSAGE (AKNLDG) form, PDF p.5-6, and the text "
-          "message formats edition of Annex I, PDF p.5-6: the term, not the key")
-TERM_BASIS = [(re.compile(r"\bQSL\b"), "ACP 131(F) QSL, PDF p.35 (term only)"), (re.compile(r"receipt", re.I), "AM 6 Annex I AKNLDG, PDF p.5-6 (term only)"),
+AKNLDG = ("AM 6 Net Plan Annex I, Text Message Formats and Reports, the ACKNOWLEDGE MESSAGE (AKNLDG) form, PDF p.5-6, "
+          "and ACP 131(F), signal ZEV 'Request you acknowledge message.'; locator only (FOUO): AM 6 Net Plan Annex I, "
+          "Message Forms, the same form, PDF p.5-6: the term, not the key")
+TERM_BASIS = [(re.compile(r"\bQSL\b"), "ACP 131(F) QSL, PDF p.35 (term only)"), (re.compile(r"receipt", re.I), "AM 6 Annex I AKNLDG, PDF p.5-6; ACP 131(F) ZEV (term only)"),
               (re.compile(r"\bcancel", re.I), "ACP 127(G) para 424, PDF p.74 (term only)")]
 MANUAL_NOTE = (
     "Predecessor context only (Message Machine Operator Instruction Manual, GRSS 2020, UserManual.pdf; "

@@ -7,6 +7,7 @@
 T2 and T3 have their own file, tests/test_agent_walk_tiers.py. Every call here is made up (Q prefixes
 are never issued); no real call, frequency or serial is in this file.
 """
+import contextlib
 import io
 import json
 import shutil
@@ -14,6 +15,7 @@ import subprocess
 import os
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -24,6 +26,24 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import agent_walk as aw  # noqa: E402
+
+
+def setUpModule():
+    # Mocked CLI calls exercise entry points without joining the host's test queue.
+    scratch = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(scratch.cleanup)
+    if hasattr(aw, "test_slot"):
+        from pathlib import Path
+
+        slot = patch.object(aw.test_slot, "slot_path", return_value=Path(scratch.name) / "test-slot.lock")
+        slot.start()
+        unittest.addModuleCleanup(slot.stop)
+    # Nor the host's port locks: a unit test never waits behind a live T0 or T1 run on this host.
+    for name in ("T1_LOCK", "T0_E2E_LOCK"):
+        if hasattr(aw, name):
+            lock = patch.object(aw, name, os.path.join(scratch.name, f"{name.lower()}.lock"))
+            lock.start()
+            unittest.addModuleCleanup(lock.stop)
 
 
 class Learned(unittest.TestCase):
@@ -134,6 +154,36 @@ class Learned(unittest.TestCase):
         self.assertEqual(aw.mask("QQXRAY-1 and QQXRAY"), "<call>-1 and <call>")
 
 
+class AleFrames(unittest.TestCase):
+    """The stand's air records (tests/rt_stand.py AIR_APLAY): T1 2026-12-11 found no frame of A's, because gale-key
+    kills the player at the audio's end (MIL-STD-188-141B 5.3.5.2) before the fake writes "end"."""
+
+    def frames(self, rows, since=0.0):
+        d = tempfile.mkdtemp()
+        try:
+            p = os.path.join(d, "aplay.jsonl")
+            with open(p, "w") as f:
+                f.write("".join(json.dumps(r) + "\n" for r in rows))
+            return aw.ale_frames(p, since)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_a_frame_killed_at_its_audio_end_ends_at_its_start_plus_its_seconds(self):
+        got = self.frames([{"start": 10.0, "args": ["-q", "/x/ale-12-1.wav"], "seconds": 0.784},
+                           {"start": 12.0, "args": ["-q", "/x/ale-12-2.wav"], "seconds": 0.392}])
+        self.assertEqual([(a, round(b, 3)) for a, b in got], [(10.0, 10.784), (12.0, 12.392)])
+
+    def test_a_logged_end_is_the_frame_s_end(self):
+        got = self.frames([{"start": 10.0, "args": ["/x/ale-1-1.wav"], "seconds": 0.784}, {"end": 10.9, "seconds": 0.78}])
+        self.assertEqual(got, [(10.0, 10.9)])
+
+    def test_not_ale_too_early_or_no_length_is_no_frame(self):
+        got = self.frames([{"start": 10.0, "args": ["/x/burst-1.wav"], "seconds": 1.0},
+                           {"start": 1.0, "args": ["/x/ale-1-1.wav"], "seconds": 0.5},
+                           {"start": 11.0, "args": ["/x/ale-1-2.wav"]}], since=5.0)
+        self.assertEqual(got, [])
+
+
 class Tiers(unittest.TestCase):
     """t0 and t1: the round-trip tiers' entry points (the runs themselves are the tiers)."""
 
@@ -142,6 +192,11 @@ class Tiers(unittest.TestCase):
         with redirect_stdout(out), redirect_stderr(err):
             rc = aw.main(list(argv))
         return rc, out.getvalue() + err.getvalue()
+
+    def test_skip_station_tables_cli(self):
+        with patch.object(aw.test_slot, "acquire"), patch.object(aw, "run_t1", return_value=0) as run:
+            self.assertEqual(self.main("t1", "--skip-station-tables")[0], 0)
+            self.assertTrue(run.call_args.kwargs["skip_station_tables"])
 
     def test_t1_refuses_once_naming_every_missing_input(self):
         import t1_inputs
@@ -204,6 +259,33 @@ class Tiers(unittest.TestCase):
             aw.run_appa_tx_phase(s, "/run/d", None, out=lambda *_: None)
             self.assertEqual(s["phases"][0]["result"], "skip", "--use-running makes no modem programs")
             self.assertEqual(len(calls), 2)
+        finally:
+            aw._check = saved
+
+    def test_m110d_wid0_poor_runs_in_t1_on_its_modem_programs(self):
+        saved, calls = aw._check, []
+        try:
+            for code in ("pass", "fail"):
+                aw._check = lambda label, argv, cwd, rundir, env=None, timeout=1800, code=code: calls.append(argv) or {
+                    "label": label, "result": code, "seconds": 1.0,
+                    "evidence": ["FAIL seed 4: rc=0 wid=0 interleaver=long bits=4608 wrong=6", "log: x"]
+                    if code == "fail" else []}
+                s = aw._tier_summary("T1", "t")
+                aw.run_m110d_wid0_phase(s, "/run/d", "/m/bin", out=lambda *_: None)
+                self.assertEqual(s["phases"][0]["name"], "110D WID 0 on ITU Poor")
+                self.assertEqual(s["phases"][0]["result"], code)
+                self.assertEqual(calls[-1], [sys.executable, "-I", "tests/test_m110d_wid0_poor.py", "--modem-bin",
+                                             "/m/bin", "--work", "/run/d/wid0-poor"])
+                if code == "fail":
+                    self.assertEqual(s["first_failure"]["phase"], "110D WID 0 on ITU Poor")
+                    self.assertTrue(s["first_failure"]["reason"].startswith("FAIL seed 4"))
+                else:
+                    self.assertIsNone(s["first_failure"])
+            s = aw._tier_summary("T1", "t")
+            aw.run_m110d_wid0_phase(s, "/run/d", None, out=lambda *_: None)
+            self.assertEqual(s["phases"][0]["result"], "skip", "--use-running makes no modem programs")
+            self.assertEqual(len(calls), 2)
+            self.assertTrue(os.path.exists(os.path.join(aw.REPO, "tests", "test_m110d_wid0_poor.py")))
         finally:
             aw._check = saved
 
@@ -278,13 +360,147 @@ class Tiers(unittest.TestCase):
             rc = aw.run_t0(summary_dir=os.path.join(tmp, "out"), out=lambda *_: None)
             self.assertEqual(rc, 1)
             self.assertEqual(order[-1], "e2e")
-            self.assertEqual(order[:-1], [label for label, _, _ in aw.t0_plan()])
+            self.assertCountEqual(order[:-1], [label for label, _, _ in aw.t0_plan()])
             with open(os.path.join(tmp, "out", "last.json")) as f:
                 s = json.load(f)
             self.assertEqual(s["first_failure"]["step"], aw.T0_E2E)
+            self.assertEqual([step["label"] for step in s["phases"][0]["steps"]][:-2],
+                             [label for label, _, _ in aw.t0_plan()])
         finally:
             aw._check, aw.run_t0_e2e = real_check, real_e2e
             shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_t0_checks_overlap_and_vitest_waits_for_build(self):
+        independent_started = threading.Event()
+        build_finished = threading.Event()
+
+        def result(label):
+            return {"line": None, "kind": "check", "label": label, "result": "pass", "seconds": 0, "evidence": []}
+
+        def check(label, *args, **kwargs):
+            if label == "build: vite build":
+                self.assertTrue(independent_started.wait(2), "independent check must run during the build")
+                build_finished.set()
+            elif label == "unit tests: vitest":
+                self.assertTrue(build_finished.is_set())
+            else:
+                independent_started.set()
+            return result(label)
+
+        labels = ["build: vite build", "unit tests: vitest", "independent"]
+        plan = [(label, [], ROOT) for label in labels]
+        with tempfile.TemporaryDirectory() as summary_dir, patch.object(aw, "_check", check), \
+                patch.object(aw, "t0_plan", return_value=plan), \
+                patch.object(aw, "run_t0_e2e", return_value=result(aw.T0_E2E)):
+            self.assertEqual(aw.run_t0(summary_dir, out=lambda *_: None), 0)
+
+    def test_t0_and_t1_entry_points_hold_the_slot_for_the_suite(self):
+        started = []
+
+        @contextlib.contextmanager
+        def slot(kind, tier, out):
+            started.append((kind, tier))
+            try:
+                yield
+            finally:
+                started.append("released")
+
+        def suite(*args, **kwargs):
+            self.assertIn(started[-1], [("gate", "T0"), ("worker", "T1")])
+            return 0
+
+        import test_slot
+
+        with patch.object(test_slot, "acquire", slot), patch.object(aw, "run_t0", suite), \
+                patch.object(aw, "run_t1", suite):
+            self.assertEqual(self.main("t0", "--slot", "gate")[0], 0)
+            self.assertEqual(self.main("t1")[0], 0)
+        self.assertEqual(started, [("gate", "T0"), "released", ("worker", "T1"), "released"])
+
+    def test_station_lock_is_apart_from_the_test_slot(self):
+        """Alex, 2026-12-11: a station run takes the station lock only, and goes while a bench run holds the slot."""
+        with tempfile.TemporaryDirectory() as home:
+            cli = [sys.executable, "-I", os.path.join(ROOT, "tools", "test_slot.py")]
+            env = dict(os.environ, HOME=home, PATH=home)  # status must not run the host systemctl
+            env.pop("GALE_STATION_LOCK", None)
+            env.pop("GALE_STATION_LOCK_FD", None)
+            bench = subprocess.Popen([*cli, "run", "gate", "bench", sys.executable, "-I", "-c",
+                                      "import time; time.sleep(30)"], env=env)
+            try:
+                deadline = time.monotonic() + 5
+                while "Holding" not in subprocess.run([*cli, "status"], env=env, capture_output=True,
+                                                      text=True).stdout:
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.05)
+                held = [*cli, "station-held"]
+                r = subprocess.run([*cli, "station-run", "leg", *held], env=env, capture_output=True, text=True,
+                                   timeout=10)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)   # ran at once, holding the station lock
+                self.assertEqual(subprocess.run(held, env=env).returncode, 1)   # not held outside the run
+            finally:
+                bench.kill()
+                bench.wait(timeout=5)
+
+    def test_slot_priority_and_dead_queue_entries(self):
+        with tempfile.TemporaryDirectory() as home:
+            from pathlib import Path
+
+            root = Path(home)
+            cli = [sys.executable, "-I", os.path.join(ROOT, "tools", "test_slot.py")]
+            env = dict(os.environ, HOME=home, PATH=home)  # status must not run the host systemctl
+            acquired = root / "order"
+            command = """
+import pathlib, sys, time
+with pathlib.Path(sys.argv[1]).open("a") as log:
+    print(sys.argv[2], file=log)
+if sys.argv[2] == "holder":
+    time.sleep(30)
+"""
+            with contextlib.ExitStack() as runs:
+                def start(kind, label):
+                    log = runs.enter_context((root / f"{label}.log").open("w"))
+                    process = subprocess.Popen(
+                        [*cli, "run", kind, label, sys.executable, "-I", "-c", command,
+                         str(acquired), label], env=env, stdout=log, stderr=log)
+                    def cleanup():
+                        if process.poll() is None:
+                            process.kill()
+                        process.wait(timeout=5)
+                    runs.callback(cleanup)
+                    return process
+
+                def until(probe):
+                    deadline = time.monotonic() + 5
+                    while not probe():
+                        self.assertLess(time.monotonic(), deadline)
+                        time.sleep(0.02)
+
+                def said(label, wording):
+                    return wording in (root / f"{label}.log").read_text()
+
+                held = start("worker", "holder")
+                until(acquired.exists)
+                low = start("worker", "lower")
+                until(lambda: said("lower", "holder holder"))
+                gate = start("gate", "gate")
+                until(lambda: said("lower", "queued gate"))
+                high = start("choice6", "full")
+                until(lambda: said("lower", "queued full"))
+                dead = start("choice6", "dead")
+                until(lambda: said("dead", "queued full"))
+                status = subprocess.check_output([*cli, "status"], env=env, text=True)
+                self.assertIn("Holding: holder", status)
+                self.assertIn("Waiting: gate", status)
+                self.assertIn("since ", status)
+                self.assertEqual(acquired.read_text().splitlines(), ["holder"])
+                dead.kill()
+                dead.wait(timeout=5)
+                held.kill()
+                held.wait(timeout=5)
+                for process in (high, gate, low):
+                    self.assertEqual(process.wait(timeout=5), 0)
+                self.assertEqual(acquired.read_text().splitlines(), ["holder", "full", "gate", "lower"])
+                self.assertEqual(subprocess.check_output([*cli, "status"], env=env, text=True).strip(), "Free")
 
     def test_t0_installs_first_on_a_fresh_tree(self):
         tmp = tempfile.mkdtemp(dir=os.environ.get("TMPDIR") or None)
@@ -366,6 +582,91 @@ sys.exit(0)
 class StandUnits(unittest.TestCase):
     """T1's controller stand never outlives its run: SIGTERM or SIGINT mid-run stops every unit."""
 
+    def test_t1_and_status_stop_only_dead_owners(self):
+        dead = ["gale-rt-2802798-40645-a-core.service", "gale-rt-2802798-40645-b-air.service"]
+        live = "gale-rt-123-40645-a-core.service"
+        names = dead + [live, "gale-rt-test-42-a-core.service"]
+        real_run = subprocess.run
+
+        def run(cmd, **kwargs):
+            if cmd[0] != "systemctl":
+                return real_run(cmd, **kwargs)
+            if cmd[2] == "list-units":
+                listing = "".join(f"{name} loaded activating start\n" for name in names)
+                return subprocess.CompletedProcess(cmd, 0, listing)
+            self.assertEqual(cmd[2], "stop")
+            stopped.append(cmd[3])
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with patch.object(subprocess, "run", run), patch.object(aw.test_slot, "pid_alive", lambda pid: pid != 2802798):
+            for entry in ("t1", "status"):
+                with self.subTest(entry=entry), tempfile.TemporaryDirectory() as tmp:
+                    stopped, log = [], io.StringIO()
+                    with redirect_stdout(log):
+                        if entry == "status":
+                            aw.test_slot.status()
+                        else:
+                            self._t1(tmp, stand=True, out=print, during=lambda: self.assertEqual(stopped, dead))
+                    self.assertEqual(stopped, dead)
+                    for name in dead:
+                        self.assertIn(name, log.getvalue())
+                    self.assertNotIn(live, log.getvalue())
+
+    def test_term_during_unit_submission(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp, "agent_walk.py")
+            script.write_text(r"""
+import os, signal, subprocess, sys, time
+from pathlib import Path
+sys.path[:0] = [sys.argv[2] + "/tools", sys.argv[2] + "/tests"]
+import agent_walk as aw
+import rt_stand
+
+unit = Path(__file__).with_name("active")
+def run(cmd, **kwargs):
+    if cmd[0] == "systemd-run":
+        unit.touch()  # accepted by the manager, launch has not returned
+        target = sys.argv[3]
+        if target == "failure":
+            return subprocess.CompletedProcess(cmd, 1, "", "failed after submission")
+        os.kill(os.getppid() if target == "supervisor" else os.getpid(),
+                signal.SIGINT if target == "interrupt" else signal.SIGTERM)
+        time.sleep(0.2)
+        unit.with_name("submitted").touch()
+    elif cmd[2] == "stop":
+        assert cmd[3] == units.name("a-core")
+        unit.unlink(missing_ok=True)
+    else:
+        assert cmd[2] == "list-units"
+    return subprocess.CompletedProcess(cmd, 0, "", "")
+
+subprocess.run = run
+units = rt_stand.Units(f"{os.getpid()}-42", {}, sys.argv[2])
+try:
+    with aw.interrupts_raise():
+        try:
+            units.start("a-core", ["true"], sys.argv[2])
+            time.sleep(3)
+        finally:
+            units.stop_all()
+except rt_stand.StandError:
+    sys.exit(1)
+except aw._Interrupted:
+    try:
+        units.start("b-core", ["true"], sys.argv[2])
+    except rt_stand.StandError:
+        sys.exit(3)
+""")
+            for target in ("supervisor", "direct", "interrupt", "failure"):
+                with self.subTest(target=target):
+                    Path(tmp, "submitted").unlink(missing_ok=True)
+                    child = aw.test_slot.start_command([sys.executable, "-I", str(script), "t1", ROOT, target])
+                    self.assertEqual(child.wait(6), 1 if target == "failure" else 3)
+                    self.assertFalse(Path(tmp, "active").exists())
+                    if target != "failure":
+                        self.assertTrue(Path(tmp, "submitted").exists())
+
     def test_an_interrupt_leaves_no_stand_unit_active(self):
         import signal
         import subprocess
@@ -422,26 +723,57 @@ class StandUnits(unittest.TestCase):
         finally:
             aw.run_t1 = real
 
-    def _t1(self, tmp, during=None, **k):
+    def test_t1_groundzero_flag_runs_its_phase_alone(self):
+        seen = {}
+        real = aw.run_t1
+        aw.run_t1 = lambda *a, **k: seen.update(k) or 0
+        try:
+            self.assertEqual(aw.main_tier("t1", ["--groundzero"]), 0)
+            self.assertIs(seen["groundzero"], True)
+            self.assertFalse(seen["aqc"])
+        finally:
+            aw.run_t1 = real
+        tmp = tempfile.mkdtemp(dir=os.environ.get("TMPDIR") or None)
+        real_lock = aw.T1_LOCK
+        aw.T1_LOCK = os.path.join(tmp, "t1-ports.lock")     # not the host's: the test fakes every stand
+        self.addCleanup(setattr, aw, "T1_LOCK", real_lock)
+        try:
+            rc, s, stands = self._t1(tmp, groundzero=True)
+            self.assertEqual(stands, ["groundzero"], "Ground Zero alone: no other stand")
+            self.assertEqual(rc, 0)
+            with self.assertRaises(aw.WalkError):
+                aw.run_t1(groundzero=True, aqc=True, summary_dir=os.path.join(tmp, "x"), out=lambda *_: None)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def _t1(self, tmp, during=None, out=lambda *_: None, **k):
         """run_t1 with its inputs, its phases and its pair faked: (exit code, summary, run_stand_phase calls)."""
         import t1_inputs
-        names = ("run_appa_tx_phase", "run_stand_phase", "run_aqc_phase", "run_payload_mode_phase", "start_pair", "_stop", "pair_service",
+        names = ("run_appa_tx_phase", "run_m110d_wid0_phase", "run_power_phase", "run_tuner_phase", "run_wwv_clock_phase", "run_stand_phase", "run_aqc_phase", "run_groundzero_phase", "run_payload_mode_phase", "run_station_tables_phase", "start_pair", "_stop", "pair_service",
                  "_check", "_fold_roundtrip")
         real = {n: getattr(aw, n) for n in names}
         real_resolve, stands, got = t1_inputs.resolve, [], {}
         t1_inputs.resolve = lambda *a, **kw: {"core_bin": "/c", "services_from": "/s", "modem_bin": "/m", "core_commit": None,
                                               "env": {}, "steps": []}
         aw.run_appa_tx_phase = lambda *a, **kw: None
+        aw.run_m110d_wid0_phase = lambda *a, **kw: None
+        aw.run_power_phase = lambda *a, **kw: None
+        aw.run_tuner_phase = lambda *a, **kw: None
+        aw.run_wwv_clock_phase = lambda s, *a, **kw: stands.append("wwv clock")
         aw.run_stand_phase = lambda s, *a, **kw: stands.append(kw.get("reply_windows", False)) or (during and during())
         aw.run_aqc_phase = lambda s, *a, **kw: stands.append("aqc")
+        aw.run_groundzero_phase = lambda s, *a, **kw: stands.append("groundzero")
         aw.run_payload_mode_phase = lambda s, *a, **kw: stands.append("payload modes")
+        aw.run_station_tables_phase = lambda s, *a, **kw: s["phases"].append(
+            {"name": "T1 station tables", "result": "pass", "seconds": 0, "steps": []})
         aw.start_pair = lambda *a, **kw: (None, None)
         aw._stop = lambda *a, **kw: None
         aw.pair_service = lambda *a: "svc"
         aw._check = lambda label, *a, **kw: {"label": label, "result": "pass", "seconds": 0, "evidence": []}
         aw._fold_roundtrip = lambda s, *a, **kw: got.setdefault("summary", s)
         try:
-            rc = aw.run_t1(summary_dir=os.path.join(tmp, "out"), out=lambda *_: None, build=False, **k)
+            with patch.dict(os.environ, PATH=tmp):  # no host systemctl in a simulated T1
+                rc = aw.run_t1(summary_dir=os.path.join(tmp, "out"), out=out, build=False, **k)
             with open(os.path.join(tmp, "out", "last.json")) as f:
                 return rc, json.load(f), stands
         finally:
@@ -465,6 +797,35 @@ class StandUnits(unittest.TestCase):
             return False
         finally:
             os.close(fd)
+
+    def test_t0_stub_e2e_takes_its_ports_lock_and_lets_go(self):
+        """Two T0 runs on one host collided on 5173 (2026-12-10): the stub e2e holds T0_E2E_LOCK while it runs."""
+        import fcntl
+        import t1_inputs
+        tmp = tempfile.mkdtemp(dir=os.environ.get("TMPDIR") or None)
+        real = (aw.T0_E2E_LOCK, t1_inputs.resolve, aw._check)
+        aw.T0_E2E_LOCK = os.path.join(tmp, "state", "t0-e2e-ports.lock")
+        held = []
+
+        def free():
+            fd = os.open(aw.T0_E2E_LOCK, os.O_RDWR)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return True
+            except BlockingIOError:
+                return False
+            finally:
+                os.close(fd)
+        try:
+            t1_inputs.resolve = lambda *a, **kw: {"env": {}}
+            aw._check = lambda *a, **kw: held.append(free()) or {"label": aw.T0_E2E, "result": "pass"}
+            aw.run_t0_e2e(tmp, out=lambda *_: None)
+            self.assertEqual(held, [False], "the lock is held while the stub e2e runs")
+            self.assertTrue(free(), "and let go after")
+            self.assertNotEqual(aw.T0_E2E_LOCK, aw.T1_LOCK, "T1 serves on other ports: its own lock")
+        finally:
+            aw.T0_E2E_LOCK, t1_inputs.resolve, aw._check = real
+            shutil.rmtree(tmp, ignore_errors=True)
 
     def test_t1_holds_the_ports_lock_through_the_stand_and_lets_go(self):
         tmp = tempfile.mkdtemp(dir=os.environ.get("TMPDIR") or None)
@@ -515,11 +876,21 @@ class StandUnits(unittest.TestCase):
         tmp = tempfile.mkdtemp(dir=os.environ.get("TMPDIR") or None)
         try:
             rc, s, stands = self._t1(tmp)
-            self.assertEqual(stands, [False, True, "aqc", "payload modes"],
-                             "the controller stand, then the reply-windows stand, then the AQC stand, then the payload modes")
+            self.assertIn("T1 station tables", [p["name"] for p in s["phases"]])
+            self.assertEqual(stands, [False, True, "aqc", "groundzero", "payload modes", "wwv clock"],
+                             "the controller stand, then the reply-windows stand, then the AQC stand, then Ground Zero, then the payload modes, then the WWV clock")
             self.assertEqual(rc, 0)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_skip_station_tables_keeps_other_t1_phases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, summary, stands = self._t1(tmp, skip_station_tables=True)
+            self.assertEqual(rc, 0)
+            self.assertNotIn("T1 station tables", [p["name"] for p in summary["phases"]])
+            self.assertEqual(stands, [False, True, "aqc", "groundzero", "payload modes", "wwv clock"])
+            with self.assertRaises(aw.WalkError):
+                self._t1(tmp, station_tables=True, skip_station_tables=True)
 
     def test_use_running_never_passes_without_the_reply_windows(self):
         tmp = tempfile.mkdtemp(dir=os.environ.get("TMPDIR") or None)

@@ -26,7 +26,8 @@ gale-key's socket:
     allow-list, which refuses every keying command in code. For the FT-897D (the Yaesu 5-byte
     family) that allow-list is opcodes 01 (set frequency), 07 (set mode), 03 (read frequency
     and mode), E7 (read RX status) or BB (read EEPROM, even address 0004-1FFE: the control
-    socket's eeprom_read), the exact parameters those opcodes take, and no byte in any position
+    socket's eeprom_read), 10, F7 or BD (TX keyed state and meters: the control
+    socket's tx_read, FT-857 and FT-897 only), the exact parameters those opcodes take, and no byte in any position
     08 (PTT on), which holds even if the radio and this tool lose frame alignment. BC (EEPROM
     write) and BE (factory reset) are in no allow-list.
   * The one mode gale-rx sets is DIG (the DATA jack, where the SCU-17's audio is), never USB or
@@ -96,6 +97,9 @@ import threading
 import time
 import wave
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from itertools import islice
 
 # ---- CAT: the radio's protocol is its family's, in tools/radio_drivers.py, with the settings
 # (baud, settle delays, mode codes, quirks) in the radio's data file (plans/radios/). What stays
@@ -116,6 +120,8 @@ UDEV_CAT, UDEV_PTT = "scu17-cat", "scu17-ptt"
 # request, so one request holds this loop well under a second at 4800 baud.
 EEPROM_ADDR_RE = re.compile(r"^[0-9A-Fa-f]{4}$")
 EEPROM_READ_MAX = 16
+# The front-end set (issue #116) runs once after the first CAT open, and again this often until it holds.
+FRONTEND_RETRY_S = 60.0
 PTY_SLAVE_MAJORS = range(136, 144)
 SERIAL_MAJORS = (4, 188, 166)  # ttyS, ttyUSB, ttyACM
 
@@ -153,6 +159,8 @@ from radio_drivers import (  # noqa: E402,F401
     freq_bcd)
 # The radio's mode, shared with gale-key (DIG), and the channel table, read from the core's plan.
 import radio_mode  # noqa: E402
+# The front-end set (issue #116): read, set by BC, read again.
+import frontend_set  # noqa: E402
 # The service tables' one loader (docs/services.md): valid means "has a table". Without it no table
 # loads, so no channel is tuned and every claim and send is refused (the installer ships it from
 # roadmap #18 stage 1 item 7).
@@ -168,6 +176,10 @@ except ImportError:
     channels = None
 # The scanner, the RSP2's driver under this controller (tools/scan_driver.py; docs/station-controller.md,
 # "The scanner"). Without it the scan_* requests are refused and the schedule follows every worked service.
+try:
+    import audio_setup  # noqa: E402  (#122, #123: the sound card of each radio, and its levels)
+except ImportError:
+    audio_setup = None
 try:
     import scan_driver  # noqa: E402
 except ImportError:
@@ -229,8 +241,13 @@ DEFAULTS = {
     "schedule-host": "gangleri", "schedule-path": "greybeard-ale/local", "schedule-refresh-h": "6",
     "modem-commit": "", "bin-dir": os.path.join(LIB, "bin"), "decode": "yes",
     "recorded-decode-worker": "no",
-    "m110a-offsets": "0,-50,50,-100,100", "m110a-max-message-s": "300",
+    # Services whose recordings go to the worker whatever their table's overflow_engine says (docs/recorded-decode-worker.md,
+    # "Which recordings go"): space or comma separated names; empty: the tables alone decide.
+    "recorded-decode-services": "",
+    "m110a-offsets": "0,-50,50,-100,100", "m110a-offset-jobs": "1", "m110a-max-message-s": "300",
     "min-free-gb": "10", "disk-check-s": "60", "health-every-s": "3600", "rx-status-every-s": "60", "cat-retry-s": "30", "channels": "1", "work-dir": "",
+    # The front-end set at start (issue #116): "yes" sets IPO, ATT, NB and AGC on by BC (tools/frontend_set.py); "no" only for the unit tests
+    "frontend-set": "yes",
     # ale-rx offset search: empty means ale-rx's own (the net-rx pass, about 1 CPU-s per audio s for
     # hard + soft); "0" is about 10x cheaper. Net recordings get the full pass, park recordings "0".
     "ale-offsets-net": "", "ale-offsets-park": "0", "backlog-h": "12",
@@ -252,7 +269,7 @@ DEFAULTS = {
     # port and the controller's record port on 127.0.0.1, the air it transmits on (radio: the Appendix A transmitter
     # below, on the stations; channel:127.0.0.1:PORT, a side of s5066-channel, on the T1 stand), and the test drop (choice 6 and the T1 stand only; T2 fails it on). Any
     # node timer as s5066-<key> (tools/arq_ctl.py NODE_DEFAULTS).
-    "s5066-node": "", "s5066-port": "4791", "s5066-channel-port": "4792", "s5066-air": "", "arq-test-drop": "",
+    "s5066-node": "", "s5066-port": "4791", "s5066-channel-port": "4792", "s5066-air": "", "s5066-tx-mode": "", "arq-test-drop": "",
     # The Appendix A transmitter (docs/appa-tx.md): its TCP data socket (127.0.0.1:PORT; the port its units give,
     # scripts/units/gale-appa-tx*.service) and its --tx-out file. With s5066-air = radio the node's transmissions go
     # on the radio through it (arq_ctl RadioAir).
@@ -340,7 +357,8 @@ DEFAULTS = {
     # A radio head's hourly key count against its service table's keys_per_hour: off turns it off (the dev stations,
     # keying into dummy loads; Alex, 2026-12-07: "during dev there is no key limit on dummy loads"), as gale-key's
     # host file's key-per-hour = off does where gale-key keys. Any other value: the table's keys_per_hour holds.
-    # The table's max_key_s stays either way.
+    # Independently, max-key-s = off lifts the table's max_key_s. The Pi keeps TX_MAX_SECONDS.
+    "max-key-s": "",
     "key-per-hour": "",
     # The unit's RTP settings on this host (draws-rtp recv's own file): its ale-link reads that stream
     # when neither ale-audio-source nor audio-source names one (ale_ctl.Manager.source).
@@ -402,11 +420,13 @@ def live_decoded_event(radio, message, data, digest):
     else:
         ev = dict(src="live", event="decoded", stream=f"{radio}:live", waveform=message.get("waveform"),
                   mode=message.get("mode"), eom=complete, bytes=len(data), sha256=digest[:16], result=_cc.UNVERIFIED)
-    ev["mode"] = heard_entry(0, "", b"", None, None, radio, message)["mode"]  # Carrier Detect's rate and bf, as heard has it
+    ev["mode"] = heard_entry(0, "", b"", None, None, radio, message)["mode"]
     q = message.get("quality_db")
     if isinstance(q, (int, float)) and not isinstance(q, bool):
         ev["quality_db"] = q
-    ev["why"] = ("decoded live; the content check follows" if complete
+    ev["why"] = ("decoded live with Appendix D EOM" if complete and message.get("waveform") == "110D" else
+                 "decoded live with Appendix C EOM" if complete and message.get("waveform") == APPC_WAVEFORM else
+                 "decoded live; the content check follows" if complete
                  else "decoded live, no end of message: its bytes are a prefix, not checked")
     return {k: v for k, v in ev.items() if v is not None}
 
@@ -427,7 +447,7 @@ def live_checked_event(far, record):
 
 def heard_entry(seq, boot, data, service, channel, radio, m):
     """One status.heard entry (docs/station-controller.md, "Heard"): what was heard, on which
-    channel, by which radio, with the waveform's rate and interleave from the modem's carrier detect
+    channel, by which radio, with the modem's mode and the rate and interleave from its carrier detect
     (110D Appendix A, A.5.1.1.8) as live-110a reported them. Times are upper bounds. No payload."""
     def num(k):
         v = m.get(k)
@@ -437,11 +457,26 @@ def heard_entry(seq, boot, data, service, channel, radio, m):
                                                 ("last_data_utc", "last_data_sample_utc"),
                                                 ("no_carrier_utc", "no_carrier_sample_utc"))}
     # Rx rate and blocking factor from Carrier Detect (A.5.1.1.8); the interleave is bf / rate, 0.6 s
-    # short and 4.8 s long, as tools/live_110a.py mode_of reads them. Any other span: no mode.
+    # short and 4.8 s long, as tools/live_110a.py mode_of reads them.
     rate, bf = num("rate"), num("bf")
     span = bf / rate if rate and bf else None
     il = None if span is None else "S" if abs(span - 0.6) < 0.01 else "L" if abs(span - 4.8) < 0.01 else None
     mode = f"{int(rate)}{il}" if il else None
+    if m.get("waveform") == "110D":
+        mode = m.get("mode")
+        if isinstance(mode, str) and re.fullmatch(r"D(?:0[SML]|(?:[1-9]|1[0-3])[USML])", mode):
+            il = mode[-1]
+        else:
+            mode = il = None
+    elif m.get("waveform") == APPC_WAVEFORM:
+        appc_mode = re.fullmatch(r"C(3200|4800|6400|8000|9600|12800)(US|VS|S|M|L|VL)",
+                                 str(m.get("mode")))
+        if appc_mode and int(appc_mode[1]) == rate and (rate != 12800 or appc_mode[2] == "US"):
+            mode, il = appc_mode[0], appc_mode[2]
+    elif m.get("waveform") == "110A" and mode in ("600S", "1200S"):
+        preamble_mode = mode[:-1] + "H"
+        if m.get("mode") == preamble_mode:
+            mode = preamble_mode
     return {"seq": seq, "boot": boot, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data),
             "service": service, "channel": channel, "radio": radio,
             "waveform": m.get("waveform") if isinstance(m.get("waveform"), str) else None,
@@ -932,6 +967,8 @@ def check_store_conf(pdir, conf):
         raise Refused("recorded-decode-worker must be yes or no")
     if worker == "yes" and (conf.get("events", "yes") != "yes" or rx_events is None):
         raise Refused("recorded-decode-worker needs the RX event writer")
+    if not re.fullmatch(r"[a-z0-9_-]*(?:[ ,]+[a-z0-9_-]+)*", conf.get("recorded-decode-services", "").strip()):
+        raise Refused("recorded-decode-services must be service names (lower case, digits, _ and -) separated by spaces or commas")
     s = conf.get("store") or DEFAULTS["store"]
     if not os.path.isabs(s) or os.path.realpath(s) == "/":
         raise Refused("store must be an absolute path, and not /")
@@ -1305,9 +1342,13 @@ def already_on_store(d, names, dd, dev):
 
 
 def worker_eligible(conf, tables, side):
+    """A closed recording goes to the worker when its service's table allows the overflow engine, or the service is
+    named in recorded-decode-services (the station's own opt-in, for a table that keeps its scan windows local)."""
     table = tables.get(side.get("service"), {})
+    named = re.split(r"[ ,]+", conf.get("recorded-decode-services", "").strip())
     return (conf.get("recorded-decode-worker") == "yes" and conf.get("decode", "yes") == "yes"
-            and side.get("closed") is True and table.get("receive", {}).get("overflow_engine") is True)
+            and side.get("closed") is True
+            and (table.get("receive", {}).get("overflow_engine") is True or side.get("service") in named))
 
 
 def prepare_recorded_decode(base, side, fallback):
@@ -1821,6 +1862,12 @@ def channel_refusal(target, chans, tables):
 
 
 GUARD_TIMEOUT_S = 1.0  # gale-key answers status within 200 ms, even during a key
+GUARD_SILENT = "gale-key not answering"
+# A tune deferred because gale-key did not answer (it is restarting, or not yet up) is asked again this often, each time
+# by the same one question; a tune deferred because gale-key said "keyed" still waits for the next scheduled tune point.
+# Choice 6, 2026-12-10: gale-rx and then gale-key were restarted, the park tune met the stopping gale-key, and the
+# radio stayed untuned (status radioChannel null) for 30 minutes, until T3's setup check failed on it.
+GUARD_RETRY_S = 2.0
 
 
 def keyer_guard(path):
@@ -1843,9 +1890,9 @@ def keyer_guard(path):
                 buf += chunk
         r = json.loads(buf.split(b"\n", 1)[0])
     except (OSError, ValueError):
-        return "gale-key not answering"
+        return GUARD_SILENT
     if not isinstance(r, dict) or r.get("ok") is not True or not isinstance(r.get("keyed"), bool):
-        return "gale-key not answering"
+        return GUARD_SILENT
     return "tune deferred: keyed" if r["keyed"] else None
 
 
@@ -1881,6 +1928,7 @@ CLEAR_STEP = "dummy_load_clear"
 # ALE ANSWER (docs/station-controller.md, "Local requests: the steps"): grants ale, as DUMMY LOAD confirms
 # the dummy load. Its prepare is gale-key's standing prepare of ale for the service; its act, the grant.
 ALE_STEP = "ale_answer"
+GRANTS_POLL_S = 2.0  # how often gale-rx reads gale-key's grants (poll_grants)
 # A radio head keys an ALE answer in time only over the held-open ssh connection (Alex, 2026-12-01; docs/
 # station-controller.md, "ALE on a radio head: the timing").
 UNIT_ALE_UNHELD = ("draws-ssh-hold is not yes in gale-rx.conf: without the held-open connection the 857Draws "
@@ -2300,8 +2348,7 @@ class BurstError(Exception):
 
 
 def build_burst_110a(updu, wav, conf):
-    """gale-tx --waveform 110a --mode <waveform-mode> on the U_PDU's bytes, with m110a_tx_file as
-    its backend, into wav. Raises BurstError."""
+    """Render the U_PDU with gale-tx into wav. Raises BurstError."""
     d, name = os.path.split(wav)
     payload = os.path.join(d, "." + name[:-4] + ".bin")
     try:
@@ -2309,9 +2356,12 @@ def build_burst_110a(updu, wav, conf):
         with os.fdopen(fd, "wb") as f:
             f.write(updu)
         try:
-            args = [sys.executable, "-I", conf["gale-tx"], "--waveform", "110a",
-                    "--mode", conf["waveform-mode"], "--in", payload, "--out", wav]
-            if gale_voice is not None and gale_voice.melpe_mode_profile(conf["waveform-mode"]):
+            mode = conf["waveform-mode"]
+            waveform = ("110b-appc" if mode.startswith("C") else
+                        "110d" if re.fullmatch(r"D[0-9]+[USML]", mode) else "110a")
+            args = [sys.executable, "-I", conf["gale-tx"], "--waveform", waveform,
+                    "--mode", mode, "--in", payload, "--out", wav]
+            if gale_voice is not None and gale_voice.melpe_mode_profile(mode):
                 args.append("--digital-voice")
             p = subprocess.run(args, capture_output=True, text=True, timeout=BURST_TIMEOUT_S)
         except subprocess.TimeoutExpired:
@@ -2935,6 +2985,8 @@ class Runner:
         self.cat = None
         self.cat_next = 0.0
         self.cat_stopped = False  # CAT-DESYNC: no CAT until a restart
+        self.frontend_state = None  # "set" once the front-end set held (issue #116)
+        self.frontend_next = 0.0
         # A radio head (the 857Draws unit): a send that may have gone out stops every send to it
         # until a restart (draws-send's README: never retried; a person checks the radio first).
         self.unit_halt = None
@@ -3000,6 +3052,7 @@ class Runner:
         self.grants = {}  # service: the standing modes gale-key granted it, as the grant and revoke replies say
         self.key_cap = None
         self.key_cap_due = 0.0
+        self.grants_due = 0.0  # when gale-key's grants are next read (poll_grants)
         self.cue = None      # a call to this station heard on the scanner, while the transceiver is on its channel
         self.cue_last = []   # the last cues and what became of each, newest first (status.scan_cue.last)
         self.sis = None  # the SIS server (tools/sis.py), once open_sis has run
@@ -3013,6 +3066,7 @@ class Runner:
         self.step = None  # the step on the screen this controller holds a claim for (req_step_prepare)
         self.lock = threading.Lock()
         self.seq = 0
+        self.guard_retry_next = 0.0  # monotonic time of the next question to a gale-key that did not answer
         self.sched_deferred = None  # why a schedule tune point fell during a claim, until it is applied
         self.at = None  # where the FT-897D is: {"channel", "service", "since", "source", "mode"}, or None
         self.park_override_logged = False
@@ -3035,6 +3089,12 @@ class Runner:
         self.names_info, self.names_why = None, "names-file is not set"
         self.load_tables()
         self.scan = scan_driver.ScanDriver(self) if scan_driver is not None else None
+        self.audio = None
+        if audio_setup is not None:
+            self.audio = audio_setup.AudioSetup(
+                pdir, conf, radios=lambda: self.radios, cat_radio=self.cat_radio, unit=self.unit,
+                head=self.unit_driver, keyed=self.radio_keyed, proc=audio_proc(),
+                amixer=(os.environ.get("GALE_RX_AMIXER") if FAKES else None), log=self.log)
         if self.scan is not None:
             self.scan.load_on()
         self.reload(force=True)
@@ -3304,7 +3364,9 @@ class Runner:
         # guard is draws-setfreq's own, on the Pi (the transmit lock, exit 6, and the PTT line, exit 7).
         guard = None if unit else keyer_guard(self.conf.get("gale-key-socket") or "/run/gale-key/key.sock")
         if guard:
-            self.log("tune-deferred", kind=target["kind"], why=guard)
+            if not (guard == GUARD_SILENT and (self.tune_result or {}).get("deferred") == GUARD_SILENT):  # logged once per silence
+                self.log("tune-deferred", kind=target["kind"], why=guard)
+            self.guard_retry_next = time.monotonic() + GUARD_RETRY_S
             return {"set": False, "deferred": guard}
         if not self.cat_open(time.monotonic()):
             return {"set": False, "why": "CAT port not open"}
@@ -3355,6 +3417,9 @@ class Runner:
         claim once no claim holds the radio (send sequence, step 10). One deferred by gale-key's
         keyed guard waits for the next tune point."""
         r = self.tune_result or {}
+        if r.get("deferred") == GUARD_SILENT:
+            return (not self.claims and target.get("hz") is not None and not self.cat_stopped
+                    and time.monotonic() >= self.guard_retry_next)
         if r.get("claimed"):
             return not self.claims and target.get("hz") is not None and not self.cat_stopped
         return (r.get("set") is False and "refused" not in r and "deferred" not in r and target.get("hz") is not None
@@ -3839,14 +3904,27 @@ class Runner:
         if not isinstance(req, dict):
             return {"ok": False, "reason": "a request is one JSON object on one line", "error": "unknown request"}
         handlers = {"radio": self.req_radio, "rx_status": self.req_rx_status, "eeprom_read": self.req_eeprom_read,
+                    "frontend": self.req_frontend, "tx_read": self.req_tx_read,
                     "status": self.req_status, "cpu_activity": self.req_cpu_activity, "claim": self.req_claim,
                     "release": self.req_release, "tune": self.req_tune, "prepare": self.req_prepare,
                     "grant": self.req_keyer, "revoke": self.req_keyer,
                     "channels": self.req_channels, "channels_reload": self.req_channels_reload, "steps": self.req_steps,
+                    "ale_lqa_channel": self.req_ale_lqa_channel,
                     "step_prepare": self.req_step_prepare, "step": self.req_step, "step_cancel": self.req_step_cancel}
         if req.get("cmd") == "voice_audio":
             why = self.step_peer_refusal(conn, "voice audio requests")
             return {"ok": False, "reason": why} if why else self.req_voice_audio(req)
+        if req.get("cmd") == "audio":
+            if self.audio is None:
+                return {"ok": False, "reason": "tools/audio_setup.py is not installed", "error": "unknown request"}
+            return ("thread", self.audio.status)
+        if req.get("cmd") == "audio_set":
+            why = self.step_peer_refusal(conn, "audio level changes")
+            if why:
+                return {"ok": False, "reason": why}
+            if self.audio is None:
+                return {"ok": False, "reason": "tools/audio_setup.py is not installed", "error": "unknown request"}
+            return ("thread", lambda: self.audio.set(req))
         if req.get("cmd") == "sis_payload_mode":
             why = self.step_peer_refusal(conn, "payload mode metadata")
             return {"ok": False, "reason": why} if why else self.req_sis_payload_mode(req, conn)
@@ -3858,6 +3936,7 @@ class Runner:
             for c in ("scan_status", "scan_hold", "scan_release", "scan_record", "scan_trim", "scan_identity"):
                 handlers[c] = self.req_scan
         handlers["services_on"] = self.req_services_on
+        handlers["arq_tx_mode"] = self.req_arq_tx_mode
         handlers["arq_test_drop"] = self.req_arq_test_drop
         if FAKES:  # the T1 stand only: a burst of D_PDUs heard on the air, as a third station would send it
             handlers["arq_air_inject"] = self.req_arq_air_inject
@@ -4040,6 +4119,11 @@ class Runner:
             return services.service_of(req, "gale-rx")
         except services.ServiceError as e:
             raise Refused(str(e))
+
+    def radio_keyed(self, name):
+        """True while a claim on the radio is keyed."""
+        held = self.claims.get(name)
+        return bool(held and held.get("keyed"))
 
     def cat_radio(self):
         """The radio table's name for the radio the receive schedule drives by CAT, or None."""
@@ -4375,7 +4459,8 @@ class Runner:
                     and isinstance(claim, str)):
                 ready = self.ale.rlsu_ready(frame, claim)
                 listen = self.ale.rlsu_listen(frame)  # what the traffic listen read, for gale-key's refusal
-            return {"ok": ready is not None, "ready": ready, "listen": listen}
+            busy = bool(ready) and self.ale.rlsu_busy(frame)  # the listen read occupied: CONTINUE, NO_TRAF_CHAN
+            return {"ok": ready is not None, "ready": ready, "listen": listen, "busy": busy}
         if self.unit():
             why = "the radio is the 857Draws unit: it keys itself through draws-send, and no gale-key asks for it"
             return {"ok": False, "reason": why, "error": why}
@@ -4455,6 +4540,83 @@ class Runner:
                 return no(f"CAT read failed at {a:04X}: {e}")
             out.append({"addr": f"{a:04X}", "bytes": b.hex().upper()})
         return {"ok": True, "radio": self.cat_radio(), "reads": out, "at": utc_text(self.clock.now())}
+
+    def frontend_run(self, check=False):
+        """The front-end set (issue #116, tools/frontend_set.py) on the radio the controller drives: read, set what
+        differs by BC (only the front-end bits, the neighbour byte kept), read again. A dict, never a dial:
+        {"ok": True, ...} or {"ok": False, "code": "read" | "refused" | "not-applied", "reason": ...}. It runs in
+        this loop, so it never meets another CAT exchange, and not while a frame is ordered or keyed."""
+        def no(code, why):
+            return {"ok": False, "code": code, "reason": why, "error": why}
+        if self.cat is None or self.cat_stopped:
+            return no("read", "CAT is not open" + (" (stopped after CAT-DESYNC)" if self.cat_stopped else ""))
+        if self.frame_busy():
+            return no("refused", "a frame is ordered or keyed: the front end is not touched")
+        if self.unit():
+            rw = frontend_set.Unit(self.cat)
+        elif getattr(self.cat, "offers_frontend_set", False):
+            rw = frontend_set.Cat(self.cat)
+        else:
+            return no("refused", "the radio's CAT driver offers no front-end set (an FT-857 or FT-897 only)")
+        try:
+            res = frontend_set.apply(rw, check=check)
+        except frontend_set.ReadFailed as e:
+            return no("read", str(e))
+        except Refused as e:
+            return no("refused", str(e))
+        except frontend_set.NotApplied as e:
+            return no("not-applied", str(e))
+        except (CatError, OSError) as e:
+            return no("read", f"{type(e).__name__}: {e}")
+        res["radio"] = self.cat_radio()
+        res["at"] = utc_text(self.clock.now())
+        return res
+
+    def req_frontend(self, req):
+        """Read, set and read again the radio's front end (IPO, ATT, NB, AGC on; issue #116, Alex 2026-12-03: "Read,
+        and set by BC"). {"cmd":"frontend"} sets; {"cmd":"frontend","check":true} reads and says what it would write."""
+        res = self.frontend_run(check=req.get("check") is True)
+        if res.get("ok") and not req.get("check"):
+            self.frontend_state = "set"
+        if not res.get("ok"):
+            self.log("frontend", ok=False, code=res.get("code"), error=res.get("reason"))
+        elif res.get("written"):
+            self.log("frontend", ok=True, written=[w["addr"] for w in res["written"]])
+        return res
+
+    def frontend_start(self, mono):
+        """At start, once the radio's CAT is open: set the front end (issue #116). A failure is logged and tried again
+        every FRONTEND_RETRY_S; it never stops the schedule, since the legs and --fresh/T2 read the answer and fail
+        on it (exit 2 for a read that failed)."""
+        if (self.cat is None or self.frontend_state == "set" or mono < self.frontend_next
+                or self.conf.get("frontend-set") != "yes"):
+            return
+        self.frontend_next = mono + FRONTEND_RETRY_S
+        res = self.req_frontend({})
+        if not res.get("ok") and res.get("code") == "refused" and "offers no front-end set" in str(res.get("reason")):
+            self.frontend_state = "set"  # a radio with no set: nothing to try again
+
+    def req_tx_read(self, req):
+        """Read only: one read each of opcode 10 (TX keyed state), F7 (TX status) and BD (TX metering)
+        of the radio the controller drives by CAT, for the characterisation of issue #88
+        (docs/yaesu-cat-undocumented.md, "Opcode 10 and BD on the FT-897D"). The FT-857 and FT-897
+        only. It runs in this loop, as rx_status does, so it never meets another CAT exchange. It
+        answers each reply as hex with its decode, and never a dial. It keys, tunes and drops
+        nothing; a failed read is answered as a refusal, and poll_status's next read handles the port.
+        BE is in no allow-list, BC only at the front end's addresses, and BD is a literal in tools/radio_drivers.py."""
+        def no(why):
+            return {"ok": False, "reason": why, "error": why}
+        if self.unit():
+            return no("the radio is the 857Draws unit: it offers no TX read")
+        if self.cat is None or self.cat_stopped:
+            return no("CAT is not open" + (" (stopped after CAT-DESYNC)" if self.cat_stopped else ""))
+        if not getattr(self.cat, "offers_tx_meter", False):
+            return no("the radio's CAT driver offers no TX read (an FT-857 or FT-897 only)")
+        try:
+            r = self.cat.read_tx_probe()
+        except (CatError, Refused) as e:
+            return no(f"CAT read failed: {e}")
+        return {"ok": True, "radio": self.cat_radio(), **r, "at": utc_text(self.clock.now())}
 
     def req_scan(self, req):
         """The scanner's work (docs/station-controller.md, "The scanner"): scan_status at once, and
@@ -4591,6 +4753,28 @@ class Runner:
         self.grant()
         return c
 
+    def req_ale_lqa_channel(self, req):
+        """Resolve an eligible label before the operator's ALE confirmation. Read only."""
+        table = self.service_table(req)
+        svc, peer = table["service"], req.get("to")
+        if self.ale is None or not self.ale.lqa_max_age():
+            raise Refused("LQA channel selection is not enabled")
+        why = self.ale.claim_refusal(svc, "operator", peer)
+        if why:
+            raise Refused(why)
+        radio = self.ale.radio()[0]
+        c = {"service": svc, "to": peer, "radio": radio, "kind": "operator"}
+        ranked = self.ale.lqa_channel(c, table)
+        label = ranked or self.send_channel(svc)
+        row, why = self.channel_of(svc, label)
+        if why is None and self.pick_radio(row)[0] != radio:
+            why = "the ALE radio cannot key this channel"
+        if why is None:
+            why = self.table_refusal(table, row, self.ale.control(c))
+        if why:
+            raise Refused(why)
+        return {"ok": True, "channel": label, "ranked": ranked is not None}
+
     def req_claim(self, req):
         """Link control (D.4.2.8.1): a claim on the radio at the service's priority."""
         table = self.service_table(req)
@@ -4624,11 +4808,19 @@ class Runner:
                 raise Refused("follow_on requires an AQC ALE peer and a data or voice role")
             if kind == "automatic" and follow_on_role == "voice":
                 raise Refused("automatic voice follow-on is unavailable")
+        lqa_poll = req.get("lqa_poll", False)
+        if type(lqa_poll) is not bool:
+            raise Refused("lqa_poll is true or false")
+        if lqa_poll and (kind != "operator" or not req.get("to") or
+                         self.ale is None or not self.ale.lqa_poll_enabled()):
+            raise Refused("an LQA poll requires an operator's ALE claim with polling enabled")
         owner = req.get("owner") if _text(req.get("owner")) else "core"
         c = self.add_claim(radio, owner[:32], svc, kind, table["priority"][PRIORITY_COLUMN[kind]], float(hold), True,
                            channel=row["label"] if row else None, to=req.get("to"))
         if follow_on_role is not None:
             c["follow_on_role"] = follow_on_role
+        if lqa_poll:
+            c["lqa_poll"] = True
         self.log("claim", kind=kind, ok=c["granted"])
         out = {"ok": True, "claim": c["claim"], "granted": c["granted"], "radio": radio,
                "linked": self.ale.claim_linked(c) if self.ale is not None else []}
@@ -5911,7 +6103,7 @@ class Runner:
             sample = m.get("carrier_sample_utc")
             if self.own_transmission(radio, {"carrier_sample_utc": sample, "last_data_sample_utc": sample}, keyed):
                 return
-        arq.live_carrier(radio, active)
+        arq.live_carrier(radio, active, failed=m.get("failed") is True, rate=m.get("rate"))
 
     def new_heard(self):
         """status.heard starts empty at each start, seq counts from 1 again, and boot is new: an
@@ -6081,9 +6273,12 @@ class Runner:
                 "sha256": digest[:16], "lag_s": lag}
         verdict = m.get("modem_verdict")
         if verdict is not None and verdict != "accepted":
-            if verdict not in ("quality-rejected", "decode-failed", "aborted", "missing-verdict"):
+            if verdict not in ("quality-rejected", "decode-failed", "aborted", "missing-verdict", "no-eom"):
                 verdict = "unknown"
             why = f"live modem did not verify the burst ({verdict})"
+            arq = getattr(self, "arq", None)
+            if arq is not None and verdict in ("quality-rejected", "decode-failed"):
+                arq.live_carrier(radio, False, failed=True, rate=m.get("rate"))
             self.log("live-burst", ok=False, why=why, **info)
             return False, why
         if radio in self.radios and data:
@@ -6103,8 +6298,8 @@ class Runner:
                 # it up: MIL-STD-188-141B A.5.5.3.5.2, "If no voice, data, or control traffic is sent or received
                 # by a station within ... Twa". ale-link is told (ACTIVITY), so its Twa starts over.
                 self.ale.heard(svc)
-            took = not keyed and getattr(self, "arq", None) is not None and \
-                self.arq.heard_burst(radio, data, m.get("carrier_sample_utc"))
+            took = not keyed and m.get("waveform") not in ("110D", APPC_WAVEFORM) and getattr(self, "arq", None) is not None and \
+                self.arq.heard_burst(radio, data, m.get("carrier_sample_utc"), m.get("rate"), m.get("quality_db"))
             if took == "withheld":
                 # the 5066 sync, and no D_PDU deframes: never to the core, and said so (issue #96)
                 self.log("live-burst", ok=False, service=svc, to="withheld", why=arq_ctl.WITHHELD_WHY, **info)
@@ -6217,6 +6412,13 @@ class Runner:
         path, why = self.core_cgroup()
         with self.lock:
             self.done.append(("cgroup", None, path is not None, path, why))
+
+    def req_arq_tx_mode(self, req):
+        """Set the 5066 radio transmit override in memory. An empty mode restores the configuration."""
+        if self.arq is None:
+            return {"ok": False, "reason": "tools/arq_ctl.py is not installed"}
+        ok, why = self.arq.set_tx_mode(req.get("mode"))
+        return {"ok": ok, **({"tx_mode": self.arq.tx_mode_view()} if ok else {"reason": why})}
 
     def req_arq_test_drop(self, req):
         """The 5066 test drop, set by choice 6 for its ARQ leg and cleared after it (tools/arq_ctl.py): in memory, so a
@@ -6578,6 +6780,16 @@ class Runner:
                 e["why"] = (f"the radio is claimed by a {held['service']} {held['kind']} claim "
                             f"(priority {held['priority']})")
 
+    def poll_grants(self, mono):
+        """Read gale-key's grants every GRANTS_POLL_S. gale-key ends a grant by itself (the core does not answer, EMCON,
+        a cap), and no reply carries that to the controller: the steps' ALE ANSWER row and the status said
+        granted for a grant gale-key had revoked, and the station refused its answer frames. A radio head holds
+        its own grants, so it asks nothing."""
+        if mono < self.grants_due or self.unit():
+            return
+        self.grants_due = mono + GRANTS_POLL_S
+        threading.Thread(target=self.ask_thread, args=("grants", None, {"cmd": "status"}, 5.0), daemon=True).start()
+
     def poll_controller(self, mono):
         """Each pass of the loop: what the gale-key and burst threads finished, claims held past
         hold_s (never a claim that holds an ALE link), sends that waited too long, the line, and the send sequence for each send whose
@@ -6802,7 +7014,7 @@ class Runner:
         k = table["keying"]
         if seconds is None:
             return "the burst's length could not be read: not sent"
-        if k.get("max_key_s") is not None and seconds > k["max_key_s"]:
+        if (self.conf or {}).get("max-key-s") != "off" and k.get("max_key_s") is not None and seconds > k["max_key_s"]:
             return f"the burst is {seconds:.1f} s, over the {table['service']} table's max_key_s ({k['max_key_s']} s)"
         if (unit_keys_per_hour(self.conf, table) is not None
                 and unit_keys_used(self.unit_key_times(), table["service"]) >= k["keys_per_hour"]):
@@ -7530,6 +7742,8 @@ class Runner:
         self.open_control()
         self.open_sis()
         self.open_live()
+        if self.audio is not None:  # the held audio levels are set again (a thread: a radio head's card is read over ssh)
+            threading.Thread(target=self.audio.restore, daemon=True).start()
         if self.scan is not None and self.conf.get("control-socket"):
             threading.Thread(target=self.scan.poll_thread, daemon=True).start()
             threading.Thread(target=self.scan.cue_thread, daemon=True).start()
@@ -7548,12 +7762,14 @@ class Runner:
                     threading.Thread(target=self.ask_thread,
                                      args=("key-room", None, {"cmd": "key_room"}, GUARD_TIMEOUT_S),
                                      daemon=True).start()
+            self.poll_grants(mono)
             self.poll_refresh(mono)
             if mono - last_reload > 60:
                 last_reload = mono
                 self.reload()
             if self.cat is None:
                 self.cat_open(mono)
+            self.frontend_start(mono)
             for name in self.others:  # the other CAT radios: opened, and nothing set until a claim
                 self.other_open(name, mono)
             self.poll_cues(mono)
@@ -8571,7 +8787,8 @@ def _start_passes(conf, kind, wav8, run_ale, passes):
         runs += [("hard", [ale, *offs, wav8], None), ("soft", [ale, "--soft", *offs, wav8], None)]
     m110d = bin_path(conf, "m110d_rx")
     if os.access(m110d, os.X_OK):
-        runs.append(("m110d", [m110d, "--stream"], wav8))
+        opts = ["--phase-retry"] if conf.get("m110d-phase-retry") else []
+        runs.append(("m110d", [m110d, "--stream", *opts], wav8))
     appc = bin_path(conf, "appc_rx")
     if os.access(appc, os.X_OK) and wav_seconds(wav8) <= float(conf["appc-piece-s"]):  # longer: in pieces
         pd = wav8 + APPC_DIR_SUFFIX
@@ -8630,6 +8847,7 @@ def _decode_all(flac48, wav8, conf, run_ale, res, side, overruns, payloads, pass
             if not cands or t - cands[-1][0] >= 1.0:
                 cands.append((t, src, e))
         offsets = [float(v) for v in conf["m110a-offsets"].split(",") if v.strip()]
+        offset_jobs = int(conf.get("m110a-offset-jobs", 1))
         max_s = float(conf["m110a-max-message-s"])
         decoded_until = -1.0
         checked = {}  # the content check's run per copy and offset, shared by the copy's messages
@@ -8644,14 +8862,14 @@ def _decode_all(flac48, wav8, conf, run_ale, res, side, overruns, payloads, pass
                 continue
             full = min(len(x) / sr, t + max_s)
             end = cut_end(t, spans, max_s, len(x) / sr)
-            best = decode_cut(mc, rx, x, sr, a0, end, offsets)
+            best = decode_cut(mc, rx, x, sr, a0, end, offsets, offset_jobs)
             recut = end < full and best and not complete(best, end)
             if recut:
                 # m110a_rx saw 110A in the shorter copy but did not decode it whole: the copy may
                 # have cut the message short, so the full copy decides. A copy in which it saw
                 # nothing at any offset is not cut again: the full copy starts on the same samples.
                 end = full
-                best = decode_cut(mc, rx, x, sr, a0, end, offsets)
+                best = decode_cut(mc, rx, x, sr, a0, end, offsets, offset_jobs)
             if best is None:
                 silent.append((a0, end))
             span_end = max([t_end] + [m.get("end_s", t) for m in best or []])
@@ -8790,12 +9008,12 @@ def in_silent_copy(t, a0, silent):
     return any(s0 <= a0 and t + SILENT_GUARD_S <= s1 for s0, s1 in silent)
 
 
-def decode_cut(mc, rx, x, sr, a0, end, offsets):
+def decode_cut(mc, rx, x, sr, a0, end, offsets, offset_jobs=1):
     """m110a_rx over the copy [a0, end) s with the offset search: the first offset's successes, else
     the first offset's messages, else None. Times are in the recording's seconds."""
     piece = x[int(a0 * sr):int(end * sr)]
-    best = None
-    for off in offsets:
+
+    def run_offset(off):
         _, text = mc.run_rx(rx, piece, sr, off)
         ms = mc.parse(text)
         for m in ms:
@@ -8803,11 +9021,21 @@ def decode_cut(mc, rx, x, sr, a0, end, offsets):
                 if k in m:
                     m[k] = round(m[k] + a0, 3)
             m["offset_hz"] = off
-        good = [m for m in ms if m.get("success")]
-        if good:
-            return good
-        if best is None and ms:
-            best = ms
+        return ms
+
+    best = None
+    offsets = iter(offsets)
+    jobs = max(1, offset_jobs)
+    with (ThreadPoolExecutor(max_workers=jobs) if jobs > 1 else nullcontext()) as pool:
+        run_batch = pool.map if pool else map
+        # Submit only one batch ahead of the decision; map yields in offset order.
+        while batch := list(islice(offsets, jobs)):
+            for ms in run_batch(run_offset, batch):
+                good = [m for m in ms if m.get("success")]
+                if good:
+                    return good
+                if best is None and ms:
+                    best = ms
     return best
 
 
@@ -9032,6 +9260,12 @@ PTT_GROUP = "gale-ptt"  # /dev/scu17-ptt's group (gale-key's ports rule): never 
 AUDIO_GROUP = "scu17-audio"
 WP_SYSTEM_RULE = "/etc/wireplumber/main.lua.d/51-greybeard-scu17-off.lua"
 SESSION_AUDIO = ("wireplumber", "pipewire", "pipewire-pulse", "pulseaudio", "chromium", "chrome", "firefox")
+
+
+def audio_proc():
+    """The tree holding asound/ for the audio setup: /proc; under --test-fakes the one above the test's GALE_RX_ASOUND."""
+    fake = os.environ.get("GALE_RX_ASOUND") if FAKES else None
+    return os.path.dirname(fake.rstrip("/")) if fake else "/proc"
 
 
 def proc_root():
@@ -9569,6 +9803,10 @@ def main(argv=None):
         return EXIT_OK
     try:
         # The safety checks first, before any other check reads the port (docs/rx-scheduler.md 5a).
+        if conf["s5066-tx-mode"]:
+            why = arq_ctl.tx_mode_error(conf["s5066-tx-mode"]) if arq_ctl is not None else "tools/arq_ctl.py is not installed"
+            if why:
+                raise Refused(f"s5066-tx-mode: {why}")
         if conf["preflight"] not in ("yes", "no"):
             raise Refused("preflight must be yes or no")
         if conf["tuner-via-core"] not in ("yes", "no"):

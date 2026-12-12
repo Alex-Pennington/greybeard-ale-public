@@ -38,6 +38,16 @@ describe('the core contract', () => {
     expect(conform('get', { ok: true, store_mode: 'real', messages: [m], reception: { report: 'none' } })).toEqual([]);
   });
 
+  it("takes a capture's reception with no service: null, as the core writes it (choice 6, 2026-12-09)", () => {
+    const m = { id: 'DEC-1', direction: 'in', from: 'UNKNOWN', to: 'UNKNOWN', prec: 'R', precedence: 'ROUTINE', state: 'unverified',
+      attempts: 0, sends: 0, service: '', world: '', created_at: 1, updated_at: 1, body: '', receipt_for: '' };
+    const reception = { report: 'capture', service: null, channel: null, radio: 'rsp2', waveform: '110A', mode: '600S', rate_bps: 600,
+      interleave: 'S', quality_db: 14.4, start_utc: '2026-12-09T09:13:04.189Z', end_utc: '2026-12-09T09:13:11.689Z' };
+    expect(conform('get', { ok: true, store_mode: 'real', messages: [m], reception })).toEqual([]);
+    expect(conform('get', { ok: true, store_mode: 'real', messages: [m], reception: { ...reception, service: 7 } })
+      .some((e) => e.startsWith('get.reception.service:'))).toBe(true);
+  });
+
   it("the stub's replies have the core's shape, for every reply the contract declares", () => {
     const core = new StubCore();
     const seen = new Set<string>();

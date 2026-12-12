@@ -20,6 +20,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
+import ale_ctl  # noqa: E402
 import arq_ctl as aq  # noqa: E402
 import sis  # noqa: E402
 
@@ -554,12 +555,16 @@ class FakeAppaTx:
     """appa_tx's build_burst, for the radio air with no modem: the transmission's bytes as its 'audio', its length
     at 2400 bit/s, or AppaTxError when told to fail."""
 
+    MODES = aq.appa_tx.MODES
+
     class AppaTxError(Exception):
         pass
 
     def __init__(self):
         self.fail = None
         self.built = []
+        self.modes = []
+        self.seconds = None
 
     def build_burst(self, data, wav, conf):
         if self.fail:
@@ -567,7 +572,8 @@ class FakeAppaTx:
         with open(wav, "wb") as f:
             f.write(data)
         self.built.append(len(data))
-        return types.SimpleNamespace(wav=wav, sha256=hashlib.sha256(data).hexdigest(), seconds=len(data) * 8 / 2400 + 0.4)
+        self.modes.append(conf["appa-tx-burst-mode"])
+        return types.SimpleNamespace(wav=wav, sha256=hashlib.sha256(data).hexdigest(), seconds=self.seconds or len(data) * 8 / 2400 + 0.4)
 
 
 class RadioRunner(FakeRunner):
@@ -617,6 +623,7 @@ class Ether:
     def __init__(self, scale=0.1):
         self.scale = scale
         self.sides = {}      # runner: manager
+        self.quality = {}   # receiving manager -> decoder-reported quality
         self.on_air = []     # (end mono, start wall, runner, n, data)
 
     def key(self, r, n, data, seconds):
@@ -628,7 +635,9 @@ class Ether:
             self.on_air.remove(x)
             _, start, r, n, data = x
             other = next(m for k, m in self.sides.items() if k is not r)
-            other.heard_burst("r1", data, start)
+            sender = self.sides[r]
+            mode = sender.air.busy["entry"].get("mode", "600S")
+            other.heard_burst("r1", data, start, int(mode[:-1]), self.quality.get(other))
             self.sides[r].air.done(n, True, "")
 
 
@@ -753,6 +762,39 @@ class Radio(unittest.TestCase):
         self.assertGreater(clock[0] - last, twa, "the key ended past Twa from the last activity before it")
         self.assertEqual(told[-1], clock[0], "and its key's end starts Twa over again")
 
+    def test_slow_retry_keeps_the_receiving_link_up(self):
+        # 150L: the third DATA was dropped. The quiet wait and the next key together span Twa.
+        self.m.node = object()
+        self.r.conf["arq-test-drop"] = "data3"
+        self.m.link_watch()
+        for fsn in (0, 1, 2):
+            raw = aq.encode(aq.DATA_ONLY, A_ADDR, B_ADDR, fsn=fsn, start=fsn == 0,
+                            segment=spdu_data(13, 13) if not fsn else b"seg")
+            self.m.heard_burst("r1", raw)
+        self.assertEqual(self.m.drops[-1]["fsn"], 2)
+        start = time.monotonic()
+        self.m.live_carrier("r1", True)
+        for step in range(21):
+            now = start + 10.09 + step
+            if now - self.m.activity_at["BB2BBB"] >= ale_ctl.TWA_S:
+                self.r.link_down()
+            self.m.air.poll(now)
+        self.m.heard_burst("r1", raw)
+        self.assertEqual(self.m.rx[-1]["result"], "to the node")
+
+    def test_long_key_keeps_only_its_own_claim_active(self):
+        self.fake.seconds = 2 * ale_ctl.TWA_S
+        self.m.on_transmission([aq.encode(aq.ACK_ONLY, B_ADDR, A_ADDR)])
+        self.wait_built()
+        start = self.m.activity_at["BB2BBB"]
+        self.m.air.poll(start + ale_ctl.TWA_S / 2)
+        self.assertGreater(self.m.activity_at["BB2BBB"], start)
+        self.r.link_up("BB2BBB", "caller", claim="new")
+        self.m.air.poll(start + ale_ctl.TWA_S)
+        self.r.link_up("BB2BBB", "caller")
+        self.m.air.poll(start + self.fake.seconds + 1)
+        self.assertEqual(self.r.ale.proc.sent, ["ACTIVITY BB2BBB"] * 2)
+
     def test_refusals_after_the_gate_tell_the_node_it_was_lost(self):
         for how in ("build", "order", "key"):  # a link ended under it is cancelled, not refused (issue #95)
             with self.subTest(how=how):
@@ -791,6 +833,48 @@ class Radio(unittest.TestCase):
         self.m.air.done(1, True, "")
         self.wait_built()
         self.assertEqual(len(self.r.orders), 2)
+
+    def test_drc_quality_and_failed_carrier_reach_the_node(self):
+        self.r.conf["s5066-drc-enabled"] = "1"
+        raw = aq.encode(aq.ACK_ONLY, A_ADDR, B_ADDR)
+        self.m.heard_burst("r1", raw, rate=600, quality=6.25)
+        good = B_ADDR.to_bytes(4, "big") + b"\x02\x58\x00\x02\x71"
+        self.assertEqual(self.sent, [aq.put_record("C"), aq.put_record("F", raw), aq.put_record("Q", good),
+                                     aq.put_record("c")])
+        self.sent.clear()
+        self.m.node = object()
+        self.m.live_carrier("r1", True)
+        self.m.live_carrier("r1", False, failed=True, rate=600)
+        failed = B_ADDR.to_bytes(4, "big") + b"\x02\x58\x01\x80\x00"
+        self.assertEqual(self.sent, [aq.put_record("C"), aq.put_record("Q", failed), aq.put_record("c")])
+
+    def test_fixed_mode_precedence_on_the_radio(self):
+        raw = aq.encode(aq.ACK_ONLY, B_ADDR, A_ADDR)
+        self.r.conf.update({"waveform-mode": "2400S", "s5066-drc-enabled": "1"})
+        for configured, request, negotiated, expected, source in (
+                ("", "", None, "600S", None),
+                ("", "", "300S", "300S", None),
+                ("600L", "", "300S", "600L", "conf"),
+                ("600L", "150L", "300S", "150L", "request"),
+                ("600L", "", "300S", "600L", "conf")):
+            with self.subTest(expected=expected, source=source):
+                self.r.conf["s5066-tx-mode"] = configured
+                self.assertEqual(self.m.set_tx_mode(request), (True, ""))
+                self.m.on_transmission([raw], mode=negotiated)
+                self.wait_built()
+                self.assertEqual(self.fake.modes[-1], expected)
+                self.assertEqual(self.m.view()["tx_mode"], {"setting": (request or configured) or None, "from": source})
+                self.m.air.done(self.m.air.busy["n"], True, "")
+
+    def test_drc_radio_waits_for_receive_before_building(self):
+        self.m.live_carrier_until = time.monotonic() + 60
+        self.m.on_transmission([aq.encode(aq.ACK_ONLY, B_ADDR, A_ADDR)], mode="300S")
+        self.assertIsNone(self.m.air.busy)
+        self.m.live_carrier_until = None
+        self.m.air.poll(time.monotonic())
+        self.wait_built()
+        self.assertEqual(self.m.tx[-1]["mode"], "300S")
+        self.assertEqual(len(self.r.orders), 1)
 
     def test_heard_d_pdus_go_to_the_node_and_nothing_else_does(self):
         self.m.link_watch()
@@ -1090,18 +1174,22 @@ class RadioPair(unittest.TestCase):
 
     TIMERS = Pair.TIMERS
 
-    def setUp(self):
+    def start_pair(self, drc=False, fixed=""):
         self.root = tempfile.mkdtemp(dir=os.environ.get("TMPDIR"))
         self.addCleanup(shutil.rmtree, self.root)
         self.fake = FakeAppaTx()
         old, aq.appa_tx = aq.appa_tx, self.fake
         self.addCleanup(setattr, aq, "appa_tx", old)
         self.ether = Ether(scale=0.1)
+        timers = dict(self.TIMERS)
+        if drc:
+            timers.update({"s5066-data-rate": "600", "s5066-drc-enabled": "1"})
         mk = lambda name, own, peers: RadioRunner(  # noqa: E731
             os.path.join(self.root, name), own, peers,
-            dict(self.TIMERS, **{"s5066-port": str(free_port()), "s5066-channel-port": str(free_port())}), self.ether)
+            dict(timers, **{"s5066-port": str(free_port()), "s5066-channel-port": str(free_port())}), self.ether)
         self.a = mk("har", A_ADDR, {"BB2BBB": B_ADDR})
         self.b = mk("gangleri", B_ADDR, {"AA1AAA": A_ADDR})
+        self.a.conf["s5066-tx-mode"] = fixed
         self.ma, self.mb = aq.Manager(self.a), aq.Manager(self.b)
         self.ether.sides = {self.a: self.ma, self.b: self.mb}
         self.addCleanup(self.ma.stop_all)
@@ -1128,7 +1216,52 @@ class RadioPair(unittest.TestCase):
                 return
         self.fail(f"not within {seconds} s: {what}; A tx {list(self.ma.tx)[-4:]}; B tx {list(self.mb.tx)[-4:]}")
 
+    def test_fixed_mode_reaches_an_unconfigured_peer_and_suspends_drc(self):
+        self.start_pair(drc=True, fixed="600L")
+        self.ether.quality[self.mb] = 6.25
+        for n, request, expected in ((1, None, "600L"), (2, "300L", "300L"), (3, "", "600L")):
+            if request is not None:
+                self.assertEqual(self.ma.set_tx_mode(request), (True, ""))
+            first_tx = len(self.ma.tx)
+            payload = f"fixed burst {n}".encode()
+            self.assertIsNone(self.ma.submit(str(n), SVC, "operator", req_of(payload)))
+            self.pump(lambda: len(self.a.sis.answers) == n, 30, f"payload {n} confirmed")
+            self.assertEqual(self.b.indications[-1][1]["updu"], payload)
+            self.assertEqual(self.mb.view()["tx_mode"], {"setting": None, "from": None})
+            sent = list(self.ma.tx)[first_tx:]
+            self.assertTrue(sent)
+            self.assertEqual({e["mode"] for e in sent}, {expected})
+            self.assertFalse(any(f["type"] == "MANAGEMENT" for e in sent for f in e["frames"]))
+
+    def test_runtime_fixed_mode_can_clear_back_to_drc(self):
+        self.start_pair(drc=True)
+        self.assertEqual(self.ma.set_tx_mode("600L"), (True, ""))
+        self.ether.quality[self.mb] = 6.25
+        self.assertIsNone(self.ma.submit("fixed", SVC, "operator", req_of(b"fixed")))
+        self.pump(lambda: self.a.sis.answers, 30, "fixed burst confirmed")
+        self.assertEqual({e["mode"] for e in self.ma.tx}, {"600L"})
+        self.assertEqual(self.ma.set_tx_mode(""), (True, ""))
+        self.assertIsNone(self.ma.submit("adaptive", SVC, "operator", req_of(b"adaptive")))
+        self.pump(lambda: len(self.a.sis.answers) == 2 and
+                  any(e["mode"] == "300S" for e in self.ma.tx), 30, "DRC resumed")
+
+    def test_drc_radio_exchange(self):
+        self.start_pair(drc=True)
+        self.ether.quality[self.mb] = 6.25
+        first, second = b"first at 600S", b"second after DRC"
+        self.assertIsNone(self.ma.submit("first", SVC, "operator", req_of(first)))
+        self.pump(lambda: self.a.sis.answers and any(e.get("mode") == "300S" and e["result"] == "sent"
+                                                    for e in self.ma.tx), 30, "negotiated 300S")
+        self.ether.quality[self.mb] = 8.0
+        self.assertIsNone(self.ma.submit("second", SVC, "operator", req_of(second)))
+        self.pump(lambda: len(self.a.sis.answers) == 2, 30, "second payload confirmed")
+        self.assertEqual([p["updu"] for _, p in self.b.indications], [first, second])
+        self.assertTrue(any(e.get("mode") == "300S" and
+                            any(f["type"].startswith("DATA") for f in e["frames"]) for e in self.ma.tx))
+        self.assertTrue(all(e.get("mode") == "600S" for e in self.mb.tx))
+
     def test_delivered_whole_with_the_dropped_frame_resent_and_the_receipt_by_arq(self):
+        self.start_pair()
         self.b.conf["arq-test-drop"] = "data3"
         msg = os.urandom(700)  # 4 data frames of 200
         self.assertIsNone(self.ma.submit("cid-1", SVC, "operator", req_of(msg)))

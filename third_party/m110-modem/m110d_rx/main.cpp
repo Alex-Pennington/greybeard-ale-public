@@ -140,6 +140,8 @@ int main(int argc, char** argv) {
             return bad ? 1 : 0;
         } else if (a == "-v") {
             opt.verbose = true;
+        } else if (a == "--phase-retry") {
+            opt.phase_retry = true;
         } else if (a == "--stream") {
             stream = true;
         } else if (a == "--max-message") {
@@ -159,7 +161,7 @@ int main(int argc, char** argv) {
     if (stream) return run_stream(opt, max_message_s);
     if (path.empty()) {
         std::fprintf(stderr, "usage: m110d_rx [--pn restart|continuous|auto] [--bpsk-scr-shifts N] "
-                             "[--code d9|alt|auto] [-v] <file.wav | ->\n"
+                             "[--code d9|alt|auto] [--phase-retry] [-v] <file.wav | ->\n"
                              "       m110d_rx [options] --stream [--max-message S] < feed.wav\n");
         return 2;
     }

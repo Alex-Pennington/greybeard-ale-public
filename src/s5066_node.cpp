@@ -231,6 +231,10 @@ Config load_config(const char* path) {
             c.peers.insert(a);
         } else if (key == "data_rate") {
             c.dts.data_rate_bps = unsigned(integer(1, 100000000));
+        } else if (key == "drc_enabled") {
+            c.dts.drc_enabled = integer(0, 1) == 1;
+        } else if (key == "drc_retries") {
+            c.dts.drc_retries = unsigned(integer(0, 100));
         } else if (key == "max_segment") {
             c.dts.max_segment = size_t(integer(1, long(dts::MAX_SEGMENT)));
         } else if (key == "max_window") {
@@ -294,6 +298,8 @@ Config load_config(const char* path) {
     if (!c.have_address) die("%s: no address", path);
     if (c.have_channel && c.have_modem) die("%s: channel and modem are two back ends: give one", path);
     if (c.link_records && (c.have_modem || c.have_ale)) die("%s: link_records needs the channel back end, without ale", path);
+    if (c.dts.drc_enabled && (!c.link_records || c.dts.data_rate_bps != 600))
+        die("%s: DRC needs the radio controller interface and data_rate = 600", path);
     if (c.have_modem) {
         c.channel = c.modem;  // one link, either kind
         c.have_channel = true;
@@ -846,7 +852,13 @@ private:
                 }
                 if (g_verbose) logf("channel <- transmission of %zu D_PDUs, %zu bytes", frames.size(), p.size());
                 if (cfg_.have_ale) ale_tx_activity(now);
-                put_record(cout_, 'T', p);
+                if (cfg_.dts.drc_enabled) {
+                    const auto [rate, long_il] = dts_.dts().transmit_mode();
+                    p.insert(p.begin(), {uint8_t(rate >> 8), uint8_t(rate), uint8_t(long_il)});
+                    put_record(cout_, 'M', p); // Local mode and T payload, in the same record.
+                } else {
+                    put_record(cout_, 'T', p);
+                }
                 channel_writable();
             }
         }
@@ -1021,6 +1033,21 @@ private:
                 rx_.reset();  // a partial D_PDU cannot be completed now
                 dts_.on_carrier(false, now);
                 carrier_off_at_ = now;
+            } else if (type == 'X' && cfg_.link_records && len == 3) {
+                // Local controller's fixed 110A transmit mode. A zero rate clears it.
+                const unsigned rate = unsigned(cin_[5]) << 8 | cin_[6];
+                if (cin_[7] <= 1 && (rate == 0 || std::find(s::drc::rates.begin(), s::drc::rates.end(), rate) != s::drc::rates.end()))
+                    dts_.set_fixed_tx_mode(rate, cin_[7] != 0, now);
+            } else if (type == 'Q' && cfg_.dts.drc_enabled && len == 9) {
+                // Local radio-controller observation: peer, decoded bit rate,
+                // failure flag, and signed quality in hundredths of a dB.
+                const auto* p = cin_.data() + 5;
+                const uint32_t peer = uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+                const unsigned rate = unsigned(p[4]) << 8 | p[5];
+                const int quality = int(p[7]) << 8 | p[8];
+                dts_.burst_quality(peer, rate,
+                    quality == 32768 ? std::nullopt : std::optional<double>((quality < 32768 ? quality : quality - 65536) / 100.0),
+                    p[6] != 0);
             } else if (type == 'D') {
                 dts_.on_tx_done(now);
             } else if ((type == 'L' || type == 'B') && cfg_.link_records && len == 4) {

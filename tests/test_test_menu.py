@@ -8,11 +8,14 @@ No station and no ssh: the menu runs from a clone of a bare "saga" repository ma
 a fake deploy_station.sh and a fake tools/fresh_station.py; a fake ssh is first on PATH. No fake reaches
 anything; each only records what it was asked.
 """
+import contextlib
 import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -60,7 +63,7 @@ sys.exit(int(os.environ.get("VOICE_RC") or 0))
 FAKE_STEP = """# fake __NAME___leg.py: record the call; print __UP___OUT; exit with __UP___RC
 import os, sys
 with open(os.environ["CALLS"], "a") as fh:
-    fh.write("__NAME__ " + " ".join(sys.argv[1:]) + "\\n")
+    fh.write("__NAME__ " + " ".join("N" if a.isdigit() else a for a in sys.argv[1:]) + "\\n")   # a number: the word label step's age
 if os.environ.get("__UP___OUT"):
     print(os.environ["__UP___OUT"])
 sys.exit(int(os.environ.get("__UP___RC") or 0))
@@ -76,14 +79,54 @@ if os.environ.get(up + "_OUT"):
     print(os.environ[up + "_OUT"])
 sys.exit(int(os.environ.get(up + "_RC") or 0))
 """
+# fake prekey_check.py (#228): records to PREKEY_CALLS only (so the call lists of the other tests stay as they were),
+# prints PREKEY_OUT and exits PREKEY_RC
+FAKE_PREKEY = """# fake prekey_check.py
+import os, sys
+if os.environ.get("PREKEY_CALLS"):
+    with open(os.environ["PREKEY_CALLS"], "a") as fh:
+        fh.write("prekey\\n")
+if os.environ.get("PREKEY_OUT"):
+    print(os.environ["PREKEY_OUT"])
+sys.exit(int(os.environ.get("PREKEY_RC") or 0))
+"""
 CLEANUP = "scan_services --cleanup"   # choice 6's first call, before the deploys
 
 # Choice 6's unattended steps, in the order it runs them (after the voice step, before the transmit-path steps)
-UNATTENDED = ("scan_services", "word_label", "payload_modes")
+UNATTENDED = ("scan_services", "word_label", "payload_modes", "tx_read")
+
+
+def called(n):
+    """The call line of an unattended step's fake: the word label step is given the run's age (--since SECONDS, shown as N)."""
+    return "word_label --since N" if n == "word_label" else f"{n} "
+
+
 # Choice 6's last step, after the transmit-path steps: LQA by service (Tyr, 2026-12-08)
 LQA = "lqa_service"
+# Choice 6's LQA polling step (c_lqa_poll, #147), after the transmit-path steps and before LQA by service: one more
+# tools/ale_leg.py call, with --lqa
+LQA_LEG = "leg --lqa --caller har --called gangleri"
+LQA_POLL_STEP = ("LQA polling across the scan channels, and the call on the channel its LQA ranks best "
+                 "(rx=/tx= read; into the dummy loads)")
 LQA_STEP = ("LQA kept and reported per service, a test service beside the run's (last; one ALE call in the run's "
             "service, into the dummy loads)")
+
+# fake agent_walk.py: choice 6 runs T0 and T1 on saga first. It records its call in CALLS only when WALK_RECORD is set (so the
+# calls lists of the older tests stay as they are) and exits with WALK_RC_T0 / WALK_RC_T1.
+FAKE_WALK = """# fake agent_walk.py: record the call (WALK_RECORD); exit with WALK_RC_<tier>
+import os, subprocess, sys
+if os.environ.get("WALK_REQUIRE_STATIONS_FREE"):   # saga's bench tiers never hold the station lock (Alex, 2026-12-11)
+    import fcntl
+    with open(os.environ.get("GALE_STATION_LOCK") or os.path.join(os.environ["HOME"], "t9-station.lock"), "a") as lk:
+        try:
+            fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit("choice 6 held the station lock through T0 and T1")
+if os.environ.get("WALK_RECORD"):
+    with open(os.environ["CALLS"], "a") as fh:
+        fh.write("agent_walk " + " ".join(sys.argv[1:]) + "\\n")
+sys.exit(int(os.environ.get("WALK_RC_" + sys.argv[1].upper()) or 0))
+"""
 
 FAKE_KEY_ROOM = """# fake key_room.py: record the call; print KEYROOM_OUT; exit with KEYROOM_RC
 import os, sys, time
@@ -121,6 +164,13 @@ host=$1; shift
 cmd="$*"
 echo "ssh $host $cmd" >> "$CALLS"
 case $cmd in
+  # tools/station_read.py (choice 6 finding 6): the units, the checkout, the WWV switch and the test-service probe
+  "systemctl is-active appliance-core.service gale-rx.service gale-key.service; true")
+    echo active; [ "$host" = "${UNIT_DOWN_HOST:-}" ] && echo failed || echo active; echo active ;;
+  "cd ~/greybeard-ale && git rev-parse HEAD && git status --porcelain --untracked-files=no")
+    echo "${STATION_HEAD:-0000000000000000000000000000000000000000}"; [ "$host" = "${HAND_EDIT_HOST:-}" ] && echo " M tools/x.py"; exit 0 ;;
+  "cd ~/greybeard-ale && python3 -I tools/wwv_hold.py status")
+    echo "wwv-off ${WWV_SWITCH:-held}; defer-once no; scanner scan" ;;
   "systemctl is-active"*) [ "$host" = "${RT_ACTIVE_HOST:-}" ] && echo active || echo inactive; echo inactive ;;
   "python3 -I - on") cat > /dev/null; [ "${ALE_ON_RC:-0}" = 0 ] && echo "ALE answers ON" || echo "not turned on: refused"; exit "${ALE_ON_RC:-0}" ;;
   "python3 -I - off 4100")
@@ -133,7 +183,18 @@ case $cmd in
   "python3 -I - grants 4100")
     if [ -n "${FAKE_CORE_PORT:-}" ]; then exec python3 -I - grants "$FAKE_CORE_PORT"; fi
     cat > /dev/null; [ "${GRANTS_OFF_RC:-0}" = 0 ] && echo "standing grants OFF (machine mode, auto-QSL, routing)" || echo "not turned off: no answer"; exit "${GRANTS_OFF_RC:-0}" ;;
-  "python3 -I -") cat > /dev/null; echo "${HAR_DUMMY-ok 2026-11-30T00:00:00Z}" ;;
+  "python3 -I -")
+    script=$(cat)
+    case $script in   # test_service.py's station script (its probe, from tools/station_read.py), or Har's DUMMY LOAD read
+      *test_dir*) [ "$host" = "${TEST_LEFT_HOST:-}" ] && echo '{"ok": true, "marker": "x", "service": "afmars"}' \
+                    || echo '{"ok": true, "marker": null}' ;;
+      *) echo "${HAR_DUMMY-ok 2026-11-30T00:00:00Z}" ;;
+    esac ;;
+  "cd ~/greybeard-ale && python3 -I tools/wwv_hold.py "*)
+    # choice 6's WWV hold and release (tools/wwv_hold.py): WWV_HOLD_RC / WWV_RELEASE_RC, "WWV_FAIL_HOST" fails both there
+    verb=${cmd##* }; v=WWV_${verb^^}_RC
+    rc=${!v:-0}; [ "$host" = "${WWV_FAIL_HOST:-}" ] && rc=1
+    echo "WWV $verb fake ($rc)"; exit "$rc" ;;
   "cd ~/greybeard-ale && "*)
     # the engineering kiosk: a script in the station's own checkout; the script on stdin is kept in ENG_STDIN
     echo "eng $host ${cmd#"cd ~/greybeard-ale && "}" >> "$CALLS"
@@ -145,8 +206,11 @@ case $cmd in
     exit 0 ;;
   "T=~/greybeard-ale/tools/eng_takeover.py;"*)  # the after-reboot step before an engineering choice
     echo "after-reboot $host" >> "$CALLS"; echo "${ENG_REBOOT_OUT:-}" ;;
-  "sudo -n systemctl start gale-roundtrip") ;;
+  "date +%s") echo 1000 ;;   # the station's clock: T3 reads it before it starts the unit
+  "sudo -n systemctl start gale-roundtrip") exit "${T3_START_RC:-0}" ;;
   *"ExecMainStatus --value gale-roundtrip") echo "${T3_RC:-0}" ;;
+  *"ExecMainStartTimestamp --value gale-roundtrip"*) echo "${T3_STARTED-1001}" ;;   # the unit's start, in epoch seconds
+  "stat -c %Y "*) echo "${T3_LAST_MTIME-1002}" ;;
   "cat "*) echo "PASS T3 run" ;;
   *) echo "fake ssh: unexpected $cmd" >&2; exit 99 ;;
 esac
@@ -184,13 +248,18 @@ class Menu(unittest.TestCase):
         _write(os.path.join(self.src, "tools", "fresh_station.py"), FAKE_FRESH)
         _write(os.path.join(self.src, "tools", "ale_leg.py"), FAKE_LEG)
         _write(os.path.join(self.src, "tools", "voice_leg.py"), FAKE_VOICE)
+        _write(os.path.join(self.src, "tools", "agent_walk.py"), FAKE_WALK)
         _write(os.path.join(self.src, "tools", "key_room.py"), FAKE_KEY_ROOM)
         _write(os.path.join(self.src, "tools", "eng_pair.py"), FAKE_PAIR)
         _write(os.path.join(self.src, "tools", "station_logs_compare.py"), FAKE_LOGS)
-        for name in ("standing", "emcon", "rlsu", "idle_cpu", "key_order", "air_steps", *UNATTENDED, LQA):
+        for real in ("station_read.py", "test_service.py", "test_slot.py"):   # the real read, over the fake ssh (no station)
+            with open(os.path.join(ROOT, "tools", real)) as f:
+                _write(os.path.join(self.src, "tools", real), f.read())
+        for name in ("standing", "emcon", "rlsu", "idle_cpu", "key_order", "air_steps", "frontend", *UNATTENDED, LQA):
             _write(os.path.join(self.src, "tools", f"{name}_leg.py"),
                    FAKE_STEP.replace("__NAME__", name).replace("__UP__", name.upper()))
         _write(os.path.join(self.src, "tools", "scan_services_leg.py"), FAKE_SCAN)
+        _write(os.path.join(self.src, "tools", "prekey_check.py"), FAKE_PREKEY)
         _write(os.path.join(self.src, ".gitignore"), "local/\n")
         self.setup_src()
         self.git(self.src, "add", "-A")
@@ -217,10 +286,25 @@ class Menu(unittest.TestCase):
         self.git(self.src, "push", "-q", self.saga, "main")
         return self.git(self.src, "rev-parse", "HEAD")
 
+    def run_menu_process(self, cmd, *, env, timeout, input=None, stdin=None):
+        if input is not None:
+            stdin = subprocess.PIPE
+        with subprocess.Popen(cmd, env=env, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True, start_new_session=True) as process:
+            try:
+                stdout, stderr = process.communicate(input, timeout=timeout)
+            finally:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+        return subprocess.CompletedProcess(cmd, process.returncode, stdout, stderr)
+
     def menu(self, choice="6", answer=None, **env):
         e = dict(self.env, **env)
-        r = subprocess.run(["bash", os.path.join(self.repo, "scripts", "test-menu.sh"), choice],
-                           env=e, capture_output=True, text=True, timeout=60,
+        if "STATION_HEAD" not in e and os.path.isdir(os.path.join(self.repo, ".git")):
+            e["STATION_HEAD"] = self.head()   # the stations run what choice 6 deployed: this checkout's HEAD
+        r = self.run_menu_process(["bash", os.path.join(self.repo, "scripts", "test-menu.sh"), choice],
+                           env=e, timeout=60,
                            **({"input": answer} if answer is not None else {"stdin": subprocess.DEVNULL}))
         with open(self.env["CALLS"]) as f:
             calls = [ln for ln in f.read().splitlines() if not ln.startswith("ssh") or "start" in ln]
@@ -230,12 +314,116 @@ class Menu(unittest.TestCase):
         return self.git(self.repo, "rev-parse", "HEAD")
 
 
+class ModeMatrix(Menu):
+    def setup_src(self):
+        for name in ("appa_tx.py", "live_110a.py", "services.py"):
+            shutil.copyfile(os.path.join(ROOT, "tools", name), os.path.join(self.src, "tools", name))
+        path = os.path.join("plans", "services", "amateur.json")
+        os.makedirs(os.path.join(self.src, os.path.dirname(path)))
+        shutil.copyfile(os.path.join(ROOT, path), os.path.join(self.src, path))
+        with open(os.path.join(self.src, path)) as f:
+            self.modes = json.load(f)["radio"]["payload_modes"]
+        for script, flag, label in (("ale_leg", "--arq-mode", "ARQ"), ("payload_modes_leg", "--modes", "Payload")):
+            path = os.path.join(self.src, "tools", script + ".py")
+            with open(path) as f:
+                original = f.read()
+            fakes = f"""
+import fcntl, os, sys
+if sys.argv[1:2] == ['--arq-only'] or ({flag!r} in sys.argv and os.environ.get('MATRIX_FAKE')):
+    mode = sys.argv[sys.argv.index({flag!r}) + 1]
+    with open(os.path.join(os.environ['HOME'], 't9-station.lock'), 'a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            pass
+        else:
+            raise AssertionError('the matrix did not hold the station lock')
+    with open(os.environ['CALLS'], 'a') as f:
+        f.write(f'matrix {{ {label!r} }} {{mode}}\\n')
+    rc = 7 if mode == os.environ.get('MATRIX_FAIL') else 0
+    for direction in ('gangleri to har', 'har to gangleri'):
+        verdict = 'FAIL' if rc else 'LINK QUALITY (#190)' if mode == '600S' else 'PASS'
+        print(f'{{ {label!r} }} {{mode}} {{direction}}: {{verdict}}')
+    sys.exit(rc)
+"""
+            _write(path, fakes + original)
+
+    def test_choice_6_passes_selections_to_only_the_two_steps(self):
+        r, calls = self.menu(T6_PAYLOAD_MODES="4800S,600L", T6_ARQ_MODE="600L")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("payload_modes --modes 4800S,600L", calls)
+        self.assertTrue(any(line.startswith("leg ") and line.endswith("--arq-mode 600L") for line in calls))
+
+    def test_choice_6_refuses_unlisted_selection_before_setup(self):
+        r, calls = self.menu(T6_PAYLOAD_MODES="600S,4800L")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("does not list payload mode 4800L", r.stdout)
+        self.assertEqual(calls, [])
+
+    def test_matrix_uses_setup_and_cleanup_and_continues_after_a_failure(self):
+        r, calls = self.menu("mode-matrix", MATRIX_FAKE="1", MATRIX_FAIL="75S")
+        self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
+        arq_modes = [f"{rate}{il}" for rate in (75, 150, 300, 600, 1200, 2400) for il in "SL"]
+        self.assertEqual([line for line in calls if line.startswith("matrix ")],
+                         [f"matrix Payload {m}" for m in self.modes] + [f"matrix ARQ {m}" for m in arq_modes])
+        appc = [f"C{rate}{il}" for rate in (3200, 4800, 6400, 8000, 9600)
+                for il in ("US", "VS", "S", "M", "L", "VL")] + ["C12800US"]
+        self.assertEqual(self.modes[-31:], appc)
+        first = calls.index("matrix Payload 600S")
+        self.assertTrue(any("systemctl start gale-roundtrip" in line for line in calls[:first]))
+        summary = r.stdout.split("== Payload and 5066 mode matrix\n")[1].splitlines()[:-1]
+        self.assertEqual(len(summary), 2 * (len(self.modes) + len(arq_modes)))
+        self.assertIn("Payload 600S gangleri to har: LINK QUALITY (#190)", summary)
+        self.assertIn("Payload D7S gangleri to har: PASS", summary)
+        self.assertIn("Payload D7S har to gangleri: PASS", summary)
+        for mode in appc:
+            self.assertIn(f"Payload {mode} gangleri to har: PASS", summary)
+            self.assertIn(f"Payload {mode} har to gangleri: PASS", summary)
+        self.assertIn("ARQ 75S har to gangleri: FAIL", summary)
+        self.assertIn("ARQ 2400L har to gangleri: PASS", summary)
+        with open(self.env["CALLS"]) as f:
+            all_calls = f.read().splitlines()
+        self.assertIn("ssh har python3 -I - emcon 4100", all_calls[all_calls.index("matrix ARQ 2400L"):])
+
+    def check_matrix(self, payload, arq, expected):
+        r, calls = self.menu("mode-matrix", MATRIX_FAKE="1", T6_MATRIX_PAYLOAD=payload, T6_MATRIX_ARQ=arq)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([line for line in calls if line.startswith("matrix ")], expected)
+
+    def test_matrix_payload_only(self):
+        self.check_matrix("600S", "none", ["matrix Payload 600S"])
+
+    def test_matrix_arq_only(self):
+        self.check_matrix("none", "75L", ["matrix ARQ 75L"])
+
+    def test_matrix_subset(self):
+        self.check_matrix("D7S,600S", "600L,75S", ["matrix Payload D7S", "matrix Payload 600S",
+                                                  "matrix ARQ 600L", "matrix ARQ 75S"])
+
+    def test_matrix_refuses_bad_modes_before_setup(self):
+        for payload, arq, why in (("600S,4800L", "none", "does not list payload mode 4800L"),
+                                  ("600S", "75S,D7S", "ARQ mode must be one of")):
+            with self.subTest(payload=payload, arq=arq):
+                r, calls = self.menu("mode-matrix", MATRIX_FAKE="1",
+                                     T6_MATRIX_PAYLOAD=payload, T6_MATRIX_ARQ=arq)
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertIn(why, r.stdout)
+                self.assertEqual(calls, [])
+
+    def test_matrix_setup_failure_stops_before_modes_and_still_cleans_up(self):
+        r, calls = self.menu("mode-matrix", MATRIX_FAKE="1", T2_BOTH_RC="7")
+        self.assertEqual(r.returncode, 7, r.stdout + r.stderr)
+        self.assertFalse(any(line.startswith("matrix ") for line in calls))
+        with open(self.env["CALLS"]) as f:
+            self.assertIn("ssh har python3 -I - emcon 4100", f.read().splitlines())
+
+
 class StandingGrantsReadyStep(Menu):
     def test_menu_lists_no_operator_step_and_dispatches_nothing(self):
         """Alex, 2026-12-03 ("Script both"): stage 5's watched follow-up is choice 6's own step now."""
-        result = subprocess.run(
+        result = self.run_menu_process(
             ["bash", os.path.join(self.repo, "scripts", "test-menu.sh")],
-            input="q\n", env=self.env, capture_output=True, text=True, timeout=10,
+            input="q\n", env=self.env, timeout=10,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("follow-up", result.stdout)
@@ -256,8 +444,8 @@ class Engineering(Menu):
 
     def run_menu(self, *args, **env):
         open(self.env["CALLS"], "w").close()
-        r = subprocess.run(["bash", os.path.join(self.repo, "scripts", "test-menu.sh"), *args],
-                           env=dict(self.env, **env), capture_output=True, text=True, timeout=30,
+        r = self.run_menu_process(["bash", os.path.join(self.repo, "scripts", "test-menu.sh"), *args],
+                           env=dict(self.env, **env), timeout=30,
                            stdin=subprocess.DEVNULL)
         with open(self.env["CALLS"]) as f:
             lines = f.read().splitlines()
@@ -268,8 +456,8 @@ class Engineering(Menu):
         return [ln for ln in lines if ln.startswith(("eng", "keyroom", "pair", "logs"))]
 
     def test_the_menu_lists_the_engineering_kiosk(self):
-        r = subprocess.run(["bash", os.path.join(self.repo, "scripts", "test-menu.sh")], input="q\n", env=self.env,
-                           capture_output=True, text=True, timeout=10)
+        r = self.run_menu_process(["bash", os.path.join(self.repo, "scripts", "test-menu.sh")], input="q\n", env=self.env,
+                           timeout=10)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("Engineering kiosk", r.stdout)
         for line in ("e1   PC checks (scripts/m4_measure.sh --pc)", "e12  Bench key, then PTT line",
@@ -430,8 +618,8 @@ class Engineering(Menu):
         self.assertIn("no choice e17", r.stdout)
 
     def test_the_interactive_menu_takes_the_choice_and_the_station_on_one_line(self):
-        r = subprocess.run(["bash", os.path.join(self.repo, "scripts", "test-menu.sh")], input="e2 gangleri\nq\n",
-                           env=self.env, capture_output=True, text=True, timeout=30)
+        r = self.run_menu_process(["bash", os.path.join(self.repo, "scripts", "test-menu.sh")], input="e2 gangleri\nq\n",
+                           env=self.env, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("choice e2: exit 0", r.stdout)
         with open(self.env["CALLS"]) as f:
@@ -474,9 +662,9 @@ class EngineeringTakeOver(Menu):
             self.assertIn(f"ssh {host} test ! -e /run/greybeard-eng/active", raw)
 
     def test_an_engineering_choice_runs_the_after_reboot_step_first(self):
-        r = subprocess.run(["bash", os.path.join(self.repo, "scripts", "test-menu.sh"), "e2", "har"],
+        r = self.run_menu_process(["bash", os.path.join(self.repo, "scripts", "test-menu.sh"), "e2", "har"],
                            env=dict(self.env, ENG_REBOOT_OUT="eng-takeover: dial set back to channel X (amateur)"),
-                           capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+                           timeout=30, stdin=subprocess.DEVNULL)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         with open(self.env["CALLS"]) as f:
             calls = [ln for ln in f.read().splitlines() if ln.startswith(("after-reboot", "eng "))]
@@ -488,11 +676,11 @@ class Choice6(Menu):
     def test_all_pass_runs_both_fresh_then_t2_on_both_then_t3(self):
         r, calls = self.menu()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(calls, [CLEANUP, "deploy --fresh --host gangleri", "deploy --fresh --host har", "fresh t2",
+        self.assertEqual(calls, [CLEANUP, "deploy --fresh --host gangleri", "deploy --fresh --host har", "fresh t2", "frontend ",
                                  "ssh gangleri sudo -n systemctl start gale-roundtrip",
                                  "leg --caller har --called gangleri --scanning --reply-windows --sis-delivery",
-                                 "standing ", "emcon ", "rlsu ", "voice ", *(f"{n} " for n in UNATTENDED),
-                                 "key_order ", "air_steps ", f"{LQA} "])
+                                 "standing ", "emcon ", "rlsu ", "voice ", *(called(n) for n in UNATTENDED),
+                                 "key_order ", "air_steps ", LQA_LEG, f"{LQA} "])
         self.assertIn("--fresh gangleri (deploy, T2 on gangleri): exit 0", r.stdout)
         self.assertIn("--fresh har (deploy, T2 on har): exit 0", r.stdout)
         self.assertIn("T2 on both stations: exit 0", r.stdout)
@@ -563,6 +751,154 @@ class Choice6(Menu):
         self.assertEqual(steps[1], "--fresh gangleri (deploy, T2 on gangleri): exit 0")
 
 
+class Harness203(Menu):
+    """Issue #203, choice 6's harness defects: T3's result tied to its own run (item 1), the busy check before the cleanup
+    (item 6), T0 and T1 on saga before any station (item 10), the WWV hold line (item 8)."""
+
+    def all_calls(self):
+        with open(self.env["CALLS"]) as f:
+            return f.read().splitlines()
+
+    def test_t3_fails_when_systemctl_start_fails_though_the_unit_reads_0(self):
+        r, _ = self.menu(T3_START_RC="1", T3_RC="0")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("T3 FAILED: systemctl start gale-roundtrip exited 1", r.stdout)
+        self.assertIn("T3 round trip: exit 1", r.stdout)
+
+    def test_t3_start_that_fails_with_the_units_own_failing_status_returns_that_status(self):
+        r, _ = self.menu(T3_START_RC="1", T3_RC="2")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+
+    def test_t3_fails_on_an_old_result(self):
+        for env, what in (({"T3_STARTED": "999"}, "the unit's last start"), ({"T3_LAST_MTIME": "999"}, "last.txt")):
+            r, _ = self.menu(**env)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("an old result", r.stdout)
+            self.assertIn(what, r.stdout)
+            self.assertNotIn("PASS T3 run", r.stdout, "an old last.txt is not shown as this run's")
+
+    def test_t3_fails_when_the_start_time_cannot_be_read(self):
+        r, _ = self.menu(T3_STARTED="")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("not shown to be this run's", r.stdout)
+
+    def test_t0_and_t1_run_on_saga_first_and_before_any_station_is_read(self):
+        r, _ = self.menu(WALK_RECORD="1", WALK_REQUIRE_STATIONS_FREE="1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        calls = self.all_calls()
+        self.assertEqual(calls[:2], ["agent_walk t0 --slot gate", "agent_walk t1 --slot gate"])
+        self.assertTrue(calls[2].startswith("ssh"), "the first station read comes after T0 and T1")
+        self.assertIn("T0 and T1 on saga, before any station is touched (ROADMAP 4.1 rule 9): t0 exit 0, t1 exit 0", r.stdout)
+
+    def write_gate_result(self, tier, commit, result="pass", root=None):
+        root = root or os.path.join(self.repo, "local", "test-results")
+        path = os.path.join(root, tier, "last.json")
+        _write(path, json.dumps({"tier": tier, "tested_commit": commit, "result": result, "run_id": "gate"}))
+        return path
+
+    def test_choice6_reuses_a_green_gate_on_the_deployed_commit(self):
+        head = self.git(self.repo, "rev-parse", "HEAD")
+        t0 = self.write_gate_result("T0", head)
+        gate = os.path.join(self.tmp, "gate")
+        t1 = self.write_gate_result("T1", head, root=gate)
+        r, _ = self.menu(WALK_RECORD="1", GALE_GATE_SUMMARY_DIR=gate)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(any(c.startswith("agent_walk") for c in self.all_calls()))
+        self.assertIn(f"T0 reused {t0} (run gate, commit {head})", r.stdout)
+        self.assertIn(f"T1 reused {t1} (run gate, commit {head})", r.stdout)
+
+    def test_choice6_runs_tiers_for_an_old_commit_or_a_red_result(self):
+        head = self.git(self.repo, "rev-parse", "HEAD")
+        self.write_gate_result("T0", "0" * len(head))
+        self.write_gate_result("T1", head, result="fail")
+        r, _ = self.menu(WALK_RECORD="1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.all_calls()[:2], ["agent_walk t0 --slot gate", "agent_walk t1 --slot gate"])
+        self.assertNotIn(" reused ", r.stdout)
+
+    def test_t6_no_t0_t1_runs_the_station_part_only(self):
+        r, _ = self.menu(WALK_RECORD="1", T6_NO_T0_T1="1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse([c for c in self.all_calls() if c.startswith("agent_walk")], "no T0 or T1 call")
+        self.assertIn("T0 and T1 not run (T6_NO_T0_T1): the station part only", r.stdout)
+        self.assertIn("before any station is touched (ROADMAP 4.1 rule 9): not run (T6_NO_T0_T1)", r.stdout)
+
+    def test_a_red_t1_stops_the_run_before_any_station_is_touched(self):
+        r, _ = self.menu(WALK_RECORD="1", WALK_RC_T1="1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(self.all_calls(), ["agent_walk t0 --slot gate", "agent_walk t1 --slot gate"], "no ssh, no deploy, no cleanup")
+        self.assertIn("stopped: t1 exit 1", r.stdout)
+
+    def test_a_red_t0_stops_before_t1(self):
+        r, _ = self.menu(WALK_RECORD="1", WALK_RC_T0="3")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertEqual(self.all_calls(), ["agent_walk t0 --slot gate"])
+
+    def test_a_busy_station_is_not_touched_by_the_cleanup(self):
+        r, calls = self.menu(RT_ACTIVE_HOST="har")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertNotIn(CLEANUP, calls, "the cleanup changes a station: not while a round trip runs")
+        self.assertFalse([c for c in calls if c.startswith("deploy")])
+        self.assertIn("refused: har gale-roundtrip.service is active; nothing was changed", r.stdout)
+
+    def test_a_run_that_attempts_no_hold_does_not_report_exit_0(self):
+        r, _ = self.menu(FRESH_RC_gangleri="1")
+        self.assertIn("WWV blocks held off on both stations after --fresh, given back at the end: no hold attempted",
+                      r.stdout)
+
+
+class WwvHold(Menu):
+    """Alex, 2026-12-09 (landing order item 9): WWV is on at both stations, so choice 6 holds WWV blocks off on both
+    scanners from each --fresh to the run's end, and gives them back on every exit path. Without the hold a WWV block
+    started mid-run leaves the scanner reading state wwv, and the ALE leg has no channel to call it on."""
+
+    def wwv(self, **env):
+        r, _ = self.menu(**env)
+        with open(self.env["CALLS"]) as f:
+            lines = f.read().splitlines()
+        marks = []
+        for ln in lines:
+            if "tools/wwv_hold.py" in ln and not ln.endswith(" status"):   # status: tools/station_read.py, read only
+                marks.append("%s %s" % (ln.split()[1], ln.rsplit(" ", 1)[1]))
+            elif ln.startswith(("deploy", "fresh t2", "leg ")) or ln.endswith("start gale-roundtrip"):
+                marks.append(ln.split()[0] if not ln.startswith("deploy") else ln)
+        return r, marks
+
+    def test_each_station_is_held_after_its_fresh_and_both_are_released_after_the_last_step(self):
+        r, m = self.wwv()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(m[:5], ["deploy --fresh --host gangleri", "gangleri hold", "deploy --fresh --host har",
+                                 "har hold", "fresh"])
+        leg = m.index("leg")
+        self.assertLess(m.index("har hold"), leg, "no WWV block can start after the hold and before the ALE leg")
+        self.assertEqual(sorted(m[-2:]), ["gangleri release", "har release"])
+        self.assertIn("WWV hold gangleri: WWV hold fake (0)", r.stdout)
+        self.assertIn("WWV release har: WWV release fake (0)", r.stdout)
+        self.assertIn("== WWV blocks back on, gangleri har", r.stdout)
+        self.assertIn("WWV blocks held off on both stations after --fresh, given back at the end: exit 0", r.stdout)
+
+    def test_a_failed_step_still_gives_wwv_back(self):
+        r, m = self.wwv(LEG_RC="1")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(sorted(m[-2:]), ["gangleri release", "har release"])
+
+    def test_a_signal_mid_run_still_gives_wwv_back(self):
+        r, m = self.wwv(LEG_KILL="1")
+        self.assertEqual(r.returncode, 130, r.stdout + r.stderr)
+        self.assertEqual(sorted(m[-2:]), ["gangleri release", "har release"])   # both at once: either order
+
+    def test_a_hold_that_fails_stops_the_run_and_releases_what_it_held(self):
+        r, m = self.wwv(WWV_FAIL_HOST="har")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertNotIn("fresh", m, "T2 on both did not run")
+        self.assertEqual(sorted(m[-2:]), ["gangleri release", "har release"], "a half written hold is released too")
+        self.assertIn("exit 1", r.stdout[r.stdout.index("== steps"):])
+
+    def test_a_gangleri_fresh_that_fails_holds_nothing(self):
+        r, m = self.wwv(FRESH_RC_gangleri="1")
+        self.assertEqual(m, ["deploy --fresh --host gangleri"])
+
+
 class Choice10IdleCpu(Menu):
     """Alex, 2026-12-06 ("Idle CPU check on its own"): choice 10 runs tools/idle_cpu_leg.py alone."""
 
@@ -596,8 +932,8 @@ class Choice10IdleCpu(Menu):
                       "quiet window within 90 min: batch decode in progress", r.stdout)
 
     def test_menu_lists_it_and_choice_6_no_longer_mentions_it(self):
-        r = subprocess.run(["bash", os.path.join(self.repo, "scripts", "test-menu.sh")], input="q\n", env=self.env,
-                           capture_output=True, text=True, timeout=10)
+        r = self.run_menu_process(["bash", os.path.join(self.repo, "scripts", "test-menu.sh")], input="q\n", env=self.env,
+                           timeout=10)
         self.assertIn("10 Idle CPU notice raises and clears on both kiosks (tools/idle_cpu_leg.py)", r.stdout)
         self.assertNotIn("check the idle CPU notice", r.stdout)
 
@@ -749,7 +1085,7 @@ class AleLeg(Menu):
     def test_choice_6_runs_the_leg_after_t3_then_turns_ale_answers_off_on_both(self):
         r, calls = self.run_()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(calls[-3:], [self.WINDOWS] + self.OFF)
+        self.assertEqual(calls[-4:], [self.WINDOWS, LQA_LEG] + self.OFF)
         self.assertIn(f"{self.WINDOWS_STEP}: exit 0", r.stdout)
         self.assertIn("ALE answers off on both stations: exit 0", r.stdout)
         self.assertIn("gangleri: ALE answers OFF", r.stdout)
@@ -852,7 +1188,7 @@ class AleLeg(Menu):
             open(self.env["CALLS"], "w").close()
             r, calls = self.run_(answer=answer)
             self.assertEqual(r.returncode, 0, (answer, r.stdout + r.stderr))
-            self.assertEqual(calls[-3:], [self.WINDOWS] + self.OFF, answer)
+            self.assertEqual(calls[-4:], [self.WINDOWS, LQA_LEG] + self.OFF, answer)
             self.assertNotRegex(r.stdout + r.stderr, r"(?i)consent|y to go on|\? y")
         with open(os.path.join(ROOT, "scripts", "test-menu.sh")) as f:
             menu = f.read()
@@ -971,7 +1307,7 @@ class VoiceStep(Menu):
     def test_the_step_runs_after_the_leg_and_before_ale_answers_go_off(self):
         r, calls = self.run_()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(calls, [self.LEG, "voice "] + self.OFF)
+        self.assertEqual(calls, [self.LEG, "voice ", LQA_LEG] + self.OFF)
         self.assertIn(f"{self.STEP}: exit 0", r.stdout)
         steps = r.stdout[r.stdout.index("== steps"):].splitlines()[1:14]
         self.assertEqual([ln.split(":")[0] for ln in steps][5:],
@@ -1016,6 +1352,41 @@ class VoiceStep(Menu):
         self.assertIn("har_dummy", body)
         self.assertIn("busy", body)
         self.assertRegex(body, r'VOICE="refused \(exit 2\)')
+
+
+class LinkQuality(Menu):
+    """Choice 6 lists every LINK QUALITY line a leg printed (#190) in its steps, and a leg that logged one and exited 0
+    does not fail the run; a leg that exits non-zero still does, with or without the line."""
+
+    LINE = ("LINK QUALITY (to test on air, #190): har to gangleri: the ALE call did not link and the called station logged "
+            "no call: har keyed (gale-key's key count rose 5 to 6); gangleri: its ALE controller measured no frame")
+    HEAD = "== link quality, to test on air (#190)"
+
+    def test_a_logged_miss_is_listed_and_the_run_passes(self):
+        r, _ = self.menu("6", LEG_OUT=self.LINE)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        tail = r.stdout[r.stdout.index(self.HEAD):r.stdout.index("== steps")].splitlines()
+        self.assertTrue(tail[0].startswith(self.HEAD + ": "), tail[0])
+        listed = [x for x in tail[1:] if x.startswith("LINK QUALITY")]
+        self.assertEqual(listed, [self.LINE] * 2, "the ALE leg and the LQA poll both ran the fake leg: once each")
+        self.assertIn(": 2 step(s) logged, not failed", tail[0])
+
+    def test_none_logged_says_none(self):
+        r, _ = self.menu("6")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(self.HEAD + ": 0 step(s) logged, not failed", r.stdout)
+
+    def test_a_failing_leg_still_fails_the_run_with_the_line_listed(self):
+        r, _ = self.menu("6", LEG_OUT=self.LINE, LEG_RC="1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_the_prefix_is_the_one_the_legs_print(self):
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import link_quality
+        with open(os.path.join(ROOT, "scripts", "test-menu.sh")) as f:
+            menu = f.read()
+        self.assertIn(f'LINK_QUALITY_PREFIX="{link_quality.PREFIX}"', menu)
+        self.assertEqual(link_quality.lines_in("x\n" + self.LINE + "\ny"), [self.LINE])
 
 
 class StationSteps(Menu):
@@ -1249,8 +1620,8 @@ class EmconStep(Menu):
         steps = r.stdout[r.stdout.index("== steps"):].splitlines()[1:5]
         self.assertEqual(steps, ["ALE leg: exit 0", "EMCON off on both stations: exit 0",
                                  "ALE answers off on both stations: exit 0", "Standing grants off on both stations: exit 0"])
-        menu = subprocess.run(["bash", os.path.join(self.repo, "scripts", "test-menu.sh")], input="q\n", env=self.env,
-                              capture_output=True, text=True, timeout=10).stdout
+        menu = self.run_menu_process(["bash", os.path.join(self.repo, "scripts", "test-menu.sh")], input="q\n", env=self.env,
+                           timeout=10).stdout
         self.assertIn("then EMCON, ALE answers and standing grants\n     off on both stations, pass or fail", menu)
 
     def test_the_step_and_the_off_script_ask_nothing(self):
@@ -1277,7 +1648,7 @@ class TxPathSteps(Menu):
             calls = [ln for ln in f.read().splitlines()
                      if ln.startswith(("voice", "key_order", "air_steps")) or ln.endswith(self.ENDS)]
         steps = [ln for ln in r.stdout[r.stdout.rindex("== steps\n") + 9:].splitlines()
-                 if not ln.startswith(("choice 6:", LQA_STEP + ":"))]
+                 if not ln.startswith(("choice 6:", LQA_POLL_STEP + ":", LQA_STEP + ":"))]
         return r, calls, steps
 
     def test_both_run_after_the_voice_step_and_are_listed(self):
@@ -1324,7 +1695,8 @@ class UnattendedSteps(Menu):
 
     STEPS = {"scan_services": "Services leave and rejoin the scan, each station with a scanner (keys nothing)",
              "word_label": "Received ALE word rows carry their channel's label, both stations (read only)",
-             "payload_modes": "Payload modes both directions, decoded and content checked (Step 0 service, into the dummy loads)"}
+             "payload_modes": "Payload modes both directions, decoded and content checked (Step 0 service, into the dummy loads)",
+             "tx_read": "The radio's TX state and meters read on receive through gale-rx (opcodes 10, F7, BD; read only)"}
     ENDS = ("ssh gangleri python3 -I - emcon 4100", "ssh har python3 -I - emcon 4100")
 
     def run_(self, **env):
@@ -1339,7 +1711,7 @@ class UnattendedSteps(Menu):
     def test_each_runs_after_the_voice_step_in_order_and_is_listed(self):
         r, calls, steps = self.run_()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(calls, [CLEANUP, "voice ", *(f"{n} " for n in UNATTENDED), "key_order ", *self.ENDS])
+        self.assertEqual(calls, [CLEANUP, "voice ", *(called(n) for n in UNATTENDED), "key_order ", *self.ENDS])
         self.assertEqual(steps, {n: "exit 0" for n in UNATTENDED})
 
     def test_a_failed_step_stops_the_run_there_and_the_ends_still_run(self):
@@ -1347,7 +1719,7 @@ class UnattendedSteps(Menu):
             open(self.env["CALLS"], "w").close()
             r, calls, steps = self.run_(**{f"{name.upper()}_RC": "1"})
             self.assertEqual(r.returncode, 1, r.stdout)
-            self.assertEqual(calls, [CLEANUP, "voice ", *(f"{x} " for x in UNATTENDED[:n + 1]), *self.ENDS])
+            self.assertEqual(calls, [CLEANUP, "voice ", *(called(x) for x in UNATTENDED[:n + 1]), *self.ENDS])
             self.assertEqual(steps[name], "exit 1")
             for later in UNATTENDED[n + 1:]:
                 self.assertEqual(steps[later], "not run")
@@ -1390,6 +1762,73 @@ class UnattendedSteps(Menu):
 
 
 
+class FrontendStep(Menu):
+    """Choice 6's front-end step (tools/frontend_leg.py, issue #116): after T2 on both stations and before T3, so nothing keys
+    before the radios are set. Its exit is its step line and the run's, a refusal names its reason, a failure stops the run
+    before T3, and the end steps still run. It keys nothing, so it asks for neither Har's DUMMY LOAD nor key room."""
+
+    TITLE = "Radio front end read, set by BC and read again, both stations (keys nothing)"
+    ENDS = ("ssh gangleri python3 -I - emcon 4100", "ssh har python3 -I - emcon 4100")
+
+    def run_(self, **env):
+        r, _ = self.menu("6", **env)
+        with open(self.env["CALLS"]) as f:
+            calls = [ln for ln in f.read().splitlines()
+                     if ln.startswith(("fresh", "frontend", "voice")) or ("gale-roundtrip" in ln and "is-active" not in ln) or ln.endswith(self.ENDS)]
+        listed = r.stdout[r.stdout.rindex("== steps\n") + 9:].splitlines()
+        step = next((ln[len(self.TITLE) + 2:] for ln in listed if ln.startswith(self.TITLE + ": ")), None)
+        return r, calls, step
+
+    def test_it_runs_after_t2_and_before_t3_and_is_listed(self):
+        r, calls, step = self.run_()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(calls[:2], ["fresh t2", "frontend "])
+        self.assertIn("ssh gangleri sudo -n systemctl start gale-roundtrip", calls[2:], "T3 starts after the front-end step")
+        self.assertEqual(step, "exit 0")
+
+    def test_a_failure_stops_the_run_before_t3_and_the_ends_still_run(self):
+        r, calls, step = self.run_(FRONTEND_RC="1", FRONTEND_OUT="FAIL gangleri: a pair still differs after its write")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(calls, ["fresh t2", "frontend ", *self.ENDS])
+        self.assertEqual(step, "exit 1")
+        self.assertIn("T3 round trip: not run", r.stdout)
+
+    def test_a_refusal_names_its_reason(self):
+        why = "gangleri: the front end was not read or set: no usable answer at 0068"
+        r, calls, step = self.run_(FRONTEND_RC="2", FRONTEND_OUT=f"refused: {why}")
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertEqual(step, f"refused (exit 2): {why}")
+        self.assertNotIn("ssh gangleri sudo -n systemctl start gale-roundtrip", calls)
+
+    def test_it_does_not_wait_for_har_s_dummy_load(self):
+        r, calls, step = self.run_(HAR_DUMMY="none")
+        self.assertIn("frontend ", calls)
+        self.assertEqual(step, "exit 0")
+
+
+class PreKeyCheck(Menu):
+    """#228: choice 6 starts with tools/prekey_check.py: a seconds-long read of both stations. A station that fails
+    stops the run before scan cleanup or any setup, and the output names the station and the failed check."""
+
+    def test_a_passing_check_runs_once_and_the_run_goes_on_to_the_cleanup(self):
+        pc = os.path.join(self.tmp, "prekey-calls")
+        r, calls = self.menu(PREKEY_CALLS=pc, PREKEY_OUT="prekey: PASS")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(pc) as f:
+            self.assertEqual(f.read().split(), ["prekey"])
+        self.assertEqual(calls[0], CLEANUP)
+        self.assertIn("== both stations checked before any setup", r.stdout)
+
+    def test_a_failed_check_stops_the_run_before_the_cleanup_and_any_setup_and_names_it(self):
+        r, calls = self.menu(PREKEY_RC="1", PREKEY_OUT="FAIL har check-services: the core's --check-services refused the tables\n"
+                                                      "prekey: FAIL har check-services; nothing was changed")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("FAIL har check-services", r.stdout)
+        self.assertIn("stopped: a station failed the pre-key check; nothing was changed", r.stdout)
+        self.assertEqual([c for c in calls if not c.startswith("walk")], [], "no cleanup, no --fresh, no step ran")
+        self.assertNotIn("--fresh gangleri", r.stdout.replace("--fresh gangleri (deploy, T2 on gangleri): not run", ""))
+
+
 class LqaStepLast(Menu):
     """Choice 6's LQA step runs last, after the transmit-path steps (Tyr, 2026-12-08: the other new steps get their run
     even when it fails): its exit is its step line and the run's, a refusal names its reason, an earlier failure runs
@@ -1409,7 +1848,7 @@ class LqaStepLast(Menu):
     def test_it_runs_after_the_air_steps_and_is_listed_last(self):
         r, calls, step, listed = self.run_()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(calls, [CLEANUP, *(f"{n} " for n in UNATTENDED), "air_steps ", f"{LQA} ", *self.ENDS])
+        self.assertEqual(calls, [CLEANUP, *(called(n) for n in UNATTENDED), "air_steps ", f"{LQA} ", *self.ENDS])
         self.assertEqual(step, "exit 0")
         steps = [ln for ln in listed if not ln.startswith("choice 6:")]
         self.assertTrue(steps[-1].startswith(LQA_STEP + ": "), steps[-1])
@@ -1431,6 +1870,118 @@ class LqaStepLast(Menu):
             self.assertEqual(r.returncode, 1, r.stdout)
             self.assertNotIn(f"{LQA} ", calls)
             self.assertEqual(step, "not run")
+
+
+class LegsStandAlone(Menu):
+    """Choice 6 finding 5 (Alex, 2026-12-10): a step's harness fault (exit 5, its fixture failed) is marked known broken
+    and logged, the stations are read (tools/station_read.py --in-run), and the run goes on when they are as the run
+    left them; the run's exit is 5. A failure of what a step tests still stops the run."""
+
+    HF = "HARNESS FAULT gangleri: test service afmars not cleanly removed (the step's fixture, not what it tests)"
+
+    def legs(self):
+        with open(self.env["CALLS"]) as f:
+            return [ln.split()[0] for ln in f.read().splitlines()
+                    if ln.split() and ln.split()[0] in ("air_steps", "key_order", LQA, *UNATTENDED)
+                    and "--cleanup" not in ln]
+
+    def test_a_harness_fault_is_marked_and_the_run_goes_on(self):
+        r, _ = self.menu("6", SCAN_SERVICES_RC="5", SCAN_SERVICES_OUT=self.HF)
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertEqual(self.legs(), ["scan_services", "word_label", "payload_modes", "tx_read", "key_order",
+                                       "air_steps", LQA], r.stdout)
+        self.assertIn("== harness fault: Services leave and rejoin the scan", r.stdout)
+        self.assertIn("station read: known state (exit 0)", r.stdout)
+        self.assertIn("Services leave and rejoin the scan, each station with a scanner (keys nothing): harness fault "
+                      "(exit 5), known broken, logged: gangleri: test service afmars not cleanly removed", r.stdout)
+        tail = r.stdout[r.stdout.rindex("== harness faults"):]
+        self.assertIn("Services leave and rejoin the scan", tail.split("== steps")[0])
+        self.assertIn("EMCON off on both stations: exit 0", r.stdout, "the end steps still run")
+
+    def test_a_harness_fault_with_a_station_not_as_left_stops_the_run(self):
+        r, _ = self.menu("6", SCAN_SERVICES_RC="5", SCAN_SERVICES_OUT=self.HF, UNIT_DOWN_HOST="gangleri")
+        self.assertEqual(r.returncode, 5, r.stdout)
+        self.assertEqual(self.legs(), ["scan_services"], r.stdout)
+        self.assertIn("gangleri: gale-rx.service: failed  <- not as a run needs", r.stdout)
+        self.assertIn("stopped: after the harness fault in Services leave", r.stdout)
+        self.assertIn("EMCON off on both stations: exit 0", r.stdout)
+
+    def test_a_test_service_left_or_a_checkout_moved_is_not_a_known_state(self):
+        for env in ({"TEST_LEFT_HOST": "har"}, {"STATION_HEAD": "1" * 40}, {"HAND_EDIT_HOST": "har"},
+                    {"WWV_SWITCH": "none"}):
+            open(self.env["CALLS"], "w").close()
+            r, _ = self.menu("6", SCAN_SERVICES_RC="5", SCAN_SERVICES_OUT=self.HF, **env)
+            self.assertEqual(self.legs(), ["scan_services"], (env, r.stdout))
+
+    def test_a_failure_of_what_is_tested_still_stops_the_run(self):
+        r, _ = self.menu("6", SCAN_SERVICES_RC="1")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(self.legs(), ["scan_services"], r.stdout)
+        self.assertNotIn("== harness fault:", r.stdout)
+
+    def test_the_last_step_s_harness_fault_is_the_run_s_exit(self):
+        r, _ = self.menu("6", LQA_SERVICE_RC="5", LQA_SERVICE_OUT=self.HF)
+        self.assertEqual(r.returncode, 5, r.stdout)
+        self.assertIn(f"{LQA_STEP}: harness fault (exit 5), known broken, logged", r.stdout)
+
+    def test_the_stations_are_read_before_the_run_into_the_log(self):
+        r, _ = self.menu("6")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("== the stations, read before the run (tools/station_read.py)", r.stdout)
+        self.assertIn("har: test service left by an earlier run: none", r.stdout)
+        self.assertIn("The stations read before the run (tools/station_read.py; read only): exit", r.stdout)
+        self.assertIn("== harness faults (known broken, logged; the run goes on where the stations read as it left "
+                      "them)\nnone\n== steps", r.stdout)
+
+
+class StationRead(Menu):
+    """tools/station_read.py on its own (choice 6 finding 6): one command, both stations, an exit code."""
+
+    def read(self, *args, **env):
+        e = dict(self.env, **env)
+        e["GALE_STATION_LOCK"] = os.path.join(self.tmp, "station.lock")
+        return subprocess.run([sys.executable, "-I", os.path.join(self.repo, "tools", "station_read.py"), *args],
+                              env=e, capture_output=True, text=True, timeout=60)
+
+    def test_quiet_stations_may_start_a_run(self):
+        r = self.read(WWV_SWITCH="none")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("gangleri: engineering take-over: none", r.stdout)
+        self.assertIn("har: hand edits to tracked files: none", r.stdout)
+        self.assertIn("station lock", r.stdout)
+        self.assertTrue(r.stdout.rstrip().endswith("station read: a run may start (exit 0)"), r.stdout)
+
+    def test_each_red_names_its_station_and_check(self):
+        for env, want in (({"HAND_EDIT_HOST": "har"}, "har (hand edits to tracked files)"),
+                          ({"TEST_LEFT_HOST": "gangleri"}, "gangleri (test service left by an earlier run)"),
+                          ({"RT_ACTIVE_HOST": "har"}, "har (round trip running)"),
+                          ({"ENG_ACTIVE_HOST": "gangleri"}, "gangleri (engineering take-over)")):
+            r = self.read(**env)
+            self.assertEqual(r.returncode, 1, (env, r.stdout))
+            self.assertIn(want, r.stdout.splitlines()[-1], env)
+        r = self.read(ENG_ASK_FAIL_HOST="har")
+        self.assertEqual(r.returncode, 2, r.stdout)
+
+    def test_a_held_lock_is_red_before_a_run_and_noted_inside_one(self):
+        import fcntl
+        lk = os.path.join(self.tmp, "station.lock")
+        with open(lk, "w") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            r = self.read()
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("held: another run has it", r.stdout)
+            r = self.read("--in-run", "--head", "0" * 40)
+            self.assertEqual(r.returncode, 0, r.stdout)
+            self.assertIn("held (this run)", r.stdout)
+        self.assertEqual(self.read().returncode, 0, "the read never takes the lock")
+
+    def test_busy_and_eng_alone_print_as_the_menu_did(self):
+        r = self.read("--only", "busy", RT_ACTIVE_HOST="har")
+        self.assertEqual((r.returncode, r.stdout), (1, "har gale-roundtrip.service is active\n"))
+        r = self.read("--only", "eng", ENG_ACTIVE_HOST="gangleri")
+        self.assertEqual((r.returncode, r.stdout),
+                         (1, "gangleri: the engineering take-over is active (/run/greybeard-eng/active)\n"))
+        self.assertEqual(self.read("--only", "busy", "gangleri").stdout, "")
 
 
 if __name__ == "__main__":

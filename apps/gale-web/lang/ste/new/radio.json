@@ -184,6 +184,18 @@
         "help": "Read the radio table again now.",
         "label": "Read again"
       },
+      "audio-down": {
+        "help": "Lower the picked level by {n}. The radio does not transmit. The station keeps the level after a restart.",
+        "label": "Level down"
+      },
+      "audio-next": {
+        "help": "Pick the next sound-card level. It is the receive level or the transmit level of a radio.",
+        "label": "Pick a level"
+      },
+      "audio-up": {
+        "help": "Raise the picked level by {n}. The radio does not transmit. The station keeps the level after a restart.",
+        "label": "Level up"
+      },
       "back": {
         "help": "Back one screen.",
         "label": "Back"
@@ -557,6 +569,19 @@
     "nodata-clock": "{clock} (this computer's clock)",
     "nodata-ok": "The store drive is on the box again, or the station has no store drive. There is data.",
     "panel-tune-title": "Tune: m memory, f full. Either puts RF on the antenna: a transmit, asked next. Esc: no tune.",
+    "radio-audio-card.head": "{card} (on the radio head)",
+    "radio-audio-error": "The station cannot read the sound cards: {why}",
+    "radio-audio-error.last": "The station cannot read the sound cards now: {why}. The screen shows the last read in grey.",
+    "radio-audio-head-capture": "Receive level",
+    "radio-audio-head-card": "Sound card",
+    "radio-audio-head-playback": "Transmit level",
+    "radio-audio-head-radio": "Radio",
+    "radio-audio-head-why": "Note",
+    "radio-audio-keys-hint": "Press a to pick a level. Press ] to raise it by {n}. Press [ to lower it by {n}. The station reads the card. You do not type it. The radio does not transmit. The station keeps the level after a restart.",
+    "radio-audio-level": "{control} {percent}%",
+    "radio-audio-level.muted": "{control} {percent}% (off)",
+    "radio-audio-picked": "> {level}",
+    "radio-audio-title": "Sound cards and levels",
     "radio-eng-decoder-label": "Decoder",
     "radio-eng-decoder-value.local": "here (local)",
     "radio-eng-decoder-value.remote": "the engine (remote)",
@@ -608,7 +633,11 @@
     "radio.again.scanner": "the scanner's state",
     "radio.again.table": "the radio table",
     "radio.ago.just-now": "just now",
+    "radio.audio.dir.capture": "receive",
+    "radio.audio.dir.playback": "transmit",
+    "radio.audio.done": "The {dir} level of {radio} is {percent}%.",
     "radio.audio.not-served": "this core does not give playback. captures_list gives no recording id, and the core has no capture_audio call (a core ask)",
+    "radio.audio.refused": "The level is not set: {why}",
     "radio.claim.none": "none",
     "radio.claim.priority": "priority {n}",
     "radio.claim.since": "since {ago}",

@@ -63,11 +63,33 @@ STEP_TITLE = "the scan services step"
 CLEANUP_TITLE = "the scan services step's cleanup"
 SCAN_DRIVER = "ale-scan"   # tools/scan_driver.py SCAN_DRIVER: the radio table's driver name for the scanner
 SCAN_STATE = "scan"        # the scanner's state while it scans (fresh_station.py SCAN_STATE)
+WWV_STATE = "wwv"          # the scanner's state inside a WWV block
 READY_S = 60               # the scanner to read state scan before anything is asked (ROADMAP 4.1 rule 5)
 SETTLE_S = 60              # the scanner's report to follow a change (the controller polls it every 2 s; it swaps
                            # plans between visits, one cycle at most)
 PAUSE_S = 1
 NOT_FITTED = 4             # a station with no scanner: not run
+# A harness fault (choice 6, finding 5: legs stand alone): the step's fixture, not what it tests, failed: the test
+# service's install or removal (test_service.py), or a test service an earlier run left that could not be taken out.
+# The step prints "HARNESS FAULT <station>: <what>" and exits HARNESS; scripts/test-menu.sh marks the step known broken,
+# reads the stations (tools/station_read.py) and goes on when they are in a known state. A failure of what the step
+# tests (FAIL, exit 1) outranks it (merge).
+HARNESS = 5
+
+
+def harness(out, station, what):
+    """Say a harness fault and return HARNESS."""
+    out(f"HARNESS FAULT {station}: {what} (the step's fixture, not what it tests)")
+    return HARNESS
+
+
+def merge(a, b):
+    """Two exit codes as one: a failure of what is tested (any code but 0 and HARNESS) outranks a harness fault, which
+    outranks a pass."""
+    for rc in (a, b):
+        if rc and rc != HARNESS:
+            return rc
+    return a or b
 from test_service import RESTART_S  # noqa: E402  (the core and the controller back after a restart)
 # The test service's machinery on the station (its folder, the table install, the snapshot and the restore) is
 # tools/test_service.py's, shared with the LQA step (tools/lqa_service_leg.py).
@@ -269,8 +291,12 @@ def station_check(io, run_service, out, sleep=time.sleep, clock=time.monotonic, 
 
 def wait_ready(io, cap_s, sleep, clock):
     """After a restart of the core, the controller and the scanner: the core answers its services row, the kiosk is
-    home, and the scanner reads state scan. "" or why not."""
-    t0, why = clock(), ""
+    home, and the scanner reads state scan. A scanner reading state wwv is inside a scheduled WWV block (the scanner
+    takes it on its own schedule). Alex, 2026-12-10: "waiting 33 min for wwv is not ok unless we needed to test wwv", and
+    "Skip it": a block is never waited out. The step's own restarts start past the opening block (test_service's
+    one-shot wwv-defer-once); a scanner still found inside a block gets one more restart past it (the station
+    script's "unblock"), and the ordinary cap_s starts afresh. "" or why not."""
+    t0, why, in_wwv, unblocked = clock(), "", False, False
     while True:
         try:
             io.worked()
@@ -290,8 +316,16 @@ def wait_ready(io, cap_s, sleep, clock):
             if v is None or (v["reachable"] and v["state"] == SCAN_STATE):
                 return ""
             why = f"the scanner reads state {v['state'] or 'none'}{'' if v['reachable'] else ' (not reachable)'}"
+            in_wwv = v["reachable"] and v["state"] == WWV_STATE
         except Exception as e:  # noqa: BLE001 - not up yet: read again until cap_s
-            why = f"the scanner's report: {type(e).__name__}: {e}"
+            why, in_wwv = f"the scanner's report: {type(e).__name__}: {e}", False
+        if in_wwv and not unblocked:
+            unblocked = True
+            r = io.test_service("unblock")
+            if not r.get("ok"):
+                return f"{why}; its restart past the block failed: {r.get('why')}"
+            t0 = clock()   # the restart starts the ordinary cap afresh
+            continue
         if clock() - t0 >= cap_s:
             return why
         sleep(PAUSE_S)
@@ -305,25 +339,24 @@ def with_test_service(io, run_service, v0, before_worked, out, sleep, clock):
     try:
         cands = test_candidates()
     except (OSError, ValueError, KeyError) as e:
-        out(f"FAIL {io.station}: no test service to install: {e}")
-        return 1
+        return harness(out, io.station, f"no test service to install: {e}")
     r = io.test_service("install", candidates=cands)
     if not r.get("ok"):
-        out(f"FAIL {io.station}: the test service was not installed: {r.get('why')}")
+        rc = harness(out, io.station, f"the test service was not installed: {r.get('why')}")
         if r.get("touched") and not r.get("undone"):
-            return remove_test(io, r.get("service"), v0, before_worked, out, sleep, clock) or 1
-        return 1
+            return merge(remove_test(io, r.get("service"), v0, before_worked, out, sleep, clock), rc)
+        return rc
     svc = r["service"]
     out(f"{io.station}: test service {svc} installed, receive and scan only ({r.get('why')})")
     rc = 1
     try:
         why = wait_ready(io, RESTART_S, sleep, clock)
         if why:
-            out(f"FAIL {io.station}: after the test service's install: {why}")
+            rc = harness(out, io.station, f"after the test service's install: {why}")
         else:
             rc = station_check(io, run_service, out, sleep, clock, only=svc)
     finally:
-        rc = remove_test(io, svc, v0, before_worked, out, sleep, clock) or rc
+        rc = merge(rc, remove_test(io, svc, v0, before_worked, out, sleep, clock))
     return rc
 
 
@@ -332,19 +365,20 @@ def remove_test(io, svc, v0, before_worked, out, sleep, clock):
     kiosk first, while the core still lists the service), the scanner on the plan and services it ran (when known),
     and the station's service tables, channel tables and scan folder byte for byte as before (the station compares
     each file's sha256 with the snapshot it kept before the install). 0 or 1."""
-    said = []
+    said, why = [], []
     try:
         now = io.worked()
         want = set(before_worked) if before_worked is not None else now - {svc}
         if svc in now or now != want:
             said.append(f"the kiosk set the services back (pressed {' '.join(io.pick(want))})")
     except Exception as e:  # noqa: BLE001 - reported; the table still comes out
-        said.append(f"the services could not be set back first: {type(e).__name__}: {e}")
+        why.append(f"the services could not be set back first: {type(e).__name__}: {e}")   # a failure, not a note
     r = io.test_service("remove")
-    why = [] if r.get("ok") else [f"the remove: {r.get('why')}"]
+    if not r.get("ok"):
+        why.append(f"the remove: {r.get('why')}")
     if r.get("removed") is False:
         out(f"PASS {io.station}: no test service was installed ({r.get('why') or 'nothing to remove'})")
-        return 0 if not why else 1
+        return 0 if not why else harness(out, io.station, f"the test service's removal: {'; '.join(why)}")
     w = wait_ready(io, RESTART_S, sleep, clock)
     if w:
         why.append(w)
@@ -372,7 +406,7 @@ def remove_test(io, svc, v0, before_worked, out, sleep, clock):
     if why:
         out(f"FAIL {io.station}: test service {svc} not cleanly removed: {'; '.join(why)}{extra}; the step removes "
             f"it again first next run")
-        return 1
+        return harness(out, io.station, f"test service {svc} not cleanly removed")
     out(f"PASS {io.station}: test service {svc} removed: {s.get('why')}{extra}")
     return 0
 
@@ -387,8 +421,8 @@ def cleanup(ios, out=print, sleep=time.sleep, clock=time.monotonic):
             continue
         r = io.test_service("probe")
         if not r.get("ok"):
-            out(f"FAIL {st}: whether a test service is left from an earlier run cannot be read: {r.get('why')}")
-            done[st] = 1
+            done[st] = harness(out, st, f"whether a test service is left from an earlier run cannot be read: "
+                                        f"{r.get('why')}")
             continue
         if r.get("marker") is None:
             continue
@@ -405,16 +439,16 @@ def run(ios, run_service, out=print, sleep=time.sleep, clock=time.monotonic):
     left = cleanup(ios, out, sleep, clock)
     for st in PAIR:
         if left.get(st):
-            out(f"FAIL {st}: not run: a test service from an earlier run could not be removed")
-            rc = 1
+            out(f"{st}: not run: a test service from an earlier run could not be removed")
+            rc = merge(rc, HARNESS)
             continue
         out(f"== {st}: a service off and on again, and the scan follows")
         r = station_check(ios[st], run_service, out, sleep, clock)
         if r == NOT_FITTED:
             continue
         ran.append(st)
-        rc = r or rc
-    if not ran:
+        rc = merge(rc, r)
+    if not ran and rc != HARNESS:
         out("FAIL no station had a scanner and two services to move: the scan was checked on none")
         return 1
     return rc
@@ -422,7 +456,8 @@ def run(ios, run_service, out=print, sleep=time.sleep, clock=time.monotonic):
 
 def step_line(value):
     """The menu's step line for this step's exit (scripts/test-menu.sh leg_step reads the same words)."""
-    return {0: "exit 0", 1: "exit 1", 2: "refused (exit 2)", 3: "driver error (exit 3)"}.get(value, f"exit {value}")
+    return {0: "exit 0", 1: "exit 1", 2: "refused (exit 2)", 3: "driver error (exit 3)",
+            HARNESS: "harness fault (exit 5)"}.get(value, f"exit {value}")
 
 
 # ---- the test service on the station -----------------------------------------------------------------------------

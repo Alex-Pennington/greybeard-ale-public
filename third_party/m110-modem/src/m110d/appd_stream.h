@@ -12,10 +12,10 @@
 //              in file mode.
 //   search     the preamble detector (AppDRx::detect) runs on each new second of audio plus
 //              0.5 s of overlap. A detection counts only when the preamble reads there: a
-//              valid down-count and WID checksum, and for the single-symbol fixed shape a
-//              metric of 0.7 (its 32 chips pass 0.5 on noise several times a second). A lock
-//              whose super-frame is not complete waits for more input. Between transmissions
-//              only those 1.5 s are kept, plus 1.5 s of history before a detection.
+//              valid down-count and WID checksum. A single-symbol lock below 0.7 also
+//              needs a strong fit to the first mini-probe (32 chips alone often match
+//              noise). A strong lock without a complete super-frame waits for more input.
+//              Between transmissions only those 1.5 s are kept, plus 1.5 s of history before a detection.
 //   decode     from 1.5 s before the detection to the newest sample, the file decoder
 //              (AppDRx::run) is re-run as audio arrives: every 0.5 s until the preamble is
 //              complete, then every max(1 s, 0.2 x segment). The preamble search is confined to

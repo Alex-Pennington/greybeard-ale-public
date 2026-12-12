@@ -26,7 +26,7 @@ The message core that sits beside it is [phoenix_nest_mars](https://github.com/A
 
 You don't need to build anything to join the alpha.
 
-1. **Sign up** at [marscom.app](https://marscom.app). Check [Supported devices](https://marscom.app/devices) first.
+1. **Sign up** at [marscom.app](https://marscom.app).
 2. **Use a spare device.** A Raspberry Pi or a PC kept just for the station. Never your everyday computer.
 3. **Set it up from your status page.** Once you are approved, your page on marscom.app gives you one setup step for your device.
 4. **We run the checks.** The results appear on your status page.

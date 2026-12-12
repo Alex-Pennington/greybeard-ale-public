@@ -1,8 +1,8 @@
 # Power primitive and first adapters: roadmap
 
-Draft 5, 2026-12-12 (D1 to D6 decided; repo facts from `repo-read.md`, the read-only repo check of 10:31Z). Repo: greybeard-ale-public.
+Draft 5, 2026-12-12. Decisions D1 to D6 were made by Alex on 2026-12-12; they are in section 6. Repo facts were read on 2026-12-12 from greybeard-ale-public main 4a58ad9 and phoenix_nest_mars feat/appliance-core 81dd1c2. Repo: greybeard-ale-public.
 
-Every fact below is marked **checked** (read in the repo or a past session on 2026-12-12) or **unchecked** (not measured or not read). Decisions for Alex are listed at the end and are not made here.
+Every fact below is marked **checked** (read in the repo or a past session on 2026-12-12) or **unchecked** (not measured or not read). The decisions D1 to D6 were made by Alex on 2026-12-12 and are in section 6.
 
 ## 1. What exists today
 
@@ -11,8 +11,8 @@ Every fact below is marked **checked** (read in the repo or a past session on 20
 | Characterization row "Power" | Exists. Status `no-script`, waits on "us": "the power-management primitive does not exist yet" | `templates/station-characterization/checklist.json:76-81`, `tools/station_char.py:614` | checked |
 | Profile field | `power.ups`: `unknown`, `none`, `present`. Nothing else about power | `templates/station-characterization/profile.schema.json:59-60` | checked |
 | Pre-stage-8 claim 2.18 | "What the power primitive must report, and when." No pass line yet (Group D) | greybeard-ale `docs/evaluation/pre-stage-8-evaluation-list.md`, via the Dec 10 test-harness paper | checked (paper), file itself unchecked (private repo) |
-| UPS issue | Public #42, "UPS service and controlled shutdown". Private #129 is on the ROADMAP's before-stage-8 list (item 9) | `ROADMAP.md:39` | #129 on list checked; #42 text unchecked (no GitHub API from this channel) |
-| C1000 issue | Public #81: read-only SolixBLE service writes a NUT `dummy-ups` state; `upsmon` makes the shutdown call; never calls output on/off; low battery 20 % default; stale after 120 s | "anker" channel session, Dec 11 | checked (issue text as drafted there) |
+| UPS issue | Public #42, "[#129] Feature request: power management primitive, with a UPS service and controlled shutdown". Private #129 is on the ROADMAP's before-stage-8 list (item 9) | `ROADMAP.md:39`; issue #42 (2026-12-07) | checked |
+| C1000 issue | Public #81: read-only SolixBLE service writes a NUT `dummy-ups` state; `upsmon` makes the shutdown call; never calls output on/off; low battery 20 % default; stale after 120 s | issue #81 (2026-12-11) | checked |
 | Pattern to copy | Tuner: "The tuner should be a primitive" (Alex, 2026-12-03). Station part knows no tuner; device part fills a small interface (`TuneTarget`); tests use `FakeTarget` | `docs/ldg-tuner.md:67-83`, `tests/test_ldg_tune_walk.py:242` | checked |
 | NUT in the repo | None. No `upsc`, `upsmon` or NUT unit in `deploy/`, `scripts/` or `tools/` | grep, main 4a58ad9 | checked |
 | Power hardware per station | Not recorded. Gangleri, Har and the DRAWS Pi have no power entry in their station maps | `deploy/stations/*.map` | checked (absent) |
@@ -21,7 +21,7 @@ Hardware known from other channels:
 
 | Device | Status | Link to a computer | Mark |
 |---|---|---|---|
-| Anker SOLIX C1000 (A1761), 1056 Wh LiFePO4 | Asked about as a UPS Dec 11; "your gen 1" in that session | Bluetooth only, through SolixBLE (MIT). No USB UPS link. WiFi talks only to Anker's cloud | SolixBLE support for A1761 inferred from a "C1000(X)" column, unchecked |
+| Anker SOLIX C1000 (A1761), 1056 Wh LiFePO4 | Named in #81 (2026-12-11) as a second UPS option | Bluetooth only, through SolixBLE (MIT). No USB UPS link. WiFi talks only to Anker's cloud | #81 names SolixBLE's C1000 class; reading this unit with it: unchecked |
 | Temgoot 4S LiFePO4 pack (shack UPS) | BMS and display dead after water; cells fine | Candidate BMS: Overkill Solar Pathfinder 4S, USB-C serial, API about half documented. Not ordered | checked (not ordered) |
 | USB UPS (Tripp Lite or APC) | On munin now; can move to Har (Alex, 2026-12-12) | USB HID through NUT | which make and model: unchecked |
 
@@ -119,21 +119,21 @@ Proposed, for Alex to accept or change:
 | Stale or lost link | `stale` with the reason; no shutdown on that alone | 120 s (from #81) |
 | No UPS configured | nothing; row reads not applicable | n/a |
 
-## 5. Shutdown today (from `repo-read.md`)
+## 5. Shutdown today (read in the repo, 2026-12-12)
 
 | Piece | On stop today | Source |
 |---|---|---|
 | gale-key | Unkeys on its own stop; a watchdog drops both PTT lines if it dies. Refuses any key when the core does not answer or EMCON is on | `tools/gale_key.py:241-242, 1297-1299, 2439-2444` |
 | gale-key unkey socket | Cuts a key in progress; sets no hold, so the next key order is accepted | `tools/gale_key.py:3164-3223` |
-| appliance-core | Never keys, so cannot unkey. Writes every change as it goes; no flush step needed | `phoenix_nest_mars src/core.cpp:163-168` |
-| EMCON | Blocks keys, but stays on through a reboot and cancels standing grants. Not fit as a shutdown step | report section 2 |
+| appliance-core | Never keys, so cannot unkey. Writes every change as it goes; no flush step needed | `phoenix_nest_mars src/core.cpp:163-168`, `src/store.cpp:62` |
+| EMCON | Blocks keys, but stays on through a reboot and cancels standing grants. Not fit as a shutdown step | `tools/gale_key.py:2443`; `phoenix_nest_mars src/core.cpp:36, 1841-1843` |
 | Unit order | gale-key is `After=gale-rx`, so it stops first; nothing orders the core after gale-key or gale-rx, so they stop together | `scripts/install_gale_key.sh:246-247`, `scripts/install_core.sh` |
-| s5066-node | Sends link-break frames for up to 3 s on stop. Whether they go out or are refused during shutdown: unchecked | report section 2 |
+| s5066-node | Sends link-break frames for up to 3 s on stop. Whether they go out or are refused during shutdown: unchecked | `src/s5066_node.cpp:463-473` |
 
-Other facts from the read:
+Other facts read on 2026-12-12:
 
-- #42 and #81 are the only power issues in the public repo. #81's bench test allows 30 s to show on-battery, which matches D1.
-- No power hardware is recorded for Gangleri, Har or the DRAWS Pi. Each station's `power.ups` value is in a private station file.
+- #42 and #81 are the only power issues in the public repo (all 83 issues and PRs read on 2026-12-12). #81's bench test allows 30 s to show on-battery, which matches D1.
+- No power hardware is recorded for Gangleri, Har or the DRAWS Pi. Each station's `power.ups` value is in a private station file (`tools/station_char.py:518`).
 - The kiosk polls the core's `status` every 1 s and `station_health` every 5 s (`apps/gale-web/src/frame/polls.ts:5-8`). A power entry fits in `station_health` beside clock and GPS, with its own stale age.
 - The tuner tests are the model for P0: a fake behind the interface, fake core and gale-key sockets, one test per scenario, and a scan for calls that must never be made (`tests/test_ldg_tune_walk.py`).
 - Not read: private #129 and the private pre-stage-8 list.

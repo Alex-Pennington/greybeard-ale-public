@@ -37,6 +37,7 @@ is deferred. Develop on private greybeard-ale only, and snapshot to public. Choi
 8. #151, 110D two-way interop.
 9. Also before stage 8:
    - #88, #23, #99, #103, #125, #116, #147, #122/#123, #111, #129.
+     - #129 and public #42/#81, the power primitive: `docs/power.md`. A read-only PowerSource interface, NUT `upsmon` as the one shutdown path, adapter 1 a USB UPS on Har, adapter 2 the C1000 over Bluetooth from Gangleri. Done when P0 to P3 are green and Alex's wall-plug test (P4) passes.
    - #115, the receive split to munin: turn it on and prove it.
    - The WWV clock: the work exists; find it and wire it into the whole appliance.
    - On-air MARS: its on-air step waits for a frequency allocation.

@@ -1,0 +1,312 @@
+"""The live follow-on step with fake stations only."""
+from contextlib import redirect_stdout
+from io import StringIO
+import json
+from pathlib import Path
+import signal
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import follow_on_leg as leg
+
+SERVICE = "amateur"
+ORIGINAL, TEMP, CALLING, TRAFFIC = leg.fixture(SERVICE)
+
+
+class Station:
+    def __init__(self, name):
+        self.k = self.station = name
+        self.addr = name.upper()
+        self.s = {"api": name}
+        self.data = ORIGINAL
+        self.grants = set()
+        self.claim = None
+        self.last = []
+
+    def ctl_call(self, req):
+        return {"ok": True, "receivers": [{"driver": "ale-scan", "reachable": True,
+                                           "scanner": {"services": [SERVICE], "state": "scan"}}]}
+
+    def ctl_status(self):
+        on = self.data == TEMP
+        choices = [{"service": SERVICE, "role": "data", "channel": CALLING}] if on else []
+        linked = [{"service": SERVICE, "channel": TRAFFIC, "claim": self.claim, "aqc_resource": 1,
+                   "to": self.peer.addr}] if self.claim else []
+        return {"grants": [{"service": SERVICE, "mode": m} for m in self.grants],
+                "ale": {"running": True, "radio": "r", "follow_on": choices,
+                        "last": [{"result": "moving", "claim": self.claim, "channel": CALLING}]},
+                "sis": {"sockets": [SERVICE]}, "linked": linked, "last": self.last.copy(),
+                "radios": [{"radio": "r", "service": SERVICE, "radioMode": "DIG",
+                            "claim": {"claim": self.claim} if self.claim else None,
+                            "radioChannel": TRAFFIC if self.claim else CALLING}]}
+
+    def api(self, req):
+        if req["cmd"] == "standing_off":
+            self.grants.discard(req["mode"])
+        return {"ok": True, "keying": {"controller": "answering"}}
+
+
+class FollowOn(unittest.TestCase):
+    def setUp(self):
+        self.ios = {k: Station(k) for k in leg.PAIR}
+        self.a, self.b = self.ios.values()
+        self.a.peer, self.b.peer = self.b, self.a
+        self.a.grants.add("ale")
+        self.events = []
+        self.rows = []
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.mock(leg, "remote", self.remote)
+        self.mock(leg.scan, "wait_ready", lambda *args: "")
+        self.mock(leg.aw._AqcCase, "wait_for", staticmethod(lambda fn, cap: bool(fn())))
+        self.mock(leg.lq, "Watch").return_value.begin.return_value.judge.return_value = None
+        self.mock(leg.ale_leg, "traffic_ready", lambda *args: True)
+        self.mock(leg.LinkSend, "close", lambda _: None)
+        self.mock(leg.LinkSend, "go", lambda _: self.send())
+        self.mock(leg.LinkSend, "result", lambda _: ({"ok": True}, 0, None))
+        import rt_stand
+        self.mock(rt_stand.time, "sleep", lambda _: None)
+        self.mock(rt_stand, "Line", self.line)
+        self.mock(rt_stand, "api_call", self.release)
+
+    def mock(self, *args):
+        p = patch.object(*args)
+        self.addCleanup(p.stop)
+        return p.start()
+
+    def remote(self, io, argv, data=None):
+        if argv[0] == "cat":
+            return io.data
+        if data is not None:
+            self.assertEqual(argv[-5], "/etc/greybeard-ale/services/amateur.json")
+            io.data = data
+            self.events.append((io.k, "on" if data == TEMP else "off"))
+        elif "restart" in argv:
+            self.events.append((io.k, argv[-1]))
+            io.grants.clear()
+
+    def line(self, k):
+        io = self.ios[k]
+        pending = {}
+
+        def ask(**req):
+            cmd = req["cmd"]
+            if cmd.endswith("_prepare"):
+                self.assertEqual(req["service"], SERVICE)
+                pending.update(req)
+                return {"ok": True, "prepare_id": "id", "confirm": {"phrase": "grant"}}
+            self.assertEqual(req["confirm"], "Y")
+            self.assertEqual(req["prepare_id"], "id")
+            if cmd == "ale_call_confirm":
+                self.assertEqual(pending["follow_on"], "data")
+                self.assertEqual(pending["to"], io.peer.addr)
+                self.assertEqual(io.peer.grants, {"ale", "ale_follow_on"})
+                self.assertEqual(io.data, TEMP)
+                self.assertEqual(io.peer.data, TEMP)
+                self.events.append((k, "call"))
+                io.claim = io.peer.claim = "link"
+                return {"ok": True, "claim": "link", "channel": CALLING}
+            mode = pending.get("mode", "ale")
+            self.events.append((k, mode))
+            io.grants.add(mode)
+            return {"ok": True}
+        ask.close = lambda: None
+        return ask
+
+    def send(self):
+        for io in self.ios.values():
+            self.assertEqual(io.claim, "link")
+            io.last.insert(0, {"service": SERVICE, "channel": TRAFFIC, "result": "keyed", "send": len(io.last) + 1})
+
+    def release(self, k, req):
+        self.events.append((k, "release"))
+        self.a.claim = self.b.claim = None
+        return {"ok": True}
+
+    def walk(self):
+        return leg.walk(self.ios, SERVICE, Path(self.tmp.name), self.rows.append)
+
+    def restored(self):
+        for io in self.ios.values():
+            self.assertEqual(io.data, ORIGINAL)
+            self.assertEqual(self.events.count((io.k, "gale-rx.service")), 2)
+        self.assertEqual(self.a.grants, {"ale"})
+        self.assertFalse(self.b.grants)
+
+    def run_selection(self, second):
+        for station in self.ios.values():
+            addresses = {SERVICE: ["ABCDEFG", "ALT"] if station is self.a else ["XYZ"]}
+            if second:
+                addresses["trial"] = ["ABCDEF" if station is self.a else second]
+            self.mock(station, "api", lambda req, a=addresses: {
+                "services_list": {"ok": True, "services": [
+                    {"service": sv, "worked": True, "transmit": True} for sv in a]},
+                "status": {"station": "PRIVATE"},
+                "identity_get": {"ok": True, "identities": [
+                    {"service": sv, "addresses": values} for sv, values in a.items()]},
+            }[req["cmd"]])
+            station.port = 1
+            station.close = lambda: None
+        self.mock(leg.aw, "StationIO", lambda k, path: self.ios[k])
+        self.mock(leg, "HERE", Path(self.tmp.name) / "tools")
+        self.mock(leg.signal, "signal")
+        self.mock(sys, "argv", ["follow_on_leg.py"])
+        walk = self.mock(leg, "walk")
+        walk.return_value = 0
+        with redirect_stdout(StringIO()) as output, patch.dict(leg.os.environ, GALE_RT_SERVICE=SERVICE):
+            rc = leg.main()
+        return rc, output.getvalue().splitlines(), walk
+
+    def test_selects_shared_service_with_fitting_send_addresses(self):
+        rc, lines, walk = self.run_selection("Z")
+        self.assertEqual(rc, 0)
+        self.assertEqual(walk.call_args.args[1], "trial")
+        self.assertEqual((self.a.addr, self.b.addr), ("ABCDEF", "Z"))
+        self.assertIn("trial", lines[0])
+        self.assertIn("AQC-ALE", lines[0])
+        self.assertNotIn("ABCDEF", lines[0])
+
+    def test_no_fit_refuses_before_walk_with_lengths_only(self):
+        rc, lines, walk = self.run_selection(None)
+        self.assertEqual(rc, 2)
+        walk.assert_not_called()
+        self.assertEqual(lines, [f"REFUSED: follow-on: no service address fits AQC-ALE "
+                                 f"(gangleri: {SERVICE} address is 7 characters, limit 6 per "
+                                 "MIL-STD-188-141B §A.5.8.1.3.1)"])
+
+    def test_second_station_must_fit_too(self):
+        rc, lines, walk = self.run_selection("AB-CD")
+        self.assertEqual(rc, 2)
+        walk.assert_not_called()
+        self.assertNotIn("AB-CD", str(lines))
+
+    def test_both_ways_grants_move_send_release_and_restore(self):
+        table = json.loads(TEMP)
+        self.assertIn("aqc-ale", table["radio"]["waveforms"])
+        self.assertIn("ale_follow_on", table["messages"]["automatic_modes"])
+        self.assertEqual((CALLING, TRAFFIC), ("14BALE", "14ALE-DATA"))
+        self.assertEqual(self.walk(), 0, self.rows)
+        self.assertEqual([e for e in self.events if e[1] in ("call", "release")],
+                         [(k, op) for k in leg.PAIR for op in ("call", "release")])
+        self.restored()
+
+    def test_station_mode_rows(self):
+        run = leg.mode_table.Run(str)
+        self.mock(leg.mode_table, "active", run)
+        self.assertEqual(self.walk(), 0, self.rows)
+        self.assertEqual([(r["mode"], r["direction"], r["result"], r["radio_pair"]) for r in run.rows],
+                         [(mode, way, "PASS", leg.mode_table.RADIOS)
+                          for way in ("A>B", "B>A") for mode in ("600S", "ale_follow_on")])
+
+    def test_air_miss_is_link_quality_in_both_modes(self):
+        run = leg.mode_table.Run(str)
+        self.mock(leg.mode_table, "active", run)
+        self.mock(leg.LinkSend, "result", lambda _: ({"ok": False}, 1, None))
+        self.mock(leg, "air_miss", lambda result, pair: "no decode")
+        self.assertEqual(self.walk(), 0, self.rows)
+        self.assertEqual([(r["result"], r["cause"]) for r in run.rows], [("LINK QUALITY", "no decode")] * 4)
+
+    def test_wrong_channel_despite_delivery_fails(self):
+        send = self.send
+        def wrong():
+            send()
+            self.a.last[0]["channel"] = CALLING
+        self.send = wrong
+        self.assertEqual(self.walk(), 1)
+        self.restored()
+
+    def test_interrupt_during_send(self):
+        self.mock(leg.LinkSend, "go", lambda _: self.interrupt())
+        with self.assertRaises(KeyboardInterrupt):
+            self.walk()
+        self.assertIsNone(self.a.claim)
+        self.restored()
+
+    def interrupt(self):
+        raise KeyboardInterrupt
+
+    def test_term_during_restore_finishes_both_restarts(self):
+        def stop(sig, frame):
+            raise SystemExit(128 + sig)
+
+        previous = signal.signal(signal.SIGTERM, stop)
+        self.addCleanup(signal.signal, signal.SIGTERM, previous)
+        install = leg.install
+
+        def interrupted(io, path, data):
+            if io is self.b and data == ORIGINAL:
+                signal.raise_signal(signal.SIGTERM)
+            install(io, path, data)
+
+        self.mock(leg, "install", interrupted)
+        with self.assertRaises(SystemExit) as stopped:
+            self.walk()
+        self.assertEqual(stopped.exception.code, 143)
+        self.restored()
+
+    def test_stale_moving_record_cannot_authorize_traffic(self):
+        status = self.a.ctl_status
+
+        def stale():
+            st = status()
+            st["ale"]["last"][0]["claim"] = "previous"
+            return st
+
+        self.a.ctl_status = stale
+        self.assertEqual(self.walk(), 1)
+        self.assertEqual(len(self.a.last), 1)  # the reverse direction only
+        self.restored()
+
+    def test_aqc_still_advertised_after_restore_fails(self):
+        status = self.a.ctl_status
+
+        def stale():
+            st = status()
+            st["ale"]["follow_on"] = [{"service": SERVICE, "role": "data", "channel": CALLING}]
+            return st
+
+        self.a.ctl_status = stale
+        self.assertEqual(self.walk(), 1)
+        self.assertTrue(any("AQC off and calling channel not verified" in row for row in self.rows))
+        self.restored()
+
+    def test_second_install_lost_reply(self):
+        install = leg.install
+        def lost(io, path, data):
+            install(io, path, data)
+            if io is self.b and data == TEMP:
+                raise OSError
+        self.mock(leg, "install", lost)
+        with self.assertRaises(OSError):
+            self.walk()
+        self.restored()
+
+    def test_leftover_refuses_before_first_write(self):
+        self.b.data += b" "
+        with self.assertRaisesRegex(leg.Refused, "har: /etc/greybeard-ale/services/amateur.json"):
+            self.walk()
+        self.assertFalse(self.events)
+
+    def test_restore_readback_failure_does_not_skip_other_station(self):
+        def read(io, path):
+            return b"" if io is self.b and (io.k, "off") in self.events else io.data
+        self.mock(leg, "read_table", read)
+        self.assertEqual(self.walk(), 1)
+        self.restored()
+
+    def test_only_arrival_timeout_can_be_link_quality(self):
+        step = {"name": "B's inbox shows it", "error": "B: the core has id in: not within 100 ms", "end_ms": 999}
+        judge = self.mock(leg.lq, "judge_send")
+        judge.return_value = ("miss", None)
+        result = {"steps": [step]}
+        self.assertEqual(leg.air_miss(result, leg.PAIR), "miss")
+        step["error"] = "B: MSG-INBOX row id shows the core's state: not within 100 ms"
+        self.assertIsNone(leg.air_miss(result, leg.PAIR))
+        judge.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

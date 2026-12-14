@@ -159,7 +159,7 @@ const FKEY_ACTIONS: { action: string; layer: Layer | 'both' }[] = [
   { action: 'layer', layer: 'both' },
   { action: 'routes', layer: 'station' },
   { action: 'main', layer: 'both' },
-  { action: 'resends', layer: 'station' },
+  { action: 'emcon', layer: 'both' },
   { action: 'theme', layer: 'both' },
 ];
 
@@ -171,7 +171,7 @@ export function fkeyBar(layer: Layer): FKey[] {
   });
 }
 
-/** The screen an F-key opens, or null (F1 guide, F8 layer and F12 theme are frame keys). */
+/** The screen an F-key opens, or null (F1 guide, F8 layer, EMCON and F12 theme are frame keys). */
 export function screenForFKey(fkey: string): string | null {
   return SCREENS.find((s) => s.fkey === fkey && s.id !== 'guide')?.id ?? null;
 }

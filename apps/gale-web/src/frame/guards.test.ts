@@ -34,6 +34,9 @@ describe('fkeyCommand (G15)', () => {
   it('under a question no F-key does anything', () => {
     for (const f of ALL) expect(fkeyCommand(f, ctx({ questionOpen: true })), f).toEqual({ kind: 'none' });
   });
+  it.each(['operate', 'station'] as const)('F11 selects the EMCON toggle in %s', (layer) => {
+    expect(fkeyCommand('F11', ctx({ layer }))).toEqual({ kind: 'emcon' });
+  });
   it('Operate: Station F-keys say press F8; the rest act', () => {
     expect(fkeyCommand('F4', ctx())).toEqual({ kind: 'station-only', fkey: 'F4' });
     expect(fkeyCommand('F2', ctx())).toEqual({ kind: 'open', screen: 'MSG-COMPOSE' });

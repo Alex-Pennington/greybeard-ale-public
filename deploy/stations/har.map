@@ -8,6 +8,8 @@
 station har
 repo greybeard-ale      ~/greybeard-ale
 repo phoenix_nest_mars  ~/phoenix_nest_mars
+repo greybeard-guide-agent ~/greybeard-guide-agent
+repo mars-suite ~/mars-suite
 # the 857Draws unit's files: phoenix_nest_mars stations/draws-pi, from a detached worktree of
 # ~/phoenix_nest_mars that --fresh moves to saga's feat/appliance-core, as it moves the core's checkout
 # (docs/deploy-station.md, "The DRAWS Pi")
@@ -16,8 +18,8 @@ repo draws              ~/draws-pi-src
 remote pi ~/.config/draws-station/upstream.env DRAWS_PI_HOST DRAWS_PI_SSH_OPTS
 
 # ---- build steps: Har's in-place builds (docs/har-dev-host.md), made here at every deploy -----
-make  greybeard-ale cmake .                      build           ale-rx appc_rx ale-engine ale-scan ale-link s5066-node ale3g-gen ale3g-decode rsp2-record
-make  greybeard-ale cmake third_party/m110-modem build/rx-modem  m110a_rx m110d_rx modem_tx_wav m110_lan
+make  greybeard-ale cmake .                      build           ale-rx appc_rx appc_tx ale-engine ale-scan ale-link s5066-node ale3g-gen ale3g-decode rsp2-record
+make  greybeard-ale cmake third_party/m110-modem build/rx-modem  m110a_rx m110d_rx m110d_tx modem_tx_wav m110_lan
 # MELPe is side-loaded by MARS members only (Alex, 2026-12-05): these lines apply while the checkout holds it
 when greybeard-ale:third_party/melpe make  greybeard-ale cmake third_party/melpe  build/melpe-build  gale_melpe_stream
 make  greybeard-ale cmake tools/m110a_tx          build/m110a-tx  m110a_tx_file
@@ -34,11 +36,11 @@ copy  /etc/greybeard-ale/radios.json              greybeard-ale:plans/radios-har
 # ---- the station's setup, from its bare files (ROADMAP 4.1 rule 12; docs/deploy-station.md, "A fresh station") ----
 # bare RUNNING BARE-PATH OWNER MODE: written only by deploy_station.sh --fresh; recorded by name, never by content.
 # clear GLOB: a setup slot; --fresh moves aside any file there that no copy or bare line names (amateur only).
-bare  ~/greybeard-ale/local/amateur/own_address.txt  identity/amateur/own_address.txt  rayven:rayven 0600
+bare  ~/greybeard-ale/local/amateur/own_address.txt  identity/amateur/own_address.txt  {{har_user}}:{{har_user}} 0600
 # the 5066 node address (docs/deploy-station.md, "The 5066 node address"): its own, from the bare files, and the
 # peer map --fresh builds from the other station's (never typed)
-bare  ~/greybeard-ale/local/amateur/own_5066_address.txt  identity/amateur/own_5066_address.txt  rayven:rayven 0600
-bare  ~/greybeard-ale/local/amateur/peer_5066_addresses.txt  peer/amateur/peer_5066_addresses.txt  rayven:rayven 0600
+bare  ~/greybeard-ale/local/amateur/own_5066_address.txt  identity/amateur/own_5066_address.txt  {{har_user}}:{{har_user}} 0600
+bare  ~/greybeard-ale/local/amateur/peer_5066_addresses.txt  peer/amateur/peer_5066_addresses.txt  {{har_user}}:{{har_user}} 0600
 clear /etc/greybeard-ale/services/*.json
 clear /etc/greybeard-ale/channels/*.json
 clear /etc/greybeard-ale/radios/*.json
@@ -53,16 +55,57 @@ run   greybeard-ale:tools/gale_tx.py
 run   greybeard-ale:tools/gale_voice.py
 run   greybeard-ale:tools/gale_melpe.py
 # MELPe's streaming codec, where tools/gale_voice.py looks for it: beside itself in the checkout
-when greybeard-ale:third_party/melpe build ~/greybeard-ale/tools/libgale_melpe_stream.so  greybeard-ale:build/melpe-build/libgale_melpe_stream.so  rayven:rayven 0755
+when greybeard-ale:third_party/melpe build ~/greybeard-ale/tools/libgale_melpe_stream.so  greybeard-ale:build/melpe-build/libgale_melpe_stream.so  {{har_user}}:{{har_user}} 0755
 run   greybeard-ale:tools/ale_schedule.py
 run   greybeard-ale:tools/cat_guard.py
 run   greybeard-ale:tools/channels.py
 run   greybeard-ale:tools/ale_ctl.py
 run   greybeard-ale:tools/ale_rlsu.py
+run   greybeard-ale:tools/alsa_inventory.py
 run   greybeard-ale:tools/arq_ctl.py
+run   greybeard-ale:tools/audio_setup.py
 run   greybeard-ale:tools/content_check.py
 run   greybeard-ale:tools/daylog.py
 run   greybeard-ale:tools/gale_flac.py
+run   greybeard-ale:tools/frontend_set.py
+run   greybeard-ale:tools/radio_frontend.py
+run   greybeard-ale:tools/eng_direct.py
+run   greybeard-ale:tools/t1_inputs.py
+run   greybeard-ale:tools/standing_leg.py
+run   greybeard-ale:tools/rlsu_leg.py
+run   greybeard-ale:tools/power_primitive.py
+run   greybeard-ale:tools/ldg_tuner_walk.py
+run   greybeard-ale:tools/ldg_tuner_sim.py
+run   greybeard-ale:tools/gale_sheet.py
+run   greybeard-ale:tools/frontend_leg.py
+run   greybeard-ale:tools/emcon_leg.py
+run   greybeard-ale:tools/deploy_station.py
+run   greybeard-ale:tools/ale_leg.py
+run   greybeard-ale:tools/ldg_tune_target.py
+run   greybeard-ale:tools/ldg_tuner.py
+run   greybeard-ale:tools/fresh_station.py
+run   greybeard-ale:tools/agent_walk.py
+run   greybeard-ale:tools/harness_preflight.py
+run   greybeard-ale:tools/station_read.py
+run   greybeard-ale:tools/prekey_check.py
+run   greybeard-ale:tools/test_service.py
+run   greybeard-ale:tools/test_slot.py
+run   greybeard-ale:tools/link_quality.py
+run   greybeard-ale:tools/mode_table.py
+run   greybeard-ale:tools/payload_modes_leg.py
+run   greybeard-ale:tools/voice_leg.py
+run   greybeard-ale:tools/ldg_tune_walk.py
+run   greybeard-ale:tools/key_room.py
+run   greybeard-ale:tools/iq_floor.py
+run   greybeard-ale:tools/tx_passband.py
+run   greybeard-ale:tools/step0_keyed.py
+run   greybeard-ale:tools/radio_identify.py
+run   greybeard-ale:tools/ptt_timing.py
+run   greybeard-ale:tools/iq_leak.py
+run   greybeard-ale:tools/gale_key.py
+run   greybeard-ale:tools/eng_takeover.py
+run   greybeard-ale:tools/eng_gates.py
+run   greybeard-ale:tools/drive_level.py
 run   greybeard-ale:tools/m110a_check.py
 run   greybeard-ale:tools/merge_plan.py
 run   greybeard-ale:tools/qrg_plan.py
@@ -78,36 +121,38 @@ run   greybeard-ale:tools/scan_set.py
 run   greybeard-ale:tools/services.py
 run   greybeard-ale:tools/sis.py
 local ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf
-local /etc/systemd/system/gale-rx.service
+copy  /etc/systemd/system/gale-rx.service  greybeard-ale:deploy/units/gale-rx-har.service  root:root 0644
 # the decoder's binaries (bin-dir build/rx-bin), collected from the builds above
-build ~/greybeard-ale/build/rx-bin/ale-rx        greybeard-ale:build/ale-rx                    rayven:rayven 0755
-build ~/greybeard-ale/build/rx-bin/appc_rx       greybeard-ale:build/appc_rx                   rayven:rayven 0755
-build ~/greybeard-ale/build/rx-bin/m110a_rx      greybeard-ale:build/rx-modem/bin/m110a_rx      rayven:rayven 0755
-build ~/greybeard-ale/build/rx-bin/m110d_rx      greybeard-ale:build/rx-modem/bin/m110d_rx      rayven:rayven 0755
-build ~/greybeard-ale/build/rx-bin/modem_tx_wav  greybeard-ale:build/rx-modem/bin/modem_tx_wav  rayven:rayven 0755
-copy  ~/greybeard-ale/build/rx-bin/reencode_check.py  greybeard-ale:third_party/m110-modem/test/rx/reencode_check.py  rayven:rayven 0644
+build ~/{{har_bin}}/ale-rx        greybeard-ale:build/ale-rx                    {{har_user}}:{{har_user}} 0755
+build ~/{{har_bin}}/appc_rx       greybeard-ale:build/appc_rx                   {{har_user}}:{{har_user}} 0755
+build ~/{{har_bin}}/m110a_rx      greybeard-ale:build/rx-modem/bin/m110a_rx      {{har_user}}:{{har_user}} 0755
+build ~/{{har_bin}}/m110d_rx      greybeard-ale:build/rx-modem/bin/m110d_rx      {{har_user}}:{{har_user}} 0755
+build ~/{{har_bin}}/modem_tx_wav  greybeard-ale:build/rx-modem/bin/modem_tx_wav  {{har_user}}:{{har_user}} 0755
+copy  ~/{{har_bin}}/reencode_check.py  greybeard-ale:third_party/m110-modem/test/rx/reencode_check.py  {{har_user}}:{{har_user}} 0644
 # the engine's verdict hook reads the modem set in ~/greybeard-ale/bin (scripts/ale_engine_station.sh; #38)
-build ~/greybeard-ale/bin/m110a_rx      greybeard-ale:build/rx-modem/bin/m110a_rx      rayven:rayven 0755
-build ~/greybeard-ale/bin/m110d_rx      greybeard-ale:build/rx-modem/bin/m110d_rx      rayven:rayven 0755
-build ~/greybeard-ale/bin/modem_tx_wav  greybeard-ale:build/rx-modem/bin/modem_tx_wav  rayven:rayven 0755
-copy  ~/greybeard-ale/bin/reencode_check.py  greybeard-ale:third_party/m110-modem/test/rx/reencode_check.py  rayven:rayven 0644
+build ~/greybeard-ale/bin/m110a_rx      greybeard-ale:build/rx-modem/bin/m110a_rx      {{har_user}}:{{har_user}} 0755
+build ~/greybeard-ale/bin/m110d_rx      greybeard-ale:build/rx-modem/bin/m110d_rx      {{har_user}}:{{har_user}} 0755
+build ~/greybeard-ale/bin/modem_tx_wav  greybeard-ale:build/rx-modem/bin/modem_tx_wav  {{har_user}}:{{har_user}} 0755
+copy  ~/greybeard-ale/bin/reencode_check.py  greybeard-ale:third_party/m110-modem/test/rx/reencode_check.py  {{har_user}}:{{har_user}} 0644
 # gale-tx's 110A writer (GALE_M110A_TX_FILE), from tools/m110a_tx/CMakeLists.txt
-build ~/greybeard-ale/build/rx-bin/m110a_tx_file  greybeard-ale:build/m110a-tx/m110a_tx_file  rayven:rayven 0755
+build ~/{{har_bin}}/m110a_tx_file  greybeard-ale:build/m110a-tx/m110a_tx_file  {{har_user}}:{{har_user}} 0755
+build ~/{{har_bin}}/m110d_tx  greybeard-ale:build/rx-modem/bin/m110d_tx  {{har_user}}:{{har_user}} 0755
+build ~/{{har_bin}}/appc_tx  greybeard-ale:build/appc_tx  {{har_user}}:{{har_user}} 0755
 # ALE link control (docs/station-controller.md, "ALE link control"): gale-rx runs ale-link as its child for the
 # 857Draws unit, whose orders ride one held-open ssh connection (draws-ssh-hold; --fresh sets both keys), and
 # ale-link reads the unit's RTP stream, named by /etc/draws-station/rtp.env here (the local line below)
-build ~/greybeard-ale/build/rx-bin/ale-link      greybeard-ale:build/ale-link                  rayven:rayven 0755
+build ~/{{har_bin}}/ale-link      greybeard-ale:build/ale-link                  {{har_user}}:{{har_user}} 0755
 # The 5066 node (docs/station-controller.md, "The 5066 node"): gale-rx runs it beside ale-link once gale-rx.conf
 # names it (s5066-node), with the Appendix A transmitter (step 3 of the ARQ order)
-build ~/greybeard-ale/build/rx-bin/s5066-node    greybeard-ale:build/s5066-node                rayven:rayven 0755
+build ~/{{har_bin}}/s5066-node    greybeard-ale:build/s5066-node                {{har_user}}:{{har_user}} 0755
 # Fixed-channel RLSU (docs/ale3g.md, "Fixed-channel RLSU under the station controller"): gale-rx runs ale_rlsu.py
 # in place of ale-link once gale-rx.conf sets ale-rlsu-addresses; ale-rlsu-generator and ale-rlsu-decoder name these
-build ~/greybeard-ale/build/rx-bin/ale3g-gen     greybeard-ale:build/ale3g-gen                 rayven:rayven 0755
-build ~/greybeard-ale/build/rx-bin/ale3g-decode  greybeard-ale:build/ale3g-decode              rayven:rayven 0755
-key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  ale-link  ~/greybeard-ale/build/rx-bin/ale-link
+build ~/{{har_bin}}/ale3g-gen     greybeard-ale:build/ale3g-gen                 {{har_user}}:{{har_user}} 0755
+build ~/{{har_bin}}/ale3g-decode  greybeard-ale:build/ale3g-decode              {{har_user}}:{{har_user}} 0755
+key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  ale-link  ~/{{har_bin}}/ale-link
 # the node and the radio it transmits on: the Appendix A transmitter (scripts/units/gale-appa-tx.service, below), whose
 # spool this names (docs/appa-tx.md; its socket is gale-rx's default, the units' port); s5066-air radio
-key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  s5066-node  ~/greybeard-ale/build/rx-bin/s5066-node
+key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  s5066-node  ~/{{har_bin}}/s5066-node
 key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  s5066-air  radio
 key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  appa-tx-spool  /run/greybeard/tx/appa-tx/spool.wav
 # The scanner's decode lag (docs/rx-scheduler.md, "The scanner's lag"): a decode waits while ale-scan trails its radio by more
@@ -115,10 +160,12 @@ key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  appa-tx-spool 
 # The path is the one deploy/units/60-greybeard-scan-lag.conf gives ale-scan (--fresh makes %t the station user's runtime dir).
 key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  defer-lag-s  30
 key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  scanner-lag-file  %t/ale-scan.lag.json
+{{har_recording}}
 key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  draws-ssh-hold  yes
-# no hourly key cap on the dev station (Alex, 2026-12-07: "during dev there is no key limit on dummy loads"): the
-# controller's count of its orders to draws-send is not held to the table's keys_per_hour; max_key_s still is
+# no hourly or per-key cap on the dev station (Alex, 2026-12-07: "during dev there is no key limit on dummy loads"): the
+# controller skips keys_per_hour and max_key_s. The Pi keeps TX_MAX_SECONDS.
 key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  key-per-hour  off
+key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  max-key-s  off
 
 # ---- outgoing audio in RAM (issue #98; docs/gale-tx.md, "Outgoing audio in RAM"; Alex, 2026-12-02: "Outgoing audio
 # only"): every outgoing burst is written and read in /run/greybeard/tx, a tmpfs, so no burst for the Pi touches Har's
@@ -130,11 +177,14 @@ key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  unit-spool  /r
 bare  /etc/systemd/system/run-greybeard-tx.mount  ram/run-greybeard-tx.mount  root:root 0644
 enable system run-greybeard-tx.mount
 copy  /etc/systemd/system/gale-rx.service.d/greybeard-tx.conf   greybeard-ale:deploy/units/greybeard-tx.conf  root:root 0644
+copy  /etc/systemd/system/gale-rx.service.d/60-greybeard-payload-tx.conf  greybeard-ale:deploy/units/gale-rx-payload-tx-har.conf  root:root 0644
 
 # ---- gale-live-110a.service --------------------------------------------------------------------
 run   greybeard-ale:tools/live_110a.py
-build ~/greybeard-ale/build/rx-bin/m110_lan      greybeard-ale:build/rx-modem/bin/m110_lan      rayven:rayven 0755
+run   greybeard-ale:tools/live_110d.py
+build ~/{{har_bin}}/m110_lan      greybeard-ale:build/rx-modem/bin/m110_lan      {{har_user}}:{{har_user}} 0755
 copy  /etc/systemd/system/gale-live-110a.service  greybeard-ale:scripts/units/gale-live-110a.service  root:root 0644
+copy  /etc/systemd/system/gale-live-110d.service  greybeard-ale:scripts/units/gale-live-110d.service  root:root 0644
 
 # ---- gale-appa-tx.service: the Appendix A transmitter (docs/appa-tx.md), the 5066 node's transmit side -------
 # m110_lan transmit-only on the loopback, the build above; gale-rx is its only DTE. --fresh enables and starts it.
@@ -148,15 +198,15 @@ copy  /etc/systemd/system/draws-rtprecv.service   draws:stations/draws-pi/system
 copy  /etc/sysctl.d/60-draws-rtp.conf             draws:stations/draws-pi/config/draws-rtp-sysctl.conf     root:root 0644
 copy  /etc/modprobe.d/draws-snd-aloop.conf        draws:stations/draws-pi/config/snd-aloop.conf            root:root 0644
 copy  /etc/modules-load.d/draws-snd-aloop.conf    draws:stations/draws-pi/config/snd-aloop.modules-load    root:root 0644
-copy  ~/.local/bin/draws-send                     draws:stations/draws-pi/bin/draws-send                   rayven:rayven 0755
-copy  ~/.local/bin/draws-pull                     draws:stations/draws-pi/bin/draws-pull                   rayven:rayven 0755
-copy  ~/.local/bin/draws-chanload                 draws:stations/draws-pi/bin/draws-chanload               rayven:rayven 0755
+copy  ~/.local/bin/draws-send                     draws:stations/draws-pi/bin/draws-send                   {{har_user}}:{{har_user}} 0755
+copy  ~/.local/bin/draws-pull                     draws:stations/draws-pi/bin/draws-pull                   {{har_user}}:{{har_user}} 0755
+copy  ~/.local/bin/draws-chanload                 draws:stations/draws-pi/bin/draws-chanload               {{har_user}}:{{har_user}} 0755
 # Har's rtp.env names Har's own port (RTP_IFACE=eno1), so it is the station's own file
 local /etc/draws-station/rtp.env
 # the Pi's login and the Pi's host key, from the bare files (written by --fresh): the login names the Pi's wired
 # (eth0) address, and its ssh options pin the Pi's key in pi_known_hosts (docs/deploy-station.md, "The DRAWS Pi")
-bare  ~/.config/draws-station/upstream.env        draws/upstream.env                       rayven:rayven 0644
-bare  ~/.config/draws-station/pi_known_hosts      draws/pi_known_hosts                     rayven:rayven 0644
+bare  ~/.config/draws-station/upstream.env        draws/upstream.env                       {{har_user}}:{{har_user}} 0644
+bare  ~/.config/draws-station/pi_known_hosts      draws/pi_known_hosts                     {{har_user}}:{{har_user}} 0644
 
 # ---- the 857Draws unit, the Pi (stations/draws-pi CHECKLIST install block, steps 18 and 23) ------
 copy  pi:/usr/local/bin/draws-txwav               draws:stations/draws-pi/bin/draws-txwav                  root:root 0755
@@ -199,6 +249,8 @@ bare  /etc/systemd/system/appliance-core.service  core.argv  root:root 0644
 
 # ---- gale-web (the core's --web-root, in place) and the kiosk (through /opt/gale/kiosk) ---------
 tree  =  greybeard-ale:apps/gale-web/dist
+copy  ~/greybeard-ale/apps/gale-web/dist/references/NIFOG-2.02-2025-01.pdf  greybeard-ale:docs/references/cisa/NIFOG-2.02-2025-01.pdf  {{har_user}}:{{har_user}} 0644
+copy  ~/greybeard-ale/apps/gale-web/dist/references/AUXFOG-1.1.pdf  greybeard-ale:docs/references/cisa/AUXFOG-1.1.pdf  {{har_user}}:{{har_user}} 0644
 run   greybeard-ale:apps/gale-web/kiosk/gale-kiosk-launch
 run   greybeard-ale:apps/gale-web/kiosk/gale-kiosk-vt
 run   greybeard-ale:apps/gale-web/kiosk/gale-kiosk-walk-relay
@@ -243,25 +295,26 @@ unit user ale-catchup.timer  ~/.config/systemd/user/ale-catchup.timer
 # ---- greybeard-health (user units): the dev box's read-only health sampler, once a minute ---------
 # tools/health_sample.py runs in place; it writes only under ~/.local/state/greybeard-health/.
 run   greybeard-ale:tools/health_sample.py
-bare  ~/.config/greybeard-ale/idle-cpu.json  health/idle-cpu.json  rayven:rayven 0600
-copy  ~/.config/systemd/user/greybeard-health.service  greybeard-ale:deploy/units/greybeard-health.service  rayven:rayven 0644
-copy  ~/.config/systemd/user/greybeard-health.timer    greybeard-ale:deploy/units/greybeard-health.timer    rayven:rayven 0644
+bare  ~/.config/greybeard-ale/idle-cpu.json  health/idle-cpu.json  {{har_user}}:{{har_user}} 0600
+copy  ~/.config/systemd/user/greybeard-health.service  greybeard-ale:deploy/units/greybeard-health.service  {{har_user}}:{{har_user}} 0644
+copy  ~/.config/systemd/user/greybeard-health.timer    greybeard-ale:deploy/units/greybeard-health.timer    {{har_user}}:{{har_user}} 0644
 enable user greybeard-health.timer
 
 # ---- the long-running units and the mapped files each runs from (#35) --------------------------
 # verify refuses when one of these files changed after its unit started. Programs a unit starts
 # fresh for each job (gale-tx, the decoder's binaries, the verdict hook) are not listed.
 unit system gale-rx.service  greybeard-ale:tools/gale_rx.py greybeard-ale:tools/ale_ctl.py greybeard-ale:tools/ale_rlsu.py greybeard-ale:tools/arq_ctl.py greybeard-ale:tools/ale_schedule.py greybeard-ale:tools/cat_guard.py greybeard-ale:tools/channels.py greybeard-ale:tools/content_check.py greybeard-ale:tools/daylog.py
-unit system gale-rx.service  greybeard-ale:tools/gale_flac.py greybeard-ale:tools/m110a_check.py greybeard-ale:tools/merge_plan.py greybeard-ale:tools/qrg_plan.py greybeard-ale:tools/radio_drivers.py greybeard-ale:tools/radio_head.py
+unit system gale-rx.service  greybeard-ale:tools/alsa_inventory.py greybeard-ale:tools/audio_setup.py greybeard-ale:tools/eng_direct.py greybeard-ale:tools/frontend_set.py greybeard-ale:tools/gale_flac.py greybeard-ale:tools/m110a_check.py greybeard-ale:tools/merge_plan.py greybeard-ale:tools/qrg_plan.py greybeard-ale:tools/radio_drivers.py greybeard-ale:tools/radio_frontend.py greybeard-ale:tools/radio_head.py
 unit system gale-rx.service  greybeard-ale:tools/appa_tx.py greybeard-ale:tools/live_110a.py
 unit system gale-rx.service  greybeard-ale:tools/gale_voice.py greybeard-ale:tools/gale_melpe.py
 unit system gale-rx.service  greybeard-ale:tools/radio_mode.py greybeard-ale:tools/rx_events.py greybeard-ale:tools/scan_driver.py greybeard-ale:tools/scan_set.py greybeard-ale:tools/services.py greybeard-ale:tools/sis.py
-unit system gale-rx.service  ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf /etc/greybeard-ale/radios.json /etc/greybeard-ale/services/amateur.json /etc/greybeard-ale/channels/amateur.json /etc/systemd/system/gale-rx.service ~/greybeard-ale/build/rx-bin/ale-link
-unit system gale-rx.service  ~/greybeard-ale/build/rx-bin/ale3g-gen ~/greybeard-ale/build/rx-bin/ale3g-decode
-unit system gale-rx.service  /etc/systemd/system/gale-rx.service.d/greybeard-tx.conf
+unit system gale-rx.service  ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf /etc/greybeard-ale/radios.json /etc/greybeard-ale/services/amateur.json /etc/greybeard-ale/channels/amateur.json /etc/systemd/system/gale-rx.service ~/{{har_bin}}/ale-link
+unit system gale-rx.service  ~/{{har_bin}}/ale3g-gen ~/{{har_bin}}/ale3g-decode
+unit system gale-rx.service  /etc/systemd/system/gale-rx.service.d/greybeard-tx.conf /etc/systemd/system/gale-rx.service.d/60-greybeard-payload-tx.conf
 # live-110a imports content_check.py once, for its content check; the check's tools run anew for each burst
-unit system gale-live-110a.service  greybeard-ale:tools/live_110a.py greybeard-ale:tools/content_check.py ~/greybeard-ale/build/rx-bin/m110_lan /etc/systemd/system/gale-live-110a.service
-unit system gale-appa-tx.service  greybeard-ale:tools/appa_tx.py greybeard-ale:tools/live_110a.py ~/greybeard-ale/build/rx-bin/m110_lan /etc/systemd/system/gale-appa-tx.service
+unit system gale-live-110a.service  greybeard-ale:tools/live_110a.py greybeard-ale:tools/content_check.py ~/{{har_bin}}/m110_lan /etc/systemd/system/gale-live-110a.service
+unit system gale-live-110d.service  greybeard-ale:tools/live_110d.py greybeard-ale:tools/live_110a.py greybeard-ale:tools/gale_rx.py ~/{{har_bin}}/m110d_rx /etc/systemd/system/gale-live-110d.service
+unit system gale-appa-tx.service  greybeard-ale:tools/appa_tx.py greybeard-ale:tools/live_110a.py ~/{{har_bin}}/m110_lan /etc/systemd/system/gale-appa-tx.service
 unit system draws-rtprecv.service   /usr/local/bin/draws-rtp /etc/systemd/system/draws-rtprecv.service /etc/draws-station/rtp.env
 # on the Pi: draws-txwav and draws-ptt start for each job, so they are in no unit line
 unit system pi:draws-rtpsend.service   pi:/usr/local/bin/draws-rtp pi:/etc/draws-station/rtp.env pi:/etc/asound.conf pi:/etc/systemd/system/draws-rtpsend.service
@@ -302,10 +355,11 @@ copy  /etc/systemd/system/gale-kiosk-fallback.service.d/50-greybeard-eng.conf  g
 copy  /etc/systemd/system/appliance-core.service.d/50-greybeard-eng.conf  greybeard-ale:deploy/units/50-greybeard-eng.conf  root:root 0644
 copy  /etc/systemd/system/gale-rx.service.d/50-greybeard-eng.conf  greybeard-ale:deploy/units/50-greybeard-eng.conf  root:root 0644
 copy  /etc/systemd/system/gale-live-110a.service.d/50-greybeard-eng.conf  greybeard-ale:deploy/units/50-greybeard-eng.conf  root:root 0644
+copy  /etc/systemd/system/gale-live-110d.service.d/50-greybeard-eng.conf  greybeard-ale:deploy/units/50-greybeard-eng.conf  root:root 0644
 copy  /etc/systemd/system/gale-appa-tx.service.d/50-greybeard-eng.conf  greybeard-ale:deploy/units/50-greybeard-eng.conf  root:root 0644
-copy  ~/.config/systemd/user/ale-scan.service.d/50-greybeard-eng.conf  greybeard-ale:deploy/units/50-greybeard-eng.conf  rayven:rayven 0644
-copy  ~/.config/systemd/user/ale-scan.service.d/60-greybeard-scan-lag.conf  greybeard-ale:deploy/units/60-greybeard-scan-lag.conf  rayven:rayven 0644
-copy  ~/.config/systemd/user/ale-engine.service.d/50-greybeard-eng.conf  greybeard-ale:deploy/units/50-greybeard-eng.conf  rayven:rayven 0644
-copy  ~/.config/systemd/user/ale-lqa.service.d/50-greybeard-eng.conf  greybeard-ale:deploy/units/50-greybeard-eng.conf  rayven:rayven 0644
-copy  ~/.config/systemd/user/ale-health.service.d/50-greybeard-eng.conf  greybeard-ale:deploy/units/50-greybeard-eng.conf  rayven:rayven 0644
-copy  ~/.config/systemd/user/greybeard-health.service.d/50-greybeard-eng.conf  greybeard-ale:deploy/units/50-greybeard-eng.conf  rayven:rayven 0644
+copy  ~/.config/systemd/user/ale-scan.service.d/50-greybeard-eng.conf  greybeard-ale:deploy/units/50-greybeard-eng.conf  {{har_user}}:{{har_user}} 0644
+copy  ~/.config/systemd/user/ale-scan.service.d/60-greybeard-scan-lag.conf  greybeard-ale:deploy/units/60-greybeard-scan-lag.conf  {{har_user}}:{{har_user}} 0644
+copy  ~/.config/systemd/user/ale-engine.service.d/50-greybeard-eng.conf  greybeard-ale:deploy/units/50-greybeard-eng.conf  {{har_user}}:{{har_user}} 0644
+copy  ~/.config/systemd/user/ale-lqa.service.d/50-greybeard-eng.conf  greybeard-ale:deploy/units/50-greybeard-eng.conf  {{har_user}}:{{har_user}} 0644
+copy  ~/.config/systemd/user/ale-health.service.d/50-greybeard-eng.conf  greybeard-ale:deploy/units/50-greybeard-eng.conf  {{har_user}}:{{har_user}} 0644
+copy  ~/.config/systemd/user/greybeard-health.service.d/50-greybeard-eng.conf  greybeard-ale:deploy/units/50-greybeard-eng.conf  {{har_user}}:{{har_user}} 0644

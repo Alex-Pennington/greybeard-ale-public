@@ -77,6 +77,78 @@ What munin needs: `qemu-system-x86_64` with access to `/dev/kvm`, `qemu-img`, `o
 it also needs `debugfs` and `e2fsck` (e2fsprogs), g++ and cmake, and python3 with numpy and
 scipy, for `tests/make_iq.py`. Of these, only mtools was installed for this work.
 
+## Downstream appliance profiles (issue #239)
+
+Run the pinned submodule's builder from the downstream repository. Start with
+the [example profile](../tests/fixtures/image-profile/profile.json) and its sibling
+`root/` tree. This example assumes a clean pin at `vendor/greybeard-ale`.
+
+```sh
+pin=$PWD/vendor/greybeard-ale
+cp -a "$pin/tests/fixtures/image-profile" ./appliance
+"$pin/scripts/build_image.sh" --profile "$PWD/appliance" --work-dir "$PWD/build" --config-only
+```
+
+The last command prints a fresh directory under `build/tmp/`. Inspect `image/mkosi.conf`,
+`image/mkosi.postinst`, `image/mkosi.extra/`, `targets`, `tools`, `install.list` and `vm-mem` (MiB) there.
+This stops before downloads, VM startup, compilation and mkosi. It can also inspect
+the default factory inputs by dropping `--profile DIR`. The staging list covers the
+selected binaries, Python files and license. The VM still writes the commit marker,
+USB rules and any optional build inputs separately.
+
+A profile contains trusted build inputs. All six fields of `profile.json` are required.
+
+| Field | What to supply |
+| --- | --- |
+| `targets` | One or more CMake executable target names with same-named outputs in the build directory. For example, `["ale-scan", "ale-engine"]`. They go in `/opt/greybeard-ale/bin/`. SDRplay requires `ale-scan`. |
+| `tools` | Python filenames directly under `tools/`, including their local imports, or `[]`. They go in `/opt/greybeard-ale/tools/`. The scanner launcher needs `sdr_input.py`. |
+| `packages` | Additional Noble package names for the image, or `[]`. The builder adds Cage, polkitd for seat activation, PAM integration, Mesa drivers and a font. |
+| `boot_units` | Long-running service names including the host and `gale-kiosk.service`. |
+| `status_url` | HTTP URL on 127.0.0.1 with explicit port and path. A GET must return 200. |
+| `kiosk_url` | Screen root of the form `http://127.0.0.1:4101/`. The port may vary. |
+
+Place the built amd64 payload in `root/` at its installed paths. Include service
+files in `root/usr/lib/systemd/system/` and an explicit preset such as
+`root/usr/lib/systemd/system-preset/20-screen.preset`. Enable the host and
+`gale-kiosk.service` there, along with any radio services you supply. mkosi applies
+presets after post-installation. The platform keeps networking, SSH and boot assessment.
+The profile replaces the terminal, messaging, self-check and radio units. It cannot
+use `--core` or `--fault gale-term`. Keep payload paths separate from factory files.
+
+The example serves a static page and `/status` from loopback. **Before a real build**,
+supply a compatible native Chromium distribution in the payload, including its resources,
+sandbox and executable at `root/usr/lib/chromium/chromium`, and list its runtime dependencies
+in `packages`. The fixture omits this browser. The launcher rejects wrappers and snaps.
+Post-installation checks for an executable and creates the separate `gale-kiosk` account.
+The builder calls `scripts/install_gale_kiosk.sh --image-root DIR --url URL` on the
+staging tree. That mode installs the launcher, wait page, policy, PAM file and tty1
+unit without contacting a station or installing a web application. Gettys stay masked.
+
+On a VM-capable build host, remove `--config-only` to build. Keep `--work-dir`
+outside the submodule and payload. It holds `tmp/`, `cloud/`, `buildvm/` and
+`image/gale-terminal.raw` (private SDRplay outputs use `image-private/`). Explicit
+`--vm-dir` and `--out` paths must also be outside the pin. Both profile root slots
+are 3 GiB to accommodate the browser. Allow **12 GiB for the build VM plus
+headroom for QEMU and the host**, including under any cgroup memory limit.
+The profile default is 12288 MiB. Smaller VMs failed during filesystem creation
+or verity setup despite free disk space. Use `--vm-mem MB` to override either
+default. Without a profile the VM still defaults to 5120 MiB and the terminal
+layout and boot assessment stay unchanged.
+
+The launcher allows 60 seconds (`GALE_KIOSK_START_S`) for Chromium to appear
+on the kiosk profile, including through the walk relay. This gives a busy
+station three times the previous startup allowance while leaving 30 seconds
+of the default boot window for checks if both timers start together. On
+timeout it logs the failure and exits nonzero so systemd can restart it.
+
+For a counted update, `gale-boot-check` requires stable service PIDs and
+restart counts, Chromium running as `gale-kiosk` and HTTP 200 from the
+status endpoint for 10 seconds.
+Emergency or rescue mode resets the check. Failure within
+the 90-second window triggers the existing counted-boot rollback policy. Verify the
+factory boot separately on an authorized host with networking disconnected, including
+the host status response, the tty1 screen and the absence of terminal and core units.
+
 ## Test it
 
 ```

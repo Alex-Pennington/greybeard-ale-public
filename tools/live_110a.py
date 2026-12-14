@@ -380,13 +380,17 @@ class Stream:
 class Modem:
     """m110_lan as a child, fed on stdin by a writer thread so the RTP loop never blocks."""
 
-    def __init__(self, path, port, out_dir):
+    def __init__(self, path, port, out_dir, rx_110d=True, feed=None, radio=None):
         self.port = port
         self.q = queue.Queue(maxsize=2000)          # 20 s of 10 ms blocks
         self.log = open(os.path.join(out_dir, "modem.log"), "ab", buffering=0)
-        argv = [path, "--rx-in", "-", "--rx-fast", "--rx-max", "0", "--rx-110d", "--bind", "127.0.0.1",
+        argv = [path, "--rx-in", "-", "--rx-fast", "--rx-max", "0", "--bind", "127.0.0.1",
                 "--port", str(port), "--rci-port", str(port + 1), "--udp-port", str(port + 2),
                 "--tx-out", os.path.join(out_dir, "tx-never-%d.wav")]
+        if rx_110d:
+            argv.append("--rx-110d")
+        if feed:
+            argv.extend(["--activity-feed", feed, radio])
         self.verdict_socket, modem_verdict_socket = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
         self.verdict_socket.setblocking(False)
         self.next_verdict = None
@@ -814,6 +818,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
     r.add_argument("--modem", required=True, help="m110_lan binary")
+    r.add_argument("--no-110d", action="store_true", help="Appendix D has its own live-110d unit")
     r.add_argument("--out-dir", required=True)
     r.add_argument("--appc-rx", default=os.environ.get(
         "GALE_APPC_RX", os.path.expanduser("~/.local/lib/greybeard-ale/rx-sched/bin/appc_rx")),
@@ -836,6 +841,7 @@ def main():
     c.add_argument("--silence-s", type=float, default=CAT_SILENCE_S,
                    help="exit 3 after this long with no packet (the capture has ended)")
     c.add_argument("--lag-file", default="", help="a JSON file rewritten every second: the receive path's lag (Lag)")
+    c.add_argument("--copy-fd", type=int, help="write the same PCM to this inherited decoder pipe")
     c.add_argument("--sample-clock-file", default="",
                    help="publish the RTCP clock for the continuous PCM written by this process")
     a = ap.parse_args()
@@ -851,13 +857,20 @@ def overrun_line(frames, source_frame):
     return (f"rtp overrun: {frames * 1000 / RATE:.1f} ms lost, filled with silence "
             f"at source frame {source_frame}, {frames} frames\n").encode()
 
+def write_pcm(outputs, block):
+    for output in outputs:
+        output.write(block)
+
+
 def cat(a):
     """gale-rx's capture child on a stream (audio-source = rtp:GROUP:PORT): the audio in timestamp
     order on stdout, as arecord writes it, raw S16_LE 48 kHz mono. A gap (a lost packet, a sender
     overrun's timestamp jump, a new stream from a restarted sender) is filled with silence of its
     length and reported on stderr (overrun_line). No packet for --silence-s: exit 3, so gale-rx
     sees the capture end, logs it and retries. With --lag-file, the receive path's lag to here (Lag)."""
-    out = sys.stdout.buffer
+    outputs = [sys.stdout.buffer]
+    if getattr(a, "copy_fd", None) is not None:
+        outputs.append(os.fdopen(a.copy_fd, "wb"))
     err = sys.stderr.buffer
     clock_path = a.sample_clock_file
     if clock_path:
@@ -907,7 +920,7 @@ def cat(a):
             if gap:
                 err.write(overrun_line(gap, output_samples))
                 err.flush()
-                out.write(b"\0\0" * gap)
+                write_pcm(outputs, b"\0\0" * gap)
                 output_samples += gap
         streams = (st.c["new_streams"], st.c["resyncs"])
         gap_starts = set()
@@ -932,13 +945,14 @@ def cat(a):
             if ext in gap_starts:
                 err.write(overrun_line(len(b) // 2, output_samples))
                 err.flush()
-            out.write(b)
+            write_pcm(outputs, b)
             output_samples += len(b) // 2
         if lag is not None:
             lag.write(time.time(), st.cname)
         if chunks:
             last_out = now
-            out.flush()
+            for output in outputs:
+                output.flush()
         if now - last_packet > a.silence_s:
             err.write(f"live-110a cat: no packet for {a.silence_s:g} s: the capture has ended\n".encode())
             err.flush()
@@ -992,7 +1006,7 @@ def run(a):
 
     rtp, rtcp = open_rtp(a.group, a.port, a.iface)
     rcvbuf = rtp.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
-    modem = Modem(a.modem, a.modem_port, out)
+    modem = Modem(a.modem, a.modem_port, out, not getattr(a, "no_110d", False), a.feed, a.radio)
     dte = Dte(a.modem_port)
     st = Stream()
     fed_ext = None                                  # extended ts just past the newest sample fed

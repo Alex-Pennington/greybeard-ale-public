@@ -102,7 +102,7 @@ class Base(unittest.TestCase):
     def frame(self, *args, a=None):
         if a is None:
             a = gale_term.parse_args(["--dir", self.d, *args])
-        return a, gale_term.dump(gale_term.frame(a, time.time()))
+        return a, gale_term.dump(gale_term.frame(a, self.now))
 
     def call_words(self, t0, caller="AAA", called="BBB"):
         return "\n".join([word(t0, "TO", called), word(t0 + 0.4, "TO", called),
@@ -441,7 +441,7 @@ class ScreenBase(Base):
     def screen(self, *args, size=(80, 25), view=None, a=None):
         if a is None:
             a = gale_term.parse_args(["--dir", self.d, *args])
-        c = gale_term.render(a, time.time(), size[0], size[1], view)
+        c = gale_term.render(a, self.now, size[0], size[1], view)
         return a, c.text()
 
     def state(self, out):
@@ -2062,7 +2062,7 @@ while True:
 
 
 def plan_text(windows, rate=RATE, wwv="60 1"):
-    lines = [f"rate {rate}", "bw_khz 800", "dwell 1", f"wwv {FAKE_WWV_HZ} {wwv}"]
+    lines = ["service amateur", f"rate {rate}", "bw_khz 800", "dwell 1", f"wwv {FAKE_WWV_HZ} {wwv}"]
     lines += [f"window {c} " + " ".join(str(d) for d in ds) for c, ds in windows]
     lines.append("voice 1234500:FAKE-NET")  # a label; voice capture never starts on noise
     return "\n".join(lines) + "\n"

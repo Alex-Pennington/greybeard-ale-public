@@ -265,6 +265,16 @@ public:
         }
     }
 
+    // Use one unshifted branch even when several offsets are searched.
+    bool set_spectrum_callback(ale::ALE2GModem::Demodulator::SpectrumCallback cb) {
+        for (auto& b : branches_) {
+            if (b->offset_hz != 0) continue;
+            b->demod.set_spectrum_callback(std::move(cb));
+            return true;
+        }
+        return false;
+    }
+
     // 8 kHz samples; `t_end` is the time of the last of them (ms).
     void push(const int16_t* x, size_t n, double t_end) {
         t_ = t_end;
@@ -381,6 +391,11 @@ public:
         }
     }
     bool busy(double now) const { return on_ && now < busy_until_; }
+    // A HOLD can arrive just as the far station keys. Require a whole detector
+    // block received since the request before trusting a quiet reading.
+    bool observed_since(double t) const {
+        return !on_ || (!hist_.empty() && hist_.back().t - block_ / 8.0 >= t);
+    }
     double floor_db() const { return floor_ > 0 ? 10 * std::log10(floor_) : -999; }
     double last_db() const { return last_p_ > 0 ? 10 * std::log10(last_p_) : -999; }
 
@@ -619,7 +634,7 @@ struct ReplyStart {
 };
 
 struct Event {
-    enum Kind { LINKED, FAILED, UNLINKED, CALLED, AMD, TX_START, TX_END, FRAME, STATE, HELD, CHANNEL_OFFER, CHANNEL_RESULT, POLLED } kind;
+    enum Kind { LINKED, FAILED, UNLINKED, CALLED, AMD, TX_START, TX_END, FRAME, STATE, HELD, CHANNEL_OFFER, CHANNEL_REFUSED, CHANNEL_RESULT, POLLED } kind;
     std::string peer;
     std::string text;  // reason, AMD text, or detail
     bool caller = false;
@@ -641,6 +656,7 @@ inline const char* kind_name(Event::Kind k) {
         case Event::STATE: return "STATE";
         case Event::HELD: return "HELD";
         case Event::CHANNEL_OFFER: return "CHANNEL_OFFER";
+        case Event::CHANNEL_REFUSED: return "CHANNEL_REFUSED";
         case Event::CHANNEL_RESULT: return "CHANNEL_RESULT";
         case Event::POLLED: return "POLLED";
     }
@@ -673,7 +689,7 @@ public:
         bool caller = false;
         bool aqc = false;
         unsigned aqc_resource = aqc::undeclared_resource;
-        double since = 0, last_activity = 0;
+        double since = 0, last_activity = 0, twa_ms = 0;
         Lqa rx, tx;
         std::optional<ReplyStart> reply;  // a link we called: where the response started
     };
@@ -807,9 +823,12 @@ public:
 
     // Traffic with `peer` (data, voice or control from the station's other parts): the wait
     // for activity starts over (A.5.5.3.5.2).
-    void activity(const std::string& peer, double now) {
+    // A slower service may supply its preset for this interval only (Table A-XV).
+    void activity(const std::string& peer, double now, double twa_ms = 0) {
         auto it = links_.find(peer);
-        if (it != links_.end()) it->second.last_activity = now;
+        if (it == links_.end()) return;
+        it->second.last_activity = now;
+        it->second.twa_ms = twa_ms;
     }
 
     // ---- inputs from the driver
@@ -972,7 +991,8 @@ public:
         // Wait for activity (A.5.5.3.5.2).
         if (cfg_.twa_ms > 0) {
             for (auto it = links_.begin(); it != links_.end();) {
-                if (now - it->second.last_activity >= cfg_.twa_ms && !(hs_ == Hs::TERM_TX && hs_peer_ == it->first)) {
+                if (now - it->second.last_activity >= std::max(cfg_.twa_ms, it->second.twa_ms) &&
+                    !(hs_ == Hs::TERM_TX && hs_peer_ == it->first)) {
                     const std::string p = it->first;
                     const bool aqc = it->second.aqc;
                     it = links_.erase(it);
@@ -997,7 +1017,7 @@ public:
                 }
                 break;
             case Hs::CHANNEL_WAIT:
-                if (!linked(hs_peer_) || now >= receive_deadline(deadline_))
+                if (!linked(hs_peer_) || (!channel_reply_pending() && now >= receive_deadline(deadline_)))
                     channel_result("no reply", now);
                 break;
             case Hs::CHANNEL_DECIDE:
@@ -1050,12 +1070,12 @@ public:
         if ((hs_ == Hs::WAIT_RESPONSE || hs_ == Hs::WAIT_ACK) &&
             (frame_.empty() || first_valid_end() > deadline_))
             take(receive_deadline(deadline_));
-        if (hs_ == Hs::CHANNEL_WAIT) take(receive_deadline(deadline_));
+        if (hs_ == Hs::CHANNEL_WAIT && !channel_reply_pending()) take(receive_deadline(deadline_));
         if (hs_ == Hs::CHANNEL_DECIDE ||
             (!tx_out_ && (hs_ == Hs::CHANNEL_TX || hs_ == Hs::CHANNEL_REPLY_TX)))
             take(deadline_);
         if (cfg_.twa_ms > 0)
-            for (const auto& [p, l] : links_) take(l.last_activity + cfg_.twa_ms);
+            for (const auto& [p, l] : links_) take(l.last_activity + std::max(cfg_.twa_ms, l.twa_ms));
         return t;
     }
 
@@ -1096,6 +1116,12 @@ private:
     // The frame and reply still have to meet their original sample-time limits.
     double receive_deadline(double end) const {
         return heard_ < 0 || heard_ >= end ? end : end + FEED_STALL_MS;
+    }
+
+    // A complete INLINK reply may still be waiting out the PSK tail and
+    // decoder allowance. finish_frame checks the original last-word deadline.
+    bool channel_reply_pending() const {
+        return complete_aqc_ && last_valid_end_ <= deadline_;
     }
 
     bool frame_over(double now) const { return now >= receive_deadline(frame_end()); }
@@ -1330,8 +1356,15 @@ private:
         }
         if (f.aqc_kind == aqc::UnitKind::channel_definition) {
             const auto link = links_.find(f.from);
-            if (hs_ == Hs::NONE && !held_ && !hold_asked_ && link != links_.end() &&
-                link->second.aqc && !link->second.caller && f.to.front() == cfg_.self) {
+            // MIL-STD-188-141B A.5.8.3.2.2, Figure A-61. Report local
+            // refusals without disclosing either endpoint or the proposed dial.
+            if (f.to.front() != cfg_.self) {
+                push({Event::CHANNEL_REFUSED, {}, "addressee mismatch", false, {}, {}, last});
+            } else if (link == links_.end() || !link->second.aqc || link->second.caller) {
+                push({Event::CHANNEL_REFUSED, {}, "no matching called AQC link", false, {}, {}, last});
+            } else if (hs_ != Hs::NONE || held_ || hold_asked_) {
+                push({Event::CHANNEL_REFUSED, {}, "controller busy or held", false, {}, {}, last});
+            } else {
                 hs_peer_ = f.from;
                 channel_offer_end_ = last;
                 deadline_ = last + cfg_.twr_ms;
@@ -1367,7 +1400,7 @@ private:
         const bool to_me = std::find(f.to.begin(), f.to.end(), cfg_.self) != f.to.end();
         if (!f.from.empty()) {
             auto it = links_.find(f.from);
-            if (it != links_.end()) it->second.last_activity = std::max(it->second.last_activity, last);
+            if (it != links_.end() && last >= it->second.last_activity) activity(f.from, last);
         }
         if (has_aqc) {
             if (f.aqc_kind == aqc::UnitKind::conclusion) {

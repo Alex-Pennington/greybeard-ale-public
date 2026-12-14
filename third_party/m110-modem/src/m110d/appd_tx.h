@@ -61,12 +61,6 @@ inline int interleaver_from_name(const std::string& s) {
     return -1;
 }
 
-// Table D-XLIX, 3 kHz: user data rate of each Waveform ID in bit/s.
-inline int wid_data_rate(int wid) {
-    static const int r[14] = {75, 150, 300, 600, 1200, 1600, 3200, 4800, 6400, 8000, 9600, 12000, 16000, 2400};
-    return (wid >= 0 && wid <= 13) ? r[wid] : 0;
-}
-
 inline bool tx_check(const TxConfig& c, std::string& err) {
     if (!waveform_params(c.wid)) { err = "WID must be 0..13"; return false; }
     if (!interleaver_params(c.wid, c.interleaver)) {

@@ -42,15 +42,17 @@ def scan_status(sock):
 
 def leg(build, out):
     import wwv_block_test as w
+    from socket_scratch import socket_scratch
     base = os.environ.get("TMPDIR") or None
     work = Path(tempfile.mkdtemp(prefix="wwv.", dir=base))
-    if len(str(work / "scan.sock")) > 90:  # a unix socket's path is 107 bytes at most
-        shutil.rmtree(work)
-        work = Path(tempfile.mkdtemp(prefix="wwv.", dir=os.path.expanduser("~")))
+    socket_dir = None
     fails, seen = [], None
     try:
         plan = w.write_plan(work, 0.75, 2 / 60)
         sock = work / "scan.sock"
+        socket_dir = socket_scratch(sock)
+        if socket_dir:
+            sock = Path(socket_dir.name) / "scan.sock"
         run = w.Run(Path(build), work, plan,
                     ["--control", str(sock), "--wwv-args", f"--state {work / 'runs'} --confirm-on 1"], WAIT_S)
         end = time.monotonic() + WAIT_S
@@ -88,6 +90,8 @@ def leg(build, out):
         print(json.dumps({"clock": seen and seen.get("clock"), "wwv_blocks": seen and seen.get("wwv_blocks"),
                           "last_wwv_unix": seen and seen.get("last_wwv_unix"), "fix": fix}))
     finally:
+        if socket_dir:
+            socket_dir.cleanup()
         shutil.rmtree(work, ignore_errors=True)
     for f in fails:
         print("FAIL:", f, file=sys.stderr)

@@ -64,6 +64,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+import mode_table  # noqa: E402
 
 import link_quality as lq  # noqa: E402
 
@@ -95,11 +96,11 @@ MACHINE_REFUSED, SAVE_REFUSED, NOTHING_CHANGED = "bbs-acts.mm-refused", "bbs-act
 # gale-key's answer to every request but status while a key is in progress (tools/gale_key.py one(), busy_poll):
 # a standing prepare asked then is refused with it, and asked again once the key is down.
 BUSY_KEYED = "busy: keyed"
-BUSY_S = 180           # how long s is pressed again while gale-key answers busy: keyed (a backlog of keys)
+BUSY_S = 60           # how long s is pressed again while gale-key answers busy: keyed (a backlog of keys)
 BUSY_PAUSE_S = 2       # between one busy refusal and the next s
 GRANT_S = 60           # each wait for a grant or a setting to read back (ROADMAP 4.1 rule 5)
 RESTORE_S = 15         # the restore's read back: each grant off and setting back within this
-IDLE_S = 120           # step 4b: both stations idle before the sender composes, within this
+IDLE_S = 60           # step 4b: both stations idle before the sender composes, within this
 IDLE_PAUSE_S = 1       # between one read of the two cores' status and the next
 # The step's own test message, as e2e-roundtrip/standing.ts standingCase composes it: COMPOSE's subject
 # `STANDING STEP <Date.now() % 1_000_000>` and remarks `Station runs itself check`, which the core's GENADMIN body
@@ -561,7 +562,10 @@ def direction(sender, receiver, ios, addrs, service, spec, out, watch=None):
         prior = set(test_rows_left(tx))
         both = (watch(sender, receiver).begin(), watch(receiver, sender).begin()) if watch else None
         result, code, log = spec(sender, receiver)
-        rc = report(result, code, log, sender, receiver, out, both)
+        verdict = mode_table.Verdict(out)
+        rc = report(result, code, log, sender, receiver, verdict, both)
+        if result and result.get("steps"):
+            verdict.save("600S", sender, rc)
     finally:
         if prior is not None:
             try:
@@ -700,4 +704,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import agent_walk
+    with mode_table.recording(agent_walk.mask):
+        sys.exit(main())

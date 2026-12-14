@@ -5,10 +5,14 @@
   fresh_station.py run --host STATION [--bare-from DIR|HOST:DIR] [--dry-run]
       on saga, as scripts/deploy_station.sh --fresh: read the station's bare files, refuse when they are
       incomplete, set the station up over ssh, then run T2 (agent_walk.py t2 --station STATION) from here: that
-      station's checks alone. It deploys this checkout's HEAD and the core at saga's feat/appliance-core.
+      station's checks alone. It deploys this checkout's HEAD and Saga's core and extra checkout branch heads.
   fresh_station.py t2 [--bare-from DIR|HOST:DIR]
-      T2 on both stations, read only, with the addresses from the bare files: once both stations are fresh,
+      T2 on both stations, with the addresses from the bare files: once both stations are fresh,
       before T3 (scripts/test-menu.sh choice 6). Log local/fresh/both-<UTC>.log, summary both-<UTC>-t2/last.txt.
+
+  fresh_station.py saga-main [--ref REF]
+      the check every deploy path makes first (issue #230): exit 0 when REF (default HEAD) is on saga's main, else
+      exit 2 with the reason, changing nothing. scripts/deploy_*.sh call it; --fresh makes it as its first step.
 
 The station side is this file, sent over ssh on stdin with deploy_station.py (BOOT). docs/deploy-station.md,
 "A fresh station", says each step. The bare files hold the station's values (its call and addresses): they
@@ -26,6 +30,7 @@ import base64
 import csv
 import datetime
 import fcntl
+import glob
 import grp
 import hashlib
 import io
@@ -36,10 +41,13 @@ import re
 import shlex
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
+import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -48,6 +56,10 @@ STATIONS = ("gangleri", "har")
 STORE_ROOT = "/srv/greybeard-store"
 CORE_UNIT = "appliance-core.service"
 CONTROLLER_UNIT = "gale-rx.service"
+# The controller's recorded decode runs in its own transient user unit (gale_rx.py: decode-unit, default gale-rx-decode)
+# that outlives a controller restart and is adopted by the new one. A decode started before the deploy copied a decoder
+# (m110d_rx since #23) keeps the replaced build until it ends, so verify names it (2026-12-09: choice 6 stopped at T2).
+DECODE_UNIT = "gale-rx-decode.service"
 # Left alone by --fresh, and measured so: each one's state, main pid and start are the same after (the
 # scanners: ale-scan and the RSP2's sdrplay).
 UNTOUCHED_UNITS = (("user", "ale-scan.service"), ("system", "sdrplay.service"))
@@ -68,13 +80,20 @@ SCANNER_LAUNCHERS = {"ale-scan.service": ("scripts/ale_scan_gangleri.sh",)}
 # blocks are unchanged, and nothing carries to a later start.
 WWV_DEFER_ONCE = os.path.join("local", "scan", "wwv-defer-once")
 WWV_DEFER_MINS = 30
-# Alex, 2026-12-01: "The wwv needs to be disabled while we proof the rest of the system. It is just for engineering,
-# development, debug and as a feature for the user added after the current road map items." --fresh leaves this file
-# in the scanner's checkout, and its launcher gives ale-scan --no-wwv on every start while it is there
-# (scripts/ale_scan_gangleri.sh). It is never removed here: it stays until the WWV feature comes back (ROADMAP.md,
-# "WWV clock"). A scanner whose file this run wrote is restarted, so it runs with WWV off.
+# WWV is on (ROADMAP.md, landing order item 9: the WWV clock wired into the whole appliance). Alex, 2026-12-01, had
+# --fresh leave this file in the scanner's checkout (the launcher gives ale-scan --no-wwv on every start while it is
+# there): "The wwv needs to be disabled while we proof the rest of the system. It is just for engineering, development,
+# debug and as a feature for the user added after the current road map items." --fresh now takes away the file it wrote
+# (its text is WWV_OFF_TEXT) and restarts the scanner, so the plan's WWV blocks run. A file with any other text is an
+# operator's own: it stays, and WWV stays off with it.
 WWV_OFF = os.path.join("local", "scan", "wwv-off")
 WWV_OFF_TEXT = "WWV off: set by --fresh (Alex, 2026-12-01: \"The wwv needs to be disabled while we proof the rest of the system\")\n"
+# choice 6 holds WWV off for its run with the same file, its own text (tools/wwv_hold.py, HOLD_TEXT; a test keeps the two
+# equal): --fresh takes that file away too, so a run killed before its release leaves nothing that keeps WWV off.
+WWV_HOLD_TEXT = "WWV held off for one test run: tools/wwv_hold.py (choice 6); its release takes this file away\n"
+# The program the scanner's launcher runs for the clock (scripts/ale_scan_gangleri.sh, WWV_LIVE): absent, the scanner
+# runs without a WWV block and word times come from the host's clock.
+WWV_LIVE = "~/bin/wwv_live"  # fallback for a payload without the clock path
 # Alex, 2026-12-01: "scanning should be part of the settings fresh, right? ... Make sure scanning's turned on." The
 # scanner's radio source, started where it is not running; then the scanner started, or restarted where it does not
 # read scanning; then the controller's scan_status read back until it reads SCAN_STATE (at most SCAN_WAIT_S), or the
@@ -136,18 +155,26 @@ HEALTH_UNIT = "deploy/units/greybeard-health.service"
 # (fast-forward only) from a git bundle saga sends, since the station cannot fetch saga (#32); the deploy's checks run
 # against that commit first. The map and the two tools --fresh sends must be HEAD's here.
 DEPLOY_REPO = "greybeard-ale"
-SENT_FILES = ("tools/deploy_station.py", "tools/fresh_station.py")
+SENT_FILES = ("tools/deploy_station.py", "tools/fresh_station.py", "station_private/config.json")
 # The core --fresh deploys is what is merged: saga's CORE_BRANCH head, in saga's own repository. The station's checkout
 # of CORE_REPO moves to it as greybeard-ale's does (a bundle, fast-forward only, clean, just before the deploy), the
 # deploy builds it by the map's make line, and the core is restarted on that build.
 CORE_REPO = "phoenix_nest_mars"
 CORE_BRANCH = "feat/appliance-core"
-CORE_SAGA = os.environ.get("GALE_CORE_SAGA_REPO", "/opt/repos/phoenix_nest_mars.git")
+CORE_SAGA = os.environ.get("GALE_CORE_SAGA_REPO")
 # The 857Draws unit's scripts (docs/deploy-station.md, "The DRAWS Pi"): the map's DRAWS_REPO checkout (Har's
 # ~/draws-pi-src, a detached worktree of the station's core checkout) moves to the same saga branch head, the same
 # way: a bundle, clean, still at the commit saga read, fast-forward only, never forced. The deploy copies the Pi's
 # scripts from it.
 DRAWS_REPO = "draws"
+GUIDE_REPO = "greybeard-guide-agent"
+SUITE_REPO = "mars-suite"
+# Both are read directly by the runner. It discovers new directories only at startup.
+EXTRA_CHECKOUTS = {
+    GUIDE_REPO: {"clone": False, "restart_on_update": True},
+    SUITE_REPO: {"clone": True, "restart_on_update": False},
+}
+GUIDE_UNIT = "greybeard-guide-runner.service"
 
 
 def git_run(path, *args, data=None):
@@ -180,53 +207,143 @@ def deploy_commit(repo, station_head, map_name):
     return head, r.stdout
 
 
+SAGA_MAIN = "refs/heads/main"
+
+
+def saga_main_refusal(repo, ref="HEAD", saga=None):
+    """Saga side: None when ref (default HEAD) of repo is the commit of, or an ancestor of, saga's main, else why not
+    (issue #230: a deploy ships only what is merged). Reads saga's bare repository directly, so it needs no fetch and
+    a stale saga/main ref cannot fool it. saga: GALE_SAGA_REPO, else the URL of repo's `saga` remote."""
+    rc, sha, _ = git_run(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    if rc or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return f"{repo}: {ref} is not a commit here to deploy"
+    if not saga:
+        saga = os.environ.get("GALE_SAGA_REPO")
+    if not saga:
+        rc, saga, _ = git_run(repo, "remote", "get-url", "saga")
+        if rc:
+            saga = None
+    if not saga:
+        return "no saga remote or GALE_SAGA_REPO to read main from: cannot tell that the commit is merged"
+    rc, main, err = git_run(saga, "rev-parse", "--verify", "--quiet", f"{SAGA_MAIN}^{{commit}}")
+    if rc or not re.fullmatch(r"[0-9a-f]{40}", main):
+        return f"saga's main cannot be read from {saga}: cannot tell that {sha[:12]} is merged {err}".rstrip()
+    if git_run(saga, "cat-file", "-e", f"{sha}^{{commit}}")[0] or git_run(saga, "merge-base", "--is-ancestor", sha, main)[0]:
+        return (f"{sha[:12]} is not on saga main ({main[:12]}): merge it into saga main first; "
+                "a deploy ships only what is merged")
+    return None
+
+
 def core_commit(saga_git, station_head, branch=CORE_BRANCH, repo=CORE_REPO):
-    """Saga side: the core --fresh deploys, saga's branch head in its own repository saga_git (what is merged), and the
-    thin bundle that carries it from the station's checkout HEAD (None when the station is there already). repo names
-    the station's checkout: CORE_REPO, or DRAWS_REPO for the 857Draws unit's scripts from the same repository. Returns
-    (sha, bundle, ref). Raises Refused, changing nothing."""
+    """Check ancestry against Saga's branch and bundle the target when the checkout needs it."""
     ref = f"refs/heads/{branch}"
-    what = "the core" if repo == CORE_REPO else "the 857Draws unit's scripts"
+    what = {CORE_REPO: "the core", DRAWS_REPO: "the 857Draws unit's scripts", GUIDE_REPO: "the guide agent"}.get(repo, repo)
+    source = CORE_REPO if repo == DRAWS_REPO else repo
     rc, sha, err = git_run(saga_git, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
     if rc or not re.fullmatch(r"[0-9a-f]{40}", sha):
-        raise Refused(f"saga's {CORE_REPO} ({saga_git}) has no {branch} branch to deploy {what} from {err}".rstrip())
-    if not re.fullmatch(r"[0-9a-f]{40}", station_head or ""):
-        raise Refused(f"the station's {repo} checkout has no HEAD commit to move from")
-    if station_head == sha:
-        return sha, None, ref
-    if git_run(saga_git, "cat-file", "-e", f"{station_head}^{{commit}}")[0] or \
-            git_run(saga_git, "merge-base", "--is-ancestor", station_head, sha)[0]:
-        raise Refused(f"the station's {repo} checkout is at {station_head[:12]}, which is not behind saga's {branch} "
-                      f"({sha[:12]}): it cannot be moved forward to {what} being deployed (move it by hand)")
-    r = subprocess.run(["git", "-C", saga_git, "bundle", "create", "-", ref, f"^{station_head}"], capture_output=True)
+        raise Refused(f"saga's {source} ({saga_git}) has no {branch} branch to deploy {what} from {err}".rstrip())
+    # Only an explicitly absent, cloneable checkout gets a full bundle.
+    revisions = [ref]
+    first_clone = station_head is None and EXTRA_CHECKOUTS.get(repo, {}).get("clone")
+    if not first_clone:
+        if not re.fullmatch(r"[0-9a-f]{40}", station_head or ""):
+            raise Refused(f"the station's {repo} checkout has no HEAD commit to move from")
+        if station_head == sha:
+            return sha, None, ref
+        if git_run(saga_git, "cat-file", "-e", f"{station_head}^{{commit}}")[0] or \
+                git_run(saga_git, "merge-base", "--is-ancestor", station_head, sha)[0]:
+            raise Refused(f"the station's {repo} checkout is at {station_head[:12]}, which is not behind saga's {branch} "
+                          f"({sha[:12]}): it cannot be moved forward to {what} being deployed (move it by hand)")
+        revisions.append(f"^{station_head}")
+    r = subprocess.run(["git", "-C", saga_git, "bundle", "create", "-", *revisions], capture_output=True)
     if r.returncode or not r.stdout:
-        raise Refused(f"git bundle {branch} ^{station_head[:12]} failed: {r.stderr.decode(errors='replace').strip()}")
+        raise Refused(f"git bundle {branch} failed: {r.stderr.decode(errors='replace').strip()}")
     return sha, r.stdout, ref
 
 
-def take_commit(path, commit, bundle_dir_name):
+def refresh_saga_main(repo, saga_git, github, dry, log):
+    """Saga only. Fetch privately and guard the fast-forward against concurrent writers."""
+    if dry:
+        log(f"PLAN saga: fast-forward {repo} main from GitHub main ({github}); preview uses current saga main")
+        return None
+    tmp = f"refs/fresh/{uuid.uuid4().hex}"
+    rc, _, _ = git_run(saga_git, "fetch", "--no-tags", "--no-write-fetch-head", github, f"{SAGA_MAIN}:{tmp}")
+    if rc:
+        raise Refused(f"{repo}: saga could not fetch GitHub main")
+    try:
+        rc, new, _ = git_run(saga_git, "rev-parse", "--verify", f"{tmp}^{{commit}}")
+        if rc:
+            raise Refused(f"{repo}: cannot read fetched GitHub main")
+        rc, old, _ = git_run(saga_git, "rev-parse", "--verify", f"{SAGA_MAIN}^{{commit}}")
+        if rc:
+            raise Refused(f"{repo}: cannot read saga main")
+        if git_run(saga_git, "merge-base", "--is-ancestor", old, new)[0]:
+            raise Refused(f"{repo}: cannot fast-forward saga main {old[:12]} to GitHub main {new[:12]}")
+        if git_run(saga_git, "update-ref", SAGA_MAIN, new, old)[0]:
+            raise Refused(f"{repo}: saga main changed or could not be updated")
+        log(f"CHECKED {repo}: saga main {old[:12]} -> GitHub main {new[:12]}")
+        return new
+    finally:
+        if git_run(saga_git, "update-ref", "-d", tmp)[0]:
+            log(f"WARNING {repo}: could not remove temporary saga ref {tmp}")
+
+
+def extra_commit(station, repo, head, saga_git=None):
+    if not saga_git:
+        import deploy_station as ds
+        saga_git = os.path.join(ds.setting(ds.station_config(REPO), "repo_dir"), repo + ".git")
+    sha, data, ref = core_commit(saga_git, head, "main", repo)
+    return {"repo": repo, "from": head, "sha": sha, "ref": ref,
+            "bundle": base64.b64encode(data).decode() if data else None}
+
+
+def needs_runner_restart(c):
+    return c["from"] is None or (c["from"] != c["sha"] and EXTRA_CHECKOUTS[c["repo"]]["restart_on_update"])
+
+
+def clone_extra(path, c):
+    """Verify the pinned main in a sibling directory before exposing it to the runner."""
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(store_write(path)), prefix=".fresh-") as tmp:
+        source = os.path.join(tmp, "main.bundle")
+        with open(store_write(source), "wb") as fh:
+            fh.write(base64.b64decode(c["bundle"]))
+        stage = os.path.join(tmp, "checkout")
+        rc, _, _ = git_run(tmp, "clone", "--quiet", "--single-branch", "--branch", "main", source, stage)
+        if rc or git_run(stage, "rev-parse", "HEAD")[1] != c["sha"]:
+            raise Refused(f"could not clone the planned {c['repo']} commit")
+        if git_run(stage, "remote", "remove", "origin")[0]:
+            raise Refused(f"could not remove temporary bundle remote for {c['repo']}")
+        if os.path.lexists(path):
+            raise Refused(f"{path} appeared before clone")
+        os.rename(store_write(stage), store_write(path))
+
+
+def take_commit(path, commit, bundle_dir_name=None):
     """Station side, changing nothing but the object store and FETCH_HEAD: the checkout at path is clean, at
-    commit["from"], and commit["sha"] (fetched from the bundle, by commit["ref"]) is ahead of it. Raises Refused."""
+    commit["from"], and can fast-forward to commit["sha"]. Pass a bundle name on the initial fetch only."""
     repo = commit.get("repo", DEPLOY_REPO)
     rc, head, _ = git_run(path, "rev-parse", "--verify", "HEAD^{commit}")
     if rc or head != commit["from"]:
         raise Refused(f"the {repo} checkout is at {head[:12] or 'no commit'}, not {commit['from'][:12]} as read "
                       "from saga a moment ago; nothing was changed")
-    rc, dirty, _ = git_run(path, "status", "--porcelain", "--untracked-files=no")
+    untracked = "normal" if repo in EXTRA_CHECKOUTS else "no"
+    rc, dirty, _ = git_run(path, "status", "--porcelain", f"--untracked-files={untracked}")
     if rc or dirty:
+        if repo in EXTRA_CHECKOUTS:
+            raise Refused(f"the {repo} checkout has local changes or cannot be checked")
         raise Refused(f"the {repo} checkout has changes to tracked files: it is moved to the commit being "
                       "deployed only when clean; nothing was changed")
-    if commit.get("bundle"):
+    if bundle_dir_name and commit.get("bundle"):
         rc, gd, err = git_run(path, "rev-parse", "--absolute-git-dir")
         if rc:
             raise Refused(f"the {repo} checkout's git directory cannot be found: {err}")
         bpath = os.path.join(gd, bundle_dir_name)
-        with open(bpath, "wb") as fh:
+        with open(store_write(bpath, []), "wb") as fh:
             fh.write(base64.b64decode(commit["bundle"]))
         try:
             rc, _, err = git_run(path, "fetch", "--quiet", "--no-tags", bpath, commit.get("ref") or "HEAD")
         finally:
-            os.remove(bpath)
+            os.remove(store_write(bpath, []))
         if rc:
             raise Refused(f"the commit being deployed could not be fetched from saga's bundle: {err}")
         if git_run(path, "rev-parse", "FETCH_HEAD")[1] != commit["sha"]:
@@ -251,7 +368,7 @@ def payload_commits(p):
     """The commits a payload moves checkouts to: p["commits"], or the one p["commit"] of a payload before the core's."""
     return list(p.get("commits") or ([p["commit"]] if p.get("commit") else []))
 T2_ENV = "test/gale-roundtrip.env"
-API_WAIT_S = 120                              # a first start makes the station's keys
+API_WAIT_S = 60                              # a first start makes the station's keys
 UNIT_WAIT_S = 60
 
 
@@ -286,6 +403,14 @@ class Mask:
 
 # ---- the bare files --------------------------------------------------------------------------
 
+def local_bare_file(root, rel):
+    path = os.path.join(root, rel)
+    if os.path.isfile(path) and not os.path.islink(path):
+        with open(path, "rb") as fh:
+            return fh.read()
+    return None
+
+
 def read_bare(source, stations=STATIONS):
     """{station: {relative path: bytes}} from a local DIR or HOST:DIR (one ssh tar, read in memory; nothing
     is written here). Only each station's own folder is read."""
@@ -310,23 +435,22 @@ def read_bare(source, stations=STATIONS):
         for dp, dns, fns in os.walk(root):
             dns.sort()
             for fn in fns:
-                p = os.path.join(dp, fn)
-                if os.path.isfile(p) and not os.path.islink(p):
-                    with open(p, "rb") as fh:
-                        out[st][os.path.relpath(p, root)] = fh.read()
+                rel = os.path.relpath(os.path.join(dp, fn), root)
+                data = local_bare_file(root, rel)
+                if data is not None:
+                    out[st][rel] = data
     return out
 
 
-def first_address(data):
-    """The first valid call in an own-address file, as the core reads it (core.cpp:278-293): one per
+def identity_addresses(data):
+    """Valid calls in order in an own-address file, as the core reads it (core.cpp:278-293): one per
     line, # starts a comment, the first word upper-cased with @ dropped."""
     for ln in data.decode(errors="replace").splitlines():
         w = ln.split("#", 1)[0].split()
         if w:
             a = w[0].upper().replace("@", "")
             if CALL_RE.fullmatch(a) and a != "ALL":
-                return a
-    return None
+                yield a
 
 
 def parse_argv(data):
@@ -412,8 +536,19 @@ def table_target(rel):
     return None
 
 
+def one_master_problem(rel, repo, src, master, bare):
+    """Check a bare table against the bytes the deploy map copies from the repository."""
+    if bare is None:
+        return f"{rel} is missing (expected {repo}:{src})"
+    if master != bare:
+        tgt = table_target(rel)
+        placement = f", which the map copies to {tgt}" if tgt else ""
+        return f"{rel} differs from {repo}:{src}{placement}: one master; make them the same"
+    return None
+
+
 def identities(files):
-    """{service: (identity file relative to gale-dir, its first address or None)} for each worked table
+    """{service: (identity file relative to gale-dir, its addresses in file order)} for each worked table
     that names an identity file; and the list of table problems."""
     out, probs = {}, []
     for rel, data in sorted(files.items()):
@@ -431,7 +566,7 @@ def identities(files):
         idf = (t.get("keying") or {}).get("identity_file")
         if t.get("worked") is True and idf:
             data = files.get(os.path.join("identity", idf))
-            out[mt.group(1)] = (idf, first_address(data) if data is not None else None)
+            out[mt.group(1)] = (idf, list(identity_addresses(data or b"")))
     return out, probs
 
 
@@ -491,22 +626,29 @@ def s5066_own(files, svc):
 
 def add_peer_files(sets):
     """Each station's peer/<service>/peer_5066_addresses.txt, built from the other stations' identity address and
-    5066 address in each service it runs ARQ in: one line per peer, ALE-ADDRESS 0xADDRESS. A peer with either
-    missing is left out (T2 names it). Refused when the bare files hold a peer/ file of their own: it is built here,
-    never typed."""
+    5066 address in each service it runs ARQ in: one line per self address (141B A.4.3.2), book call first.
+    A peer with either missing is left out (T2 names it). Refused when the bare files hold a peer/ file of their own,
+    as it is generated here."""
     for st, files in sets.items():
         if any(r.startswith("peer/") for r in files):
             raise Refused(f"{st}'s bare files hold a peer/ file: --fresh builds the peer map, it is never typed")
     for st, files in sets.items():
+        try:
+            book = list(csv.DictReader(io.StringIO(files.get("book.csv", b"").decode())))
+        except (UnicodeDecodeError, csv.Error):
+            raise Refused(f"{st}'s book.csv does not parse") from None
         for svc in arq_services(files):
             lines = []
             for o, ofiles in sorted(sets.items()):
                 if o == st:
                     continue
-                addr = identities(ofiles)[0].get(svc, (None, None))[1]
+                addresses = identities(ofiles)[0].get(svc, (None, []))[1]
                 a, _ = s5066_own(ofiles, svc)
-                if addr and a is not None:
-                    lines.append(f"{addr} 0x{a:07X}")
+                if addresses and a is not None:
+                    # Only identity data establishes membership. The book chooses the display label.
+                    call = next((r["call"] for r in book if r.get("service") == svc
+                                 and r.get("call") in addresses), addresses[0])
+                    lines.extend(f"{addr} 0x{a:07X}" for addr in dict.fromkeys([call, *addresses]))
             files[os.path.join("peer", svc, S5066_PEERS)] = (
                 "# built by --fresh from the other station's bare files: ALE-ADDRESS 5066-ADDRESS\n"
                 + "".join(x + "\n" for x in lines)).encode()
@@ -669,7 +811,7 @@ def validate(station, m, sets, blob):
         else:
             port = int(pp[0])
         causes += idle_cpu_argv_problems(m, argv, blob)
-    # Every worked service's identity is the station call (rule 12).
+    # Every worked service's identity includes the station call (rule 12).
     ids, probs = identities(real)
     causes += probs
     if not any(re.fullmatch(r"services/[a-z0-9_-]+\.json", r) for r in real):
@@ -690,11 +832,11 @@ def validate(station, m, sets, blob):
         data = real.get(os.path.join("identity", svc, S5066_OWN))
         if data is not None and s5066_value(data)[1]:
             causes.append(f"identity/{svc}/{S5066_OWN}: {s5066_value(data)[1]}")
-    for svc, (idf, addr) in sorted(ids.items()):
-        if addr is None:
+    for svc, (idf, addresses) in sorted(ids.items()):
+        if not addresses:
             causes.append(f"the {svc} table names identity file {idf}, and identity/{idf} is missing or holds no address")
-        elif call and addr != call:
-            causes.append(f"the {svc} address is not the station call (rule 12: the station call is that address)")
+        elif call and call not in addresses:
+            causes.append(f"the {svc} identity file does not include the station call (rule 12)")
     if "appliance.conf" in real and call:
         cs = conf_station(real["appliance.conf"])
         if cs is not None and cs != call:
@@ -710,9 +852,9 @@ def validate(station, m, sets, blob):
         tgt = table_target(rel)
         if tgt and tgt in copies:
             e = copies[tgt]
-            if blob(e["repo"], e["src"]) != real[rel]:
-                causes.append(f"{rel} differs from {e['repo']}:{e['src']}, which the map copies to {tgt}: "
-                              f"one master; make them the same")
+            problem = one_master_problem(rel, e["repo"], e["src"], blob(e["repo"], e["src"]), real[rel])
+            if problem:
+                causes.append(problem)
             continue
         causes.append(f"{rel} has no place: no bare line in the map names it")
     for src, e in sorted(bare_lines.items()):
@@ -731,14 +873,14 @@ def validate(station, m, sets, blob):
             causes.append(f"book.csv has a column book_import drops: {sorted(set(head) - set(BOOK_COLUMNS))}")
         known = {}
         for o in other:
-            for svc, (_, addr) in identities(sets[o])[0].items():
-                if addr:
-                    known.setdefault(svc, set()).add(addr)
+            for svc, (_, addresses) in identities(sets[o])[0].items():
+                known.setdefault(svc, set()).update(addresses)
         for r in rows:
             svc, addr = r.get("service"), r.get("call") or r.get("name")
+            addresses = known.get(svc, set())
             if svc not in ids and not any(f"services/{svc}.json" == x for x in real):
                 causes.append("a book.csv row names a service this station does not have")
-            elif addr not in known.get(svc, set()):
+            elif addr not in addresses or (r.get("ale") and r["ale"] not in addresses):
                 causes.append("a book.csv row is not the other station's address in its service "
                               "(from the other station's identity file)")
             else:
@@ -825,7 +967,7 @@ def t2_env(sets):
     env = env_values(sets[src[0]][T2_ENV])
     for st in STATIONS:
         k = f"GALE_RT_{st.upper()}_ADDR"
-        addrs = {a for _, a in identities(sets.get(st) or {})[0].values()}
+        addrs = {a for _, addresses in identities(sets.get(st) or {})[0].values() for a in addresses}
         if env.get(k) not in addrs:
             raise Refused(f"{T2_ENV}: {k} is not {st}'s identity address")
     return {k: v for k, v in env.items() if k.startswith("GALE_RT_")}
@@ -834,8 +976,8 @@ def t2_env(sets):
 def mask_pairs(sets, station):
     pairs = []
     for st, files in sets.items():
-        for svc, (_, a) in identities(files)[0].items():
-            if a:
+        for svc, (_, addresses) in identities(files)[0].items():
+            for a in addresses:
                 pairs.append((a, f"<{st} {svc} address>"))
         for svc in arq_services(files):
             n, _ = s5066_own(files, svc)
@@ -882,14 +1024,6 @@ class Sys:
         unit_start and job_start; a Pi's unit from the remote's probe)."""
         return (ds.job_start if job else ds.unit_start)(scope, unit)
 
-    def restart_unit(self, ds, scope, unit):
-        """systemctl restart, here or on the map's remote (the Pi) for REMOTE:UNIT."""
-        rem, ru = ds.on_remote(unit)
-        if rem:
-            rem.restart(ru)
-        else:
-            self.systemctl(scope, "restart", unit)
-
     def show(self, scope, unit, *props):
         r = self.systemctl(scope, "show", unit, *[x for p in props for x in ("-p", p)], check=False)
         return dict(ln.split("=", 1) for ln in r.stdout.decode(errors="replace").splitlines() if "=" in ln)
@@ -925,6 +1059,31 @@ class Sys:
         self.run(pre + ["mv", "-n", "-T", "--", path, to])
         if os.path.lexists(path) or not os.path.lexists(to):
             raise Failed(f"{path} was not moved aside to {to}")
+
+    def check_services(self, binary, cwd, directory):
+        """(exit code, stderr and stdout) of `binary --check-services directory` in cwd: the core's own loader on the
+        tables the station has installed."""
+        try:
+            r = subprocess.run([binary, "--check-services", directory], cwd=cwd, capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as ex:
+            return 1, f"the check could not run ({type(ex).__name__})"
+        return r.returncode, r.stderr + r.stdout
+
+    def decoder_replaced(self):
+        """True when a process in the recorded-decode unit's cgroup runs a program the deploy replaced on disk (the
+        kernel marks its /proc exe " (deleted)")."""
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            try:
+                with open(f"/proc/{pid}/cgroup") as fh:
+                    if f"/{DECODE_UNIT}" not in fh.read():
+                        continue
+                if os.readlink(f"/proc/{pid}/exe").endswith(" (deleted)"):
+                    return True
+            except OSError:
+                continue
+        return False
 
     def core_cmdlines(self):
         """The command line of every appliance-core process in the core unit's cgroup."""
@@ -1013,6 +1172,10 @@ class Sys:
     def sleep(self, s):
         time.sleep(s)
 
+    def clock(self):
+        """Seconds on a clock that only goes forward: what a wait measures its cap by."""
+        return time.monotonic()
+
 
 def utc_unix(text):
     """A controller's UTC time to the second ("2026-12-01T14:49:33Z") as Unix seconds, or None."""
@@ -1052,74 +1215,77 @@ def tree_sums(root):
     return out
 
 
-# The scanner's own write probe, not a record: scripts/ale_scan_gangleri.sh writes .ale-scan-probe.<pid> (and its
-# hard link .l) in each store dir and first clears any .ale-scan-probe.* an earlier killed probe left. A --fresh that
-# restarts the scanner makes it clear one the snapshot had listed (2026-12-08, RECORDS BREACH gone). Only these names.
-SCAN_PROBE = re.compile(r"^\.ale-scan-probe\.\d+(\.l)?$")
+def earlier_backups(parent, current_backup):
+    """Find the earlier --fresh backup directories beside the core's db-dir."""
+    if os.path.islink(parent) or not os.path.isdir(parent):
+        return []
+    with os.scandir(parent) as entries:
+        return sorted(entry.path for entry in entries
+                      if entry.path != current_backup and re.fullmatch(r"\d{8}T\d{6}Z-fresh", entry.name)
+                      and entry.is_dir(follow_symlinks=False))
 
 
-def measure_store(root, skip):
-    """{path: (inode, size, mtime_ns, sha256 or None)} of every file under root, outside the paths in
-    skip. A file this user cannot read is measured by stat alone."""
+def station_records(db):
+    """STATION_RECORDS: the record roots under the store for a station whose core keeps its db-dir at db: the db-dir
+    and the core-backups folder beside it."""
+    db = os.path.normpath(db)
+    return [db, os.path.join(os.path.dirname(db), "core-backups")]
+
+
+def store_allowed(db, bk):
+    """The records --fresh may write: the db-dir it replaces and this run's backup. Nothing else that is a record."""
+    return [os.path.normpath(p) for p in (db, bk) if p]
+
+
+def _under(path, root):
+    path, root = os.path.normpath(path), os.path.normpath(root)
+    return path == root or path.startswith(root.rstrip("/") + "/")
+
+
+def store_write(path, allowed=(), records=None, root=STORE_ROOT):
+    """path, when a write there is allowed: not in a record (records: station_records; None, before the db-dir is known:
+    the whole store counts), or under one of allowed (store_allowed). A write into another record raises Failed before
+    anything is written."""
+    p = os.path.normpath(os.path.abspath(os.path.expanduser(str(path))))
+    recs = [root] if records is None else records
+    if any(_under(p, r) for r in recs) and not any(_under(p, a) for a in allowed):
+        raise Failed(f"refused: a write to {p}, a station record, outside what --fresh may write "
+                     f"({', '.join(allowed) or 'nothing yet'}); nothing was written there")
+    return path
+
+
+def measure_records(root):
+    """Record file metadata by relative path, without opening files or following symlinks."""
     out = {}
-    skip = {os.path.normpath(s) for s in skip}
-    for dp, dns, fns in os.walk(root):
-        dns[:] = [d for d in dns if os.path.join(dp, d) not in skip]
-        for fn in fns:
-            if SCAN_PROBE.match(fn):
-                continue
-            p = os.path.join(dp, fn)
+    if os.path.islink(root):
+        return out
+    for dp, _, fns in os.walk(root):
+        for name in fns:
+            path = os.path.join(dp, name)
             try:
-                st = os.lstat(p)
-            except OSError:
+                st = os.lstat(path)
+            except FileNotFoundError:
                 continue
-            if not os.path.isfile(p) or os.path.islink(p):
-                continue
-            try:
-                h = sha_file(p)
-            except OSError:
-                h = None
-            out[p] = (st.st_ino, st.st_size, st.st_mtime_ns, h)
+            if stat.S_ISREG(st.st_mode):
+                out[os.path.relpath(path, root)] = (st.st_ino, st.st_size, st.st_mtime_ns)
     return out
 
 
-# Files in the store that their own writer replaces by rename on a timer: another inode after a run is that writer at
-# work, not a breach. Each with its reason, printed as a RECORDS note. Measured on Gangleri on 2026-12-01: ale-health
-# (ale-health.timer, every 5 min) writes health/health.json through os.replace (tools/ale_health.py), so a --fresh
-# that spans a 5-minute mark sees it replaced.
-REPLACED_BY_WRITER = (
-    (re.compile(r"/greybeard-ale/[^/]+/health/health\.json$"),
-     "ale-health rewrites it every 5 min by rename (tools/ale_health.py, ale-health.timer)"),
-)
-
-
-def store_breaches(before, after_root, skip, notes=None):
-    """What changed in the store that a live writer cannot explain: a file that was there and is gone or
-    was replaced, one that shrank, and one whose bytes changed while its mtime did not. A file another
-    writer appended to or rewrote in place (its mtime moved, same inode, not shorter) is not a breach, nor is
-    one REPLACED_BY_WRITER names, replaced by rename: that goes in notes (a list), with its reason."""
+def record_breaches(before, root, *, live_db=False):
+    """Compare existing records. The live database may still be written before the core stops."""
+    after = measure_records(root)
     out = []
-    for p, (ino, size, mt, h) in sorted(before.items()):
-        try:
-            st = os.lstat(p)
-        except OSError:
-            out.append(f"gone: {p}")
-            continue
-        if st.st_ino != ino:
-            why = next((w for rx, w in REPLACED_BY_WRITER if rx.search(p)), None)
-            if why is not None:
-                if notes is not None:
-                    notes.append(f"replaced by its own writer, allowed: {p}: {why}")
-                continue
-            out.append(f"replaced (another inode): {p}")
-        elif st.st_size < size:
-            out.append(f"shrank: {p}")
-        elif st.st_mtime_ns == mt and h is not None:
-            try:
-                if sha_file(p) != h:
-                    out.append(f"changed with its mtime unchanged: {p}")
-            except OSError:
-                out.append(f"unreadable after: {p}")
+    for name, (ino, size, mtime) in sorted(before.items()):
+        path = os.path.join(root, name)
+        current = after.get(name)
+        if current is None:
+            out.append(f"gone: {path}")
+        elif current[0] != ino:
+            out.append(f"replaced (another inode): {path}")
+        elif current[1] < size:
+            out.append(f"shrank: {path}")
+        elif not live_db and current[1:] != (size, mtime):
+            out.append(f"changed: {path}")
     return out
 
 
@@ -1267,6 +1433,57 @@ def unit_argv(sysx, unit):
     return mt.group(1).split() if mt else None
 
 
+def wait_active(sx, scope, unit, want=("active",)):
+    for _ in range(UNIT_WAIT_S * 2):
+        st = sx.show(scope, unit, "ActiveState").get("ActiveState")
+        if st in want:
+            return st
+        sx.sleep(0.5)
+    raise Failed(f"{unit} is {st}, not {' or '.join(want)}, after {UNIT_WAIT_S} s")
+
+
+def restart_unit(sx, scope, unit, say, ds=None):
+    """Record failures before reset-failed erases the evidence and clears systemd's start limit (#202)."""
+    rem, name = ds.on_remote(unit) if ds else (None, unit)
+    props = ("ActiveState", "Result", "NRestarts")
+    if rem:
+        cmd = rem.sudo + ["systemctl"]
+        r = rem.run(cmd + ["show", name, "-p", ",".join(props)])
+        prior = dict(ln.split("=", 1) for ln in r.stdout.decode(errors="replace").splitlines() if "=" in ln)
+    else:
+        prior = sx.show(scope, unit, *props)
+    if prior.get("ActiveState") == "failed" or prior.get("Result") not in (None, "", "success"):
+        say(f"WARNING {unit} before reset-failed: Result={prior.get('Result', 'unknown')} "
+            f"NRestarts={prior.get('NRestarts', 'unknown')}")
+    if rem:
+        if rem.run(cmd + ["reset-failed", name]).returncode:
+            raise Failed(f"reset-failed {unit} failed")
+    else:
+        sx.systemctl(scope, "reset-failed", unit)
+    say(f"reset-failed {unit}")
+    if rem:
+        rem.restart(name)
+    else:
+        sx.systemctl(scope, "restart", unit)
+
+
+def restart_controller(sx, port, say):
+    """Restart gale-rx and wait for both systemd and the core to see it ready."""
+    restart_unit(sx, "system", CONTROLLER_UNIT, say)
+    wait_active(sx, "system", CONTROLLER_UNIT)
+    say(f"restarted {CONTROLLER_UNIT.split('.')[0]}")
+    for _ in range(UNIT_WAIT_S):  # T2's core check reads the controller as answering
+        try:
+            if (sx.api(port, {"cmd": "status"}).get("keying") or {}).get("controller") == "answering":
+                break
+        except (OSError, ValueError):
+            pass
+        sx.sleep(1)
+    else:
+        raise Failed(f"the core does not read the controller as answering {UNIT_WAIT_S} s after its restart")
+    say("the core reads the controller as answering")
+
+
 class Station:
     """The station side of --fresh (docs/deploy-station.md, "A fresh station")."""
 
@@ -1291,6 +1508,70 @@ class Station:
         self.warnings.append(self.mask(s))
         self.say(f"WARNING {s}")
 
+    def last_known_argv(self):
+        """The command line of the core as the newest earlier --fresh backed it up (argv.nul), else core.argv."""
+        found = sorted(glob.glob(os.path.join(os.path.dirname(self.db), "core-backups", "*-fresh", "argv.nul")))
+        for path in reversed(found):
+            try:
+                with open(path, "rb") as fh:
+                    a = [x.decode(errors="replace") for x in fh.read().split(b"\0") if x]
+            except OSError:
+                continue
+            if a:
+                return a
+        return list(self.p["argv"])
+
+    def plan_table_repairs(self):
+        """Read only. For a core that is down: the tables the installed core's own loader refuses (the map's
+        check-services lines), each with its earlier deploy copies, newest first. Raises Refused, changing nothing, for a
+        refused table with no copy to put back."""
+        out = []
+        for repo, src, directory, _ in self.m.get("service_checks", []):
+            cwd = self.m["repos"].get(repo)
+            binary = os.path.join(cwd, src) if cwd else None
+            if not binary or not os.path.exists(binary):
+                continue
+            rc, text = self.sys.check_services(binary, cwd, directory)
+            if rc == 0:
+                continue
+            names = sorted(set(re.findall(r"services: (\S+\.json) refused", text)))
+            if not names:
+                raise Refused(f"the installed core refuses the service tables in {directory} and names no table "
+                              f"(exit {rc}: {text.strip()[-200:]}); put a table back by hand")
+            for name in names:
+                path = os.path.join(directory, name)
+                copies = sorted(glob.glob(f"{glob.escape(path)}.bak-deploy-*"), reverse=True)
+                if not copies:
+                    raise Refused(f"{path} is refused by the installed core and no {name}.bak-deploy-* earlier copy is "
+                                  f"there to put back; put a table back by hand")
+                out.append((binary, cwd, directory, name, copies))
+                self.say(f"PLAN repair {path}: the installed core refuses it; an earlier deploy copy that the core "
+                         f"accepts is put back first, the refused file kept beside it")
+        return out
+
+    def repair_tables(self):
+        """The core is stopped: put back, for each table the installed core refused, the newest earlier deploy copy it
+        accepts. The refused file and every copy tried are kept beside it, never deleted. Raises Failed (the refused file
+        back in place) when no copy is accepted."""
+        sx, ds = self.sys, self.ds
+        for binary, cwd, directory, name, copies in self.repairs:
+            path = os.path.join(directory, name)
+            aside = f"{path}.refused-fresh-{self.utc}"
+            owner, group, mode = ds.file_stat(path)
+            sx.move_aside(self.w(path), aside)
+            for i, copy in enumerate(copies):
+                ds.install_bytes(self.w(path), sx.read_root(copy), owner, group, mode, None)
+                rc, text = sx.check_services(binary, cwd, directory)
+                if rc == 0:
+                    self.say(f"REPAIRED {path}: the installed core refused it; {os.path.basename(copy)} put back and "
+                             f"accepted, the refused file kept as {os.path.basename(aside)}")
+                    break
+                sx.move_aside(self.w(path), f"{path}.tried-fresh-{self.utc}-{i}")
+            else:
+                sx.move_aside(self.w(aside), path)
+                raise Failed(f"no earlier deploy copy of {path} is accepted by the installed core; the refused file is "
+                             f"back in place")
+
     # -- the plan: read only
     def prepare(self):
         p, ds, sx = self.p, self.ds, self.sys
@@ -1309,11 +1590,21 @@ class Station:
         self.bk = os.path.join(os.path.dirname(self.db), "core-backups", f"{self.utc}-fresh")
         if os.path.lexists(self.bk):
             raise Refused(f"{self.bk} is already there")
-        unit = sx.show("system", CORE_UNIT, "LoadState", "ActiveState", "FragmentPath", "ExecStart")
+        unit = sx.show("system", CORE_UNIT, "LoadState", "ActiveState", "FragmentPath", "ExecStart", "StatusText")
         if unit.get("LoadState") != "loaded":
             raise Refused(f"{CORE_UNIT} is not loaded")
         running = sx.core_cmdlines()
-        if len(running) != 1:
+        # #226: a core that will not start (no process, the unit failed, stopped or between restarts) is what --fresh
+        # repairs: it stops the core first anyway. Its command line is the last one --fresh backed up (argv.nul), else
+        # core.argv; the tables the installed core refuses are put back from their last deploy copy (see repair_tables).
+        # The launcher can keep the unit active by sleeping after a settings error.
+        self.down = not running
+        if self.down:
+            running = [self.last_known_argv()]
+            self.say(f"PLAN {CORE_UNIT} is {unit.get('ActiveState')} with no core process: --fresh repairs it "
+                     f"(its last known command line is used where the running one is read); "
+                     f"Status: {unit.get('StatusText') or '(none)'}")
+        elif len(running) != 1:
             raise Refused(f"{len(running)} appliance-core processes run in {CORE_UNIT}; --fresh needs exactly one")
         self.running = running[0]
         for v in argv_flag(self.running, "--station"):
@@ -1354,7 +1645,7 @@ class Station:
                 self.say(f"PLAN launcher: core arguments updated ({', '.join('+' + f for f in added)})")
             if self.launcher["guard"]:
                 lk = os.path.join(self.launcher["LIB"], "switch.lock")
-                fd = os.open(lk, os.O_RDWR | os.O_CREAT, 0o644)
+                fd = os.open(self.w(lk), os.O_RDWR | os.O_CREAT, 0o644)
                 try:
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     fcntl.flock(fd, fcntl.LOCK_UN)
@@ -1364,6 +1655,7 @@ class Station:
                     os.close(fd)
             self.say(f"PLAN core.argv: the launcher builds it (identity guard {'on' if self.launcher['guard'] else 'off'}); "
                      f"the running core's line is checked against it after the start")
+        self.repairs = self.plan_table_repairs() if self.down else []
         # the bare lines: write what differs (bytes, owner or mode), leave what is the same
         self.writes, self.same = [], []
         for e in self.m["entries"]:
@@ -1443,6 +1735,7 @@ class Station:
             if fn.endswith(".channels") and fn != f"{p['call']}.channels":
                 self.warn("the bare channel plan is named for a call other than the station call; the core will not "
                           "load it (DB_DIR/<CALL>.channels)")
+        self.say("PLAN build and check the deploy, stop the core, install the build, then set up the bare files")
         self.say(f"PLAN bare files: {len(self.writes)} to write, {len(self.same)} already the same")
         for e in self.writes:
             self.say(f"PLAN write {e['run']} (from bare {e['src']}; the old one kept beside it and in the backup)")
@@ -1457,19 +1750,22 @@ class Station:
         self.say(f"PLAN the core's db-dir: copied to {self.bk}/db-dir.copy, verified by sha256, then moved to "
                  f"{self.bk}/db-dir; a new empty db-dir {'with ' + str(len(self.db_files)) + ' bare file(s)' if self.db_files else ''}"
                  f"{' and station-call' if self.launcher and self.write_station_call else ''}")
-        self.say(f"PLAN start the core under the station call; book_import {len(p['book_rows'])} row(s); "
+        self.say(f"PLAN start the deployed core under the station call; book_import {len(p['book_rows'])} row(s); "
                  f"channel_put {len(p['channels'])} row(s); settings_set {len(p.get('settings') or {})}; "
                  f"the DUMMY LOAD step; "
-                 f"deploy; restart {CONTROLLER_UNIT}, then {' and '.join(KEYER_UNITS)} where loaded, then every "
+                 f"restart {CONTROLLER_UNIT}, then {' and '.join(KEYER_UNITS)} where loaded, then every "
                  f"other running unit of the map that runs from a file changed after its start; T2")
         # what must not change
         self.units_before = unit_marks(sx, UNTOUCHED_UNITS)
         self.state_before = state_marks(sx, GALE_KEY_STATE)
         self.pi_before = self.pi_gate()
-        self.skip = [self.db, self.bk, os.path.join(sx.store_root, "lost+found")]
-        t0 = time.time()
-        self.store_before = measure_store(sx.store_root, self.skip)
-        self.say(f"MEASURED the store outside the db-dir: {len(self.store_before)} files in {time.time() - t0:.0f} s; "
+        t0 = time.monotonic()
+        db, backup_parent = station_records(self.db)
+        self.db_before = measure_records(db)
+        self.db_after = self.db
+        self.backups_before = {root: measure_records(root) for root in earlier_backups(backup_parent, self.bk)}
+        count = len(self.db_before) + sum(len(files) for files in self.backups_before.values())
+        self.say(f"MEASURED station records only: {count} files in {time.monotonic() - t0:.1f} s; "
                  f"{len(self.units_before)} untouched units; gale-key state {len(self.state_before)} files; "
                  f"Pi gate {'measured' if self.pi_before != 'none' else 'not on this station'}")
 
@@ -1482,17 +1778,42 @@ class Station:
         except Exception as ex:  # an unreachable Pi is named, not guessed
             return f"unreadable: {type(ex).__name__}"
 
-    def deploy(self, dry):
+    def deploy(self, dry, *, before_copy=None, after_copy=None):
         buf = io.StringIO()
-        checkouts = self.ds.open_checkouts(self.m)
+        # First clones supply no build inputs. Add them to the manifest after activation.
+        clones = {c["repo"] for c in payload_commits(self.p) if c["from"] is None}
+        existing = {k: v for k, v in self.m["repos"].items() if k not in clones}
+        checkouts = self.ds.open_checkouts(dict(self.m, repos=existing))
         for c in payload_commits(self.p):
             if checkouts.get(c["repo"]) is not None and checkouts[c["repo"]].head != c["sha"]:
                 # not moved yet: the deploy's checks read the commit it will be moved to
                 checkouts[c["repo"]] = self.ds.Checkout(self.m["repos"][c["repo"]], rev=c["sha"])
-        rc = self.ds.deploy(self.m, self.p["map_text"], self.p["map_name"], self.manifest, checkouts, dry, buf)
-        for ln in buf.getvalue().splitlines():
-            self.say(f"  deploy| {ln}")
-        return rc
+
+        def report():
+            for ln in buf.getvalue().splitlines():
+                self.say(f"  deploy| {ln}")
+            buf.seek(0)
+            buf.truncate()
+
+        def checked():
+            report()
+            before_copy()
+            for repo in clones:
+                checkouts[repo] = self.ds.Checkout(self.m["repos"][repo])
+
+        try:
+            with self.ds.fresh_builds(self.m, checkouts, dry) as builds:
+                return self.ds.deploy(self.m, self.p["map_text"], self.p["map_name"], self.manifest, checkouts,
+                                      dry, buf, before_copy=checked if before_copy else None,
+                                      after_copy=after_copy, builds=builds)
+        finally:
+            report()
+
+    def w(self, path):
+        """path, when the station side may write it (store_write against store_allowed); Failed when not."""
+        root = getattr(self.sys, "store_root", STORE_ROOT)
+        db = getattr(self, "db", None)
+        return store_write(path, store_allowed(db, getattr(self, "bk", None)), station_records(db) if db else None, root)
 
     # -- the changes
     def backup_setup(self, path):
@@ -1500,23 +1821,18 @@ class Station:
         if data is None:
             return
         dst = os.path.join(self.bk, "setup", path.lstrip("/"))
-        os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
-        with open(dst, "wb") as fh:
+        os.makedirs(self.w(os.path.dirname(dst)), mode=0o700, exist_ok=True)
+        with open(self.w(dst), "wb") as fh:
             fh.write(data)
-        os.chmod(dst, 0o600)
+        os.chmod(self.w(dst), 0o600)
         if sha_file(dst) != sha_bytes(self.sys.read_root(path)):
             raise Failed(f"the backup copy of {path} does not verify; nothing else was changed")
 
     def wait_active(self, scope, unit, want=("active",)):
-        for _ in range(UNIT_WAIT_S * 2):
-            st = self.sys.show(scope, unit, "ActiveState").get("ActiveState")
-            if st in want:
-                return st
-            self.sys.sleep(0.5)
-        raise Failed(f"{unit} is {st}, not {' or '.join(want)}, after {UNIT_WAIT_S} s")
+        return wait_active(self.sys, scope, unit, want)
 
     def stale(self):
-        """The map's running units (unit lines, not jobs) that run from a file changed after their start, as
+        """The failed kiosk and running units (not jobs) with files changed after their start, as
         verify reads them (deploy_station.py unit_check): [(unit record, [changed file, ...])], in map order."""
         out = []
         for rem in self.ds.REMOTES.values():
@@ -1524,9 +1840,11 @@ class Station:
         for u in self.m.get("units", []):
             if u.get("job"):
                 continue
-            what, _, _, changed = self.ds.unit_check(
+            what, state, _, changed = self.ds.unit_check(
                 u, lambda scope, unit, job: self.sys.unit_start(self.ds, scope, unit, job))
-            if what == "running" and changed:
+            if u["unit"] == "gale-kiosk.service" and state == "failed":
+                out.append((u, []))  # already failed before stale detection, so there is no running start time
+            elif what == "running" and changed:
                 out.append((u, [f for f, _ in changed]))
         return out
 
@@ -1551,8 +1869,8 @@ class Station:
                 if f.endswith(os.sep + b):
                     path = os.path.join(f[:-len(b)], WWV_DEFER_ONCE)
                     try:
-                        os.makedirs(os.path.dirname(path), exist_ok=True)
-                        with open(path, "w") as fh:
+                        os.makedirs(self.w(os.path.dirname(path)), exist_ok=True)
+                        with open(self.w(path), "w") as fh:
                             fh.write(f"{WWV_DEFER_MINS}\n")
                     except OSError as ex:
                         self.warn(f"the scanner's one-shot WWV skip could not be written ({ex.strerror}): it may "
@@ -1573,30 +1891,33 @@ class Station:
                 return u, None
         return None, None
 
-    def wwv_off(self):
-        """WWV_OFF in the scanner's checkout: True when this run wrote it (it was not there, or said otherwise),
-        False when it was there already; None on a station with no scanner. A file that cannot be written fails."""
+    def wwv_on(self):
+        """Take WWV_OFF away from the scanner's checkout when --fresh wrote it: True when this run removed it, False
+        when WWV was on already (no file) or an operator's own file keeps it off (left as found, with a warning);
+        None on a station with no scanner. A file that cannot be removed fails."""
         u, checkout = self.scanner_unit()
         if u is None:
             return None
         if checkout is None:
             raise Failed(f"{u['unit']}: its unit line names no build ({', '.join(SCANNER_BUILDS[u['unit']])}), so "
-                         f"--fresh cannot find the checkout to turn WWV off in")
+                         f"--fresh cannot find the checkout to turn WWV on in")
         path = os.path.join(checkout, WWV_OFF)
         try:
             with open(path, encoding="utf-8") as fh:
-                if fh.read() == WWV_OFF_TEXT:
-                    self.say(f"scanner {u['unit']}: WWV off already ({path})")
-                    return False
-        except OSError:
-            pass
-        try:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write(WWV_OFF_TEXT)
+                text = fh.read()
+        except FileNotFoundError:
+            self.say(f"scanner {u['unit']}: WWV on already (no {path})")
+            return False
         except OSError as ex:
-            raise Failed(f"WWV could not be turned off for {u['unit']}: {path}: {ex.strerror}") from None
-        self.say(f"scanner {u['unit']}: WWV turned off ({path}; Alex, 2026-12-01)")
+            raise Failed(f"WWV could not be turned on for {u['unit']}: {path}: {ex.strerror}") from None
+        if text not in (WWV_OFF_TEXT, WWV_HOLD_TEXT):
+            self.warn(f"scanner {u['unit']}: WWV stays off: {path} was not written by --fresh; remove it to turn WWV on")
+            return False
+        try:
+            os.unlink(self.w(path))
+        except OSError as ex:
+            raise Failed(f"WWV could not be turned on for {u['unit']}: {path}: {ex.strerror}") from None
+        self.say(f"scanner {u['unit']}: WWV turned on ({path} removed; ROADMAP landing order item 9)")
         return True
 
     def scan_read(self):
@@ -1609,6 +1930,7 @@ class Station:
         for rx in r.get("receivers") or []:
             sc = rx.get("scanner") or {}
             if sc:
+                self.scan_seen = sc
                 return sc.get("state"), sc.get("plan"), list(sc.get("services") or rx.get("services") or []), \
                     rx.get("polled_at")
         return None, "scan_status names no receiver with a scanner", [], None
@@ -1622,11 +1944,12 @@ class Station:
 
     def ensure_scanning(self, wwv_changed):
         """Step 8d (Alex, 2026-12-01: "Make sure scanning's turned on"): the scanner's radio source running, the
-        scanner running with WWV off and scanning, read back from the controller. A scanner that is not running is
-        started; one whose WWV setting this run changed, or that does not read scanning, is restarted (unless 8c
-        just restarted it for its build or launcher). Then scan_status must read SCAN_STATE within SCAN_WAIT_S, or
-        the run fails naming the state it read."""
-        u, _ = self.scanner_unit()
+        scanner running and scanning, read back from the controller, and what the clock reads (WWV on, the clock
+        source, the WWV blocks run). A scanner that is not running is started; one whose WWV setting this run changed,
+        or that does not read scanning, is restarted (unless 8c just restarted it for its build or launcher); a start
+        or restart from here skips the opening WWV block (WWV_DEFER_ONCE), as 8c's does, so it reads scanning at once.
+        Then scan_status must read SCAN_STATE within SCAN_WAIT_S, or the run fails naming the state it read."""
+        u, checkout = self.scanner_unit()
         if u is None:
             return
         sx, unit = self.sys, u["unit"]
@@ -1643,14 +1966,19 @@ class Station:
         if not running:
             verb, why = "start", "it was not running"
         elif wwv_changed and not restarted:
-            verb, why = "restart", "WWV turned off"
+            verb, why = "restart", "WWV turned on"
         elif not restarted:
             state = self.scan_read()[0]
             if state != SCAN_STATE:
                 verb, why = "restart", f"it was not scanning (state {state})"
         t0 = time.time()
         if verb:
-            sx.systemctl(u["scope"], verb, unit)
+            if checkout and self.wwv_defer_once([os.path.join(checkout, SCANNER_BUILDS[unit][0])]):
+                self.say(f"scanner {unit}: this start skips its opening WWV block ({WWV_DEFER_MINS} min)")
+            if verb == "restart":
+                restart_unit(sx, u["scope"], unit, self.say)
+            else:
+                sx.systemctl(u["scope"], verb, unit)
             self.wait_unit(u)
             self.scanner_restarted(u)
             self.say(f"scanner {unit}: {verb}ed: {why}")
@@ -1662,13 +1990,24 @@ class Station:
                           f"not change and it reads scanning, so --fresh leaves it alone, and verify names it until it is restarted")
         fresh = bool(verb) or restarted
         state = plan = None
-        for _ in range(SCAN_WAIT_S):
+        end = sx.clock() + SCAN_WAIT_S   # measured time: a read that takes seconds does not stretch the cap
+        while True:
             state, plan, svcs, polled = self.scan_read()
             newer = not fresh or (utc_unix(polled) or 0) >= int(t0)
             if state == SCAN_STATE and newer and svcs:
+                sc = getattr(self, "scan_seen", {})
+                off = checkout and os.path.exists(os.path.join(checkout, WWV_OFF))
+                clock_path = self.p.get("wwv", WWV_LIVE)
+                live = os.access(os.path.expanduser(clock_path), os.X_OK)
+                if not off and not live:
+                    self.warn(f"scanner {unit}: WWV is on but there is no wwv_live at {clock_path}: no block runs, "
+                              f"and word times come from the host's clock")
                 self.say(f"PASS scanner {unit}: scan_status reads state {state}, plan {plan} ({', '.join(svcs)}), "
-                         f"WWV off")
+                         f"WWV {'off' if off else 'on' if live else 'on, no wwv_live'}, clock {sc.get('clock', '?')}, "
+                         f"{sc.get('wwv_blocks', '?')} WWV blocks run")
                 return
+            if sx.clock() >= end:
+                break
             sx.sleep(1)
         raise Failed(f"scanner {unit}: scan_status reads state {state} ({plan}), not {SCAN_STATE}, {SCAN_WAIT_S} s "
                      f"after --fresh made sure of it")
@@ -1685,7 +2024,7 @@ class Station:
                 build = self.scanner_restart_files(u, files)
                 if not build:
                     if u["unit"] in SCANNER_BUILDS:
-                        # 8d restarts it (WWV turned off, or not scanning), or warns that it is left running: 8c says
+                        # 8d restarts it (WWV turned on, or not scanning), or warns that it is left running: 8c says
                         # only what its build and launcher did, so no warning here goes stale (2026-12-01)
                         scanners[u["unit"]] = ("not restarted for its build or launcher: its build and launcher did "
                                                "not change")
@@ -1697,11 +2036,11 @@ class Station:
                     continue
                 once = self.wwv_defer_once(build)
                 try:
-                    self.sys.restart_unit(self.ds, u["scope"], u["unit"])
+                    restart_unit(self.sys, u["scope"], u["unit"], self.say, self.ds)
                 except (Failed, RuntimeError, OSError) as ex:
                     if once:
                         try:
-                            os.unlink(once)  # never carried to a later, ordinary start
+                            os.unlink(self.w(once))  # never carried to a later, ordinary start
                         except OSError:
                             pass
                     raise Failed(f"{u['unit']} did not restart: {ex}") from None
@@ -1715,12 +2054,13 @@ class Station:
                 scanners[u["unit"]] = f"restarted: its {what} changed ({', '.join(build)})"
                 continue
             try:
-                self.sys.restart_unit(self.ds, u["scope"], u["unit"])
+                restart_unit(self.sys, u["scope"], u["unit"], self.say, self.ds)
             except (Failed, RuntimeError, OSError) as ex:
                 raise Failed(f"{u['unit']} did not restart: {ex}") from None
             self.wait_unit(u)
             done.append(u["unit"])
-            self.say(f"restarted {u['unit']} (it runs from {', '.join(files)}, changed after its start)")
+            why = f"it runs from {', '.join(files)}, changed after its start" if files else "it had failed"
+            self.say(f"restarted {u['unit']} ({why})")
         for unit in SCANNER_BUILDS:
             if any(u["unit"] == unit for u in self.m.get("units", [])):
                 self.say(f"scanner {unit}: "
@@ -1781,47 +2121,12 @@ class Station:
                 raise Failed(f"{unit} does not read active after it was {how}")
             self.say(f"MOUNT {unit}: {how}, active")
 
-    def run(self, dry):
-        p, ds, sx = self.p, self.ds, self.sys
-        self.prepare()
-        # the commits being deployed (greybeard-ale, and the core); named `moving` so no later loop variable
-        # (channels, clears) takes its name
-        moving = [c for c in payload_commits(p) if c["sha"] != c["from"]]
-        for c in moving:
-            if c["repo"] not in self.m["repos"]:
-                raise Refused(f"the map names no {c['repo']} repo to move")
-            take_commit(self.m["repos"][c["repo"]], c, f"fresh-{p.get('utc', 'now')}-{c['repo']}.bundle")
-            self.say(f"CHECKED the {c['repo']} checkout is clean at {c['from'][:12]}; the commit being "
-                     f"deployed, {c['sha'][:12]}, is ahead of it"
-                     + (" (fetched from saga's bundle: objects only)" if c.get("bundle") else "")
-                     + "; it moves there just before the deploy")
-        rc = self.deploy(dry=True)
-        if rc != 0:
-            raise Refused("the deploy's own checks refuse (its lines above); nothing was changed")
-        if dry:
-            t0 = time.time()
-            br = store_breaches(self.store_before, sx.store_root, self.skip)
-            self.say(f"PILOT the store measured again after {time.time() - t0:.0f} s: "
-                     f"{'no breach' if not br else str(len(br)) + ' breach(es)'} (live writers only)")
-            for b in br[:20]:
-                self.say(f"  PILOT {b}")
-            self.say("DRY RUN: nothing was changed")
-            return 0
-        busy = [u for u in ROUNDTRIP_UNITS if sx.show("system", u, "ActiveState").get("ActiveState") in BUSY_STATES]
-        if busy:
-            raise Refused(f"a round trip is running here ({', '.join(busy)}): --fresh changes nothing while it runs")
-        # 0. the map's packages: apt-get install each one missing (chrony; Tyr, 2026-12-01, for Alex's time sync). A
-        # failed install stops the run here, before the backup and with the core untouched.
-        for n, have in self.packages:
-            if not have:
-                sx.install_package(n)
-                if not sx.package_installed(n):
-                    raise Failed(f"{n}: apt-get install exited 0, and dpkg does not read it installed")
-            self.say(f"{n}: {'present' if have else 'installed'}")
+    def stop_core(self):
+        ds, sx = self.ds, self.sys
         # 1. the backup of every setup file this run replaces or moves aside
         self.started = True
-        os.makedirs(os.path.join(self.bk, "setup"), mode=0o700)
-        with open(os.path.join(self.bk, "argv.nul"), "wb") as fh:
+        os.makedirs(self.w(os.path.join(self.bk, "setup")), mode=0o700)
+        with open(self.w(os.path.join(self.bk, "argv.nul")), "wb") as fh:
             fh.write(b"\0".join(a.encode() for a in self.running))
         for e in self.writes:
             if not ds.on_remote(e["run"])[0]:  # a remote's old file is kept beside it there (step 4)
@@ -1845,11 +2150,19 @@ class Station:
         held = sx.holders(self.db)
         if held:
             raise Failed(f"{len(held)} process(es) still hold files in the db-dir after the core stopped; nothing was moved")
+        # SQLite can remove its sidecars on close. Keep checking every file that survives shutdown.
+        for name in tuple(self.db_before):
+            if name.endswith((".db-wal", ".db-shm", ".db-journal")) and not os.path.lexists(os.path.join(self.db, name)):
+                del self.db_before[name]
         self.say(f"STOPPED {CORE_UNIT}")
+        self.repair_tables()
+
+    def install_setup(self):
+        p, ds, sx = self.p, self.ds, self.sys
         # 3. the db-dir: copy, verify, then move; never deleted
         src = tree_sums(self.db)
         cp = os.path.join(self.bk, "db-dir.copy")
-        shutil.copytree(self.db, cp, symlinks=True, copy_function=shutil.copy2)
+        shutil.copytree(self.db, self.w(cp), symlinks=True, copy_function=shutil.copy2)
         if tree_sums(cp) != src:
             sx.systemctl("system", "start", CORE_UNIT)
             raise Failed("the db-dir's copy does not verify by sha256; the db-dir was not moved and the old core was "
@@ -1857,33 +2170,34 @@ class Station:
         self.say(f"COPIED the db-dir: {sum(1 for v in src.values() if v[0] == 'file')} files, each verified by sha256")
         mode = os.stat(self.db).st_mode & 0o7777
         moved = os.path.join(self.bk, "db-dir")
-        os.rename(self.db, moved)
+        os.rename(self.w(self.db), self.w(moved))
         if tree_sums(moved) != src:
             raise Failed(f"the moved db-dir does not match what was copied ({moved})")
-        os.mkdir(self.db)
-        os.chmod(self.db, mode)
+        self.db_after = moved
+        os.mkdir(self.w(self.db))
+        os.chmod(self.w(self.db), mode)
         for fn, data in sorted(self.db_files.items()):
             path = os.path.join(self.db, fn)
-            with open(path, "wb") as fh:
+            with open(self.w(path), "wb") as fh:
                 fh.write(data)
-            os.chmod(path, 0o644 if fn == "station-call" else 0o600)
+            os.chmod(self.w(path), 0o644 if fn == "station-call" else 0o600)
         if self.launcher and self.write_station_call and "station-call" not in self.db_files:
-            with open(os.path.join(self.db, "station-call"), "w") as fh:
+            with open(self.w(os.path.join(self.db, "station-call")), "w") as fh:
                 fh.write(p["call"] + "\n")
         self.say(f"MOVED the db-dir into the backup; a new db-dir with {len(os.listdir(self.db))} file(s)")
         # 4. the setup files
         for e in self.writes:
             # on a remote, INSTALL_PY there keeps the old file beside it only when there is one
             bak = f"{e['run']}.bak-fresh-{self.utc}" if ds.on_remote(e["run"])[0] or os.path.lexists(e["run"]) else None
-            ds.install_bytes(e["run"], self.files[e["src"]], e["owner"], e["group"], e["mode"], bak)
+            ds.install_bytes(self.w(e["run"]), self.files[e["src"]], e["owner"], e["group"], e["mode"], bak)
             self.say(f"WROTE {e['run']}")
         for c in self.clears:
-            sx.move_aside(c, f"{c}.bak-fresh-{self.utc}")
+            sx.move_aside(self.w(c), f"{c}.bak-fresh-{self.utc}")
             self.say(f"MOVED ASIDE {c}")
         self.start_mounts(sx)
         for path, data, keys in self.keyed:
             owner, group, fmode = ds.file_stat(path)  # the station's own file keeps its owner and mode
-            ds.install_bytes(path, data, owner, group, fmode, f"{path}.bak-fresh-{self.utc}")
+            ds.install_bytes(self.w(path), data, owner, group, fmode, f"{path}.bak-fresh-{self.utc}")
             got = conf_keys((sx.read_root(path) or b"").decode(errors="replace"))
             wrong = [k for k, v in keys.items() if got.get(k) != v]
             if wrong:
@@ -1896,7 +2210,7 @@ class Station:
             except self.ds.RemoteError as ex:
                 raise Failed(str(ex)) from None
             rec = dict(got, file=k["run"], key=k["key"], bak=f"{rp}.bak-fresh-{self.utc}")
-            with open(os.path.join(self.bk, "setup", f"remote-key-{k['key']}.json"), "w") as fh:
+            with open(self.w(os.path.join(self.bk, "setup", f"remote-key-{k['key']}.json")), "w") as fh:
                 json.dump(rec, fh, sort_keys=True)
             if got["new"] != k["value"]:
                 raise Failed(f"{k['run']} does not read back {k['key']} as {k['value']} ({got['new']})")
@@ -1904,7 +2218,7 @@ class Station:
                      f"beside it there")
         if self.unit_file and self.rewrite_unit:
             text = sx.read_root(self.unit_file).decode()
-            ds.install_bytes(self.unit_file, unit_with_argv(text, p["argv"]).encode(), "root", "root", 0o644,
+            ds.install_bytes(self.w(self.unit_file), unit_with_argv(text, p["argv"]).encode(), "root", "root", 0o644,
                              f"{self.unit_file}.bak-fresh-{self.utc}")
             sx.systemctl("system", "daemon-reload")
             if unit_argv(sx, CORE_UNIT) != p["argv"]:
@@ -1914,25 +2228,103 @@ class Station:
             lw = self.launcher_write
             if sx.read_root(lw["path"]) != lw["old"]:
                 raise Failed("the core's launcher changed since --fresh read it; it was not written")
-            ds.install_bytes(lw["path"], lw["new"], lw["owner"], lw["group"], lw["mode"],
+            ds.install_bytes(self.w(lw["path"]), lw["new"], lw["owner"], lw["group"], lw["mode"],
                              f"{lw['path']}.bak-fresh-{self.utc}")
             if sx.read_root(lw["path"]) != lw["new"]:
                 raise Failed("the core's launcher does not read back as written")
             self.say(f"WROTE {lw['path']} (core arguments from core.argv; the old file kept beside it)")
+
+    def run(self, dry):
+        p, sx = self.p, self.sys
+        self.prepare()
+        commits = payload_commits(p)
+        extras = {c["repo"]: c for c in commits if c["repo"] in EXTRA_CHECKOUTS}
+        clones, moving, checked = [], [], []
+        for repo in EXTRA_CHECKOUTS:
+            if repo in self.m["repos"] and repo not in extras:
+                raise Refused(f"no {repo} commit supplied")
+        for c in commits:
+            repo = c["repo"]
+            if repo not in self.m["repos"]:
+                raise Refused(f"the map names no {repo} repo to move")
+            path = self.m["repos"][repo]
+            if c["from"] is None:
+                if not EXTRA_CHECKOUTS.get(repo, {}).get("clone") or os.path.lexists(path):
+                    raise Refused(f"cannot clone {repo} at {path}")
+                clones.append(c)
+                self.say(f"PLAN clone {repo} at {c['sha'][:12]} after build and checks")
+                continue
+            if repo in extras:
+                if not os.path.exists(os.path.join(path, ".git")):
+                    raise Refused(f"missing {repo} checkout at {path}")
+                self.say(f"PLAN {repo} at {c['sha'][:12]} after build and checks")
+            if c["sha"] != c["from"]:
+                moving.append(c)
+            elif repo not in extras:
+                continue
+            checked.append(c)
+            take_commit(path, c, f"fresh-{self.utc}-{repo}.bundle")
+            self.say(f"CHECKED the {repo} checkout is clean at {c['from'][:12]}; target {c['sha'][:12]}")
+        restart = any(needs_runner_restart(c) for c in extras.values())
+        if restart:
+            self.say(f"PLAN systemctl --user restart {GUIDE_UNIT} and check active")
+        rc = self.deploy(dry=True)
+        if rc != 0:
+            raise Refused("the deploy's own checks refuse (its lines above); nothing was changed")
+        if dry:
+            t0 = time.time()
+            br = self.store_record_breaches()
+            self.say(f"PILOT the station records measured again after {time.time() - t0:.0f} s: "
+                     f"{'no breach' if not br else str(len(br)) + ' breach(es)'}")
+            for b in br[:20]:
+                self.say(f"  PILOT {b}")
+            self.say("DRY RUN: nothing was changed")
+            return 0
+        busy = [u for u in ROUNDTRIP_UNITS if sx.show("system", u, "ActiveState").get("ActiveState") in BUSY_STATES]
+        if busy:
+            raise Refused(f"a round trip is running here ({', '.join(busy)}): --fresh changes nothing while it runs")
+        # 0. the map's packages: apt-get install each one missing (chrony; Tyr, 2026-12-01, for Alex's time sync). A
+        # failed install stops the run here, before the backup and with the core untouched.
+        for n, have in self.packages:
+            if not have:
+                sx.install_package(n)
+                if not sx.package_installed(n):
+                    raise Failed(f"{n}: apt-get install exited 0, and dpkg does not read it installed")
+            self.say(f"{n}: {'present' if have else 'installed'}")
+
+        def activate():
+            # Builds can take minutes. Recheck every checkout before the first fast-forward.
+            for c in checked:
+                take_commit(self.m["repos"][c["repo"]], c)
+            for c in clones:
+                clone_extra(self.m["repos"][c["repo"]], c)
+                self.say(f"CLONED {c['repo']} at {c['sha'][:12]}")
+            for c in moving:
+                move_checkout(self.m["repos"][c["repo"]], c["sha"], c["repo"])
+                self.say(f"MOVED the {c['repo']} checkout {c['from'][:12]} to {c['sha'][:12]} (fast-forward)")
+            self.stop_core()
+
+        if self.deploy(dry=False, before_copy=activate, after_copy=self.install_setup) != 0:
+            raise Failed("the deploy failed (its lines above)")
+        built_core = any(c["repo"] == CORE_REPO for c in moving) or any(
+            mk["repo"] == CORE_REPO for mk in self.m.get("makes", []))
         # 5. the core starts on the empty store
         lock_fd = None
         try:
             if self.launcher and self.launcher["guard"]:
                 lib, L = self.launcher["LIB"], self.launcher["L"]
-                lock_fd = os.open(os.path.join(lib, "switch.lock"), os.O_RDWR | os.O_CREAT, 0o644)
+                lock_fd = os.open(self.w(os.path.join(lib, "switch.lock")), os.O_RDWR | os.O_CREAT, 0o644)
                 fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 run_id = f"{self.utc}-fresh-{os.getpid()}"
-                with open(os.path.join(lib, "switch.run"), "w") as fh:
+                with open(self.w(os.path.join(lib, "switch.run")), "w") as fh:
                     fh.write(run_id + "\n")
-                with open(os.path.join(L, "new-station"), "w") as fh:
+                with open(self.w(os.path.join(L, "new-station")), "w") as fh:
                     fh.write(f"run={run_id}\n")
                 self.say("PERMIT a new station's one start may make its identity (the installer's --new-station handshake)")
-            sx.systemctl("system", "start", CORE_UNIT)
+            if built_core:
+                restart_unit(sx, "system", CORE_UNIT, self.say)
+            else:
+                sx.systemctl("system", "start", CORE_UNIT)
             self.wait_active("system", CORE_UNIT)
             self.wait_api(p["port"])
         finally:
@@ -1946,7 +2338,16 @@ class Station:
         now = sx.core_cmdlines()
         if now != [p["argv"]]:
             raise Failed("the running core's command line is not core.argv")
-        self.say("STARTED the core on the empty store, under the station call; its command line is core.argv")
+        if built_core:
+            head = git_run(self.m["repos"][CORE_REPO], "rev-parse", "HEAD")[1] if CORE_REPO in self.m["repos"] else ""
+            action = f"RESTARTED the core on the build the deploy made ({CORE_REPO} {head[:12] or 'unread'})"
+        else:
+            action = "STARTED the core"
+        self.say(f"{action} on the empty store, under the station call; its command line is core.argv")
+        if restart:
+            restart_unit(sx, "user", GUIDE_UNIT, self.say)
+            self.wait_active("user", GUIDE_UNIT)
+            self.say(f"RESTARTED {GUIDE_UNIT} and checked active")
         # 6. the book, over the core's API
         rows = p["book_rows"]
         r = sx.api(p["port"], {"cmd": "book_import", "csv": p["book_csv"], "source": "fresh"})
@@ -1971,40 +2372,19 @@ class Station:
         if missing:
             raise Failed(f"channels_list does not hold {', '.join(missing)} after channel_put")
         self.say(f"CHANNELS {len(p['channels'])} row(s) put in the core's plan (channel_put) and read back (channels_list)")
-        # 7. the deploy: the manifest for this map, bare files by name only, from the commits being deployed
-        for c in moving:
-            move_checkout(self.m["repos"][c["repo"]], c["sha"], c["repo"])
-            self.say(f"MOVED the {c['repo']} checkout {c['from'][:12]} to {c['sha'][:12]} (fast-forward)")
-        if self.deploy(dry=False) != 0:
-            raise Failed("the deploy failed (its lines above)")
-        # 7b. the core runs the build the deploy just made: started (step 5) before the deploy built it in place
-        if any(c["repo"] == CORE_REPO for c in moving) or any(mk["repo"] == CORE_REPO for mk in self.m.get("makes", [])) \
-                or any(u["unit"] == CORE_UNIT for u, _ in self.stale()):
-            sx.systemctl("system", "restart", CORE_UNIT)
-            self.wait_active("system", CORE_UNIT)
-            self.wait_api(p["port"])
-            if sx.core_cmdlines() != [p["argv"]]:
-                raise Failed("the running core's command line is not core.argv after its restart on the new build")
-            head = git_run(self.m["repos"][CORE_REPO], "rev-parse", "HEAD")[1] if CORE_REPO in self.m["repos"] else ""
-            self.say(f"RESTARTED the core on the build the deploy made ({CORE_REPO} {head[:12] or 'unread'})")
+        # 7a. a recorded decode started before the deploy copied its decoders runs the replaced build and outlives the
+        # controller's restart (the new one adopts it): stop it, and the controller queues the recording again to run
+        # the new build (decode_ended). Every copy has landed, so a decode started from here on runs the new one.
+        if sx.decoder_replaced():
+            sx.systemctl("user", "stop", DECODE_UNIT)
+            self.say(f"stopped {DECODE_UNIT.split('.')[0]}: it ran a decoder the deploy replaced; the controller "
+                     f"queues its recording again on the new build")
         # 8. the controller reads the replaced tables
-        sx.systemctl("system", "restart", CONTROLLER_UNIT)
-        self.wait_active("system", CONTROLLER_UNIT)
-        self.say(f"restarted {CONTROLLER_UNIT.split('.')[0]} (services/channels replaced)")
-        for _ in range(UNIT_WAIT_S):  # T2's core check reads the controller as answering
-            try:
-                if (sx.api(p["port"], {"cmd": "status"}).get("keying") or {}).get("controller") == "answering":
-                    break
-            except (OSError, ValueError):
-                pass
-            sx.sleep(1)
-        else:
-            raise Failed(f"the core does not read the controller as answering {UNIT_WAIT_S} s after its restart")
-        self.say("the core reads the controller as answering")
+        restart_controller(sx, p["port"], self.say)
         # 8b. gale-key and its approver, where this station has them, run the code just deployed
         keyers = [u for u in KEYER_UNITS if sx.show("system", u, "LoadState").get("LoadState") == "loaded"]
         for u in keyers:
-            sx.systemctl("system", "restart", u)
+            restart_unit(sx, "system", u, self.say)
             self.wait_active("system", u)
         if keyers:
             self.say(f"restarted {' and '.join(u.split('.')[0] for u in keyers)} (the deployed code; state untouched)")
@@ -2018,11 +2398,11 @@ class Station:
                 sx.sleep(1)
             else:
                 raise Failed(f"the core's steps has no DUMMY LOAD row {UNIT_WAIT_S} s after gale-key's restart")
-        # 8c. every other running unit the map lists that runs from a file the deploy changed (verify's data); WWV off
+        # 8c. every other running unit the map lists that runs from a file the deploy changed (verify's data); WWV on
         # first, so a scanner restarted for its build or launcher starts with it
-        wwv_changed = self.wwv_off()
+        wwv_changed = self.wwv_on()
         self.restart_stale()
-        # 8d. the scanner scanning, WWV off, read back (Alex, 2026-12-01: "Make sure scanning's turned on")
+        # 8d. the scanner scanning, WWV on, read back (Alex, 2026-12-01: "Make sure scanning's turned on")
         self.ensure_scanning(wwv_changed)
         # 9. the core's keying settings (core-settings.conf), through settings_set; the core writes keying.json
         for k, val in sorted((p.get("settings") or {}).items()):
@@ -2069,17 +2449,20 @@ class Station:
         self.say(f"ALE ANSWER granted through the core's step ({', '.join(row.get('granted') or [])}); steps reads it ok")
         return 0
 
+    def store_record_breaches(self):
+        out = record_breaches(self.db_before, self.db_after, live_db=True)
+        for root, before in self.backups_before.items():
+            out.extend(record_breaches(before, root))
+        return out
+
     def check_records(self):
-        """The records rule, measured: the backup against its source, the store outside the db-dir, the units
+        """The records rule, measured: the backup against its source, the db-dir and earlier backups, the units
         and state left alone. Returns the breaches."""
         sx, out = self.sys, []
         bk_copy, bk_moved = os.path.join(self.bk, "db-dir.copy"), os.path.join(self.bk, "db-dir")
         if os.path.isdir(bk_copy) and os.path.isdir(bk_moved) and tree_sums(bk_copy) != tree_sums(bk_moved):
             out.append("the db-dir's copy and the moved db-dir differ")
-        notes = []
-        out += [f"store: {b}" for b in store_breaches(self.store_before, sx.store_root, self.skip, notes)]
-        for n in notes:
-            self.say(f"RECORDS note: store: {n}")
+        out += [f"store: {b}" for b in self.store_record_breaches()]
         after = unit_marks(sx, UNTOUCHED_UNITS)
         for k, v in sorted(self.units_before.items()):
             if k in self.restarted_untouched:
@@ -2114,21 +2497,21 @@ def station_main(stream, out=sys.stdout, ds=None, sysx=None, manifest=None):
         return 2
     except (Failed, OSError, RuntimeError) as ex:
         st.say(f"FAILED {type(ex).__name__ if not isinstance(ex, Failed) else 'step'}: {ex}")
-        st.say(f"fresh: stopped; nothing was undone or deleted; the backup is {getattr(st, 'bk', 'not made')}")
+        st.say(f"fresh: stopped; nothing was undone or deleted; the backup is {st.bk if st.started else 'not made'}")
         rc = 1
     if st.started:
         br = st.check_records()
         for b in br:
             st.say(f"RECORDS BREACH {b}")
         st.say(f"RECORDS {'held' if not br else 'BREACHED'}: the db-dir copy verified before the move, nothing "
-               f"deleted, the store outside the db-dir, the scanners (but one restarted because its build or launcher "
+               f"deleted, the db-dir and earlier backups, the scanners (but one restarted because its build or launcher "
                f"changed) and gale-key's state (but the DUMMY LOAD marker its step writes) {'unchanged' if not br else 'see above'}")
         if br and rc == 0:   # the station records are the one protected thing: a breach fails the run
             st.say(f"FAILED records: {len(br)} breach(es) of the station records during the run (RECORDS BREACH "
-                   f"above); nothing was undone or deleted; the backup is {getattr(st, 'bk', 'not made')}")
+                   f"above); nothing was undone or deleted; the backup is {st.bk if st.started else 'not made'}")
             rc = 1
         try:
-            with open(os.path.join(st.bk, "fresh.log"), "w") as fh:
+            with open(st.w(os.path.join(st.bk, "fresh.log")), "w") as fh:
                 fh.write("\n".join(st.lines) + "\n")
         except OSError:
             pass
@@ -2158,11 +2541,16 @@ def roundtrip_busy(text):
 
 
 def checkout_head(m, repo_name, host):
-    """The station's checkout of repo_name at its HEAD commit, read over ssh ("" when it cannot be read)."""
+    """The station's checkout of repo_name at its HEAD commit, read over ssh (None if absent for extras, "" if unreadable)."""
     co = m["repos"][repo_name]
     rel = os.path.relpath(co, "/nonexistent-home")
     where = ('"$HOME"/' + shlex.quote(rel)) if not rel.startswith("..") else shlex.quote(co)
-    rc_, txt = ssh_out(host, f"git -C {where} rev-parse --verify HEAD^{{commit}}")
+    command = f"git -C {where} rev-parse --verify HEAD^{{commit}}"
+    if repo_name in EXTRA_CHECKOUTS:
+        command = f"if [ ! -e {where} ] && [ ! -L {where} ]; then echo absent; else {command}; fi"
+    rc_, txt = ssh_out(host, command)
+    if not rc_ and txt.strip() == "absent":
+        return None
     return txt.strip() if rc_ == 0 else ""
 
 
@@ -2182,8 +2570,8 @@ def git_blob(repo_path):
 class Log:
     def __init__(self, path, mask):
         self.path, self.mask = path, mask
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        self.fh = open(path, "a")
+        os.makedirs(store_write(os.path.dirname(path), []), exist_ok=True)
+        self.fh = open(store_write(path, []), "a")
 
     def __call__(self, s):
         s = self.mask(s)
@@ -2211,11 +2599,18 @@ def run(station, source, dry, ssh_host=None, repo=REPO, t2=None, out_dir=None, c
     import deploy_station as ds
     map_name = f"deploy/stations/{station}.map"
     try:
-        with open(os.path.join(repo, map_name)) as fh:
-            m_text = fh.read()
+        config = ds.station_config(repo)
+        m_text = ds.load_map(os.path.join(repo, map_name), config)
+        repo_dir = ds.setting(config, "repo_dir")
+        suite_url = ds.setting(config, "suite_url")
+        clock_path = ds.setting(config, "wwv")
+        core_saga = core_saga or CORE_SAGA or os.path.join(repo_dir, CORE_REPO + ".git")
         m = ds.parse_map(m_text, "/nonexistent-home", map_name)
         log(f"fresh {station}: bare files from {source if source != DEFAULT_BARE else 'the master on saga'}"
             f"{' (dry run)' if dry else ''}; log {logpath}")
+        why = None if dry else saga_main_refusal(repo)   # a dry run changes nothing: it may plan any commit
+        if why:
+            raise Refused(why)
         sets = add_peer_files(read_bare(source))
         for v, role in mask_pairs(sets, station):
             mask.add(v, role)
@@ -2238,8 +2633,7 @@ def run(station, source, dry, ssh_host=None, repo=REPO, t2=None, out_dir=None, c
             log(f"fresh {station}: refused on saga; nothing was sent or changed; exit 2")
             return 2, logpath
     log("CHECKED no round trip runs on either station")
-    # the commits being deployed: this checkout's HEAD, the core at saga's CORE_BRANCH (what is merged), and the
-    # 857Draws unit's scripts at the same head; each station checkout is moved to its commit from a bundle
+    # Pin each target before sending the payload.
     commits = []
     try:
         if DEPLOY_REPO not in m["repos"]:
@@ -2252,7 +2646,7 @@ def run(station, source, dry, ssh_host=None, repo=REPO, t2=None, out_dir=None, c
                         "bundle": None if bundle is None else base64.b64encode(bundle).decode()})
         if CORE_REPO in m["repos"]:
             core_head = checkout_head(m, CORE_REPO, ssh_host or station)
-            csha, cbundle, cref = core_commit(core_saga or CORE_SAGA, core_head)
+            csha, cbundle, cref = core_commit(core_saga, core_head)
             log(f"CHECKED the core being deployed is saga's {CORE_BRANCH}, {csha[:12]}; {station}'s {CORE_REPO} "
                 f"checkout is at {core_head[:12]}"
                 + ("" if cbundle is None else f"; a bundle of {len(cbundle)} bytes carries it there"))
@@ -2260,21 +2654,40 @@ def run(station, source, dry, ssh_host=None, repo=REPO, t2=None, out_dir=None, c
                             "bundle": None if cbundle is None else base64.b64encode(cbundle).decode()})
         if DRAWS_REPO in m["repos"]:
             draws_head = checkout_head(m, DRAWS_REPO, ssh_host or station)
-            dsha, dbundle, dref = core_commit(core_saga or CORE_SAGA, draws_head, repo=DRAWS_REPO)
+            dsha, dbundle, dref = core_commit(core_saga, draws_head, repo=DRAWS_REPO)
             log(f"CHECKED the 857Draws unit's scripts being deployed are saga's {CORE_BRANCH}, {dsha[:12]}; {station}'s "
                 f"{DRAWS_REPO} checkout is at {draws_head[:12]}"
                 + ("" if dbundle is None else f"; a bundle of {len(dbundle)} bytes carries it there"))
             commits.append({"repo": DRAWS_REPO, "sha": dsha, "from": draws_head, "ref": dref,
                             "bundle": None if dbundle is None else base64.b64encode(dbundle).decode()})
+        for name, policy in EXTRA_CHECKOUTS.items():
+            if name not in m["repos"]:
+                continue
+            head = checkout_head(m, name, ssh_host or station)
+            if head == "" or (head is None and not policy["clone"]):
+                log(f"PLAN {station}: missing or unreadable {name} checkout")
+                raise Refused(f"{station} needs an existing {name} checkout")
+            saga_git = policy.get("saga", os.path.join(repo_dir, name + ".git"))
+            expected = None
+            if name == SUITE_REPO:
+                expected = refresh_saga_main(name, saga_git, policy.get("github", suite_url), dry, log)
+            extra = extra_commit(station, name, head, saga_git)
+            if expected and extra["sha"] != expected:
+                raise Refused(f"{name}: saga main changed after checking GitHub main")
+            how = "already current" if head == extra["sha"] else "bundle"
+            action = f"clone {name} from" if head is None else f"{name} {head[:12]} to"
+            log(f"PLAN {station}: {action} saga main {extra['sha'][:12]} ({how})")
+            commits.append(extra)
     except Refused as ex:
         log(f"REFUSED {ex}")
-        log(f"fresh {station}: refused on saga; nothing was sent or changed; exit 2")
+        log(f"fresh {station}: refused on saga; nothing was sent to the station; exit 2")
         return 2, logpath
     for n in v["notes"]:
         log(f"NOTE {n} is a note, not installed")
     log(f"VALID {len(sets[station])} bare file(s); the station call is every worked service's address; "
         f"the book names the other station's address")
     p = payload(station, v, sets, m_text, map_name, dry, utc, mask.pairs)
+    p["wwv"] = clock_path
     p["commits"] = commits
     helper = open(os.path.join(repo, "tools", "deploy_station.py"), "rb").read()
     me = open(os.path.join(repo, "tools", "fresh_station.py"), "rb").read()
@@ -2285,7 +2698,13 @@ def run(station, source, dry, ssh_host=None, repo=REPO, t2=None, out_dir=None, c
     proc.stdin.close()
     for ln in proc.stdout:
         log(f"[{station}] {ln.decode(errors='replace').rstrip()}")
-    rc = proc.wait()
+    try:
+        rc = proc.wait(timeout=60)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=5)
+        log("FAILED station ssh did not exit within 60 s after its last output")
+        return 1, logpath
     if rc not in (0, 1, 2):
         log(f"FAILED the station side ended with exit {rc}")
         rc = 1
@@ -2350,12 +2769,20 @@ def both_t2(source, repo=REPO, t2=None, out_dir=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="fresh_station.py")
-    ap.add_argument("action", choices=("run", "t2"))
+    ap.add_argument("action", choices=("run", "t2", "saga-main"))
+    ap.add_argument("--ref", default="HEAD", help="saga-main: the commit to check (default HEAD)")
     ap.add_argument("--host", choices=STATIONS)
     ap.add_argument("--bare-from", default=DEFAULT_BARE)
     ap.add_argument("--ssh", help="the ssh host (default: the station's name)")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
+    if a.action == "saga-main":
+        # the guard scripts/deploy_*.sh call before they change anything (#230); exit 2 when REF is not on saga main
+        why = saga_main_refusal(REPO, a.ref)
+        if why:
+            print(f"REFUSED {why}; nothing was changed", file=sys.stderr)
+            return 2
+        return 0
     if a.action == "t2":
         if a.host or a.ssh or a.dry_run:
             ap.error("t2 checks both stations: no --host, --ssh or --dry-run")

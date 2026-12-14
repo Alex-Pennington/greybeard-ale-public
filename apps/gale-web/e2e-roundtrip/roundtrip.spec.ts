@@ -11,6 +11,7 @@
 //   GALE_RT_BOOK              1: put each station in the other's book first
 //   GALE_RT_BREAK             a step name: fail it on purpose, to see a failure's captures
 //   GALE_RT_WAIT_MS           each wait's cap; T3 holds it to CAP_MS, 60 s (ROADMAP 4.1 rule 5)
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -117,12 +118,16 @@ test('T1: a kiosk standing grant names its service until EMCON revokes it', asyn
   await expect(grants).toContainText(words('keying.none'));
 });
 
-test('T1: standing routing returns received traffic over the simulated air', async ({ browser }) => {
+test('T1: standing routing delivers a message from B through A to C over the simulated air', async ({ browser }) => {
   const service = process.env.GALE_RT_SERVICE ?? '';
   test.skip(!service || via('GALE_RT_SEND') !== 'ui', 'requires the controller stand');
   const a = { ...A, ui: await PlaywrightUI.open(browser, A.url), api: lineApi(A.name, A.api) };
   const b = { ...B, ui: await PlaywrightUI.open(browser, B.url), api: lineApi(B.name, B.api) };
-  for (const [station, peer] of [[a, b], [b, a]]) {
+  const addr = env('GALE_C_ADDR', '');
+  expect(addr).toBeTruthy();
+  expect(new Set([a.addr, b.addr, addr]).size).toBe(3);
+  const c = { addr, ui: await PlaywrightUI.open(browser, env('GALE_C_URL', '')), api: lineApi(addr, Number(process.env.GALE_C_API)) };
+  for (const [station, peer] of [[a, b], [b, a], [a, c], [c, a]]) {
     expect((await station.api.call('book_put', {
       name: peer.addr, kind: 'station', call: peer.addr, service,
     })).ok).toBe(true);
@@ -177,10 +182,10 @@ test('T1: standing routing returns received traffic over the simulated air', asy
   await page.getByTestId('action-a').click();
   await page.getByTestId('f-rule-match').fill(a.addr);
   await page.getByTestId('f-rule-route').fill('BENCH');
-  await page.getByTestId('f-rule-ale').fill(b.addr);
+  await page.getByTestId('f-rule-ale').fill(c.addr);
   await page.getByTestId('f-rule-ale').press('Enter');
   await yes(a.ui, words('bbs-acts.rule-ale'));
-  await expect(page.getByTestId('routes-row-0')).toContainText(b.addr);
+  await expect(page.getByTestId('routes-row-0')).toContainText(c.addr);
 
   await turnRoutingOn();
   await expect(page.getByTestId('routes-routing')).toHaveText(words('bbs-value.on'));
@@ -210,12 +215,15 @@ test('T1: standing routing returns received traffic over the simulated air', asy
     if (route?.state === 'refused' || route?.state === 'failed') throw new Error(route.why);
     return route?.out_id;
   }, wait);
+  expect(forwarded).not.toBe(id);
   await waitOut(a, forwarded, wentOut, 'the unattended forward keys', wait);
-  await goTo(b.ui, 'MSG-INBOX');
-  const inbox = b.ui.page.getByTestId('inbox').locator(`[data-id="${forwarded}"]`);
+  await goTo(c.ui, 'MSG-INBOX');
+  const inbox = c.ui.page.getByTestId('inbox').locator(`[data-id="${forwarded}"]`);
   await expect(inbox).toBeVisible({ timeout: wait });
+  const received = await c.api.call('get', { id: forwarded });
+  expect(received.messages).toMatchObject([{ id: forwarded, direction: 'in', service, to: c.addr }]);
   await inbox.dblclick();
-  await expect(b.ui.page.getByTestId('view-pane')).toContainText(subject);
+  await expect(c.ui.page.getByTestId('view-pane')).toContainText(subject);
   await (await railEntry(page, 'BBS-SETUP')).click();
   await expect(page.getByTestId('screen-id')).toHaveText('BBS-SETUP');
   await expect(page.getByTestId('bbs-val-ack')).toHaveText(words('bbs-field.ack.off'));
@@ -229,6 +237,15 @@ test('T1: standing routing returns received traffic over the simulated air', asy
   await expect(page.getByTestId('routes-routing')).toHaveText(words('bbs-value.on'));
   await page.getByTestId('action-o').click();
   await expect(page.getByTestId('routes-routing')).toHaveText(words('bbs-value.off'));
+
+  // The rule matches all traffic to A. Remove it before the QSL and the
+  // second routing grant, so later B-to-A sends cannot also go to C.
+  const bench = page.getByTestId('routes-row-0');
+  await expect(bench).toContainText(c.addr);
+  await bench.click();
+  await page.keyboard.press('Delete');
+  await yes(a.ui, words('bbs-acts.remove-question'));
+  await expect(bench).toHaveCount(0);
 
   const sentBefore = await a.api.call('list', { dir: 'out', limit: '200' });
   const prior = new Set((sentBefore.messages as { id: string }[]).map(({ id }) => id));
@@ -350,6 +367,18 @@ test('a failing step captures both stations: text and DOM from Playwright and th
   }
 });
 
+function senderMark(a: Station, first: string) {
+  const second = first === 'gangleri' ? 'har' : 'gangleri';
+  return (sender: Station): unknown => {
+    try {
+      return JSON.parse(execFileSync('python3', ['-I', '../../tools/link_quality.py', sender === a ? first : second],
+        { encoding: 'utf8', timeout: 15000 }));
+    } catch {
+      return null; // A missing mark cannot excuse a miss.
+    }
+  };
+}
+
 // T3 only, under the on-air rules: both kiosks through their relays (GALE_A_RELAY and GALE_B_RELAY,
 // each station's walk socket forwarded here), each station's line API forwarded to GALE_A_API and
 // GALE_B_API. Both ways, A to B then B to A, each sent from the screens (Ctrl+Enter, K, each answered
@@ -363,7 +392,8 @@ test('T3: both kiosks through their relays, sent from the screens', async () => 
   try {
     const a: Station = { name: A.name, addr: A.addr, ui: new RelayUI(await relays[0].attach(new URL(A.url).origin)), api: lineApi(A.name, A.api, calls) };
     const b: Station = { name: B.name, addr: B.addr, ui: new RelayUI(await relays[1].attach(new URL(B.url).origin)), api: lineApi(B.name, B.api, calls) };
-    const r = await bothWays(a, b, options('t3', { send: 'ui', receipt: 'ui', book: false, waitMs: capWait(Number(env('GALE_RT_WAIT_MS', '60000'))) }), calls);
+    const mark = senderMark(a, 'gangleri');
+    const r = await bothWays(a, b, options('t3', { mark, send: 'ui', receipt: 'ui', book: false, waitMs: capWait(Number(env('GALE_RT_WAIT_MS', '60000'))) }), calls);
     save('t3', r);
     expect(r.steps.filter((s) => !s.ok)).toEqual([]);
   } finally {
@@ -389,7 +419,9 @@ test('ALE leg: the caller sends to the called station on the link, both kiosks t
   try {
     const a: Station = { name: A.name, addr: A.addr, ui: new RelayUI(await relays[0].attach(new URL(A.url).origin)), api: lineApi(A.name, A.api, calls) };
     const b: Station = { name: B.name, addr: B.addr, ui: new RelayUI(await relays[1].attach(new URL(B.url).origin)), api: lineApi(B.name, B.api, calls) };
-    const r = await roundTrip(a, b, options('leg-send', { send: 'ui', receipt: 'ui', book: false, waitMs: capWait(Number(env('GALE_RT_WAIT_MS', '60000'))) }), calls);
+    const first = process.env.GALE_RT_FOLLOW_ON;
+    const mark = first ? senderMark(a, first) : undefined;
+    const r = await roundTrip(a, b, options('leg-send', { mark, send: 'ui', receipt: 'ui', book: false, waitMs: capWait(Number(env('GALE_RT_WAIT_MS', '60000'))) }), calls);
     save('leg-send', r);
     expect(r.steps.filter((s) => !s.ok)).toEqual([]);
   } finally {
@@ -478,6 +510,7 @@ test('ALE leg: a message by ARQ on the link', async ({ launchOptions }) => {
     const b: Station = { name: B.name, addr: B.addr, ui: await ui(B.url, 1), api: lineApi(B.name, B.api, calls) };
     const r = await arqTrip(a, b, options('leg-arq', {
       send: 'ui', receipt: 'ui', book: false,
+      arqSetupMs: Number(env('GALE_RT_ARQ_SETUP_MS', '0')),
       arqAirFactor: Number(env('GALE_RT_ARQ_AIR_FACTOR', '1')),
       arqDataOnly: process.env.GALE_RT_ARQ_DATA_ONLY === '1',
       arqLinkGone: process.env.GALE_RT_ARQ_LINK_GONE === '1',

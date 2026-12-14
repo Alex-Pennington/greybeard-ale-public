@@ -84,13 +84,37 @@ bytes the same in every case measured. 4800S is uncoded: each bit is the sign of
 value truncated to an integer, so a scale change moves the bits nearest zero. See the counts
 below.
 
+**75S and 75L.** The Walsh receiver follows both RAKE profiles and carries Viterbi
+state across interleaver blocks (MIL-STD-188-110D 5.3.2, Tables IX and X). The sliding
+search scores candidates in the same order for ties as the whole search. A stronger
+preamble can supersede the current one during the acquisition window. The receiver
+keeps the original and overlap-add paths until interference detection selects one.
+Excision needs 32 future frames for the floor and a neighbouring frame for weighting.
+After an interference hit, the constant-modulus retry builds the forward FFT as
+sample pairs arrive. Doubling the transform length changes the pairs. The receiver
+restarts the butterflies at that boundary. The band mask depends on the final
+length and every input sample, so the zero pad, remaining stages and inverse FFT
+finish at EOF. The retry runs independent frequency searches, matched-filter
+outputs and RAKE profiles in parallel. It scores every candidate and breaks ties
+in the original order.
+
+For a generated retry, run `m75_ber --mode 75S --bytes 180 --snr 10 --sweep -40
+--seeds 1:1 --stream-cm` and repeat with `--fsk -40` and with 75L. This checks the
+whole-buffer verdict, bytes, EOM and quality, and times the final 20 ms push
+through delivery. Run timing checks on an otherwise idle receiver.
+
+Sync is available after the first covered block. The profile choice, reliability sum,
+worst-block test and EOM apply to the message. Consequently `finish()` releases the
+records together with the final verdict. `test_m75` compares these results to
+`decode()` and measures delivery from the final 20 ms push.
+
 **What it does not stream.** These are decoded whole by `decode()` at `finish()` and then
-reported block by block: 75 bps (its own demodulator, `m75::decode`); a burst whose mode
-`decode()` would find only below the correlator's reach; the MLSE and turbo equalizers; the
+reported block by block: a burst requiring the later-frame search after 75 bps
+acquisition fails; the MLSE and turbo equalizers; the
 legacy single-stage AFC. The bytes are then `decode()`'s, and the records come only at
 `finish()`.
 
-## Measured
+## Measured before 75 bps streaming
 
 `test/rx/stream_compare.py` (stream_vs_whole per case, 10 ms a push, a Release build of
 this branch). "Same" means the same bytes, success and EOM both ways. "Exact" means the
@@ -114,7 +138,7 @@ payload sent.
   count. 41 bytes differ, all in blocks 2 and 9 (counting from 1, as
   docs/m110a-quality-gate.md does; `BlockRecord::index` 1 and 8). Those are the two blocks
   `reencode_check.py` finds do not fit the signal. Bursts 2-4 are the same.
-- **75S and 75L** are decoded whole (see above), so they are the same by construction.
+- **75S and 75L** were decoded whole (see above), so they are the same by construction.
 - Every case: the blocks' bytes put together are the stream's result bytes. When the whole
   decode succeeds, every block reported clears the gate (AWGN 137 of 137, CCIR 98 of 98, net 3
   of 3). No failing decode has every one of its blocks clear it.
@@ -156,7 +180,7 @@ finish, 10 ms a push). Same bytes in every row:
 twelve AFC candidates in each of its two passes. The stream runs one filter over the burst.
 It runs the AFC candidates only over the first 0.2 s after the cut. The stream's cost is
 about 2% of the audio's duration, against about 30% for `decode()`.
-A 75 bps burst is decoded whole, after the stream has run its first steps: 0.9 of the
+A 75 bps burst was decoded whole, after the stream has run its first steps: 0.9 of the
 whole-burst cost here. On the loaded host (saga), the AWGN set took 557 s of CPU whole and
 331 s streamed, the 75 bps cases included; the CCIR set took 527 s and 76 s.
 

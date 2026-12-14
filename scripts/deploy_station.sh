@@ -81,7 +81,7 @@ if [ "$ACTION" = deploy ]; then
 fi
 
 # Verify and parse over ssh: the helper goes on stdin, the map as base64, and HOST's own checkouts are the source.
-B64=$(base64 -w0 < "$MAP")
+B64=$(python3 -I "$HELPER" map-b64 --map "$MAP")
 q() { printf '%q' "$1"; }
 REMOTE="python3 -I - $ACTION $DRY --map-b64 $B64 --map-name $(q "deploy/stations/$STATION.map")"
 for x in "${EXTRA[@]}"; do REMOTE+=" $(q "$x")"; done

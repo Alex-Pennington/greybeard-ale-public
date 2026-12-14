@@ -224,6 +224,7 @@ class Harness(unittest.TestCase):
         for sub in ("etc/services", "etc/channels", "etc/radios"):
             os.chmod(p(sub), 0o755)
         cls.chans = {}
+        cls.scan_labels = {}
         for s, f in fill.items():
             for src, dst in ((f["table"], p("etc/services", s + ".json")), (f["channels"], p("etc/channels", s + ".json"))):
                 shutil.copyfile(src, dst)
@@ -231,7 +232,10 @@ class Harness(unittest.TestCase):
             dst = os.path.join(cls.st, f["t"]["receive"]["scan_plan"])
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             write(dst, stand_plan(pathlib.Path(f["plan_src"]).read_text()))
-            cls.chans[s] = {r["label"]: r["dial_hz"] for r in chan_rows(f["channels"])}
+            rows = chan_rows(f["channels"])
+            cls.chans[s] = {r["label"]: r["dial_hz"] for r in rows}
+            # Follow-on targets stay in the core and replay, outside the calling scan.
+            cls.scan_labels[s] = {r["label"] for r in rows if r.get("ale_role") not in ("voice", "data")}
         shutil.copyfile(os.path.join(REPO, "plans", "radios.json"), p("etc", "radios.json"))
         for n in os.listdir(os.path.join(REPO, "plans", "radios")):
             shutil.copyfile(os.path.join(REPO, "plans", "radios", n), p("etc", "radios", n))
@@ -615,7 +619,7 @@ class Harness(unittest.TestCase):
     def test_4_receive_each_service_into_its_own_logs(self):
         lines, r, new, built = self.scan_cycle("rx")
         scanned = self.scanned(lines)
-        self.assertEqual(scanned, {s: set(self.chans[s]) for s in self.services})
+        self.assertEqual(scanned, self.scan_labels)
         self.check_own_logs(new, scanned)
         for s in self.services:
             self.assertTrue(self.word_dir(s).startswith(os.path.join(self.terminal, "")))
@@ -630,7 +634,7 @@ class Harness(unittest.TestCase):
             feed = self.api(cmd="word_feed", service=s, limit=200)
             self.assertTrue(feed.get("ok"), feed)
             got = {(x["service"], x["channel"]) for x in feed["transmissions"]}
-            self.assertEqual(got, {(s, lab) for lab in self.chans[s]}, s)
+            self.assertEqual(got, {(s, lab) for lab in self.scan_labels[s]}, s)
             self.note(f"4 core word_feed {s}: {len(feed['transmissions'])} transmissions, {sorted(got)}")
         # Each service's LQA database, kept by the records unit's launcher from its own log.
         self.lqa_follow()
@@ -683,13 +687,13 @@ class Harness(unittest.TestCase):
             for s in trims:
                 with open(os.path.join(self.st, self.fill[s]["t"]["receive"]["scan_plan"])) as f:
                     auto = {t.split()[2] for t in f if t.startswith("chan ") and "auto" in t.split()[4:]}
-                self.assertTrue(auto and auto != set(self.chans[s]), s)
+                self.assertTrue(auto and auto != self.scan_labels[s], s)
                 self.assertEqual(scanned[s], auto, s)
             for s in plain:
-                self.assertEqual(scanned[s], set(self.chans[s]), s)
+                self.assertEqual(scanned[s], self.scan_labels[s], s)
             self.check_own_logs(new, scanned)
             for s in self.services:
-                gone = sorted(set(self.chans[s]) - scanned[s])
+                gone = sorted(self.scan_labels[s] - scanned[s])
                 self.note(f"5 {s} after the trim: heard {sorted(l for _, l in self.heard(new[s]))}"
                           + (f"; not scanned, not heard: {gone}" if gone else ""))
         finally:

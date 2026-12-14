@@ -27,7 +27,8 @@ and always clears it (arq_test_drop; Alex, 2026-12-01: only choice 6 sets it). N
      the ALE ANSWER row does not apply, "not run: <station>: <the row's reason>" for each such station: exit 4.
   2. The called station's ALE ANSWER, granted in STEPS as --fresh walks DUMMY LOAD: its kiosk, SETTINGS > STEPS,
      the ALE ANSWER row, Enter, the controller's question, the typed answer ALE ANSWER, Enter, then y. Where step 1
-     read ALE answers ON (--fresh granted it), nothing is pressed.
+     read ALE answers ON (--fresh granted it), nothing is pressed. For the reverse --reply-windows call, grant
+     the caller as well (--arq-only does this in arq_matrix_case).
   2b. With --scanning, the called station's controller, read only: its scan plan's automatic-control channels and
      its transceiver's park; the channel to call on is the first of those that is not the park.
   3. The caller's kiosk places the ALE call to the called station's address: SETTINGS > BOOK, the called station's
@@ -129,6 +130,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+import mode_table  # noqa: E402
 
 import agent_walk as aw  # noqa: E402
 import link_quality as lq  # noqa: E402
@@ -204,7 +206,7 @@ CAS_SETUP = (('caller', 'PHYSICAL LINK REQUEST', 'PLR'), ('called', 'PHYSICAL LI
              ('caller', 'FULL RESET CMD', 'FRC'), ('called', 'FULL RESET ACK', 'FRA'))
 TWA_S = 30  # ale-link's Twa (Table A-XV): the longest gap between frames the link survives
 now = time.time  # 6b's clock: how long the link has been up (the tests give their own)
-LEG_GO_MS = 10 * 60 * 1000          # the test's wait for the leg's go: the call is placed and links inside it
+LEG_GO_MS = 60 * 1000          # the test's wait for the leg's go: the call is placed and links inside it
 LEG_SEND_TIMEOUT_MS = 30 * 60 * 1000  # the test's cap: the go and the round trip
 LEG_SEND_CAP_S = 20 * 60            # the leg's wait for the test once it wrote its go
 NPM_CI_S = 15 * 60
@@ -405,6 +407,10 @@ def leg(caller, called, ios, addrs, on_kiosk=aw.on_kiosk, out=print, scanning=Fa
     rc = grant_answer(called, ios, on_kiosk, out, seen[called])
     if rc:
         return rc
+    if reply_windows and not arq_only:
+        rc = grant_answer(caller, ios, on_kiosk, out, seen[caller])
+        if rc:
+            return rc
     # 2b. a scanning called station: the caller picks a channel in its scan plan other than its park, so its cue
     # must move its transceiver (Alex, 2026-12-01: "BOOK picks the channel")
     pick = None
@@ -454,9 +460,14 @@ def leg(caller, called, ios, addrs, on_kiosk=aw.on_kiosk, out=print, scanning=Fa
             try:
                 if not traffic_ready(plain, source, out, what="SIS non-ARQ transmission"):
                     return 1
+                watch = WATCH(source, target).begin() if WATCH else None
                 plain.go()
                 res, code, log = plain.result()
-                if arq_steps(res, code, log, source, target, plain.t_go, out, non_arq=True, require=SIS_STEP_SENT):
+                verdict = mode_table.Verdict(out)
+                result = arq_steps(res, code, log, source, target, plain.t_go, verdict, non_arq=True,
+                                   require=SIS_STEP_SENT, watch=watch)
+                verdict.save("600S", source, result)
+                if result:
                     return 1
             finally:
                 plain.close()
@@ -614,6 +625,7 @@ def after_grant(caller, called, ios, addrs, on_kiosk, out, scanning, pick, traff
     t_up = now()
     miss = call_miss(w, caller, called, "the ALE call did not link and the called station logged no call") \
         if state is not None and not linked else None
+    mode_table.record("ale", caller, linked, line, miss)
     if miss:   # nothing after the call can run without the link: logged, not failed (#190)
         out(miss)
         return 0
@@ -946,6 +958,7 @@ def outlive_link(caller, called, ios, addrs, pick, on_kiosk, out, keep):
         keep.stop()
         out(f"FAIL {caller}: the link past the old bound: the call: {why(e)}{screen_note(ios[caller], 'book call keep', e)}")
         return 1
+    mode_table.record("ale", caller, state == "linked", line)
     if state != "linked":
         keep.stop()
         out(f"FAIL {caller}: the link past the old bound: the call: BOOK: {aw.mask(line)}")
@@ -1056,7 +1069,7 @@ def arq_ready_line(caller, called, ios, out):
     return ok
 
 
-def arq_gate(caller, called, before, after, out):
+def arq_gate(caller, called, before, after, out, data_miss=None):
     """Alex's resend gate, from the two controllers' status.arq (read only): the called station dropped the 3rd data
     frame once, the caller's node resent it, the called station took it on the second try, every data frame of the
     message reached the called station's node, the caller's node confirmed it whole (the caller's request
@@ -1082,6 +1095,10 @@ def arq_gate(caller, called, before, after, out):
         f"{f', sequence {fsn}' if dropped else ''} (it must take one, the message's 3rd"
         f"{f', sequence {third}' if third is not None else ''})")
     rc = rc or (0 if ok else 1)
+    if data_miss:
+        out(f"not run: {caller} to {called}: link lost: resend, second try, all frames received, "
+            "transfer confirmation and receipt confirmation")
+        return rc
     resent = [x for x in arq_since(cb, 'resent', mb, 'again_at') if fsn is not None and x.get('fsn') == fsn]
     ok = bool(resent)
     out(f"{'PASS' if ok else 'FAIL'} {caller}: the message by ARQ: its node resent the dropped frame"
@@ -1180,12 +1197,21 @@ def arq_ack_miss(watch, src, dst, dst_status, since, evidence):
     """The LINK QUALITY line when the timing check's one failure is an unexpected data ACK timeout at src and src's
     110A decoder delivered fewer of dst's bursts than dst keyed in the window (#190; choice 6 run 20261211T101150Z:
     gangleri's ACK reached har at 2.1 dB, below the gate), else None (the step fails as before)."""
-    if watch is None or list(evidence) != ["unexpected data ACK timeout"]:
+    if list(evidence) != ["unexpected data ACK timeout"]:
         return None
+    what = f"the message by ARQ: {src}'s node waited out a data ACK from {dst}"
     sent = [e for e in dst_status.get("tx", []) if e.get("result") == "sent" and e.get("at", "") >= since]
-    if not sent:
-        return None
-    return watch.judge(f"the message by ARQ: {src}'s node waited out a data ACK from {dst}", expected=len(sent))
+    reasons = []
+    if watch is None:
+        reasons.append("missing #190 link quality watch")
+    elif not sent:
+        reasons.append(f"no sent bursts recorded by {dst} in the window")
+    else:
+        miss = watch.judge(what, expected=len(sent), reasons=reasons)
+        if miss:
+            return miss
+    evidence.extend([what, *reasons])
+    return None
 
 
 def arq_reply_windows(sender, receiver, since, mode=None):
@@ -1248,18 +1274,18 @@ def arq_reply_windows(sender, receiver, since, mode=None):
             if ack is None:
                 return False, ["live data D_PDU has no matching live ACK with an audio start"]
             eot_margins.append((ack - eot) * 1000)
-            margins.append(limit - (ack - end) * 1000)
+            margins.append(limit + burst.get("ack_extra_ms", 0) - (ack - end) * 1000)
             decodes.append((handoff - sample_end) * 1000)
     if not margins:
         return False, ["no live operator ARQ data with matching ACK timing"]
     return min(margins) >= 0 and min(eot_margins) > 0, [
-        f"5066 configured ACK wait {limit} ms, least margin {min(margins):.1f} ms",
+        f"5066 configured ACK wait {limit} ms base, least margin {min(margins):.1f} ms",
         f"5066 least ACK-start margin after advertised EOT {min(eot_margins):.1f} ms",
         f"5066 burst end to controller handoff {min(decodes):.1f}–{max(decodes):.1f} ms",
     ]
 
 
-def arq_turnaround_gate(caller, called, after, t_up, t_r, out):
+def arq_turnaround_gate(caller, called, after, t_up, t_r, out, cas=None):
     """6c (issue #91): each turnaround whose key ended on this link, from its up to r, inside the ACK wait. A real one
     past it is a real fault (the far answer came after the node gave up waiting). 0 or 1."""
     rc = 0
@@ -1271,16 +1297,110 @@ def arq_turnaround_gate(caller, called, after, t_up, t_r, out):
             out(f"FAIL {st}: the configured ACK wait is missing")
             rc = 1
             continue
-        over = [t['ms'] for t in ts if t['ms'] > limit]
+        if cas and not ts:
+            out(f"not run: {st}: CAS-1 incomplete: turnaround against the ACK wait")
+            continue
+        over = [t['ms'] for t in ts if t['ms'] > limit + t.get("ack_extra_ms", 0)]
+        allowance = " base plus per-burst allowance" if any(t.get("ack_extra_ms") for t in ts) else ""
         ok = bool(ts) and not over
         out(f"{'PASS' if ok else 'FAIL'} {st}: the message by ARQ: every turnaround on this link inside the ACK wait "
-            f"({limit} ms): {len(ts)} measured" + (f", {len(over)} over it: {over[:3]} ms" if over else '')
+            f"({limit} ms{allowance}): {len(ts)} measured" + (f", {len(over)} over it: {over[:3]} ms" if over else '')
             + ('' if ts else ', none measured'))
         rc = rc or (0 if ok else 1)
     return rc
 
 
-def cas_breakdown(caller, called, after, since):
+def failed_inbox_step(steps, code):
+    """The walk failed only at the receiving core's inbox step."""
+    return (code == 1 and bool(steps) and not steps[-1].get('ok')
+            and steps[-1].get('name') == "B's inbox shows it"
+            and all(step.get('ok') for step in steps[:-1]))
+
+
+CORE_INBOX_TIMEOUT = re.compile(r"the core has .+ in: not within [0-9]+ ms")
+
+
+def arq_data_miss(caller, called, after, window, watch, mode, error):
+    """A keyed data exchange lost to a far decode miss, independent of the deliberate data3 drop."""
+    if not watch or not re.search(
+            r"ARQ delivery failed: (?:not delivered: )?the far station's node did not respond(?:\)|$)", error):
+        return None
+    up, end = window
+    far = after[called]
+    end = min(end, link_end(far, up) or end)
+    sends = [epoch(tx.get("at")) for tx in after[caller].get("tx") or []
+             if tx.get("result") == "sent" and any(f.get("type") in ("DATA-ONLY", "DATA-ACK")
+                                                   for f in tx.get("frames") or [])]
+    first = min((t for t in sends if t and up <= t <= end), default=None)
+    if first is None:
+        return None
+    events = watch.probe.arq_events(called, up, end) or []
+    misses = []
+    previous = None
+    for event in events:
+        a, b = previous, event
+        previous = event
+        if not a or not 0 <= b["at"] - a["at"] <= 1:
+            continue
+        # heard_burst logs arq-withheld before live_burst logs its explicit "withheld" result.
+        if a["event"] == "arq-withheld" and b["to"] == "withheld":
+            a, b = b, a
+        if (a["event"] == "live-burst" and a["ok"] is False and b["event"] == "arq-withheld"
+                and a["at"] >= first and a["bytes"] == b["bytes"]
+                and (a["to"] == "withheld" or str(a["why"]).startswith("live modem did not verify the burst"))):
+            misses.append(a["t"])
+            previous = None
+    if not misses:
+        return None
+    decoded = sum(e["event"] == "live-burst" and e["ok"] is True for e in events)
+    return lq.line(f"{caller} to {called}", f"ARQ mode {mode}, far node did not respond",
+                   f"{caller} keyed data, {called} bursts: {decoded} decoded, {len(misses)} missed, "
+                   f"intended drop {ARQ_DROP}, first miss {misses[0]} live-burst ok=False, arq-withheld")
+
+
+def cas_miss(caller, called, after, window, watches, mode, inbox_error):
+    """Only a missing CAS handoff, with no data phase and proof for every attempt at that handoff."""
+    up, end = window
+    for st in (caller, called):
+        if not isinstance(after[st].get('rx'), list):
+            return None, f"missing {st}'s node handoff history"
+        for tx in after[st].get('tx') or []:
+            if up <= (epoch(tx.get('at')) or 0) <= end and any(
+                    f.get('type') in ('DATA-ONLY', 'DATA-ACK') for f in tx.get('frames') or []):
+                return None, None
+    missing = []
+    _, reason = cas_breakdown(caller, called, after, up, missing)
+    if not missing:
+        return None, reason
+    sender, receiver, typ, attempts = missing[0]
+    # roundtrip.ts can end the inbox wait on the node's final state before the timer expires.
+    if not (CORE_INBOX_TIMEOUT.search(inbox_error)
+            or "is failed (ARQ delivery failed: not delivered: the far station's node did not respond)" in inbox_error):
+        return None, f"{reason}: no inbox timeout or ARQ node non-response reported"
+    watch = watches.get((sender, receiver))
+    if watch is None:
+        return None, f"{reason}: missing #190 link quality watch"
+    what = f"CAS-1 set-up for ARQ {mode} {caller} to {called}: {reason}"
+    for i, tx in enumerate(attempts):
+        start, air = epoch(tx.get('audio_start')), tx.get('air_s')
+        if tx.get('result') != 'sent':
+            return None, f"{reason}: no proof {sender} keyed {typ} at {tx['at']}"
+        if tx.get('mode') != mode or not start or type(air) not in (float, int) or air <= 0 or start < up:
+            return None, f"{reason}: missing {mode} send window at {tx['at']}"
+        # The decoder logs the burst at NO CARRIER. Never borrow a later attempt's decode.
+        stop = min(end, start + air + lq.SLACK_AFTER_S)
+        if i + 1 < len(attempts):
+            stop = min(stop, epoch(attempts[i + 1]['at']))
+        if stop <= start:
+            return None, f"{reason}: missing send window at {tx['at']}"
+        miss, why_not = lq.judge_keyed(sender, receiver, what, f"status.arq sent {typ} at {tx['at']}",
+                                       start, stop, watch.probe, mode)
+        if not miss:
+            return None, f"{reason} at {tx['at']}: {why_not}"
+    return f"{miss} ({len(attempts)} attempt(s) checked)", None
+
+
+def cas_breakdown(caller, called, after, since, missing_handoff=None):
     """CAS-1's set-up, burst by burst, from both stations' status.arq: (legs, None) or (None, why not). Each leg is one
     of CAS_SETUP's transmissions, from the far station's delivery of the one before (the first: from its hand to the
     air) to its own delivery to the far node, in ms: guard (the far delivery to this one passed to the air: the node's
@@ -1295,8 +1415,9 @@ def cas_breakdown(caller, called, after, since):
     for who, typ, short in CAS_SETUP:
         st = sts[who]
         far = called if st == caller else caller
-        txs = [e for e in after[st].get('tx') or [] if e.get('result') == 'sent'
-               and any(f.get('type') == typ for f in e.get('frames') or []) and (epoch(e.get('at')) or 0) >= t0]
+        attempts = [e for e in after[st].get('tx') or [] if (epoch(e.get('at')) or 0) >= t0
+                    and any(f.get('type') == typ for f in e.get('frames') or [])]
+        txs = [e for e in attempts if e.get('result') == 'sent']
         if not txs:
             return None, f"{st} keyed no {typ} after the one before"
         tx = min(txs, key=lambda e: epoch(e['at']))
@@ -1304,6 +1425,8 @@ def cas_breakdown(caller, called, after, since):
         rxs = [e for e in after[far].get('rx') or [] if e.get('type') == typ and e.get('result') == 'to the node'
                and (epoch(e.get('at')) or 0) >= t_tx]
         if not rxs:
+            if missing_handoff is not None:
+                missing_handoff.append((st, far, typ, sorted(attempts, key=lambda e: e['at'])))
             return None, f"{far}'s node was handed no {typ} after {st} keyed it"
         rx = min(rxs, key=lambda e: epoch(e['at']))
         t = {k: epoch(tx.get(k)) for k in ('ordered_at', 'ptt_on', 'audio_start')}
@@ -1373,9 +1496,12 @@ def arq_measured(caller, called, before, after, setup, out, window=None):
         limit = after[st].get("ack_wait_ms")
         if ts and type(limit) is int:
             ms = sorted(t['ms'] for t in ts)
+            margin = min(limit + t.get("ack_extra_ms", 0) - t["ms"] for t in ts)
+            detail = (f"base plus per-burst allowance ({margin} ms least margin)" if any(t.get("ack_extra_ms") for t in ts)
+                      else f"({margin} ms to spare at the most)")
             out(f"MEASURED {st}: turnarounds, its key's end to the far burst's carrier: {len(ms)}, least {ms[0]} ms, "
                 f"median {ms[len(ms) // 2]} ms, most {ms[-1]} ms, against the ACK wait {limit} ms "
-                f"({limit - ms[-1]} ms to spare at the most)")
+                f"{detail}")
         else:
             out(f"MEASURED {st}: turnarounds: none measured")
     rs = arq_since(after[caller], 'resent', before[caller], 'again_at')
@@ -1408,7 +1534,7 @@ def arq_link(caller, called, ios, addrs, pick, on_kiosk, out, arq, reply_windows
     def emit(line):
         if lq.is_line(line):
             misses.append(line)
-        elif line.startswith(("PASS ", "FAIL ", "MEASURED ")):
+        elif line.startswith(("PASS ", "FAIL ", "MEASURED ", "not run:")):
             line += f" [ARQ mode {arq_mode}]"
         out(line)
 
@@ -1451,6 +1577,7 @@ def arq_with_drop(caller, called, ios, addrs, pick, on_kiosk, out, arq, reply_wi
 
 def arq_case(caller, called, ios, addrs, pick, on_kiosk, out, arq, reply_windows=False, arq_mode=None):
     """arq_link's case, before its drop is cleared. 0 or 1."""
+    out = mode_table.Verdict(out)
     rc = refused_after_r(ios, "the message by ARQ", out)
     if arq_mode:
         arq.arq_mode = arq_mode
@@ -1480,15 +1607,17 @@ def arq_case(caller, called, ios, addrs, pick, on_kiosk, out, arq, reply_windows
     if state != "linked":
         arq.stop()
         miss = call_miss(w, caller, called, "the call for the message by ARQ did not link and the called station logged no call")
+        mode_table.record("ale", caller, False, line, miss)
         if miss:
             out(miss)
             return rc
         out(f"FAIL {caller}: the message by ARQ: the call: BOOK: {aw.mask(line)}")
         return 1
+    mode_table.record("ale", caller, True)
     if reply_windows:
         rc = read_ale_reply_window(caller, called, ios, addrs, call_started, out) or rc
     window_since = utc(now())
-    # each direction's bursts, for the link quality rule on an unexpected ACK timeout (#190): (keyer, hearer)
+    # Each direction's bursts for CAS-1 or an unexpected ACK timeout (#190): (keyer, hearer)
     arq_watches = {(a, b): WATCH(a, b).begin() for a, b in ((caller, called), (called, caller))} if WATCH else {}
     arq.go()
     t_up = now()
@@ -1498,14 +1627,28 @@ def arq_case(caller, called, ios, addrs, pick, on_kiosk, out, arq, reply_windows
     else:
         res, code, log = None, None, arq.log
         rc = 1
+    delivery_end = now()
     setup = None
     try:
         setup = (arq_status(ios[caller]).get('link') or {}).get('setup_ms')  # while the link is up
     except FAILURES:
         pass
+    steps = (res or {}).get('steps') or []
+    inbox_failed = ready and failed_inbox_step(steps, code)
+    require = SIS_STEP_DELIVERED if getattr(arq, 'sis_delivery', False) else None
+    pending = []
+
+    def step_line(line):
+        # Only the failed inbox step and the consequent absent SIS step await the link quality verdict.
+        if inbox_failed and line.startswith("FAIL "):
+            pending.append(line)
+        else:
+            out(line)
+
     if ready:
-        rc = arq_steps(res, code, log, caller, called, t_up, out,
-                       require=SIS_STEP_DELIVERED if getattr(arq, 'sis_delivery', False) else None) or rc
+        step_rc = arq_steps(res, code, log, caller, called, t_up, step_line, require=require)
+        if not pending:
+            rc = step_rc or rc
     try:
         said, keys = on_kiosk(ios[caller], lambda d: aw.ale_end_walk(ios[caller], d, addrs[called]))
         t_r = now()
@@ -1517,10 +1660,38 @@ def arq_case(caller, called, ios, addrs, pick, on_kiosk, out, arq, reply_windows
         out(f"FAIL {caller}: the message by ARQ: BOOK r did not end the link: {why(e)}"
             f"{screen_note(ios[caller], 'book end arq', e)}")
         rc = 1
+    after = {}
     try:
         after = {st: arq_status(ios[st]) for st in (caller, called)}
-        rc = arq_gate(caller, called, before, after, out) or rc
-        if reply_windows:
+        cas = data_miss = None
+        if inbox_failed:
+            error = steps[-1].get('error') or ''
+            data_miss = arq_data_miss(caller, called, after, (t_up, delivery_end), arq_watches.get((caller, called)),
+                                      arq_mode or "600S", error)
+            if setup is None and not data_miss:
+                cas, reason = cas_miss(caller, called, after, (t_up, t_r), arq_watches, arq_mode or "600S", error)
+                if reason:
+                    out(f"FAIL {caller}: CAS-1 set-up: {reason}")
+        if cas or data_miss:
+            out(cas or data_miss)
+            cause = "CAS-1 incomplete" if cas else "link lost after decode miss"
+            out(f"not run: {called}: B's inbox shows it: {cause}")
+            if require:
+                out(f"not run: {caller}: {require}: {cause}")
+            if cas:
+                out(f"not run: {caller} to {called}: CAS-1 incomplete: data frame count, third-frame drop, resend, "
+                    "second try, all frames received, transfer confirmation and receipt confirmation")
+            if reply_windows:
+                for src, dst in ((caller, called), (called, caller)):
+                    out(f"not run: {src} to {dst}: {cause}: ARQ data and ACK timing")
+        else:
+            for line in pending:
+                out(line)
+            if pending:
+                rc = 1
+        if not cas:
+            rc = arq_gate(caller, called, before, after, out, data_miss) or rc
+        if reply_windows and not (cas or data_miss):
             # the message's data and its ACKs, then the receipt's data and its ACKs
             for src, dst in ((caller, called), (called, caller)):
                 mode_arg = {"mode": arq_mode} if arq_mode else {}
@@ -1532,17 +1703,22 @@ def arq_case(caller, called, ios, addrs, pick, on_kiosk, out, arq, reply_windows
                     continue
                 out(f"{'PASS' if ok else 'FAIL'} {src} to {dst}: " + "; ".join(evidence))
                 rc = (0 if ok else 1) or rc
-        else:
-            rc = arq_turnaround_gate(caller, called, after, t_up, t_r, out) or rc
+        elif not reply_windows:
+            rc = arq_turnaround_gate(caller, called, after, t_up, t_r, out, cas) or rc
         arq_measured(caller, called, before, after, setup, out, (t_up, t_r))
     except FAILURES as e:
         out(f"FAIL {called}: the message by ARQ: the resend gate: the controllers' status could not be read: {why(e)}")
         rc = 1
     rc = main_reads(caller, called, ios, addrs, 'ended', on_kiosk, out) or rc
-    return arq_link_end_gate(ios, (caller, called), t_up, "the message by ARQ", out) or rc
+    rc = arq_link_end_gate(ios, (caller, called), t_up, "the message by ARQ", out) or rc
+    if ready:
+        modes = {e["mode"] for e in arq_since(after.get(caller, {}), "tx", before[caller]) if e.get("mode")}
+        for mode in modes or {arq_mode or "600S"}:
+            out.save("ARQ " + mode, caller, rc)
+    return rc
 
 
-def arq_steps(res, code, log, caller, called, t_up, out, non_arq=False, require=None):
+def arq_steps(res, code, log, caller, called, t_up, out, non_arq=False, require=None, watch=None):
     """The ARQ walk's steps (roundtrip.ts ARQ_STEPS, A the caller, B the called station), each a PASS or FAIL line,
     and a MEASURED line for how long they took. require: a step name (SIS_STEP_*) the walk must have run and passed,
     or the result fails however ok it says it is. 0 or 1."""
@@ -1552,10 +1728,22 @@ def arq_steps(res, code, log, caller, called, t_up, out, non_arq=False, require=
             f"({'it did not end in time' if code is None else f'exit {code}'}; log: {log})")
         return 1
     steps = res.get('steps') or []
+    miss, reasons = None, []
+    if non_arq and failed_inbox_step(steps, code) and CORE_INBOX_TIMEOUT.search(steps[-1].get('error') or ''):
+        if watch is None:
+            reasons.append("missing #190 link quality watch")
+        else:
+            miss = watch.judge(what, reasons=reasons)
     for s in steps:
         name = str(s.get('name', ''))
         who = called if name.startswith('B') else caller
         words = f"{name}{': ' + s['note'] if s.get('note') else ''}{': ' + s['error'] if s.get('error') else ''}"
+        if not s.get('ok'):
+            if miss:
+                out(miss)
+                continue
+            if reasons:
+                words += f": {reasons[0]}"
         out(f"{'PASS' if s.get('ok') else 'FAIL'} {who}: {what}: {aw.mask(words)}")
     took = sum(float(s.get('ms') or 0) for s in steps) / 1000
     if non_arq:
@@ -1563,6 +1751,11 @@ def arq_steps(res, code, log, caller, called, t_up, out, non_arq=False, require=
     else:
         out(f"MEASURED {caller}: {what} and its receipt took {took:.0f} s of steps, ending "
             f"{now() - t_up:.0f} s after BOOK showed the link")
+    if miss:
+        # roundtrip.ts stops at the inbox timeout, before it can check Sent.
+        if require:
+            out(f"not run: {caller}: {require}: B's inbox timed out")
+        return 0
     if require and not any(str(s.get('name', '')) == require and s.get('ok') for s in steps):
         out(f"FAIL {caller}: {what}: the walk did not pass its step \"{require}\" (it ran "
             f"{'it, and it failed' if any(str(s.get('name', '')) == require for s in steps) else 'no such step'})")
@@ -1587,6 +1780,7 @@ def end_key_link(caller, called, ios, addrs, pick, on_kiosk, out):
         return 1, False
     if state != "linked":
         miss = call_miss(w, caller, called, "the end key's call did not link and the called station logged no call")
+        mode_table.record("ale", caller, False, line, miss)
         if miss:
             out(miss)
             return 0, None
@@ -1597,9 +1791,11 @@ def end_key_link(caller, called, ios, addrs, pick, on_kiosk, out):
     try:
         said, keys = on_kiosk(ios[caller], lambda d: aw.ale_end_walk(ios[caller], d, addrs[called]))
     except FAILURES as e:
+        mode_table.record("ale", caller, False, why(e))
         out(f"FAIL {caller}: the end key: BOOK r did not end its link: {why(e)}"
             f"{screen_note(ios[caller], 'book end end key', e)}")
         return 1, True
+    mode_table.record("ale", caller, True)
     out(f"PASS {caller}: the end key: BOOK: {aw.mask(said)} (pressed {' '.join(keys)}), "
         f"{time.time() - t:.0f} s after BOOK showed the link")
     return 0, True
@@ -1684,6 +1880,9 @@ class LinkSend:
         env.update({self.go_var: self.go_path, 'GALE_RT_LEG_GO_MS': str(LEG_GO_MS)})
         if self.arq_mode:
             from appa_tx import MODES
+            # The first inbox wait starts before CAS-1. Allow one ordinary
+            # wait for setup so the end key cannot consume the data retry window.
+            env['GALE_RT_ARQ_SETUP_MS'] = str(aw.STAND_WAIT_MS)
             # Relative to 600S, bound both payload airtime and preamble/block
             # duration. Only the walk's over-air waits grow, never the node timers.
             rate, bits = MODES[self.arq_mode]
@@ -1803,6 +2002,9 @@ def traffic_checks(traffic, ready, linked, caller, called, t_up, out, what=None)
         out(f"FAIL {caller}: the message on the link: not sent, the call did not link")
         return 1
     res, code, log = traffic.result()
+    if res and res.get("steps"):
+        error = next((s.get("error") or s.get("name") for s in res["steps"] if not s.get("ok")), None)
+        mode_table.record("600S", caller, res.get("ok") and code == 0, error or f"exit {code}")
     if res is None:
         out(f"FAIL {caller}: the message {where}: the round trip gave no result "
             f"({'it did not end in time' if code is None else f'exit {code}'}; log: {log})")
@@ -1844,7 +2046,7 @@ def traffic_checks(traffic, ready, linked, caller, called, t_up, out, what=None)
 # chosen from what the stations measured). The same walk as tools/agent_walk.py run_lqa_case, on the real stations.
 LQA_CONF = "$HOME/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf"
 LQA_CONF_KEYS = (("ale-lqa-poll", "yes"), ("ale-lqa-max-age-s", "3600"))
-LQA_RESTART_S = 180
+LQA_RESTART_S = 60
 SAVED_SUFFIX = ".lqa-saved"   # beside gale-rx.conf: the LQA lines it held before the step set its own
 
 
@@ -1878,9 +2080,9 @@ def lqa_conf(io, on, out):
     """Run lqa_conf_script on io's station and wait for its core and controller to answer again. True when done."""
     argv = ["bash", "-s"] if io.local else ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", io.station, "bash", "-s"]
     try:
-        p = subprocess.run(argv, input=lqa_conf_script(on), capture_output=True, text=True, timeout=120)
+        p = subprocess.run(argv, input=lqa_conf_script(on), capture_output=True, text=True, timeout=60)
     except subprocess.TimeoutExpired:
-        out(f"FAIL {io.station}: gale-rx.conf's LQA lines were not set within 120 s")
+        out(f"FAIL {io.station}: gale-rx.conf's LQA lines were not set within 60 s")
         return False
     if p.returncode:
         out(f"FAIL {io.station}: gale-rx.conf's LQA lines were not {'set' if on else 'taken out'}: exit {p.returncode} "
@@ -2021,6 +2223,7 @@ def _lqa_walk(caller, called, ios, addrs, on_kiosk, out, undo_failed):
             return 1
         miss = call_miss(w, caller, called, "the LQA poll was not answered and the called station logged no call") \
             if state != "polled" else None
+        mode_table.record("ale", caller, state == "polled", line, miss)
         if miss:   # the measurement reads below depend on the poll's answer
             out(miss)
             return 0
@@ -2053,6 +2256,7 @@ def _lqa_walk(caller, called, ios, addrs, on_kiosk, out, undo_failed):
             return 1
         miss = call_miss(w, caller, called, "the call on the LQA-ranked channel did not link and the called station "
                                             "logged no call") if state != "linked" else None
+        mode_table.record("ale", caller, state == "linked", line, miss)
         if miss:   # the stored measurement of a call that never linked is not read
             out(miss)
             return 0
@@ -2146,4 +2350,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    with mode_table.recording(aw.mask):
+        sys.exit(main())

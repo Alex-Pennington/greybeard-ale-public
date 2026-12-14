@@ -79,7 +79,7 @@ def parse(text):
 CHUNK_S, OVERLAP_S = 300, 20  # long recordings (nets) go through in pieces
 
 
-def run_rx(rx, x, sr, offset_hz=0.0):
+def run_rx(rx, x, sr, offset_hz=0.0, strict=False):
     """m110a_rx over audio samples x; returns (exit, text). offset_hz: the station's carrier
     offset as ALE measured it (+ = above the dial); m110a_rx looks for the dial there."""
     with tempfile.NamedTemporaryFile(suffix=".cf32") as t:
@@ -88,6 +88,10 @@ def run_rx(rx, x, sr, offset_hz=0.0):
         np.stack([z.real, z.imag], 1).astype("<f4").tofile(t.name)
         p = subprocess.run([rx, "--format", "cf32", "--rate", str(RATE), "--offset", f"{OFFSET + offset_hz:.1f}",
                             "--dial", "0", t.name], capture_output=True, text=True, timeout=1800)
+    # AUTO returns 1 on a completed scan with no successes, including silent input.
+    if strict and not (p.returncode == 1 and re.search(
+            r"m110a_rx: \d+ preamble\(s\) found, 0 decoded with success\n?\Z", p.stderr)):
+        p.check_returncode()
     return p.returncode, p.stdout + p.stderr
 
 

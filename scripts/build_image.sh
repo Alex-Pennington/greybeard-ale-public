@@ -7,6 +7,11 @@
 #                          [--core DIR [--core-ref REF]] [--sdrplay FILE] [--ssh-key FILE.pub]
 #                          [--image-version V] [--fault gale-term|root] [--keep-vm] [--vm-cpus N]
 #                          [--vm-mem MB] [--vm-dir DIR]
+#                          [--profile DIR] [--work-dir DIR] [--config-only]
+# --profile DIR   downstream appliance (docs/factory-image.md). Requires --work-dir
+#                 outside this checkout for scratch, VM and output.
+# --config-only   write the mkosi inputs and staging list under --work-dir and exit
+#                 before downloading, building or starting a VM.
 #
 # munin itself changes nothing: no package is installed, no root is used, no unit is
 # touched. mkosi needs root, so it runs as root inside a throwaway KVM build VM:
@@ -81,7 +86,7 @@
 #                 so the initrd waits out the device timeout and enters emergency mode.
 #                 The image itself is whole (its root hash matches its partitions).
 # --keep-vm       leave the build VM running (ssh port in .tmp/buildvm/ssh_port).
-# --vm-cpus N, --vm-mem MB   the build VM's size (default 4 CPUs, 5120 MB). On munin, QEMU
+# --vm-cpus N, --vm-mem MB   the build VM's size (default 4 CPUs, 5120 MB or 12288 with --profile). On munin, QEMU
 #                 runs inside the Claude sessions' shared cgroup (claude-daemon.service,
 #                 memory.max 9 GiB), where an 8 GiB VM was killed twice by the memory-cgroup
 #                 OOM killer. At 3072 MB, systemd-repart's mkfs of the root failed twice with
@@ -93,12 +98,16 @@
 # and wwv_live. The SDRplay API only with --sdrplay, above.
 set -euo pipefail
 
-REF=HEAD WORKTREE=0 OUT= RADIO_USB= OP_USB= KEEP_VM=0 VM_CPUS=4 VM_MEM=5120 CORE_DIR= CORE_REF=HEAD SDRPLAY_RUN=
+REF=HEAD WORKTREE=0 OUT= RADIO_USB= OP_USB= KEEP_VM=0 VM_CPUS=4 VM_MEM= CORE_DIR= CORE_REF=HEAD SDRPLAY_RUN=
 SSH_KEY= IMAGE_VERSION= FAULT= VM_DIR=
+PROFILE='' WORK_DIR='' CONFIG_ONLY=0
 while [ $# -gt 0 ]; do
   case $1 in
     --ref) REF=$2; shift 2 ;;
     --worktree) WORKTREE=1; shift ;;
+    --profile) PROFILE=$(realpath -e -- "$2"); shift 2 ;;
+    --work-dir) WORK_DIR=$(realpath -m -- "$2"); shift 2 ;;
+    --config-only) CONFIG_ONLY=1; shift ;;
     --out) OUT=$2; shift 2 ;;
     --radio-usb) RADIO_USB=$2; shift 2 ;;
     --op-usb) OP_USB=$2; shift 2 ;;
@@ -112,10 +121,15 @@ while [ $# -gt 0 ]; do
     --keep-vm) KEEP_VM=1; shift ;;
     --vm-cpus) VM_CPUS=$2; shift 2 ;;
     --vm-mem) VM_MEM=$2; shift 2 ;;
-    -h|--help) sed -n '3,93p' "$0"; exit 0 ;;
+    -h|--help) sed -n '3,98p' "$0"; exit 0 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
+# With 3 GiB profile slots, repart failed at mkfs with 5120 MiB and at verity
+# with 7168 MiB despite ample disk space. Use the tested 12 GiB build size.
+if [[ -z $VM_MEM ]]; then
+  if [[ -n $PROFILE ]]; then VM_MEM=12288; else VM_MEM=5120; fi
+fi
 for p in "$RADIO_USB" "$OP_USB"; do
   [ -z "$p" ] || [[ $p =~ ^[0-9]+-[0-9]+(\.[0-9]+)*$ ]] || { echo "not a USB port path: $p" >&2; exit 2; }
 done
@@ -125,8 +139,22 @@ IMAGE_VERSION=${IMAGE_VERSION:-$(date -u +%Y%m%d.%H%M%S)}
 case $FAULT in ''|gale-term|root) ;; *) echo "--fault gale-term|root (test only)" >&2; exit 2 ;; esac
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-T=$REPO/.tmp
+if [[ -n $PROFILE || $CONFIG_ONLY = 1 ]]; then
+  [[ -n $WORK_DIR ]] || { echo "--profile and --config-only require --work-dir" >&2; exit 2; }
+fi
+if [[ -n $PROFILE && ( -n $CORE_DIR || $FAULT = gale-term ) ]]; then
+  echo "--profile excludes --core and --fault gale-term" >&2; exit 2
+fi
+T=${WORK_DIR:-$REPO/.tmp}
 VM_DIR=${VM_DIR:-$T}
+if [[ -n $WORK_DIR ]]; then
+  for dir in "$T" "$T/tmp" "$VM_DIR/cloud" "$VM_DIR/buildvm" "${OUT:-$T/image}" "$T/image-private"; do
+    case $(realpath -m -- "$dir")/ in
+      "$(realpath "$REPO")/"*) echo "--work-dir, VM and output must be outside the checkout" >&2; exit 2 ;;
+    esac
+  done
+  VM_DIR=$(realpath -m -- "$VM_DIR")
+fi
 CLOUD=$VM_DIR/cloud BV=$VM_DIR/buildvm
 SSH_KEY_FP=none
 if [ -n "$SSH_KEY" ]; then
@@ -177,6 +205,47 @@ T0=$(date +%s)
 
 exec 9> "$BV/lock"
 flock -n 9 || { say "another build_image.sh holds $BV/lock"; exit 1; }
+
+# Freeze the same inputs for inspection and for transfer to the build VM.
+PLAN=$(mktemp -d "$TMPDIR/factory.XXXXXXXX")
+if [[ $CONFIG_ONLY = 0 ]]; then trap 'rm -rf -- "$PLAN"' EXIT; fi
+if [[ -n $PROFILE || $CONFIG_ONLY = 1 ]]; then
+  inputs=(image)
+  if [[ -n $PROFILE ]]; then inputs+=(scripts/install_gale_kiosk.sh apps/gale-web/kiosk); fi
+  if [[ $WORKTREE = 1 ]]; then
+    tar -C "$REPO" -cf - "${inputs[@]}" | tar -C "$PLAN" -xf -
+  else
+    git -C "$REPO" archive "$REF" -- "${inputs[@]}" | tar -C "$PLAN" -xf -
+  fi
+fi
+if [[ -n $PROFILE ]]; then
+  python3 -I "$REPO/scripts/image_profile.py" "$PROFILE" "$PLAN"
+  if [[ -n $SDRPLAY_RUN ]] && ! grep -qx ale-scan "$PLAN/targets"; then
+    echo "--sdrplay requires ale-scan" >&2; exit 2
+  fi
+else
+  printf '%s\n' ale-scan ale-engine > "$PLAN/targets"
+  # gale_key.py: gale-term imports it at start (Send's k, stage 6a), and it imports radio_mode.py
+  # (the radio's DIG mode) and services.py (the service tables' one loader, docs/services.md):
+  # without either it fails at import. cat_guard.py is the 0xBE guard. No CAT writer ships: only
+  # the station controller writes CAT (docs/station-controller.md). gale_voice.py: the Voice view,
+  # with the codec2 package (image/mkosi.conf).
+  # tests/test_build_image_tools.py holds this list closed under each tool's own imports.
+  for t in gale_term.py gale_ctl.py gale_msg.py lqa_db.py repair_captures.py daylog.py ale_health.py gps_pps.py \
+           gale_key.py cat_guard.py radio_mode.py services.py gale_voice.py sdr_input.py; do
+    echo "$t"
+  done > "$PLAN/tools"
+fi
+{
+  while read -r t; do echo "755 bld/$t opt/greybeard-ale/bin/$t"; done < "$PLAN/targets"
+  while read -r t; do echo "644 src/tools/$t opt/greybeard-ale/tools/$t"; done < "$PLAN/tools"
+  echo "644 src/LICENSE opt/greybeard-ale/LICENSE"
+} > "$PLAN/install.list"
+if [[ $CONFIG_ONLY = 1 ]]; then
+  printf "%s\n" "$VM_MEM" > "$PLAN/vm-mem"
+  printf '%s\n' "$PLAN"
+  exit 0
+fi
 
 # ---- 1. The cloud image -------------------------------------------------------------
 BASE_URL=https://cloud-images.ubuntu.com/noble/current
@@ -261,7 +330,7 @@ stop_vm() {
   kill "$VMPID" 2>/dev/null || true
   say "build VM stopped"
 }
-trap stop_vm EXIT
+trap 'stop_vm; rm -rf -- "$PLAN"' EXIT
 say "starting the build VM ($VM_CPUS CPUs, $VM_MEM MB, ssh 127.0.0.1:$PORT)"
 qemu-system-x86_64 -machine q35,accel=kvm -cpu host -smp "$VM_CPUS" -m "$VM_MEM" \
   -drive file="$DISK",if=virtio,format=qcow2 \
@@ -296,6 +365,7 @@ fi
 ID=$(date -u +%Y%m%dT%H%M%SZ)-$COMMIT
 say "building $COMMIT in the VM (build $ID)"
 mksrc | "${SSH[@]}" "mkdir -p ~/b/$ID/src && tar -x -C ~/b/$ID/src"
+tar -C "$PLAN" -cf - . | "${SSH[@]}" "mkdir ~/b/$ID/plan && tar -x -C ~/b/$ID/plan"
 CORE_COMMIT=none
 if [ -n "$CORE_DIR" ]; then
   CORE_COMMIT=$(git -C "$CORE_DIR" rev-parse --short=12 "$CORE_REF") || { echo "--core: no commit $CORE_REF in $CORE_DIR" >&2; exit 2; }
@@ -340,6 +410,11 @@ need=$(for p in erofs-utils libsqlite3-dev; do dpkg -s "$p" >/dev/null 2>&1 || e
 [ -z "$need" ] || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q $need > apt.log 2>&1 \
   || { tail -20 apt.log >&2; exit 1; }
 G=$B/stage/opt/greybeard-ale
+mapfile -t targets < plan/targets
+if [ -d plan/image ]; then
+  mv src/image original-image
+  mv plan/image src/image
+fi
 MKX=()
 if [ -d sdrplay-pkg ]; then
   # What the installer's install_lib.sh would install (amd64), at its paths. The
@@ -381,32 +456,22 @@ UNIT
   echo "SDRplay API $V" >> "$G/SDRPLAY"
   MKX=(--package=libusb-1.0-0)
   CM=(-DCMAKE_PREFIX_PATH="$D" -DCMAKE_SKIP_RPATH=ON)
-  echo "[build VM] cmake: ale-scan, ale-engine (Release; SDRplay API $V: ale-scan drives the RSP2)" >&2
+  echo "[build VM] cmake: ${targets[*]} (Release; SDRplay API $V: ale-scan drives the RSP2)" >&2
 else
   CM=()
-  echo "[build VM] cmake: ale-scan, ale-engine (Release; no SDRplay API: replay-only ale-scan)" >&2
+  echo "[build VM] cmake: ${targets[*]} (Release; no SDRplay API: replay-only ale-scan)" >&2
 fi
 cmake -S src -B bld -DCMAKE_BUILD_TYPE=Release "${CM[@]}" > cmake.log 2>&1
 grep -i sdrplay cmake.log >&2 || true
-nice cmake --build bld -j"$(nproc)" --target ale-scan ale-engine > build.log 2>&1 || { tail -30 build.log >&2; exit 1; }
+nice cmake --build bld -j"$(nproc)" --target "${targets[@]}" > build.log 2>&1 || { tail -30 build.log >&2; exit 1; }
 if [ -d sdrplay-pkg ]; then
   grep -q 'SDRplay API: ' cmake.log && readelf -d bld/ale-scan | grep -q "NEEDED.*\[libsdrplay_api.so.$MV\]" \
     || { echo "[build VM] ale-scan was not built against the SDRplay API" >&2; exit 1; }
   ! readelf -d bld/ale-scan | grep -q 'RPATH\|RUNPATH' || { echo "[build VM] ale-scan has an RPATH" >&2; exit 1; }
 fi
-install -D -m 755 bld/ale-scan "$G/bin/ale-scan"
-install -D -m 755 bld/ale-engine "$G/bin/ale-engine"
-# gale_key.py: gale-term imports it at start (Send's k, stage 6a), and it imports radio_mode.py
-# (the radio's DIG mode) and services.py (the service tables' one loader, docs/services.md):
-# without either it fails at import. cat_guard.py is the 0xBE guard. No CAT writer ships: only
-# the station controller writes CAT (docs/station-controller.md). gale_voice.py: the Voice view,
-# with the codec2 package (image/mkosi.conf).
-# tests/test_build_image_tools.py holds this list closed under each tool's own imports.
-for t in gale_term.py gale_ctl.py gale_msg.py lqa_db.py repair_captures.py daylog.py ale_health.py gps_pps.py \
-         gale_key.py cat_guard.py radio_mode.py services.py gale_voice.py sdr_input.py; do
-  install -D -m 644 "src/tools/$t" "$G/tools/$t"
-done
-install -D -m 644 src/LICENSE "$G/LICENSE"
+while read -r mode source dest; do
+  install -D -m "$mode" "$source" "$B/stage/$dest"
+done < plan/install.list
 echo "$COMMIT" > "$G/COMMIT"
 if [ -d core/src/appliance-core ]; then
   echo "[build VM] cmake: appliance-core (Release), the message core at $CORE_COMMIT" >&2

@@ -159,8 +159,8 @@ class PublicExport(StandIn):
             write(self.d, "bad.allow", entry + "\n")
             self.refused(self.export("--allow", os.path.join(self.d, "bad.allow")), "plain repo-relative path")
 
-    def test_refuses_to_allow_melpe_directly_or_via_its_parent(self):
-        for path in ("third_party/melpe", "third_party/melpe/m.c", "third_party"):
+    def test_refuses_private_paths_and_their_parents(self):
+        for path in ("station_private", "station_private/config.json", "third_party/melpe", "third_party/melpe/m.c", "third_party"):
             with self.subTest(path=path):
                 write(self.d, "bad.allow", path + "\n")
                 self.refused(self.export("--allow", os.path.join(self.d, "bad.allow")), "covers a forbidden path")

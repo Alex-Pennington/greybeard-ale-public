@@ -39,7 +39,7 @@ class KeymapTest(unittest.TestCase):
         for want in [("MSG-INBOX", "k"), ("MSG-INBOX", "Enter"), ("MSG-OUTBOX", "x"), ("MSG-COMPOSE", "Ctrl+Enter"),
                      ("MAIN", "m"), ("MAIN", "T"), ("MAIN", "t"), ("MSG-VIEW", "T"), ("MSG-VIEW", "t")]:
             self.assertIn(want, keys)
-        self.assertEqual([f["fkey"] for f in d["fkey_bar"]["operate"]], ["F1", "F2", "F3", "F5", "F8", "F10", "F12"])
+        self.assertEqual([f["fkey"] for f in d["fkey_bar"]["operate"]], ["F1", "F2", "F3", "F5", "F8", "F10", "F11", "F12"])
         self.assertTrue(d["findings"] and d["findings"][0]["id"] == "K1")
         self.assertFalse(d["rule"]["sentence_found"])
 

@@ -11,11 +11,11 @@
    },
    {
     "key_expr": "String(c.n)",
-    "loc": "apps/gale-web/src/screens/guide/Guide.tsx:353"
+    "loc": "apps/gale-web/src/screens/guide/Guide.tsx:360"
    },
    {
     "key_expr": "String(i + 1)",
-    "loc": "apps/gale-web/src/screens/guide/Guide.tsx:355"
+    "loc": "apps/gale-web/src/screens/guide/Guide.tsx:362"
    },
    {
     "key_expr": "k.key",
@@ -38,11 +38,11 @@
      },
      {
       "key_expr": "String(c.n)",
-      "loc": "apps/gale-web/src/screens/guide/Guide.tsx:353"
+      "loc": "apps/gale-web/src/screens/guide/Guide.tsx:360"
      },
      {
       "key_expr": "String(i + 1)",
-      "loc": "apps/gale-web/src/screens/guide/Guide.tsx:355"
+      "loc": "apps/gale-web/src/screens/guide/Guide.tsx:362"
      },
      {
       "key_expr": "k.key",
@@ -120,7 +120,7 @@
     },
     {
      "changes": false,
-     "loc": "apps/gale-web/src/screens/guide/Guide.tsx:352",
+     "loc": "apps/gale-web/src/screens/guide/Guide.tsx:359",
      "lower": "n",
      "lower_help": "<dynamic: `The next first-start step: ${nextTitle}.`>",
      "lower_label": "Next step",
@@ -271,17 +271,6 @@
       "rail s",
       "F-key bar F6",
       "action bar s"
-     ]
-    },
-    {
-     "command": "RESENDS",
-     "different_keys": true,
-     "layer": "station",
-     "screen": "MAIN",
-     "where": [
-      "rail e",
-      "F-key bar F11",
-      "action bar e"
      ]
     },
     {
@@ -589,6 +578,16 @@
      ]
     },
     {
+     "command": "RESENDS",
+     "different_keys": false,
+     "layer": "station",
+     "screen": "MAIN",
+     "where": [
+      "rail e",
+      "action bar e"
+     ]
+    },
+    {
      "command": "RX-LOG",
      "different_keys": false,
      "layer": "station",
@@ -683,7 +682,7 @@
     {
      "code": "if (e.key === 'Enter') return e.preventDefault(), void send(question);",
      "key": "Enter",
-     "loc": "apps/gale-web/src/screens/guide/Guide.tsx:451",
+     "loc": "apps/gale-web/src/screens/guide/Guide.tsx:462",
      "screens": [
       "guide"
      ]
@@ -819,7 +818,7 @@
    ],
    "findings": [
     {
-     "detail": "The rail draws each start-screen letter beside its screen on every screen, but a letter opens a screen only on MAIN (keys.ts frameKey, MAIN only). On 34 screens, 115 rail letter and layer pairings are also a different action there; 61 of them change state at once (examples: BBS-GUARD: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'Waiting to send (OUTBOX)' = o, here 'Routing OFF | Routing ON'; BBS-SETUP: rail 'Find a message (SEARCH)' = s, here 'Save').",
+     "detail": "The rail draws each start-screen letter beside its screen on every screen, but a letter opens a screen only on MAIN (keys.ts frameKey, MAIN only). On 34 screens, 117 rail letter and layer pairings are also a different action there; 61 of them change state at once (examples: BBS-GUARD: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'Waiting to send (OUTBOX)' = o, here 'Routing OFF | Routing ON'; BBS-SETUP: rail 'Find a message (SEARCH)' = s, here 'Save').",
      "id": "K1",
      "loc": [
       "apps/gale-web/src/screens/Station.tsx:139",
@@ -837,7 +836,7 @@
      "title": "A letter drawn on the key rail does something else on the screen you are on"
     },
     {
-     "detail": "Across 50 screen and layer pairs the rail draws 988 letters that are bound to nothing on that screen (on average 20 per screen of the 9-28 letters drawn); pressed there the key does nothing and says nothing (frameKey returns none). Press q first, then the letter.",
+     "detail": "Across 50 screen and layer pairs the rail draws 986 letters that are bound to nothing on that screen (on average 20 per screen of the 9-28 letters drawn); pressed there the key does nothing and says nothing (frameKey returns none). Press q first, then the letter.",
      "id": "K2",
      "loc": [
       "apps/gale-web/src/keys.ts:113"
@@ -850,7 +849,7 @@
      "title": "Rail letters that do nothing off the start screen"
     },
     {
-     "detail": "46 screen and layer pairs show a command on the action bar and again on the rail or F-key bar; 16 of them under different keys. Examples: MSG-INBOX (operate): MSG-COMPOSE = rail c, F-key bar F2, action bar n; MSG-INBOX (station): MSG-COMPOSE = rail c, F-key bar F2, action bar n; MAIN (operate): MSG-COMPOSE = rail c, F-key bar F2, action bar c. On MAIN every letter is drawn twice, on the rail and on the action bar, and five are drawn a third time in the sentence under the title.",
+     "detail": "46 screen and layer pairs show a command on the action bar and again on the rail or F-key bar; 15 of them under different keys. Examples: MSG-INBOX (operate): MSG-COMPOSE = rail c, F-key bar F2, action bar n; MSG-INBOX (station): MSG-COMPOSE = rail c, F-key bar F2, action bar n; MAIN (operate): MSG-COMPOSE = rail c, F-key bar F2, action bar c. On MAIN every letter is drawn twice, on the rail and on the action bar, and five are drawn a third time in the sentence under the title.",
      "id": "K8",
      "loc": [
       "see json: duplicates"
@@ -879,7 +878,7 @@
      "detail": "guide: n 'Next step' / N 'New conversation'. With Caps Lock on, one does the other's job. screens.ts says no two start-screen keys differ only in case; MAIN has t (TRAINING) and T (trim the scan).",
      "id": "K5",
      "loc": [
-      "apps/gale-web/src/screens/guide/Guide.tsx:352"
+      "apps/gale-web/src/screens/guide/Guide.tsx:359"
      ],
      "rank": 5,
      "screens": "guide",
@@ -889,21 +888,20 @@
      "title": "Two actions differ only in letter case, and the pair is unrelated"
     },
     {
-     "detail": "F-keys F4, F6, F7, F9, F11 are drawn only in the Station layer. Pressed in Operate each says 'is under Station setup: press F8 first' (frame/guards.ts fkeyCommand; screens.ts fkeyBar). HELP lists 'On every screen' F-keys by the layer in view. F8 changes its own label by layer, F1 is the guide and Shift+F1 is HELP.",
+     "detail": "F-keys F4, F6, F7, F9 are drawn only in the Station layer. Pressed in Operate each says 'is under Station setup: press F8 first' (frame/guards.ts fkeyCommand; screens.ts fkeyBar). HELP lists 'On every screen' F-keys by the layer in view. F8 changes its own label by layer, F1 is the guide and Shift+F1 is HELP.",
      "id": "K3",
      "loc": [
       "apps/gale-web/src/screens.ts:154",
       "apps/gale-web/src/screens.ts:156",
       "apps/gale-web/src/screens.ts:157",
-      "apps/gale-web/src/screens.ts:160",
-      "apps/gale-web/src/screens.ts:162"
+      "apps/gale-web/src/screens.ts:160"
      ],
      "rank": 6,
      "screens": "all screens",
      "severity": "medium",
      "standard_basis": "none found",
      "there_for": "The layers keep Operate to inbox, read, compose, send, outbox and status (screens.ts header; gale-web-screens.md section 8).",
-     "title": "F-keys are global only in Station setup; in Operate five of them refuse"
+     "title": "4 F-keys require Station setup"
     },
     {
      "detail": "BBS-SETUP   'Flip'; MSG-INBOX M 'Mine only'; MSG-INBOX D 'Hide confirmed delivery'; MSG-INBOX P 'Show done'",
@@ -933,7 +931,7 @@
       "apps/gale-web/src/screens/duty/Duty.tsx:102",
       "apps/gale-web/src/screens/forms/Forms.tsx:97",
       "apps/gale-web/src/screens/forms/Forms.tsx:98",
-      "apps/gale-web/src/screens/guide/Guide.tsx:359",
+      "apps/gale-web/src/screens/guide/Guide.tsx:366",
       "apps/gale-web/src/screens/keys/Keys.tsx:146",
       "apps/gale-web/src/screens/msg/Inbox.tsx:102",
       "apps/gale-web/src/screens/msg/Inbox.tsx:106"
@@ -1021,6 +1019,12 @@
       "loc": "apps/gale-web/src/screens.ts:161"
      },
      {
+      "fkey": "F11",
+      "help": "Turn on radio silence (EMCON) now. Press again and confirm with y to turn it off.",
+      "label": "EMCON",
+      "loc": "apps/gale-web/src/screens.ts:162"
+     },
+     {
       "fkey": "F12",
       "help": "Next colour theme: amber, green, day.",
       "label": "Theme",
@@ -1090,8 +1094,8 @@
      },
      {
       "fkey": "F11",
-      "help": "Parts asked for again (RESENDS).",
-      "label": "Parts asked for again",
+      "help": "Turn on radio silence (EMCON) now. Press again and confirm with y to turn it off.",
+      "label": "EMCON",
       "loc": "apps/gale-web/src/screens.ts:162"
      },
      {
@@ -1285,6 +1289,9 @@
      "ale answers off | ale answers on": [
       "SETTINGS"
      ],
+     "auxfog 1.1": [
+      "guide"
+     ],
      "open by hand": [
       "NET"
      ],
@@ -1375,6 +1382,9 @@
      ],
      "full tune": [
       "TUNER"
+     ],
+     "nifog 2.02": [
+      "guide"
      ],
      "off duty": [
       "DUTY"
@@ -3022,12 +3032,32 @@
      "screen": "TUNER"
     },
     {
+     "action": "AUXFOG 1.1",
+     "bar": true,
+     "changes": false,
+     "key": "a",
+     "layer": "station",
+     "loc": "apps/gale-web/src/screens/guide/Guide.tsx:354",
+     "rail_label": "What happened (ACTIVITY)",
+     "screen": "guide"
+    },
+    {
+     "action": "NIFOG 2.02",
+     "bar": true,
+     "changes": false,
+     "key": "f",
+     "layer": "station",
+     "loc": "apps/gale-web/src/screens/guide/Guide.tsx:353",
+     "rail_label": "Forms (FORMS)",
+     "screen": "guide"
+    },
+    {
      "action": "Next step",
      "bar": true,
      "changes": false,
      "key": "n",
      "layer": "station+operate",
-     "loc": "apps/gale-web/src/screens/guide/Guide.tsx:356",
+     "loc": "apps/gale-web/src/screens/guide/Guide.tsx:363",
      "rail_label": "Details (DETAILS)",
      "screen": "guide"
     }
@@ -3082,7 +3112,7 @@
     }
    },
    "screens": {
-    "bindings": 349,
+    "bindings": 352,
     "count": 41
    },
    "standards": {
@@ -3205,7 +3235,7 @@
   },
   {
    "changes": false,
-   "loc": "apps/gale-web/src/screens/guide/Guide.tsx:352",
+   "loc": "apps/gale-web/src/screens/guide/Guide.tsx:359",
    "lower": "n",
    "lower_help": "<dynamic: `The next first-start step: ${nextTitle}.`>",
    "lower_label": "Next step",
@@ -3356,17 +3386,6 @@
     "rail s",
     "F-key bar F6",
     "action bar s"
-   ]
-  },
-  {
-   "command": "RESENDS",
-   "different_keys": true,
-   "layer": "station",
-   "screen": "MAIN",
-   "where": [
-    "rail e",
-    "F-key bar F11",
-    "action bar e"
    ]
   },
   {
@@ -3674,6 +3693,16 @@
    ]
   },
   {
+   "command": "RESENDS",
+   "different_keys": false,
+   "layer": "station",
+   "screen": "MAIN",
+   "where": [
+    "rail e",
+    "action bar e"
+   ]
+  },
+  {
    "command": "RX-LOG",
    "different_keys": false,
    "layer": "station",
@@ -3768,7 +3797,7 @@
   {
    "code": "if (e.key === 'Enter') return e.preventDefault(), void send(question);",
    "key": "Enter",
-   "loc": "apps/gale-web/src/screens/guide/Guide.tsx:451",
+   "loc": "apps/gale-web/src/screens/guide/Guide.tsx:462",
    "screens": [
     "guide"
    ]
@@ -3904,7 +3933,7 @@
  ],
  "findings": [
   {
-   "detail": "The rail draws each start-screen letter beside its screen on every screen, but a letter opens a screen only on MAIN (keys.ts frameKey, MAIN only). On 34 screens, 109 rail letter and layer pairings are also a different action there; 59 of them change state at once (examples: BBS-GUARD: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'Waiting to send (OUTBOX)' = o, here 'Routing OFF | Routing ON'; BBS-SETUP: rail 'Find a message (SEARCH)' = s, here 'Save').",
+   "detail": "The rail draws each start-screen letter beside its screen on every screen, but a letter opens a screen only on MAIN (keys.ts frameKey, MAIN only). On 34 screens, 111 rail letter and layer pairings are also a different action there; 59 of them change state at once (examples: BBS-GUARD: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'Waiting to send (OUTBOX)' = o, here 'Routing OFF | Routing ON'; BBS-SETUP: rail 'Find a message (SEARCH)' = s, here 'Save').",
    "id": "K1",
    "loc": [
     "apps/gale-web/src/screens/Station.tsx:139",
@@ -3922,7 +3951,7 @@
    "title": "A letter drawn on the key rail does something else on the screen you are on"
   },
   {
-   "detail": "Across 50 screen and layer pairs the rail draws 995 letters that are bound to nothing on that screen (on average 20 per screen of the 9-28 letters drawn); pressed there the key does nothing and says nothing (frameKey returns none). Press q first, then the letter.",
+   "detail": "Across 50 screen and layer pairs the rail draws 993 letters that are bound to nothing on that screen (on average 20 per screen of the 9-28 letters drawn); pressed there the key does nothing and says nothing (frameKey returns none). Press q first, then the letter.",
    "id": "K2",
    "loc": [
     "apps/gale-web/src/keys.ts:113"
@@ -3935,7 +3964,7 @@
    "title": "Rail letters that do nothing off the start screen"
   },
   {
-   "detail": "46 screen and layer pairs show a command on the action bar and again on the rail or F-key bar; 16 of them under different keys. Examples: MSG-INBOX (operate): MSG-COMPOSE = rail c, F-key bar F2, action bar n; MSG-INBOX (station): MSG-COMPOSE = rail c, F-key bar F2, action bar n; MAIN (operate): MSG-COMPOSE = rail c, F-key bar F2, action bar c. On MAIN every letter is drawn twice, on the rail and on the action bar, and five are drawn a third time in the sentence under the title.",
+   "detail": "46 screen and layer pairs show a command on the action bar and again on the rail or F-key bar; 15 of them under different keys. Examples: MSG-INBOX (operate): MSG-COMPOSE = rail c, F-key bar F2, action bar n; MSG-INBOX (station): MSG-COMPOSE = rail c, F-key bar F2, action bar n; MAIN (operate): MSG-COMPOSE = rail c, F-key bar F2, action bar c. On MAIN every letter is drawn twice, on the rail and on the action bar, and five are drawn a third time in the sentence under the title.",
    "id": "K8",
    "loc": [
     "see json: duplicates"
@@ -3968,7 +3997,7 @@
     "apps/gale-web/src/screens/msg/View.tsx:304",
     "apps/gale-web/src/screens/msg/View.tsx:299",
     "apps/gale-web/src/screens/rxlog/RxLog.tsx:214",
-    "apps/gale-web/src/screens/guide/Guide.tsx:352"
+    "apps/gale-web/src/screens/guide/Guide.tsx:359"
    ],
    "rank": 5,
    "screens": "MAIN, MSG-VIEW, RX-LOG, guide",
@@ -3978,21 +4007,20 @@
    "title": "Two actions differ only in letter case, and the pair is unrelated"
   },
   {
-   "detail": "F-keys F4, F6, F7, F9, F11 are drawn only in the Station layer. Pressed in Operate each says 'is under Station setup: press F8 first' (frame/guards.ts fkeyCommand; screens.ts fkeyBar). HELP lists 'On every screen' F-keys by the layer in view. F8 changes its own label by layer, F1 is the guide and Shift+F1 is HELP.",
+   "detail": "F-keys F4, F6, F7, F9 are drawn only in the Station layer. Pressed in Operate each says 'is under Station setup: press F8 first' (frame/guards.ts fkeyCommand; screens.ts fkeyBar). HELP lists 'On every screen' F-keys by the layer in view. F8 changes its own label by layer, F1 is the guide and Shift+F1 is HELP.",
    "id": "K3",
    "loc": [
     "apps/gale-web/src/screens.ts:154",
     "apps/gale-web/src/screens.ts:156",
     "apps/gale-web/src/screens.ts:157",
-    "apps/gale-web/src/screens.ts:160",
-    "apps/gale-web/src/screens.ts:162"
+    "apps/gale-web/src/screens.ts:160"
    ],
    "rank": 6,
    "screens": "all screens",
    "severity": "medium",
    "standard_basis": "none found",
    "there_for": "The layers keep Operate to inbox, read, compose, send, outbox and status (screens.ts header; gale-web-screens.md section 8).",
-   "title": "F-keys are global only in Station setup; in Operate five of them refuse"
+   "title": "4 F-keys require Station setup"
   },
   {
    "detail": "BBS-SETUP   'Flip'; MSG-INBOX M 'Mine only'; MSG-INBOX D 'Hide confirmed delivery'; MSG-INBOX P 'Show done'",
@@ -4023,7 +4051,7 @@
     "apps/gale-web/src/screens/duty/Duty.tsx:102",
     "apps/gale-web/src/screens/forms/Forms.tsx:97",
     "apps/gale-web/src/screens/forms/Forms.tsx:98",
-    "apps/gale-web/src/screens/guide/Guide.tsx:359",
+    "apps/gale-web/src/screens/guide/Guide.tsx:366",
     "apps/gale-web/src/screens/keys/Keys.tsx:146",
     "apps/gale-web/src/screens/msg/Inbox.tsx:102"
    ],
@@ -4035,7 +4063,7 @@
    "title": "Action keys on other screens with no mnemonic"
   },
   {
-   "detail": "'back' on 27 screens; 'close | back' on 9 screens; 'close' on 8 screens; 'back a page | back' on 1 screens; 'back to nets | back' on 1 screens; 'check, leave the field; again: back' on 1 screens; 'close, not saved' on 1 screens; 'done' on 1 screens; 'stay' on 1 screens",
+   "detail": "'back' on 27 screens; 'close | back' on 9 screens; 'close' on 8 screens; 'back a page' on 1 screens; 'back a page | back' on 1 screens; 'back to nets | back' on 1 screens; 'check, leave the field; again: back' on 1 screens; 'close, not saved' on 1 screens; 'done' on 1 screens; 'stay' on 1 screens",
    "id": "K9",
    "loc": [],
    "rank": 9,
@@ -4110,6 +4138,12 @@
     "loc": "apps/gale-web/src/screens.ts:161"
    },
    {
+    "fkey": "F11",
+    "help": "Turn on radio silence (EMCON) now. Press again and confirm with y to turn it off.",
+    "label": "EMCON",
+    "loc": "apps/gale-web/src/screens.ts:162"
+   },
+   {
     "fkey": "F12",
     "help": "Next colour theme: amber, green, day.",
     "label": "Theme",
@@ -4179,8 +4213,8 @@
    },
    {
     "fkey": "F11",
-    "help": "Parts asked for again (RESENDS).",
-    "label": "Resends",
+    "help": "Turn on radio silence (EMCON) now. Press again and confirm with y to turn it off.",
+    "label": "EMCON",
     "loc": "apps/gale-web/src/screens.ts:162"
    },
    {
@@ -4394,6 +4428,9 @@
    "ale answers off | ale answers on": [
     "SETTINGS"
    ],
+   "auxfog 1.1": [
+    "guide"
+   ],
    "open by hand": [
     "NET"
    ],
@@ -4476,6 +4513,9 @@
    ],
    "full tune": [
     "TUNER"
+   ],
+   "nifog 2.02": [
+    "guide"
    ],
    "off duty": [
     "DUTY"
@@ -6065,12 +6105,32 @@
    "screen": "TUNER"
   },
   {
+   "action": "AUXFOG 1.1",
+   "bar": true,
+   "changes": false,
+   "key": "a",
+   "layer": "station",
+   "loc": "apps/gale-web/src/screens/guide/Guide.tsx:354",
+   "rail_label": "What happened (ACTIVITY)",
+   "screen": "guide"
+  },
+  {
+   "action": "NIFOG 2.02",
+   "bar": true,
+   "changes": false,
+   "key": "f",
+   "layer": "station",
+   "loc": "apps/gale-web/src/screens/guide/Guide.tsx:353",
+   "rail_label": "Forms (FORMS)",
+   "screen": "guide"
+  },
+  {
    "action": "Next step",
    "bar": true,
    "changes": false,
    "key": "n",
    "layer": "station+operate",
-   "loc": "apps/gale-web/src/screens/guide/Guide.tsx:356",
+   "loc": "apps/gale-web/src/screens/guide/Guide.tsx:363",
    "rail_label": "Details (DETAILS)",
    "screen": "guide"
   }
@@ -6162,7 +6222,7 @@
   }
  },
  "screens": {
-  "bindings": 348,
+  "bindings": 351,
   "count": 41
  },
  "standards": {

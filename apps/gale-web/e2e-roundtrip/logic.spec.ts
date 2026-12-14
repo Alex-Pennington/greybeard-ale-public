@@ -942,6 +942,12 @@ function arqPair(o: { inboxAfterMs?: number; deliverAfterMs?: number | null; out
   return [station('QQ9AAA', 'QQ9BBB'), station('QQ9BBB', 'QQ9AAA'), typedText];
 }
 
+test('6c: late CAS setup leaves the first 1200S burst time for a selective retry', async () => {
+  const [a, b] = arqPair({ inboxAfterMs: 3_500 });
+  const r = await arqTrip(a, b, opts({ send: 'ui', receipt: 'ui', waitMs: 2_500, arqAirFactor: 1, arqSetupMs: 2_500 }));
+  expect(r.steps.filter((s) => !s.ok)).toEqual([]);
+});
+
 test('6c: a 75S transfer can reach the inbox after the ordinary wait', async () => {
   const [a, b] = arqPair({ inboxAfterMs: 1_500 });
   const r = await arqTrip(a, b, opts({ send: 'ui', receipt: 'ui', waitMs: 500, arqAirFactor: 8 }));

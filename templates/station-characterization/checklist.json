@@ -5,7 +5,7 @@
  "conditions": {
   "radio_cat": [
    {"field": "radio.data_file",
-    "in": ["ft817.json", "ft857d.json", "ft897d.json", "ft991a.json", "ic7300.json", "ts590sg.json"],
+    "in": ["ft817.json", "ft857d.json", "ft897d.json", "ft991a.json", "ic7300.json", "ic746pro.json", "pcr2500.json", "ts590sg.json"],
     "else": "no-script", "why": "no data file in plans/radios for this radio (tools/radio_drivers.py)"},
    {"field": "cat.interface", "in": ["scu-17", "radio-usb", "usb-serial", "radio-head"],
     "else": "no-script", "why": "no CAT interface the engineering kiosk reads through (the CAT port, opened directly in the take-over, or a radio head's rigctld)"}
@@ -83,7 +83,9 @@
   {"id": "radio_identify", "group": "radio_read", "title": "Identify the radio and read its frequency and mode over CAT",
    "roadmap": "Identify the radio and read its frequency and mode over CAT.",
    "parts": [
-    {"name": "the radio identified, and its frequency and mode read back", "choice": "e2", "use": ["radio_cat"]}
+    {"name": "the radio identified, and its frequency and mode read back", "choice": "e2", "use": ["radio_cat"],
+     "instead": [{"field": "cat.interface", "in": ["radio-usb", "usb-serial"],
+                  "part": {"name": "the radio identified at its data file's address, its frequency and mode read back, and DIG set and read back on two HF frequencies (the walk, on the station over ssh)", "choice": null, "script": "tools/station_char.py record LABEL walk --ssh", "use": ["radio_cat"], "requires": [{"field": "cat.port"}, {"field": "access.ssh_host"}]}}]}
    ]},
   {"id": "front_end", "group": "radio_read", "title": "Front-end settings",
    "roadmap": "Front-end settings: IPO, ATT, AGC, NB and the filter settings (tools/radio_frontend.py in greybeard-ale, for the FT-857D and FT-897D only).",
@@ -132,7 +134,9 @@
    "roadmap": "PTT: the hardware line keys and unkeys, with key-up and key-down time measured from the audio.",
    "parts": [
     {"name": "the hardware line keys and unkeys (tools/bench_steps.py, the PTT LINE step)", "choice": "e12",
-     "use": ["keyed", "radio_cat"]},
+     "use": ["keyed", "radio_cat"],
+     "instead": [{"field": "cat.interface", "in": ["radio-usb", "usb-serial"],
+                  "part": {"name": "the hardware line keys a tone into the dummy load and unkeys, both lines read back low (the walk, on the station over ssh)", "choice": null, "script": "tools/station_char.py record LABEL walk --ssh", "use": ["keyed", "radio_cat"], "requires": [{"field": "ptt.port"}, {"field": "sound_card.device"}, {"field": "access.ssh_host"}]}}]},
     {"name": "key-up and key-down time of a keyed 1000 Hz tone, from the station's own SDR", "choice": "e9",
      "use": ["keyed", "radio_cat", "own_sdr"]}
    ]},

@@ -45,6 +45,8 @@ class Station:
         self.written = written
         self.bbs = {"machine_mode": machine, "ack": ack, "routing": routing}
         self.asked = []
+        self.keyed, self.used = False, 3
+        self.reply = {"ok": False, "error": "EMCON is on: no ALE call is placed until it is off; nothing sent"}
 
     def grant(self, m):
         if m != "ale":
@@ -59,7 +61,13 @@ class Station:
         if cmd == "status":
             k = {"standing": sorted(self.core), "gale_key_fitted": not self.head, "held": 0,
                  "grants": [{"service": SVC, "mode": m} for m in sorted(self.ctl)]}
-            return {"ok": True, "emcon": self.emcon, "written": self.written, "queued": 0, "keying": k}
+            return {"ok": True, "emcon": self.emcon, "station": self.station, "written": self.written, "queued": 0, "keying": k}
+        if cmd == "identity_get":
+            return {"ok": True, "identities": []}
+        if cmd == "ale_call_prepare":
+            assert self.emcon and not (self.core or self.ctl or self.gk)
+            assert req == {"cmd": cmd, "service": SVC, "to": "PEER"}
+            return self.reply
         if cmd == "services_list":
             return {"ok": True, "services": [{"service": SVC, "automatic_modes": self.modes}]}
         if cmd == "bbs_get":
@@ -85,7 +93,8 @@ class Station:
         raise AssertionError(cmd)
 
     def gk_read(self):
-        return set(self.gk)
+        return {"ok": True, "grants": list(self.gk), "keyed": self.keyed,
+                "cap": {"used": self.used if "ale_call_prepare" in self.asked else 3}}
 
 
 class Walks:
@@ -117,10 +126,15 @@ class Walks:
         self.st.grant("ale")
         return "STEPS: ALE ANSWER granted"
 
+    def settings_emcon(self, on):
+        self._go(f"settings {on}")
+        self.st.api({"cmd": "emcon", "on": "Y" if on else "N"})
+        return "SETTINGS e, y"
+
     def emcon(self, on):
         self._go(f"emcon {'on' if on else 'off'}")
         self.st.api({"cmd": "emcon", "on": "Y" if on else "N"})
-        return f"SETTINGS e, y: radio silence {'ON' if on else 'off'}"
+        return f"radio silence {'ON' if on else 'off'}"
 
     def screen(self, cap_s):
         words = {"machine": "machine mode", "auto_qsl": "auto-QSL", "routing": "routing"}
@@ -133,7 +147,7 @@ class Walks:
 def check(st, walks=None, gk=True):
     lines, clock = [], Clock()
     w = walks or Walks(st)
-    rc = el.station_check(st, SVC, lines.append, walks=w, gk=(st.gk_read if gk and not st.head else None),
+    rc = el.station_check(st, SVC, lines.append, peer="PEER", walks=w, gk=(st.gk_read if gk and not st.head else None),
                           sleep=clock.sleep, clock=clock)
     return rc, lines, w
 
@@ -212,7 +226,7 @@ class SettingsKiosk:
 
     def api(self, req):
         assert req["cmd"] == "status", req
-        return {"ok": True, "keying": {"standing": list(self.grants)}}
+        return {"ok": True, "emcon": self.emcon, "keying": {"standing": list(self.grants)}}
 
     def do(self, req):
         if req["op"] != "keys":
@@ -223,6 +237,11 @@ class SettingsKiosk:
             q, self.question = self.question, None
             if k == "y":
                 q[1]()
+        elif k == "F11":
+            if self.emcon:
+                self.question = ("act.emcon.off.ask", lambda: setattr(self, "emcon", False))
+            else:
+                self.emcon = True
         elif k == "F8":
             self.layer = "Operate" if self.layer == "Station setup" else "Station setup"
         elif k == "F10":
@@ -279,10 +298,19 @@ class KioskWalk(unittest.TestCase):
         k = SettingsKiosk()
         w = el.KioskWalks(k, "amateur")
         self.assertEqual(w.screen(1), {"emcon": "off", "ale": "off", "grants": "none"})
-        self.assertEqual(w.emcon(True), "SETTINGS e, y to act.emcon.on.ask: radio silence ON (pressed F8 F10 x e y F10 F8)")
+        k.screen = "BBS-ROUTES"
+        k.pressed.clear()
+        w.emcon(True)
+        self.assertEqual(k.pressed, ["F11"])
         self.assertTrue(k.emcon)
-        self.assertEqual(w.screen(1)["emcon"], "ON")
         w.emcon(False)
+        self.assertEqual(k.pressed, ["F11", "F11", "y"])
+        self.assertFalse(k.emcon)
+        w.settings_emcon(True)
+        self.assertEqual(w.screen(1)["emcon"], "ON")
+        k.pressed.clear()
+        w.settings_emcon(False)
+        self.assertEqual(k.pressed, ["F8", "F10", "x", "e", "y", "F10", "F8"])
         self.assertFalse(k.emcon)
         k.grants = ["machine"]
         self.assertEqual(w.screen(1)["grants"], W("keying.grant", {"mode": W("mode.machine"), "service": "amateur"}))
@@ -293,6 +321,29 @@ class KioskWalk(unittest.TestCase):
         with self.assertRaises(aw.DriverError):
             el.KioskWalks(k, "amateur").emcon(True)
         self.assertEqual((k.screen, k.layer), ("MAIN", "Operate"))
+
+    def test_second_f11_requires_off_question_and_emcon_on_before_y(self):
+        import agent_walk as aw
+        self.addCleanup(setattr, aw, "ALE_STEP_S", aw.ALE_STEP_S)
+        aw.ALE_STEP_S = 0
+        for fault in ("missing", "wrong", "early"):
+            k = SettingsKiosk(emcon=True)
+            original = k.do
+
+            def do(req):
+                r = original(req)
+                if req.get("keys") == ["F11"]:
+                    if fault == "missing":
+                        k.question = None
+                    elif fault == "wrong":
+                        k.question = ("act.emcon.on.ask", None)
+                    else:
+                        k.emcon = False
+                return r
+            k.do = do
+            with self.assertRaises(aw.DriverError, msg=fault):
+                el.KioskWalks(k, SVC).emcon(False)
+            self.assertNotIn("y", k.pressed)
 
     def test_routing_on_with_no_grant_is_turned_off_then_granted(self):
         k = SettingsKiosk(routing=True)
@@ -307,7 +358,8 @@ class StationCheck(unittest.TestCase):
         st = Station("gangleri")
         rc, lines, w = check(st)
         self.assertEqual(rc, 0, "\n".join(lines))
-        self.assertEqual(w.done, ["bbs", "routing", "ale", "emcon on", "emcon off"])
+        self.assertEqual(w.done, ["bbs", "routing", "ale", "emcon on", "emcon off", "settings True", "settings False"])
+        self.assertEqual(st.asked.count("ale_call_prepare"), 1)
         text = "\n".join(lines)
         self.assertIn("PASS gangleri: EMCON on revoked every grant: none in the core, at the station controller or at "
                       "gale-key (machine mode, auto-QSL, routing, ALE answers were on)", text)
@@ -321,8 +373,20 @@ class StationCheck(unittest.TestCase):
         st = Station("har", head=True)
         rc, lines, w = check(st)
         self.assertEqual(rc, 0, "\n".join(lines))
-        self.assertEqual(w.done, ["bbs", "ale", "emcon on", "emcon off"])
+        self.assertEqual(w.done, ["bbs", "ale", "emcon on", "emcon off", "settings True", "settings False"])
+        self.assertEqual(st.asked.count("ale_call_prepare"), 1)
         self.assertIn("har: routing not granted here", "\n".join(lines))
+
+    def test_refusal_must_be_for_emcon_and_nothing_may_key(self):
+        for change in ({"reply": {"ok": True}}, {"reply": {"ok": False, "error": "busy"}},
+                       {"reply": {"ok": False, "error": "EMCON cannot be checked"}},
+                       {"used": 4}, {"used": None}, {"keyed": True}, {"keyed": None}):
+            st = Station("gangleri")
+            vars(st).update(change)
+            rc, lines, _ = check(st)
+            self.assertEqual(rc, 1, change)
+            self.assertIn("PASS gangleri: restored", "\n".join(lines))
+            self.assertFalse(st.emcon)
 
     def test_a_controller_that_keeps_a_grant_through_emcon_fails_and_is_still_restored(self):
         st = Station("har", head=True, ctl_keeps=("ale",))
@@ -362,6 +426,23 @@ class StationCheck(unittest.TestCase):
         self.assertEqual((st.core, st.ctl, st.gk), (set(), set(), set()))
         self.assertEqual(st.bbs, {"machine_mode": False, "ack": "off", "routing": False})
 
+    def test_f11_exit_must_leave_every_grant_off_before_settings(self):
+        st = Station("gangleri")
+        w = Walks(st)
+        original = w.emcon
+
+        def emcon(on):
+            said = original(on)
+            if not on:
+                st.grant("ale")
+            return said
+        w.emcon = emcon
+        rc, lines, _ = check(st, w)
+        self.assertEqual(rc, 1)
+        self.assertNotIn("settings True", w.done)
+        self.assertIn("FAIL gangleri: EMCON off:", "\n".join(lines))
+        self.assertIn("PASS gangleri: restored", "\n".join(lines))
+
     def test_a_failed_emcon_off_walk_still_leaves_emcon_off(self):
         st = Station("gangleri")
         rc, lines, _ = check(st, Walks(st, fail="emcon off"))
@@ -399,6 +480,7 @@ class Run(unittest.TestCase):
         seen = []
 
         def fake(io, service, out, gk=None, **_k):
+            self.assertNotEqual(_k["peer"], io.station)
             seen.append(io.station)
             return 0
         el.station_check = fake

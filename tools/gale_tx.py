@@ -60,8 +60,10 @@ HARRIS_TX = os.environ.get("GALE_M110A_TX", f"{LIB}/m110a-build/bin/m110a_tx")
 
 APPD_TX = os.environ.get("GALE_M110D_TX", f"{LIB}/rx-sched/bin/m110d_tx")
 APPC_TX = os.environ.get("GALE_APPC_TX", f"{LIB}/rx-sched/bin/appc_tx")
-APPC_MODE = re.compile(r"C(?:(?:3200|4800|6400|8000|9600)(?:US?|VS|S|M|L|VL)|12800US?)")
-APPD_MODE = re.compile(r"D(?:0[SML]|(?:[1-9]|1[0-3])[USML])")
+APPC_MODES = {f"C{rate}{il}" for rate in (3200, 4800, 6400, 8000, 9600)
+              for il in ("US", "VS", "S", "M", "L", "VL")} | {"C12800US"}
+APPD_MODES = {f"D{wid}{il}" for wid in range(14) for il in ("USML" if wid else "SML")}
+APPD_BANDWIDTH_KHZ = 3  # m110d_tx, third_party/m110-modem/src/m110d/appd_tables.h
 
 STANDARD = ("75S", "75L", "150S", "150L", "300S", "300L", "600S", "600L", "1200S", "1200L", "2400S", "2400L",
             "4800S")
@@ -201,10 +203,10 @@ def build(a):
             raise Refused("110D requires --mode or --wid and --interleaver, without --digital-voice")
         if not mode and wid is not None and il is not None:
             mode = f"D{wid}{il}"
-        if not APPD_MODE.fullmatch(mode):
+        if mode not in APPD_MODES:
             raise Refused("choose D<wid><U|S|M|L>, WID 0..13 (WID 0 has no U)")
     elif appc:
-        if voice or wid is not None or il is not None or not APPC_MODE.fullmatch(mode):
+        if voice or wid is not None or il is not None or (mode + "S" if mode.endswith("U") else mode) not in APPC_MODES:
             raise Refused("choose an Appendix C mode C<rate><US|VS|S|M|L|VL> (12800 only US)")
     elif not mode:
         raise Refused("--mode is required for --waveform 110a")

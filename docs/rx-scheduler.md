@@ -716,7 +716,12 @@ scanner's peaks. It cannot take the scanner's CPU:
 
 - **Live receive and recording** run in gale-rx.service at Nice=0. The station profile leaves
   this unit uncapped so a mover running at nice 19 cannot exhaust the live receiver's cgroup
-  budget. The installer still accepts an explicit `--unit-cpu-quota`.
+  budget. On Gangleri and Har, the station maps copy the unit from `deploy/units/` and T2
+  checks its rendered bytes. With `GALE_RX_BACKGROUND_UNITS=yes`, the mover runs in
+  `gale-rx-mover.service` at nice 19, I/O idle and a 50% CPU quota. The recorded decoder
+  keeps its separate user unit and limits. On these stations a local `decode-unit = none`
+  selects the default decode unit, and unavailable user units defer work without falling
+  back to a controller child.
   To verify this on a station, compare the health timeline over matching windows with the
   mover and decoder active. Record the changes in `nr_periods` and `nr_throttled` from the
   live unit's `cpu.stat` and check the live receive log for stalls in those windows.

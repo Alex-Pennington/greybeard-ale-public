@@ -183,7 +183,7 @@ def _lines_call(f, req):
 class CoreSteps:
     """The core's local API (core docs/api.md, "Steps"): steps, and a step session."""
 
-    def __init__(self, addr=DEFAULT_CORE_API, timeout=45.0, confirm_timeout=170.0):
+    def __init__(self, addr=DEFAULT_CORE_API, timeout=45.0, confirm_timeout=60.0):
         host, _, port = addr.rpartition(":")
         self.addr = (host or "127.0.0.1", int(port))
         self.timeout, self.confirm_timeout = timeout, confirm_timeout

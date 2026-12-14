@@ -29,6 +29,7 @@ import subprocess
 import time
 
 import rt_stand
+import mode_table
 
 SPEC = "e2e-roundtrip/services.spec.ts"
 CROSSING_TEST = "T1 services: a To line naming two services"
@@ -217,6 +218,9 @@ def run_case(stand, env, rundir, web, line, address_of):
         for s in r.get("steps") or []:
             check(s.get("ok") is True, f"{name[sv]} round trip: {s.get('name')}{': ' + s['note'] if s.get('note') else ''}",
                   s.get("error", ""))
+        if r.get("steps"):
+            error = next((s.get("error") or s["name"] for s in r["steps"] if not s.get("ok")), None)
+            mode_table.record("600S", a.k, code == 0 and r.get("ok") and r.get("id"), error or f"exit {code}")
         if not check(code == 0 and r.get("ok") is True and r.get("id"), f"A sends to B in {name[sv]}, B receipts it",
                      f"playwright exited {code} ({log})"):
             return None
@@ -277,7 +281,7 @@ def run_case(stand, env, rundir, web, line, address_of):
             why = set_services(x, x.s["services"])
             ok = why is None and wait(lambda x=x: parked_in(x, first)
                                       and x.ctl({"cmd": "status"})["ale"]["running"]
-                                      and (x.ctl({"cmd": "status"}).get("arq") or {}).get("ready"), 90)
+                                      and (x.ctl({"cmd": "status"}).get("arq") or {}).get("ready"))
             check(ok, f"station {x.k.upper()} works every service again: parked on the {name[first]} park, ale-link and "
                       "the 5066 node up", why or f"the controller did not come back to the {name[first]} park with ALE "
                       "and the node")

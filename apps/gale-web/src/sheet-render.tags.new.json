@@ -146,6 +146,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -377,7 +379,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -483,6 +485,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -597,7 +601,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -672,6 +676,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -755,7 +761,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -852,6 +858,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -957,7 +965,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -1033,6 +1041,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -1117,7 +1127,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -1180,6 +1190,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -1251,7 +1263,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -1305,6 +1317,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -1367,7 +1381,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -1427,6 +1441,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -1495,7 +1511,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -1578,6 +1594,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -1669,7 +1687,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -1763,6 +1781,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -1865,7 +1885,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -1973,6 +1993,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -2089,7 +2111,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -2169,6 +2191,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -2257,7 +2281,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -2322,6 +2346,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -2395,7 +2421,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -2461,6 +2487,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -2535,7 +2563,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -2635,6 +2663,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -2743,7 +2773,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -2811,6 +2841,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -2887,7 +2919,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -2978,6 +3010,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -3077,7 +3111,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -3152,6 +3186,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -3235,7 +3271,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -3309,6 +3345,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -3391,7 +3429,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -3457,6 +3495,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -3531,7 +3571,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -3642,6 +3682,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -3761,7 +3803,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -3877,6 +3919,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -4001,7 +4045,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -4129,6 +4173,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -4265,7 +4311,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -4371,6 +4417,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -4485,7 +4533,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -4603,6 +4651,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -4729,7 +4779,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -4877,6 +4927,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -5033,7 +5085,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -5156,6 +5208,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -5293,7 +5347,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -5476,6 +5530,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -5667,7 +5723,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -5757,6 +5813,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -5855,7 +5913,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -5966,6 +6024,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -6085,7 +6145,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -6196,6 +6256,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -6315,7 +6377,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -6404,6 +6466,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -6501,7 +6565,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -6592,6 +6656,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -6691,7 +6757,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -6743,6 +6809,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -6803,7 +6871,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -6902,6 +6970,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -7009,7 +7079,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -7050,6 +7120,8 @@
   "‹keys.fkeys.outbox.help›",
   "F10",
   "‹keys.fkeys.main.help›",
+  "F11",
+  "‹keys.fkeys.emcon.help›",
   "‹help-states-title›",
   "‹HELP-STATE.INCOMING.WORD›",
   "‹help-state.incoming›",
@@ -7118,6 +7190,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -7167,7 +7241,7 @@
   "F10",
   "‹keys.fkeys.main.help›",
   "F11",
-  "‹keys.fkeys.resends.help›",
+  "‹keys.fkeys.emcon.help›",
   "‹help-states-title›",
   "‹HELP-STATE.INCOMING.WORD›",
   "‹help-state.incoming›",
@@ -7283,7 +7357,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -7336,6 +7410,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -7397,7 +7473,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -7425,6 +7501,10 @@
   "‹guide-see.chip› id=START n=1",
   "‹guide-see.chip› id=TRAINING n=2",
   "‹guide-see.chip› id=EMCON n=3",
+  "f",
+  "‹keys.guide.nifog.label›",
+  "a",
+  "‹keys.guide.auxfog.label›",
   "n",
   "‹keys.guide.next.label›",
   "Esc",
@@ -7462,6 +7542,8 @@
   "‹keys.fkeys.layer-station.label›",
   "F10",
   "‹keys.fkeys.main.label›",
+  "F11",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ],
@@ -7490,6 +7572,10 @@
   "‹guide-see.chip› id=TRAINING n=2",
   "‹guide-see.chip› id=EMCON n=3",
   "‹guide-page-origin› origin=built in",
+  "f",
+  "‹keys.guide.nifog.label›",
+  "a",
+  "‹keys.guide.auxfog.label›",
   "n",
   "‹keys.guide.next.label›",
   "E",
@@ -7540,7 +7626,7 @@
   "F10",
   "‹keys.fkeys.main.label›",
   "F11",
-  "‹keys.fkeys.resends.label›",
+  "‹keys.fkeys.emcon.label›",
   "F12",
   "‹keys.fkeys.theme.label›"
  ]

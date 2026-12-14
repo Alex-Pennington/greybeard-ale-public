@@ -316,7 +316,10 @@ class Base(Reaped):
         super().setUp()  # Reaped: every process under this test's Fake is stopped after it
         self.f = Fake()
         self.sd = None
-        self.api, self.web = free_port(), free_port()
+        # Keep the API port bound so the kernel cannot pick it again for the web port.
+        with socket.socket() as api:
+            api.bind(("127.0.0.1", 0))
+            self.api, self.web = api.getsockname()[1], free_port()
 
     def tearDown(self):
         if self.sd:

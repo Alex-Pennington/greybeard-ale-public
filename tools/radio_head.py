@@ -20,8 +20,8 @@ stations/draws-pi/README.md):
                        send keeps both runs.
 
 The controller orders; only the Pi writes to the radio. This module never writes CAT, never
-keys, and never reads or plays the radio's audio. The one exception is read_eeprom (issue #116):
-the Read EEPROM frame (BB), which writes nothing to the radio, sent through rigctld on the Pi. Receive is the unit's RTP stream, played into
+keys, and never reads or plays the radio's audio. Read EEPROM (BB) and the TX meter (F7, BD)
+go through rigctld on the Pi. Receive is the unit's RTP stream, played into
 this host's Draws857 loopback, which gale-rx records like any card.
 
   import radio_head
@@ -217,7 +217,7 @@ for a in addrs:
 # The unit's EEPROM write (issue #116, the set step; Alex 2026-12-03: "Read, and set by BC"): one pair, BC, at a
 # front-end address only. The same shape as the read: one \send_raw to rigctld on the Pi, under the transmit lock,
 # the frame built there with the literal BC from four hex bytes on standard input (ADDR D1 D2). The Pi checks
-# again, so a caller that is wrong writes nothing: the address must be NB (006A), AGC on (00A8) or a band record's
+# again, so a caller that is wrong writes nothing: the address must be NB (006A), DIG GAIN (007C pair), AGC on (00A8) or a band record's
 # IPO/ATT byte of VFO A or B (radio_drivers.FRONTEND_MASKS, built here from the same figures), and no byte of the
 # frame is 08 (PTT on) or BE (the factory reset). The FT-857D answers a BC with one byte (0x00, measured on Har
 # 2026-12-09), so the frame is sent as \send_raw 1 and rigctld reads that byte: with \send_raw 0 it stays in the radio's
@@ -232,6 +232,8 @@ if len(w) != 3 or not (re.fullmatch(r"[0-9A-F]{4}", w[0]) and re.fullmatch(r"[0-
     sys.exit(2)
 a, d1, d2 = int(w[0], 16), int(w[1], 16), int(w[2], 16)
 ok = {0x006A, 0x00A8}
+if a == 0x007C and d2 & 0x7F <= 100:
+    ok.add(a)
 for base in (0x00BA, 0x027A):
     for i in range(16):
         ok.add(base + 28 * i + 2)
@@ -359,6 +361,37 @@ print("MODE %s" % field(ask("+\\get_mode\n"), "Mode", r"[A-Z]{1,8}"), flush=True
 '''
 
 
+# rigctld owns the only CAT port. Unlike EEPROM reads these two fixed reads must
+# run while draws-txwav holds the transmit lock. No arbitrary frames on stdin.
+TX_METER_PI_PROG = r'''
+import re, socket, sys, time
+def ask(cmd):
+    with socket.create_connection(("127.0.0.1", 4532), timeout=1) as s:
+        s.sendall((cmd + "\n").encode())
+        s.shutdown(socket.SHUT_WR)
+        return s.makefile("rb").read(65536).decode("ascii").strip()
+if sys.stdin.read() == "model":
+    caps = ask("+\\dump_caps").splitlines()
+    if "RPRT 0" in caps:
+        for line in caps:
+            k, _, v = line.partition(":")
+            if k.strip() == "Model name":
+                print(v.strip())
+    sys.exit()
+def read(n, frame):
+    line = ask("\\send_raw %d %s" % (n, frame))
+    w = line.split()
+    if len(w) != n or not all(re.fullmatch(r"0x[0-9a-fA-F]{2}", x) for x in w):
+        sys.exit(1)
+    return bytes(int(x, 16) for x in w)
+status = read(1, "STATUS_FRAME")
+print(status.hex())
+if not status[0] & 0x80:
+    print(read(2, "METER_FRAME").hex())
+print(time.time_ns())
+'''
+
+
 def parse_send_raw(out):
     """rigctld's answer to one \\send_raw 2 (bytes), as (b1, b2): the byte at the address and the
     next one. b2 is None when it cannot be known. Raises CatError for an error or no answer.
@@ -450,7 +483,8 @@ class Outcome:
     draws-send was started and when it ended, None when it was not run. tx: draws-txwav's tx line
     as parse_tx reads it, or None."""
 
-    def __init__(self, keyed, code, why, dry=False, dry_sha=None, started=None, ended=None, tx=None):
+    def __init__(self, keyed, code, why, dry=False, dry_sha=None, started=None, ended=None, tx=None, copy_end=None):
+        self.copy_end = copy_end
         self.keyed, self.code, self.why, self.dry, self.dry_sha = keyed, code, why, dry, dry_sha
         self.started, self.ended, self.tx = started, ended, tx
         self.held = False  # set by the caller: the order rode the held-open connection's settings
@@ -743,6 +777,7 @@ class DrawsUnit:
         rigctld's answer cannot give it (parse_send_raw). Read only. Raises Refused for an address
         this check or the Pi refuses (nothing sent), CatError when the read failed or a
         transmission held the lock."""
+        self._dig_pair = None
         if not isinstance(addrs, (list, tuple)) or not 1 <= len(addrs) <= EEPROM_READ_MAX:
             raise Refused(f"read EEPROM: 1 to {EEPROM_READ_MAX} addresses")
         for a in addrs:
@@ -782,10 +817,11 @@ class DrawsUnit:
         missing = [a for a in addrs if a not in got]
         if missing:
             raise CatError(f"the unit's EEPROM read gave no answer for {missing[0]:04X}")
+        self._dig_pair = got.get(radio_drivers.DIG_PAIR)
         return got
 
     def _pi_run(self, prog, stdin, what):
-        """One program on the Pi over the unit's ssh, under the Pi's transmit lock: its stdout, or CatError
+        """One program on the Pi over the unit's ssh (TX meter alone runs during TX): its stdout, or CatError
         (the lock held, ssh failed, a timeout) or Refused (the Pi's own check refused: nothing was sent)."""
         if not os.access(self.upstream_env, os.R_OK):
             raise CatError("the 857Draws unit's settings file (upstream.env) cannot be read")
@@ -812,6 +848,8 @@ class DrawsUnit:
         to the next byte, through rigctld on the Pi (EEPROM_WRITE_PI_PROG). Refused here for any other address
         (nothing sent), and again on the Pi. The radio's one-byte acknowledgement is read; the caller reads the pair back."""
         radio_drivers.frame_write_eeprom(addr, d1, d2)  # the allow-list's own check, and BE
+        if addr == radio_drivers.DIG_PAIR:
+            radio_drivers.check_dig_write(self, d1, d2)
         if 0x08 in (addr >> 8, addr & 0xFF, d1, d2) or 0xBE in (addr >> 8, addr & 0xFF, d1, d2):
             raise Refused("write EEPROM: a frame holding byte 08 or BE is never sent")
         out = self._pi_run(EEPROM_WRITE_PI_PROG, f"{addr:04X} {d1:02X} {d2:02X}\n", "EEPROM write")
@@ -825,6 +863,54 @@ class DrawsUnit:
             # no acknowledgement byte was read: one may still come, and the next read would be one byte off
             raise CatError("the unit's EEPROM write got no acknowledgement byte from the radio")
         return out.strip()
+
+    meter_model_ok = False
+
+    @property
+    def offers_tx_meter(self):
+        return self.meter_model_ok and self.hold_refusal() is None and os.access(self.upstream_env, os.R_OK)
+
+    def check_tx_meter(self):
+        """Check the held path and rigctld's model. Return the refusal for the controller's log."""
+        self.meter_model_ok = False
+        why = self.hold_refusal()
+        if why:
+            return why
+        try:
+            model = self._pi_run(TX_METER_PI_PROG, "model", "TX meter model").strip()
+        except (CatError, Refused) as e:
+            return str(e)
+        if not re.fullmatch(r"FT-8[59]7D?", model):
+            return "rigctld did not identify an FT-857 or FT-897"
+        self.meter_model_ok = True
+        return None
+
+    def read_tx_meter(self):
+        """F7, then BD only while keyed, in one held SSH order."""
+        if not self.offers_tx_meter:
+            raise Refused("no held FT-857/897 TX meter")
+        prog = TX_METER_PI_PROG
+        for name, frame in (("STATUS_FRAME", radio_drivers.FRAME_READ_TX_STATUS),
+                            ("METER_FRAME", radio_drivers.FRAME_READ_TX_METER)):
+            checked = radio_drivers.yaesu5_check_frame(radio_drivers.guard(frame), set(), tx_meter=True)
+            prog = prog.replace(name, ":".join(f"0x{b:02X}" for b in checked))
+        try:
+            raw = self._pi_run(prog, "", "TX meter read").split()
+        except (CatError, Refused):
+            self.meter_model_ok = False
+            raise
+        if len(raw) < 2 or not re.fullmatch("[0-9]{19}", raw[-1]) or not re.fullmatch("[0-9a-f]{2}", raw[0]):
+            raise CatError("invalid TX status")
+        sample_at = int(raw.pop()) / 1e9
+        row = dict(radio_drivers.decode_tx_status(int(raw[0], 16)), pwr=None, alc=None, swr=None, mod=None,
+                   hex=" ".join(raw), sample_at=sample_at)
+        if row["ptt_tx"]:
+            if len(raw) != 2 or not re.fullmatch("[0-9a-f]{4}", raw[1]):
+                raise CatError("invalid TX meter")
+            row.update(radio_drivers.decode_tx_meter(*bytes.fromhex(raw[1])))
+        elif len(raw) != 1:
+            raise CatError("unexpected TX meter while receiving")
+        return row
 
     def read_smeter(self):
         """One raw Read RX Status (E7) of the unit's radio: the S-meter, bits 3-0 (the same byte gale-rx reads on
@@ -918,6 +1004,9 @@ class DrawsUnit:
                                dry=True, **when)
             return Outcome(False, 0, "dry run (draws-dry-run = yes): draws-send printed its orders and keyed nothing",
                            dry=True, dry_sha=_dry_sha(p.stdout), **when)
+        mark = re.search(r"^draws-copy-end (\d{10}\.\d{6})$", p.stderr or "", re.MULTILINE)
+        if mark and started <= float(mark[1]) <= when["ended"]:
+            when["copy_end"] = float(mark[1])
         tx = parse_tx(p.stdout)
         if p.returncode == SEND_KEYED:
             return Outcome(True, 0, "", tx=tx, **when)

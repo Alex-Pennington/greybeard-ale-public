@@ -18,6 +18,8 @@ import { goTo, row, screenId, sel, text, until, yes, type CallLog, type Station,
 import { literal, pattern, words } from './sheet';
 
 export interface RoundTripOptions {
+  /** T3 only: snapshot the sender before queuing and once its row went out. */
+  mark?: (sender: Station) => unknown;
   /** Where captures go. */
   dir: string;
   /** How A sends: through its screen (COMPOSE, Ctrl+Enter, y), or the line API. */
@@ -28,6 +30,8 @@ export interface RoundTripOptions {
   arqDataOnly?: boolean;
   /** Fixed-mode ARQ airtime relative to 600S, supplied by ale_leg. */
   arqAirFactor?: number;
+  /** CAS-1 precedes the first data transfer on a new physical link. */
+  arqSetupMs?: number;
   arqLinkGone?: boolean;
   sisDelivery?: boolean;
   nonArq?: boolean;
@@ -45,6 +49,10 @@ export interface RoundTripOptions {
 }
 
 export interface StepResult {
+  before?: unknown;
+  after?: unknown;
+  start_ms?: number;
+  end_ms?: number;
   name: string;
   ok: boolean;
   ms: number;
@@ -434,14 +442,21 @@ export async function roundTrip(a: Station, b: Station, o: RoundTripOptions, cal
   };
 
   for (const [n, name] of STEPS.entries()) {
+    const sender = name === 'A sends to B' ? a : name === 'B sends the receipt' ? b : null;
+    const before = sender && o.mark ? o.mark(sender) : null;
     const t0 = Date.now();
     try {
       if (o.breakAt === name) throw new Error(`made to fail on purpose (breakAt "${name}"): the self-check that a failure leaves captures`);
       const note = await body[name]();
-      steps.push({ name, ok: true, ms: Date.now() - t0, ...(note ? { note } : {}) });
+      const ms = Date.now() - t0;
+      const sent = name === "A's outbox follows the core" ? a : name === "B's core has the receipt out" ? b : null;
+      steps.push({ name, ok: true, ms, ...(note ? { note } : {}),
+        ...(sender && o.mark ? { before, start_ms: t0 } : {}),
+        ...(sent && o.mark ? { after: o.mark(sent) } : {}) });
     } catch (e) {
+      const end = Date.now();
       const captures = await captureBoth(a, b, join(o.dir, `${String(n + 1).padStart(2, '0')}-failed`));
-      steps.push({ name, ok: false, ms: Date.now() - t0, error: e instanceof Error ? e.message : String(e), captures });
+      steps.push({ name, ok: false, ms: Date.now() - t0, ...(o.mark ? { end_ms: end } : {}), error: e instanceof Error ? e.message : String(e), captures });
       break;
     }
   }
@@ -623,6 +638,9 @@ export async function arqTrip(a: Station, b: Station, o: RoundTripOptions): Prom
   const factor = o.arqAirFactor ?? 1;
   if (!Number.isSafeInteger(factor) || factor < 1) throw new Error("invalid ARQ airtime factor");
   const air = W * factor;
+  const setup = o.arqSetupMs ?? 0;
+  if (!Number.isSafeInteger(setup) || setup < 0 || setup > CAP_MS) throw new Error("invalid ARQ setup wait");
+  const inboxWait = setup + air;
   const final = (who: Station) => (m: Msg | undefined) => failFast(who.name, m);
   const body: Record<(typeof ARQ_STEPS)[number], () => Promise<string | void>> = {
     'both stations up': async () => {
@@ -643,9 +661,9 @@ export async function arqTrip(a: Station, b: Station, o: RoundTripOptions): Prom
       await goTo(b.ui, 'MSG-INBOX');
       const got = await until(`${b.name}: the core has ${id} in`, async () => {
         const incoming = await listRow(b, 'in', id!);
-        if (!incoming && air > W) final(a)(await withReason(a, await listRow(a, 'out', id!)));
+        if (!incoming && inboxWait > W) final(a)(await withReason(a, await listRow(a, 'out', id!)));
         return incoming;
-      }, air);
+      }, inboxWait);
       await until(`${b.name}: MSG-INBOX row ${id} shows the core's state`, async () => (await row(b.ui, 'MSG-INBOX', id!))?.state === rowState(got), W, () => row(b.ui, 'MSG-INBOX', id!));
       return `data-state ${rowState(got)}`;
     },

@@ -15,15 +15,17 @@ A miss counts as link quality only with both of these, read from the stations (n
       no decode at all.
 A burst the receiver's own check decoder decoded otherwise on the same audio counts as nothing decodable: two
 decoders disagreeing on one recording is noise on the air, not a wrong send (choice 6 run 20261211T094419Z).
-A refusal, a send that did not key, a decode with the wrong bytes that its check agreed with or did not read (a burst
-delivered for every send), a crash or a screen step failing is not link quality: judge() returns None and the step
-fails.
+For a payload-mode timeout, a burst in that mode with EOM and a different SHA-256 from the sent DEC id also
+counts as a miss. A silent single send needs bursts of the same waveform on both sides in one decoder run.
+A matching decode with a missing core row, a refusal, a send that did not key, a crash or a
+screen step failing still fails.
 
 Use: w = Watch(sender, receiver); w.begin() before the send; after a miss, w.judge(what, expected=N) gives the
 line to print (line()) or None. Station reads go through Probe, which the tests replace.
 """
 import json
 import os
+import re
 import socket
 import subprocess
 import time
@@ -49,12 +51,14 @@ def lines_in(text):
 
 
 # The station side: one python3 -I script, run on the station (locally when this host is that station). It reads only:
+#   versions      -> the two commits from the current deploy manifest
 #   mark          -> {"t", "key_used", "payloads", "orders", "ale_called", "ale_levels"}: gale-key's key count, the 857Draws
 #                    unit's orders, the called-side ALE outcomes and the ALE frames measured (the controller's status)
+#   arq T0 T1     -> live-burst and arq-withheld records in the exchange
 #   window T0 T1  -> {"bursts", "carriers", "gate"}: the live decoder's events in [T0, T1] and the modem's
-#                    quality-gate lines for the rejected bursts
+#                    quality-gate lines for the rejected bursts, plus an optional zero-byte gale-rx live_miss
 STATION_PY = r'''
-import glob, json, os, socket, sys, time
+import datetime, glob, json, os, socket, sys, time
 mode = sys.argv[1]
 home = os.path.expanduser("~/greybeard-ale")
 
@@ -81,6 +85,13 @@ def tail(path, n):
         f.seek(max(0, size - n))
         return f.read().decode("utf-8", "replace").splitlines()
 
+if mode == "versions":
+    with open("/var/lib/greybeard-ale/deploy-manifest.json") as f:
+        checkouts = json.load(f)["checkouts"]
+    print(json.dumps({"ale": checkouts["greybeard-ale"]["commit"],
+                      "core": checkouts["phoenix_nest_mars"]["commit"]}))
+    sys.exit(0)
+
 if mode == "mark":
     st = ctl_status()
     cap = st.get("key_cap") if isinstance(st.get("key_cap"), dict) else {}
@@ -103,15 +114,29 @@ if mode == "mark":
     sys.exit(0)
 
 t0, t1 = float(sys.argv[2]), float(sys.argv[3])
-paths = glob.glob(os.path.join(home, "local", "live-110a", "*", "events.jsonl"))
-if not paths:
-    print(json.dumps({"bursts": None, "carriers": None, "gate": {}}))
+rx_log = os.path.expanduser("~/.local/share/greybeard-ale/private/rx-sched/gale-rx.log")
+if mode == "arq":
+    events = []
+    for ln in tail(rx_log, 1 << 20):
+        try:
+            e = json.loads(ln)
+            if e.get("event") not in ("live-burst", "arq-withheld"):
+                continue
+            at = datetime.datetime.fromisoformat(e["t"].replace("Z", "+00:00")).timestamp()
+        except (ValueError, KeyError, AttributeError):
+            continue
+        if t0 <= at <= t1:
+            events.append(dict(at=at, **{k: e.get(k) for k in ("event", "t", "ok", "to", "why", "bytes")}))
+    print(json.dumps(events))
     sys.exit(0)
-d = os.path.dirname(paths[0])
+
+paths = glob.glob(os.path.join(home, "local", "live-110a", "*", "events.jsonl"))
+d = os.path.dirname(paths[0]) if paths else None
 bursts, carriers, checks = [], 0, {}
 pending = {}
+before, after = {}, {}
 refused = "live modem did not verify the burst ("
-for ln in tail(paths[0], 3 << 20):
+for ln in tail(paths[0], 3 << 20) if paths else ():
     try:
         e = json.loads(ln)
     except ValueError:
@@ -119,13 +144,36 @@ for ln in tail(paths[0], 3 << 20):
     w = e.get("wall")
     if e.get("event") == "check" and isinstance(w, (int, float)) and "other bytes" in str(e.get("why") or ""):
         checks.setdefault(e.get("burst"), []).append((w, str(e.get("why"))[:200]))
-    if not isinstance(w, (int, float)) or not t0 <= w <= t1:
+    if not isinstance(w, (int, float)):
+        continue
+    if e.get("event") in ("start", "stop"):
+        if w <= t1:
+            before.clear()
+        elif before:
+            # Never pair the earlier decoder with a later instance.
+            before = {k: v for k, v in before.items() if k in after}
+    # A burst belongs to the send at carrier onset. Keep its completion wall for the later check.
+    at = w
+    if e.get("event") == "burst":
+        at = next((e[k] for k in ("carrier_wall", "carrier_sample_utc") if type(e.get(k)) in (int, float)), w)
+        pending.pop(e.get("burst"), None)
+        wave = e.get("waveform")
+        if (isinstance(wave, str) and type(e.get("burst")) is int and isinstance(e.get("mode"), str)
+                and e["mode"].isalnum() and not e["mode"].isdigit()):
+            neighbour = [at, e["burst"], e["mode"]]
+            if at < t0:
+                before[wave] = neighbour
+            elif at > t1 and wave in before:
+                after.setdefault(wave, neighbour)
+    # A feed verdict follows its pending burst even when decoding finished after t1.
+    if e.get("event") != "feed" and not t0 <= at <= t1:
         continue
     if e.get("event") == "carrier":
         carriers += 1
     elif e.get("event") == "burst":
-        bursts.append({"burst": e.get("burst"), "rate": e.get("rate"), "bytes": e.get("bytes"),
-                       "waveform": e.get("waveform"), "verdict": e.get("modem_verdict"), "wall": w})
+        bursts.append({"burst": e.get("burst"), "rate": e.get("rate"), "bytes": e.get("bytes"), "mode": e.get("mode"),
+                       "eom": e.get("eom"), "sha256": e.get("sha256"),
+                       "waveform": e.get("waveform"), "ok": e.get("ok"), "verdict": e.get("modem_verdict"), "wall": w})
         pending[e.get("burst")] = bursts[-1]
     elif e.get("event") == "feed":
         b = pending.pop(e.get("burst"), None)
@@ -133,6 +181,9 @@ for ln in tail(paths[0], 3 << 20):
         # Only a modem verification refusal is evidence of a miss, never a feed error.
         if b and e.get("ok") is False and why.startswith(refused) and why.endswith(")"):
             b["verdict"] = why[len(refused):-1]
+            b["ok"] = False
+        elif b and e.get("ok") is False and why == "the burst carries no bytes":
+            b["ok"] = False
 # The receiver's check decoder, run on the same audio a little later, decoded other bytes than the live decoder
 # delivered: noise on the air (a wrong send would decode the same wrong bytes twice). Its burst, within 60 s after.
 for b in bursts:
@@ -147,7 +198,40 @@ if need:
                     gate[str(n)] = ln.split("rx: ", 1)[-1][:240]
     except OSError:
         pass
-print(json.dumps({"bursts": bursts, "carriers": carriers, "gate": gate}))
+win = {"bursts": bursts if paths else None, "carriers": carriers if paths else None, "gate": gate}
+if before and not bursts and not carriers:
+    win.update(before=before, after=after)
+# gale-rx logs the result separately. A socket or core refusal also says ok=False.
+if not bursts or need:
+    try:
+        for ln in reversed(tail(rx_log, 1 << 20)):
+            try:
+                e = json.loads(ln)
+                if not isinstance(e, dict) or e.get("event") != "live-burst":
+                    continue
+                at = datetime.datetime.fromisoformat(e["t"].replace("Z", "+00:00")).timestamp()
+            except (ValueError, KeyError, AttributeError):
+                continue
+            if not t0 <= at <= t1 or (d and e.get("radio") != os.path.basename(d)):
+                continue
+            win.pop("before", None)
+            win.pop("after", None)
+            if e.get("ok") is not False:
+                continue
+            n = e.get("burst")
+            if type(n) is not int or e.get("bytes") != 0 or e.get("why") not in (
+                    "the burst carries no bytes", refused + "decode-failed)", refused + "quality-rejected)"):
+                continue
+            if n in need:
+                for b in bursts:
+                    if b["burst"] == n and not b["bytes"]:
+                        b["ok"] = False
+                break
+            win["live_miss"] = {"burst": n, "waveform": e.get("waveform"), "ok": False, "bytes": 0}
+            break
+    except OSError:
+        pass
+print(json.dumps(win))
 '''
 
 
@@ -173,6 +257,9 @@ class Probe:
 
     def mark(self, station):
         return run_on(station, "mark", run=self.run)
+
+    def arq_events(self, station, t0, t1):
+        return run_on(station, "arq", t0, t1, run=self.run)
 
     def window(self, station, t0, t1):
         return run_on(station, "window", f"{t0:.3f}", f"{t1:.3f}", run=self.run)
@@ -214,7 +301,12 @@ def _heard(win, expected):
             waveform = b.get("waveform") or "110A"
             if waveform == "110B-AppC":
                 waveform = "App C"
-            label = f"its {waveform} decoder logged burst {b.get('burst')} ({b.get('rate')} bps)"
+            label = f"its {waveform} decoder logged burst {b.get('burst')}"
+            if b.get("rate") is not None:
+                label += f" ({b['rate']} bps)"
+            if b.get("ok") is False and b.get("bytes") in (None, 0):
+                parts.append(f"{label} ok=False, no bytes")
+                continue
             if isinstance(b.get("bytes"), int) and b["bytes"] > 0:
                 if b.get("verdict") not in (None, "accepted"):
                     why = "no EOM" if b["verdict"] == "no-eom" else b["verdict"]
@@ -246,11 +338,30 @@ def _ale_heard(before, after, since):
     return "its ALE controller measured no frame and logged no call"
 
 
+def payload_waveform(mode):
+    return "110B-AppC" if mode.startswith("C") else "110D" if mode.startswith("D") else "110A"
+
+
+def silent_payload(win, sender, receiver, what, keyed, mode, run_start=0):
+    """Require an empty, readable window bracketed by the same live decoder."""
+    wave = payload_waveform(mode)
+    if not win or win.get("bursts") != [] or win.get("carriers") or win.get("live_miss"):
+        return None
+    left = win.get("before", {}).get(wave)
+    right = win.get("after", {}).get(wave)
+    if not left or left[0] < run_start or not right or right[1] <= left[1]:
+        return None
+    return line(f"{sender} to {receiver}", what,
+                f"{sender} keyed ({keyed}); {receiver}: its {wave} decoder logged no burst in the send window "
+                f"between burst {left[1]} ({left[2]}) and burst {right[1]} ({right[2]})")
+
+
 class Watch:
     """One send's window: begin() before the sender keys, judge() after the step missed."""
 
-    def __init__(self, sender, receiver, probe=None, clock=time.time):
+    def __init__(self, sender, receiver, probe=None, clock=time.time, matrix_start=None):
         self.sender, self.receiver, self.probe, self.clock = sender, receiver, probe or Probe(), clock
+        self.matrix_start, self.pending = matrix_start, None
         self.t0 = self.s0 = self.r0 = None
 
     def begin(self):
@@ -259,23 +370,127 @@ class Watch:
         self.r0 = self.probe.mark(self.receiver)
         return self
 
-    def judge(self, what, expected=1, kind="110a", t1=None, payload=None):
+    def judge_clip(self, what, payload, sent_ms, end_ms):
+        """(line, failure reason) for one clip in a multi-send walk. Counts and PTT span other clips."""
+        if not (type(sent_ms) is int and type(end_ms) is int and 0 < sent_ms < end_ms):
+            return None, "missing send window"
+        after = self.probe.mark(self.sender)
+        old = (self.s0 or {}).get("payloads")
+        new = (after or {}).get("payloads")
+        if not (payload and isinstance(old, dict) and payload not in old
+                and isinstance(new, dict) and new.get(payload) == "keyed"):
+            return None, f"no proof {self.sender} keyed this clip (DEC-{payload})"
+        win = self.probe.window(self.receiver, sent_ms / 1000 - SLACK_BEFORE_S, end_ms / 1000)
+        delivered, heard = _heard(win, 1)
+        if delivered is None:
+            return None, f"missing decoder evidence from {self.receiver}"
+        if delivered:
+            return None, f"{self.receiver} delivered {delivered} burst(s) in this send's window"
+        return line(f"{self.sender} to {self.receiver}", what,
+                    f"{self.sender} keyed (the controller recorded DEC-{payload} keyed); {self.receiver}: {heard}"), None
+
+    def judge(self, what, expected=1, kind="110a", t1=None, payload=None, reasons=None, mode=None, row_missing=True):
         """The link quality line for a miss, or None (the step fails). expected: the sends of this window the receiver
         should have delivered (bursts, or ALE words for kind "ale")."""
+        def unproved(reason):
+            if reasons is not None:
+                reasons.append(reason)
+            return None
+
         if self.t0 is None:
-            return None
+            return unproved("missing link quality window")
         t1 = self.clock() if t1 is None else t1
-        keyed = _keyed(self.s0, self.probe.mark(self.sender), payload)
+        sender_mark = self.probe.mark(self.sender)
+        keyed = _keyed(self.s0, sender_mark, payload)
         if keyed is None:
-            return None
+            return unproved(f"no proof {self.sender} keyed")
         pair = f"{self.sender} to {self.receiver}"
         if kind == "ale":
             heard = _ale_heard(self.r0, self.probe.mark(self.receiver), self.t0 - SLACK_BEFORE_S)
             if heard is None:
-                return None
+                return unproved(f"no proof of a missed ALE call at {self.receiver}")
         else:
             win = self.probe.window(self.receiver, self.t0 - SLACK_BEFORE_S, t1 + SLACK_AFTER_S)
+            if kind == "payload" and isinstance(win, dict):
+                bursts = win.get("bursts") or []
+                miss = win.get("live_miss")
+                if miss and not bursts:
+                    bursts = [miss]
+                left = win.get("before", {}).get(payload_waveform(mode)) if mode else None
+                # A count rise cannot override a refusal for this particular DEC id.
+                results = sender_mark.get("payloads") or {}
+                if (expected == 1 and row_missing and payload and results.get(payload, "keyed") == "keyed"
+                        and left and left[0] >= (self.matrix_start or 0)
+                        and win.get("bursts") == [] and not miss and not win.get("carriers")):
+                    proof = dict(sender=self.sender, receiver=self.receiver, what=what, keyed=keyed,
+                                 mode=mode, run_start=self.matrix_start or 0)
+                    verdict = silent_payload(win, **proof)
+                    if verdict:
+                        return verdict
+                    # The matrix runs the next mode only after this leg returns. Freeze the
+                    # sender evidence now so later keys cannot prove this send.
+                    if self.matrix_start is not None:
+                        self.pending = dict(proof, start=self.t0 - SLACK_BEFORE_S, end=t1 + SLACK_AFTER_S)
+                if len(bursts) < expected:
+                    return unproved(f"{self.receiver} logged fewer bursts than the payloads sent")
+                # The window spans earlier modes. A matching decode rules out a link miss even
+                # if another burst in this mode was corrupt.
+                if mode and payload:
+                    mismatch = None
+                    for b in bursts:
+                        sha = b.get("sha256")
+                        if (b.get("mode") != mode or b.get("eom") is not True
+                                or type(b.get("bytes")) is not int or b["bytes"] <= 0
+                                or not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha)):
+                            continue
+                        if sha[:12] == payload:
+                            return unproved(f"{self.receiver} decoded DEC-{payload}")
+                        label = f"its {b.get('waveform') or '110A'} decoder logged burst {b.get('burst')}"
+                        if b.get("rate") is not None:
+                            label += f" ({b['rate']} bps)"
+                        mismatch = f"{label} decoded {b['bytes']} bytes with EOM, sha256 {sha[:12]}, sent {payload}"
+                    if mismatch:
+                        return line(pair, what, f"{self.sender} keyed ({keyed}); {self.receiver}: {mismatch}")
+                win = dict(win, bursts=bursts)
             delivered, heard = _heard(win, expected)
+            if delivered is None:
+                return unproved(f"missing decoder evidence from {self.receiver}")
             if heard is None:
-                return None
+                return unproved(f"{self.receiver} delivered {delivered} burst(s), expected {expected}")
         return line(pair, what, f"{self.sender} keyed ({keyed}); {self.receiver}: {heard}")
+
+
+def judge_send(sender, receiver, what, send, sent, end_ms, probe=None):
+    """One round-trip send, bracketed by sender marks. Require an actual burst in this window."""
+    start_ms = send.get("start_ms")
+    if not (type(start_ms) is int and type(end_ms) is int and 0 < start_ms < end_ms):
+        return None, "missing send window"
+    before, after = send.get("before"), sent.get("after")
+    # A key can age out of the rolling count. Only one new payload between these marks can identify the send.
+    old, new = (before or {}).get("payloads"), (after or {}).get("payloads")
+    added = new.keys() - old.keys() if isinstance(old, dict) and isinstance(new, dict) else set()
+    keyed = _keyed(before, after, added.pop() if len(added) == 1 else None)
+    if not keyed:
+        return None, f"no proof {sender} keyed this send"
+    return judge_keyed(sender, receiver, what, keyed, start_ms / 1000, end_ms / 1000, probe)
+
+
+def judge_keyed(sender, receiver, what, keyed, start, end, probe, mode=None):
+    """One proven key, requiring a logged burst in its own decoder window."""
+    win = (probe or Probe()).window(receiver, start, end)
+    delivered, heard = _heard(win, 1)
+    if delivered is None:
+        return None, f"missing decoder evidence from {receiver}"
+    if delivered:
+        return None, f"{receiver} delivered {delivered} burst(s) in this send's window"
+    if not win["bursts"]:
+        return None, f"{receiver} logged no burst in this send's window"
+    if mode and not any(b.get("mode") == mode and type(b.get("bytes")) is int for b in win["bursts"]):
+        return None, f"{receiver} logged no {mode} burst with a byte count in this send's window"
+    return line(f"{sender} to {receiver}", what, f"{sender} keyed ({keyed}); {receiver}: {heard}"), None
+
+
+if __name__ == "__main__":
+    # T3's Playwright walk takes the two marks while it owns the screens.
+    import sys
+    print(json.dumps(Probe().mark(sys.argv[1])))

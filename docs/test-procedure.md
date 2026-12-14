@@ -18,7 +18,11 @@ fetched. An untracked file does not count. A moved `.ai-rules` pointer (` M .ai-
 the menu runs nothing from it, and its commits stay in its own repository. A changed file inside `.ai-rules`
 is refused when the pointer has to move.
 
-Choice 6 is the whole test in one command: `--fresh` Gangleri, `--fresh` Har (section 1; each runs T2 on its own
+Choice 6 checks T0 and T1 before taking the station lock and reuses whole-tier passes from any worktree on saga
+for the exact clean commit. It runs missing tiers in order, T0 locally and T1 remotely with a local station-table
+check, so only T0 takes saga's test slot.
+
+Choice 6 then runs `--fresh` Gangleri, `--fresh` Har (section 1; each runs T2 on its own
 station), T2 on both stations (section 2), T3 (section 4), the ALE leg (section 4a), the station runs itself
 ("Choice 6: the station runs itself"), RLSU (docs/ale3g.md, "The choice 6 RLSU step") and the voice step (Alex,
 2026-12-04: "Run 5 and 6 first"). It stops at
@@ -684,16 +688,24 @@ Har:
 2. The kiosk grants each mode with its own y: machine mode and auto-QSL
    in BBS-SETUP, routing in BBS-ROUTES (o), and ALE answers in SETTINGS >
    STEPS > ALE ANSWER. Each must be held in the core's `status.keying`,
-   at the station controller (the core's `key_status` `station.grants`)
+   at the station controller (the core's `status.keying.grants`)
    and, where fitted, at gale-key's own status.
-3. SETTINGS e, then y to "Turn radio silence (EMCON) ON?". Within 30 s,
+3. Press F11 once on the station's own kiosk from the current screen
+   (#170). Within 30 s, `status.emcon` must read true and
    no grant may be left in the core, at the station controller or at
    gale-key. SETTINGS must read radio silence ON and ALE answers off, and
    BBS-SETUP's standing grants line must read none. The time it took is a
    MEASURED line.
-4. SETTINGS e, then y to "Turn radio silence (EMCON) OFF?". EMCON must
-   read off, and still no grant may be held anywhere: EMCON off grants
-   nothing back.
+   While EMCON is on, prepare one ALE call to the other station in the
+   run's service. Never confirm it. The core must refuse the prepare
+   because EMCON is on. Where fitted, gale-key must read unkeyed before
+   and after, with the same number of keys this hour.
+4. Press F11 again. The off question (`act.emcon.off.ask`) must appear
+   and `status.emcon` must still read true before answering y. After y,
+   `status.emcon` must read false and every grant must still be off in
+   the core, at the controller, at gale-key where fitted and on screen.
+   Then use SETTINGS e, y once to turn EMCON on and once to turn it off,
+   checking the SETTINGS line and `status.emcon` each time.
 5. Whatever happened, EMCON goes off, every mode goes off, and machine
    mode, Acknowledge and routing go back as step 1 read them, each read
    back. Anything not back fails the step.

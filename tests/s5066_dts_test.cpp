@@ -727,6 +727,55 @@ static void arq_slow_modes() {
     }
 }
 
+static void arq_75_ack_wait(bool drop = false) {
+    auto ca = cfg(0x101), cb = cfg(0x102);
+    ca.max_tx_ms = cb.max_tx_ms = 20000;
+    ca.ack_wait_ms = cb.ack_wait_ms = 9000;
+    ca.link_timeout_ms = cb.link_timeout_ms = 120000;
+    ca.rx_guard_ms = cb.rx_guard_ms = 1500;
+    Sim s(ca, cb, 0, 1, 75);
+    for (auto& node : s.n) node->set_fixed_tx_mode(75, true, s.t);
+    // Reproduce the measured key-end to ACK carrier, including both channel
+    // delays and the receiver guard. Only data incurred the long turnaround.
+    s.on_tx = [&](int i) {
+        s.turn_ms = i == 1 && s.n[0]->stats().data_new ? 9405 - 2 * s.delay_ms - cb.rx_guard_ms : 200;
+    };
+    const Bytes msg(600, 42);
+    const auto limit = s.t + a::Ms(480000);
+    s.n[0]->submit(cb.address, msg, true, true, limit);
+    if (drop) {
+        s.run_until([&] { return s.n[0]->stats().data_new >= 3; }, limit);
+        CHECK("75L two ACK bursts before FSN 2", s.n[1]->stats().ack_only == 2 * cb.ack_repeats);
+        auto sending_two = [&] {
+            if (s.air.empty() || s.air.back().from != 0 || s.air.back().frames.size() != 1) return false;
+            d::Status st;
+            auto dp = d::decode(s.air.back().frames.front().second, &st);
+            return dp && dp->type == d::DATA_ONLY && dp->fsn == 2;
+        };
+        CHECK("75L FSN 2 alone", sending_two());
+        if (!sending_two()) return;
+        auto& tx = s.air.back();
+        // Whole 75L key, including preamble and interleaver blocks. Lose
+        // its only D_PDU after carrier detection, like data3 at the gate.
+        const auto blocks = (tx.frames[0].second.size() * 8 + 32 + 144 + 359) / 360;
+        const auto end = tx.end = tx.start + a::Ms((1 + blocks) * 4800);
+        tx.frames.clear();
+        s.run_until([&] { return s.n[0]->stats().data_retx; }, limit);
+        const auto quiet = std::chrono::duration_cast<a::Ms>(s.t - end);
+        std::printf("  75L FSN 2 lost: %lld ms quiet before resend\n", (long long)quiet.count());
+        CHECK("75L no third ACK before retry", s.n[1]->stats().ack_only == 2 * cb.ack_repeats);
+        CHECK("75L quiet exceeds typical Twa", quiet > a::Ms(30000) && quiet < a::Ms(ca.link_timeout_ms));
+        CHECK("75L timed out once and resent 2", s.n[0]->stats().ack_timeouts == 1 && sending_two());
+        s.run_until([&] { return !s.done[0].empty(); }, limit);
+    } else {
+        s.run_until([&] { return !s.done[0].empty() || s.n[0]->stats().ack_timeouts; }, limit);
+        CHECK("75L no premature ACK timeout", s.n[0]->stats().ack_timeouts == 0);
+        CHECK("75L no resend", s.n[0]->stats().data_retx == 0);
+    }
+    CHECK("75L confirmed within the leg", s.t <= limit && s.done[0].size() == 1 && s.done[0][0].ok);
+    CHECK("75L delivered once", s.got[1].size() == 1 && s.got[1][0].cpdu == msg);
+}
+
 static void arq_in_order_and_window() {
     // 100 C_PDUs of 600 bytes (300 segments of 200) through a window of 16: the window fills
     // and drains, sequence numbers wrap past 255, and in-order delivery holds at 30% loss.
@@ -1425,6 +1474,8 @@ int main() {
     arq_transfer(0.1, 7);
     arq_transfer(0.3, 3);
     arq_slow_modes();
+    arq_75_ack_wait();
+    arq_75_ack_wait(true);
     arq_in_order_and_window();
     arq_both_ways();
     arq_ttl_and_dead_peer();

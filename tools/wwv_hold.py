@@ -37,7 +37,7 @@ WWV_DEFER_MINS = 30
 HOLD_TEXT = "WWV held off for one test run: tools/wwv_hold.py (choice 6); its release takes this file away\n"
 UNIT = "ale-scan.service"
 SCAN_STATE = "scan"
-WAIT_S = 90
+WAIT_S = 60
 
 
 def checkout_of_tool():
@@ -64,7 +64,7 @@ def scanner_state(sock_path):
 
 
 def restart(systemctl):
-    r = subprocess.run([*systemctl, "--user", "restart", UNIT], capture_output=True, text=True, timeout=120)
+    r = subprocess.run([*systemctl, "--user", "restart", UNIT], capture_output=True, text=True, timeout=60)
     return "" if r.returncode == 0 else (r.stderr.strip() or f"exit {r.returncode}")
 
 

@@ -249,14 +249,15 @@ Which keys ask a question (coordinator ruling on W1):
 
 ## The W2 screens
 
-All four are Station screens (spec section 8): F8 first, then the letter or the F-key.
+The four W2 screens require F8 first (spec section 8). F11 works in both layers.
 
 | Screen | Keys | Core calls |
 |---|---|---|
+| Every screen | `F11` enters radio silence (EMCON) immediately. To leave, press it again or use SETTINGS `e`, then confirm with `y`. | `emcon` |
 | Find a message (MSG-SEARCH), `s` `F6` | `/` the fields, Ctrl+Enter (or Enter in a field) search, Enter read, `n` new search | `search` |
 | What happened (MSG-ACTIVITY), `a` `F7` | Left/Right tabs, `/` events of, `c` clear view, Up/Down/PgUp/PgDn/Home/End scroll | `log` with `stream` and `after`, `activity_counters` |
 | Reports (MSG-REPORTS), `r` | `1` station log, `2` COMTRAFSTAT, `3` COMTRAFICSUM, `e` export, `/` the days, PgUp/PgDn | `report` |
-| Parts asked for again (RESENDS), `e` `F11` | Enter read, `s` send, `A` send all, `d` drop, `w` when, `g` read again | `parts_queue`, `parts_queue_send`, `parts_queue_drop`, `book_list`, `services_list` |
+| Parts asked for again (RESENDS), `e` | Enter read, `s` send, `A` send all, `d` drop, `w` when, `g` read again | `parts_queue`, `parts_queue_send`, `parts_queue_drop`, `book_list`, `services_list` |
 
 - **Search, Activity and Reports only read.** `calls.ts` `W2_READS` gives the reason each call
   writes nothing, checked against the core's source.

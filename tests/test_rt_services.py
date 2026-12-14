@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import sys
 import tempfile
 import unittest
@@ -151,6 +152,20 @@ class StandKeyCap(unittest.TestCase):
     def conf(path):
         with open(path, encoding="utf-8") as f:
             return dict(ln.split(" = ", 1) for ln in f.read().splitlines() if " = " in ln)
+
+    def test_deep_stand_keeps_only_sockets_in_runtime_directory(self):
+        with tempfile.TemporaryDirectory(prefix="d" * 70) as root:
+            a, b = rt_stand.STATIONS
+            st = rt_stand.Station(a, root, b, "core", root, root, None)
+            try:
+                self.assertTrue(st.p("bin").startswith(root + "/"))
+                self.assertFalse(st.run_dir.startswith(root + "/"))
+                for path in (st.ctl_sock, st.key_sock, *st.sis_socks.values()):
+                    with socket.socket(socket.AF_UNIX) as sock:
+                        sock.bind(path)
+            finally:
+                st.close()
+            self.assertFalse(os.path.exists(st.run_dir))
 
     def test_both_stations_write_key_per_hour_off(self):
         units = rt_stand.Units("captest", {}, os.environ.get("TMPDIR") or ".")

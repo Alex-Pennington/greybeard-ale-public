@@ -46,7 +46,12 @@ class WwvHold(unittest.TestCase):
                 with c:
                     c.recv(64)
                     c.sendall(json.dumps({"ok": True, "state": self.state}).encode() + b"\n")
-        threading.Thread(target=serve, daemon=True).start()
+        server = threading.Thread(target=serve, daemon=True)
+        server.start()
+        # Cleanups run in reverse order. Wake accept and finish serving before
+        # close lets the next test reuse this listener's file descriptor.
+        self.addCleanup(server.join)
+        self.addCleanup(srv.shutdown, socket.SHUT_RDWR)
 
     def write_sysctl(self, rc):
         with open(self.sysctl, "w") as fh:

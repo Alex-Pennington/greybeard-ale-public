@@ -495,7 +495,7 @@ public:
             if (p.sent_data) {
                 p.sent_data = false;
                 p.awaiting = true;
-                p.ack_wait.start(now, wait_ms());
+                p.ack_wait.start(now, wait_ms(true));
                 p.wait_from = now;
             }
             if (p.reset == Reset::PLACED) {
@@ -1025,9 +1025,14 @@ private:
 
     static size_t outstanding(const Peer& p) { return size_t(p.tx_next - p.tx_lwe); }
 
-    Ms wait_ms() {
+    Ms wait_ms(bool data = false) {
+        // Ed4 C.7.5.6 leaves the interval open (MX C-0911, C-1120). At 75S/L
+        // ModemRX falls back to whole-burst decode at finish(). Allow one
+        // transmission for that work (docs/s5066-node.md, Timers on this path).
+        const bool whole = data && (fixed_tx_rate_ || cfg_.drc_enabled) && tx_rate_ == 75;
+        const int pct = whole ? std::max(100, cfg_.ack_wait_tx_pct) : cfg_.ack_wait_tx_pct;
         const int jitter = int(next_rand() % unsigned(cfg_.ack_wait_ms / 8 + 1));
-        const long long extra = cfg_.ack_wait_tx_pct > 0 ? last_tx_len_.count() * cfg_.ack_wait_tx_pct / 100 : 0;
+        const long long extra = last_tx_len_.count() * pct / 100;
         return Ms(cfg_.ack_wait_ms + jitter + extra);
     }
 

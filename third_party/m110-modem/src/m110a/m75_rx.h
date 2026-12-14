@@ -49,6 +49,7 @@
 #include <complex>
 #include <cstdio>
 #include <iostream>
+#include <memory>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -181,9 +182,9 @@ public:
             wsum = ntaps_;
         }
         // signs of the four words (tribit 0 -> +1, 4 -> -1)
-        int sg[4][SET_SYMBOLS];
+        float sg[SET_SYMBOLS][4];
         for (int v = 0; v < 4; v++)
-            for (int i = 0; i < SET_SYMBOLS; i++) sg[v][i] = tribit(v, ex, i) ? -1 : 1;
+            for (int i = 0; i < SET_SYMBOLS; i++) sg[i][v] = tribit(v, ex, i) ? -1 : 1;
         std::vector<double> e(4 * ntaps_);
         const long b = base(k);
         const int s0 = static_cast<int>((k * SET_SYMBOLS) % SCRAMBLER_PERIOD);
@@ -192,11 +193,13 @@ public:
             const long t0 = b + tap_offset(j);
             for (int i = 0; i < SET_SYMBOLS; i++)
                 u[i] = y_[t0 + static_cast<long>(i) * sps_] * scr_[(s0 + i) % SCRAMBLER_PERIOD];
-            for (int v = 0; v < 4; v++) {
-                std::complex<float> c(0, 0);
-                for (int i = 0; i < SET_SYMBOLS; i++) c += sg[v][i] > 0 ? u[i] : -u[i];
-                e[v * ntaps_ + j] = std::norm(c);
-            }
+            float re[4] = {}, im[4] = {};
+            for (int i = 0; i < SET_SYMBOLS; i++)
+                for (int v = 0; v < 4; v++) {
+                    re[v] += sg[i][v] * u[i].real();
+                    im[v] += sg[i][v] * u[i].imag();
+                }
+            for (int v = 0; v < 4; v++) e[v * ntaps_ + j] = std::norm(std::complex<float>(re[v], im[v]));
         }
         SetOut o{};
         for (int v = 0; v < 4; v++) {
@@ -290,25 +293,45 @@ private:
 /// Matched-filter output of rf at carrier `fc` (the offset found included), the same
 /// filter and alignment as BrainDecoder (RRC alpha 0.35, 6 symbols each side, centred).
 /// Computed only from sample lo on (the last preamble frame and the data).
-inline std::vector<std::complex<float>> matched_filter(const std::vector<float>& rf, float fs, double fc,
-                                                       int sps, long lo) {
+inline void matched_filter(const std::vector<float>& rf, float fs, double fc, int sps, long lo,
+                           std::vector<std::complex<float>>& y, size_t count, bool eof, bool parallel = false) {
     const auto taps = generate_srrc_taps(0.35f, 6, static_cast<float>(sps));
     const long half = static_cast<long>(taps.size() / 2);
-    const long n = static_cast<long>(rf.size());
-    std::vector<std::complex<float>> bb(rf.size());
+    const long n = static_cast<long>(count);
+    const long stop = eof ? n : std::max(0L, n - half);
+    lo = std::max(lo, static_cast<long>(y.size()));
+    const long from = std::max(0L, lo - half);
+    std::vector<std::complex<float>> bb(std::max(0L, n - from));
     const double w = 2.0 * M_PI * fc / fs;
-    for (long i = 0; i < n; i++) {
-        const double ph = std::fmod(w * static_cast<double>(i), 2.0 * M_PI);
-        bb[i] = std::complex<float>(static_cast<float>(rf[i] * std::cos(ph)), static_cast<float>(-rf[i] * std::sin(ph)));
-    }
-    std::vector<std::complex<float>> y(rf.size(), std::complex<float>(0, 0));
-    for (long i = std::max(0L, lo); i < n; i++) {
-        std::complex<float> acc(0, 0);
-        const long j0 = std::max(0L, half - i), j1 = std::min<long>(static_cast<long>(taps.size()), n - i + half);
-        for (long j = j0; j < j1; j++) acc += bb[i - half + j] * taps[j];
-        y[i] = acc;
-    }
-    return y;
+    auto mix = [&](long begin, long end) {
+        for (long i = begin; i < end; i++) {
+            const double ph = std::fmod(w * static_cast<double>(i), 2.0 * M_PI);
+            bb[i - from] = std::complex<float>(static_cast<float>(rf[i] * std::cos(ph)), static_cast<float>(-rf[i] * std::sin(ph)));
+        }
+    };
+    if (parallel) detail::ranges(from, n, mix);
+    else mix(from, n);
+    y.resize(stop);
+    auto filter = [&](long begin, long end) {
+        long i = begin;
+        for (; i < end; i++) {
+            const long j0 = std::max(0L, half - i), j1 = std::min<long>(static_cast<long>(taps.size()), n - i + half);
+            // Independent outputs, always add taps in the same order.
+            if (parallel && i + 8 <= end && i >= half && i + 7 + half < n) {
+                std::complex<float> acc[8] = {};
+                for (long j = j0; j < j1; j++)
+                    for (long k = 0; k < 8; k++) acc[k] += bb[i + k - half + j - from] * taps[j];
+                std::copy_n(acc, 8, y.begin() + i);
+                i += 7;
+            } else {
+                std::complex<float> acc(0, 0);
+                for (long j = j0; j < j1; j++) acc += bb[i - half + j - from] * taps[j];
+                y[i] = acc;
+            }
+        }
+    };
+    if (parallel) detail::ranges(lo, stop, filter);
+    else filter(lo, stop);
 }
 
 /// Internal result of a 75 bps receive
@@ -324,6 +347,7 @@ struct RxOut {
     std::vector<size_t> block_fec_mismatches;
     double unreliable = 1e9;  // sum of exp(-|L| / reliability_scale) over the bits scored
     double snr_db = 0.0;      // estimated, 3 kHz noise bandwidth
+    bool cm_tried = false;
     long excised_frames = 0;  // excision frames hit (0: the input went in untouched)
     std::string error;
     std::vector<soft_bit_t> code;  // the soft bits the message was scored over, in code order
@@ -419,47 +443,79 @@ inline bool takes_75(const Acquisition& a) {
     return clear_d(a, 1.1) || a.frames == (a.mode == ModeId::M75NS ? 3 : 24);
 }
 
-/// Demodulate and decode the data after the preamble from matched-filter output y: fills
-/// r's sets, signal_sets, blocks, eom_bit, data, p, p_block and snr_db; returns the
-/// window shift the RAKE ended at.
-inline long demod_decode(const std::vector<std::complex<float>>& y, int sps, long data_start, ModeId mode,
-                         const std::vector<std::complex<float>>& last, const RxTuning& t, RxOut& r) {
-    WalshRake rake(y, sps, data_start, mode, t);
-    rake.init_from_preamble(last);
-
-    std::vector<soft_bit_t> soft;
+// One profile per RAKE. Keep the trellis open across interleaver boundaries.
+// Only the last, partially covered block can be dropped by the no-EOM rule.
+struct Profile {
+    WalshRake rake;
+    RxTuning t;
+    int S;
+    long signal = 0;
+    std::vector<soft_bit_t> soft, coded;
     std::vector<double> ratio, win_ex, lose, kappa;
-    for (long k = 0; rake.available(k); k++) {
-        const auto o = rake.demod(k);
-        soft_bit_t a, b;
-        soft_bits(o, t.soft_scale, a, b);
-        soft.push_back(a);
-        soft.push_back(b);
-        ratio.push_back(o.ratio);
-        win_ex.push_back(o.m[o.win] - o.lose_m);
-        lose.push_back(o.lose_m);
-        kappa.push_back(o.kappa);
+    MultiModeInterleaver il;
+    ViterbiDecoder vit;
+    std::vector<uint8_t> decoded;
+
+    Profile(const std::vector<std::complex<float>>& y, int sps, long start, ModeId mode,
+            const std::vector<std::complex<float>>& last, const RxTuning& tuning)
+        : rake(y, sps, start, mode, tuning), t(tuning), S(sets_per_block(mode)),
+          il(ModeDatabase::get(mode).interleaver) {
+        rake.init_from_preamble(last);
     }
+
+    std::vector<soft_bit_t> block(size_t from) {
+        return il.deinterleave(std::vector<soft_bit_t>(soft.begin() + from, soft.begin() + from + 2 * S));
+    }
+
+    void advance() {
+        for (long k = static_cast<long>(ratio.size()); rake.available(k); k++) {
+            const auto o = rake.demod(k);
+            soft_bit_t a, b;
+            soft_bits(o, t.soft_scale, a, b);
+            soft.push_back(a);
+            soft.push_back(b);
+            ratio.push_back(o.ratio);
+            win_ex.push_back(o.m[o.win] - o.lose_m);
+            lose.push_back(o.lose_m);
+            kappa.push_back(o.kappa);
+            // Last set with signal (a fade inside the message does not end it).
+            double sum = 0.0;
+            const long first = std::max(0L, k - 8);
+            for (long q = first; q <= k; q++) sum += ratio[q];
+            if (ratio[k] >= t.signal_ratio && sum / (k - first + 1) >= t.signal_ratio) signal = k + 1;
+        }
+        const long whole = std::min(static_cast<long>(ratio.size()) / S, (signal + S / 9) / S);
+        while (coded.size() < static_cast<size_t>(whole * S * 2)) {
+            const auto d = block(coded.size());
+            coded.insert(coded.end(), d.begin(), d.end());
+            vit.decode_block(d, decoded, false);
+        }
+    }
+
+    std::vector<uint8_t> flushed(long blocks, std::vector<soft_bit_t>& code) {
+        auto end = vit;
+        auto info = decoded;
+        code = coded;
+        std::vector<soft_bit_t> tail;
+        if (coded.size() < static_cast<size_t>(blocks * S * 2)) {
+            tail = block(coded.size());
+            code.insert(code.end(), tail.begin(), tail.end());
+        }
+        end.decode_block(tail, info, true);
+        return info;
+    }
+
+    long finish(RxOut& r);
+};
+
+inline long Profile::finish(RxOut& r) {
     r.sets = static_cast<long>(ratio.size());
-
-    // Last set with signal: searched from the end, a set whose 9-set mean ratio clears the
-    // threshold (a fade inside the message does not end it)
-    const int S = sets_per_block(mode);
-    long last_sig = -1;
-    for (long k = r.sets; k-- > 0;) {
-        double s = 0.0;
-        int n = 0;
-        for (long q = std::max(0L, k - 8); q <= k; q++) { s += ratio[q]; n++; }
-        if (ratio[k] >= t.signal_ratio && s / n >= t.signal_ratio) { last_sig = k; break; }
-    }
-    r.signal_sets = last_sig + 1;
-
+    r.signal_sets = signal;
     // Decode every block the signal reaches into, and look for the EOM
     const long avail_blocks = r.sets / S;
     long blocks = std::min(avail_blocks, (r.signal_sets + S - 1) / S);
     std::vector<soft_bit_t> code;
-    std::vector<uint8_t> info = decode_soft(std::vector<soft_bit_t>(soft.begin(), soft.begin() + blocks * S * 2),
-                                            mode, &code);
+    auto info = flushed(blocks, code);
     r.eom_bit = find_eom(info);
     if (r.eom_bit < 0) r.eom_bit = find_eom_tolerant(info);
     size_t info_end;  // information bits the message is scored over
@@ -470,7 +526,7 @@ inline long demod_decode(const std::vector<std::complex<float>>& y, int sps, lon
         // Without the EOM: the whole blocks the signal covers, to within S/9 sets of the end
         // (a partial block cannot be trusted: its missing part is spread over all of it)
         blocks = std::min(avail_blocks, (r.signal_sets + S / 9) / S);
-        info = decode_soft(std::vector<soft_bit_t>(soft.begin(), soft.begin() + blocks * S * 2), mode, &code);
+        info = flushed(blocks, code);
         info_end = info.size() > 6 ? info.size() - 6 : 0;
         r.data = bits_to_bytes(info, info_end);
     }
@@ -550,64 +606,75 @@ inline long demod_decode(const std::vector<std::complex<float>>& y, int sps, lon
 /// (a co-channel 75 bps signal lined up with our scrambler at some delay fills the losing
 /// words there, where a path of ours leaves them at the noise). The decode whose channel
 /// bits agree better with it (lower p) is kept; a tie keeps the first.
+struct DataState {
+    std::vector<std::complex<float>> y;
+    std::unique_ptr<Profile> first, second;
+};
+
 inline long receive_data(const std::vector<float>& in, ModeId mode, float fs, float carrier, const RxTuning& t,
-                         RxOut& r, bool& alt) {
+                         RxOut& r, bool& alt, DataState* stream = nullptr, size_t count = 0, bool eof = true, bool parallel = false) {
+    DataState local;
+    auto& state = stream ? *stream : local;
     const int sps = static_cast<int>(std::lround(fs / 2400.0f));
     const long data_start = r.acq.data_start;
     const long lo = data_start - static_cast<long>(brain::P_FRAME_LENGTH + 64) * sps;
-    const auto y = matched_filter(in, fs, carrier + r.acq.freq_offset_hz, sps, lo);
-
-    // the last preamble frame as sent (countdown 0)
-    auto pre_syms = BrainPreambleEncoder().encode(mode == ModeId::M75NS ? 0 : 1, mode == ModeId::M75NL);
-    std::vector<std::complex<float>> last(pre_syms.end() - brain::P_FRAME_LENGTH, pre_syms.end());
-
-    long shift = demod_decode(y, sps, data_start, mode, last, t, r);
-    alt = false;
-    if (t.alt_profile_alpha > 0.0 && r.p > 0.0) {
+    matched_filter(in, fs, carrier + r.acq.freq_offset_hz, sps, lo, state.y, stream ? count : in.size(), eof, parallel);
+    // The outermost tap must see the entire last preamble frame before initialisation.
+    const double window = std::max(t.window_ms, t.alt_window_ms);
+    if (!eof && state.y.size() < data_start + std::ceil(window * fs / 1000) + sps) return 0;
+    auto advance = [&](std::unique_ptr<Profile>& profile, const RxTuning& tuning) {
+        if (!profile) {
+            auto pre = BrainPreambleEncoder().encode(mode == ModeId::M75NS ? 0 : 1, mode == ModeId::M75NL);
+            std::vector<std::complex<float>> last(pre.end() - brain::P_FRAME_LENGTH, pre.end());
+            profile = std::make_unique<Profile>(state.y, sps, data_start, mode, last, tuning);
+        }
+        profile->advance();
+    };
+    std::future<void> other;
+    auto alternate = [&] {
         RxTuning t2 = t;
         t2.profile_alpha = t.alt_profile_alpha;
         t2.max_drift_ppm = t.alt_max_drift_ppm;
         t2.centre_alpha = t.alt_centre_alpha;
         t2.window_ms = t.alt_window_ms;
         t2.per_tap_noise = t.alt_per_tap_noise;
+        advance(state.second, t2);
+    };
+    if (parallel && t.alt_profile_alpha > 0.0) other = std::async(alternate);
+    advance(state.first, t);
+    long shift = eof ? state.first->finish(r) : 0;
+    alt = false;
+    // The choice depends on the entire message. Follow both profiles live.
+    if (t.alt_profile_alpha > 0.0 && (!eof || r.p > 0.0)) {
+        if (other.valid()) other.get();
+        else alternate();
+        if (!eof) return 0;
         RxOut r2 = r;
-        const long shift2 = demod_decode(y, sps, data_start, mode, last, t2, r2);
+        const long shift2 = state.second->finish(r2);
         if (r2.p < r.p) { r = r2; shift = shift2; alt = true; }
     }
     return shift;
 }
 
-/**
- * Receive one 75 bps message from rf (a real passband buffer holding its preamble within
- * its first 15 s). mode: the mode to decode as.
- */
-inline RxOut receive(const std::vector<float>& rf, ModeId mode, float fs, float carrier, float frange,
-                     const RxTuning& t = RxTuning()) {
-    RxOut r;
-    ExciseStats ex;
-    const std::vector<float>& in = t.excise ? excised(rf, fs, carrier, &ex) : rf;
+inline RxOut finish_receive(const std::vector<float>& rf, ModeId mode, float fs, float carrier, float frange,
+                            const RxTuning& t, const ExciseStats& ex, RxOut r, long shift, bool alt, CmStream* stream = nullptr) {
+    bool cm = false;
     r.excised_frames = ex.hit_frames;
-    r.acq = acquire_cached(in, fs, carrier, frange);
-    long shift = 0;
-    bool alt = false, cm = false;
-    if (r.acq.found) {
-        r.preamble = true;
-        shift = receive_data(in, mode, fs, carrier, t, r, alt);
-    }
     // A strong constant-envelope interferer (FSK, CW, a swept CW) that the bin weighting
     // found but could not clear: decode again after constant-modulus cancellation of the
     // input (m75_excise.h cm_cancel), and keep the decode that agrees better (lower p).
     std::vector<float> cmo;
-    if (t.excise && ex.hit_frames > 0 && (!r.preamble || r.p > 0.0) && cm_cancel(rf, fs, carrier, cmo)) {
+    if (t.excise && ex.hit_frames > 0 && (!r.preamble || r.p > 0.0) && cm_cancel(rf, fs, carrier, cmo, nullptr, {}, stream)) {
         RxOut r2;
         r2.excised_frames = r.excised_frames;
-        r2.acq = acquire(cmo, fs, carrier, frange);
+        r2.acq = acquire(cmo, fs, carrier, frange, {}, nullptr, stream != nullptr);
         if (r2.acq.found) {
             r2.preamble = true;
             bool alt2 = false;
-            const long shift2 = receive_data(cmo, mode, fs, carrier, t, r2, alt2);
+            const long shift2 = receive_data(cmo, mode, fs, carrier, t, r2, alt2, nullptr, 0, true, stream != nullptr);
             if (!r.preamble || r2.p < r.p) { r = r2; shift = shift2; alt = alt2; cm = true; }
         }
+        r.cm_tried = true;
     }
     if (!r.preamble) {
         char buf[120];
@@ -628,6 +695,26 @@ inline RxOut receive(const std::vector<float>& rf, ModeId mode, float fs, float 
     if (r.excised_frames > 0) std::cout << " excised_frames=" << r.excised_frames << " cut=" << ex.cut_share;
     std::cout << std::endl;
     return r;
+}
+
+/**
+ * Receive one 75 bps message from rf (a real passband buffer holding its preamble within
+ * its first 15 s). mode: the mode to decode as.
+ */
+inline RxOut receive(const std::vector<float>& rf, ModeId mode, float fs, float carrier, float frange,
+                     const RxTuning& t = RxTuning()) {
+    RxOut r;
+    ExciseStats ex;
+    const std::vector<float>& in = t.excise ? excised(rf, fs, carrier, &ex) : rf;
+    r.excised_frames = ex.hit_frames;
+    r.acq = acquire_cached(in, fs, carrier, frange);
+    long shift = 0;
+    bool alt = false;
+    if (r.acq.found) {
+        r.preamble = true;
+        shift = receive_data(in, mode, fs, carrier, t, r, alt);
+    }
+    return finish_receive(rf, mode, fs, carrier, frange, t, ex, std::move(r), shift, alt);
 }
 
 /// The success gate on a receive in `mode` (docs/m110a-75bps.md, "Success"): message
@@ -683,6 +770,14 @@ inline std::string auto_contradicts(const Acquisition& a, ModeId mode, double ra
     return "";
 }
 
+inline bool d1_only(const Acquisition& a, ModeId& m) {
+    if (!a.found || a.d1_e < 2.0 * a.d1_e2) return false;
+    if (a.frames == 3 && a.d1_top == 7) m = ModeId::M75NS;
+    else if (a.frames == 24 && a.d1_top == 5) m = ModeId::M75NL;
+    else return false;
+    return auto_contradicts(a, m).empty();
+}
+
 /// ModemRX's AUTO pass, when the shared acquisition found no preamble: is there a 75 bps
 /// one, found and with D1/D2 read clearly as 7,5 or 5,5? Its mode in `mode`.
 ///
@@ -701,31 +796,16 @@ inline bool find_low_snr(const std::vector<float>& rf, const api::RxConfig& cfg,
         mode = a.mode;
         return true;
     }
-    if (!a.found || a.d1_e < 2.0 * a.d1_e2) return false;
     ModeId m;
-    if (a.frames == 3 && a.d1_top == 7) m = ModeId::M75NS;
-    else if (a.frames == 24 && a.d1_top == 5) m = ModeId::M75NL;
-    else return false;
-    if (!auto_contradicts(a, m).empty()) return false;
+    if (!d1_only(a, m)) return false;
     const RxTuning& t = default_tuning();
     if (!gate_passes(receive(rf, m, cfg.sample_rate, cfg.carrier_freq, cfg.coarse_search_range, t), m, t)) return false;
     mode = m;
     return true;
 }
 
-/**
- * ModemRX's 75 bps path: fill `res` (which carries what the AUTO pass read) from a
- * receive of `rf` in `mode`. forced: the mode was given, not read from the preamble.
- */
-inline api::DecodeResult decode(const std::vector<float>& rf, const api::RxConfig& cfg, ModeId mode,
-                                api::DecodeResult res, bool forced, const RxTuning& t = default_tuning()) {
-    // AUTO: the mode D1/D2 name, read over the whole preamble, when they name a 75 bps one
-    if (!forced) {
-        const std::vector<float>& in = t.excise ? excised(rf, cfg.sample_rate, cfg.carrier_freq) : rf;
-        const Acquisition a = acquire_cached(in, cfg.sample_rate, cfg.carrier_freq, cfg.coarse_search_range);
-        if (takes_75(a)) mode = a.mode;
-    }
-    const RxOut& r = last_rx() = receive(rf, mode, cfg.sample_rate, cfg.carrier_freq, cfg.coarse_search_range, t);
+inline api::DecodeResult verdict(const RxOut& r, ModeId mode, api::DecodeResult res, bool forced,
+                                 const RxTuning& t) {
     res.mode = mode == ModeId::M75NS ? api::Mode::M75_SHORT : api::Mode::M75_LONG;
     if (r.preamble) {  // as the 75 bps acquisition read them: the frame locked onto is the last
         res.d1 = r.acq.d1;
@@ -794,6 +874,98 @@ inline api::DecodeResult decode(const std::vector<float>& rf, const api::RxConfi
     }
     return res;
 }
+
+/**
+ * ModemRX's 75 bps path: fill `res` (which carries what the AUTO pass read) from a
+ * receive of `rf` in `mode`. forced: the mode was given, not read from the preamble.
+ */
+inline api::DecodeResult decode(const std::vector<float>& rf, const api::RxConfig& cfg, ModeId mode,
+                                api::DecodeResult res, bool forced, const RxTuning& t = default_tuning()) {
+    // AUTO: the mode D1/D2 name, read over the whole preamble, when they name a 75 bps one
+    if (!forced) {
+        const std::vector<float>& in = t.excise ? excised(rf, cfg.sample_rate, cfg.carrier_freq) : rf;
+        const Acquisition a = acquire_cached(in, cfg.sample_rate, cfg.carrier_freq, cfg.coarse_search_range);
+        if (takes_75(a)) mode = a.mode;
+    }
+    const RxOut& r = last_rx() = receive(rf, mode, cfg.sample_rate, cfg.carrier_freq, cfg.coarse_search_range, t);
+    return verdict(r, mode, std::move(res), forced, t);
+}
+
+// Follow one possible input to receive_data. A later preamble can still win
+// acquire()'s search. Only a change of timing, carrier or mode invalidates data.
+struct Track {
+    std::unique_ptr<SlidingAcq> search;
+    size_t fed = 0;
+    CoarsePeak peak;
+    ModeId previous = ModeId::M2400S;
+    RxOut rx;
+    ModeId mode = ModeId::M75NS;
+    DataState data;
+    bool alt = false;
+    long shift = 0;
+
+    void advance(const std::vector<float>& in, size_t count, const api::RxConfig& cfg,
+                 ModeId requested, bool eof) {
+        const float fs = cfg.sample_rate, fc = cfg.carrier_freq, range = cfg.coarse_search_range;
+        const AcqTuning t;
+        const size_t limit = static_cast<size_t>((t.max_start_s + 24 * 0.2 + 0.2) * fs);
+        if (!search) search = std::make_unique<SlidingAcq>(fs, fc, range, 0, t.coarse_step_hz, true);
+        const size_t n = std::min(count, limit);
+        if (fed < n) {
+            search->push(in.data() + fed, n - fed);
+            fed = n;
+            if (n == limit) search->finish();
+        }
+        if (eof && n < limit) search->finish();
+        const auto& best = search->peak();
+        // Wait for the fine search's neighbouring samples and for a possible
+        // long countdown to finish before decoding a forced long burst.
+        if (!eof && (count < fs * (requested == ModeId::M75NL ? 4.8 : 0.6) ||
+                     !search->fine_ready())) return;
+        if (requested != previous || best.z != peak.z || best.end != peak.end ||
+            best.hz != peak.hz || best.frames != peak.frames) {
+            previous = requested;
+            peak = best;
+            // The fine search can lift a coarse peak over the threshold.
+            Acquisition a = acquire(in, fs, fc, range, t, &peak);
+            ModeId next = requested;
+            if (cfg.mode == api::Mode::AUTO) {
+                if (takes_75(a)) next = a.mode;
+                else if (!is_m75(next)) next = a.frames == 24 ? ModeId::M75NL : ModeId::M75NS;
+            }
+            if (next != mode || rx.acq.data_start != a.data_start || rx.acq.freq_offset_hz != a.freq_offset_hz)
+                data = DataState();
+            mode = next;
+            rx.acq = a;
+        }
+        rx.preamble = rx.acq.found;
+        if (!rx.preamble) return;
+        shift = receive_data(in, mode, fs, fc, default_tuning(), rx, alt, &data, count, eof);
+    }
+};
+
+struct Stream {
+    ExciseState excision;
+    ExciseStats stats;
+    std::vector<float> filtered;
+    Track raw, clean;
+    CmStream cm;
+
+    Track& advance(const std::vector<float>& rf, const api::RxConfig& cfg, ModeId mode, bool eof) {
+        // One hit anywhere selects overlap-add for the entire burst. Until
+        // then either branch can win, even if the last frame is the first hit.
+        bool hit = false;
+        if (default_tuning().excise) {
+            hit = excise(rf, cfg.sample_rate, cfg.carrier_freq, filtered, &stats,
+                         default_excise_tuning(), &excision, eof);
+            if (hit && !eof) cm.push(rf);
+            if (excision.ready && (hit || !eof))
+                clean.advance(filtered, excision.ready, cfg, mode, eof);
+        }
+        if (!hit) raw.advance(rf, rf.size(), cfg, mode, eof);
+        return hit ? clean : raw;
+    }
+};
 
 }  // namespace m75
 }  // namespace m110a

@@ -17,6 +17,11 @@ Families:
   icom-civ       Icom CI-V: FE FE <radio> <controller> <cmd> [<sub>] <data> FD.
   kenwood-ascii  Kenwood: "FA<11 digits>;", "MD<n>;", data mode "DA<n>;".
   yaesu-ascii    FT-991A, FTDX10, FT-891, FT-710: "FA<9 digits>;", "MD0<c>;".
+  icom-pcr       Icom IC-PCR1500/PCR2500 (issue #172): ASCII lines ending in LF. SET-ONLY: the radio cannot
+                 report its frequency, so its own G000 (accepted) or G001 (rejected) answer stands in for a
+                 read back; read() and tune() refuse. Receive-only rows only: parse_radio_file refuses it on
+                 a row that transmits. Command shapes from Icom's IC-PCR1500/PCR2500 Instruction Manual
+                 pp.136-137, and Hamlib rigs/pcr (LGPL), as reference only and not as code.
 
 The CI-V and Kenwood framing (preamble, addresses, end byte, BCD order, ACK and NAK bytes;
 FA and MD command shapes) is taken, as reference only and not as code, from PC-ALE-PAL,
@@ -34,7 +39,8 @@ Safety, for every family:
     position; CI-V command 1C (transmit); ASCII TX, RX and VX (VOX). The controller never keys.
     PTT is gale-key's hardware line.
   * Every tune is set, read back and compared: tune() returns what the radio reads back, and
-    the controller compares it with what it set (tools/gale_rx.py, Runner.tune).
+    the controller compares it with what it set (tools/gale_rx.py, Runner.tune). A set-only family
+    (set_only True) has no read back: its tune() and read() raise Refused, never a value.
 
 Pure on import: no environment change, no thread, no file. pyserial is imported only when a
 port is opened by path.
@@ -61,6 +67,11 @@ STATION_MODES = (radio_mode.DIG,)  # the controller works in DIG only: all digit
 FILE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}\.json$")
 BAUDS = (1200, 4800, 9600, 19200, 38400, 57600, 115200)
 SETTLE_KEYS = ("resync_idle", "ack", "reply_quiet", "reply", "write", "after_set")
+# A set-only family's settle_s also carries "cat": the CAT time from the set to its confirmation, p95 in seconds, as the
+# receive-only walk's measure step gives it (issue #172), or null until the walk has measured it. Null means after_set
+# is not measured either: the walk measures both together.
+# The fixed scan slot also pays for the previous period's audio hand-over (p50 seconds, issue #180).
+SET_ONLY_SETTLE_KEYS = SETTLE_KEYS + ("cat", "handover")
 TUNE_STEPS = ("freq", "mode", "data")
 FILE_KEYS = {"version", "model", "family", "tested", "tested_on", "address", "baud", "stop_bits", "modes",
              "read_modes", "tune_order", "settle_s", "quirks", "sources"}
@@ -122,6 +133,7 @@ class Driver:
     data_setup and read; tune is the data file's order of those, then a read back."""
 
     family = None
+    set_only = False  # True: the radio cannot report its dial; read() and tune() refuse (issue #172)
     offers_rx_status = False
     offers_eeprom_read = False
     offers_frontend_set = False
@@ -281,7 +293,9 @@ WRITE_EEPROM_SETTLE_S = 0.3  # the radio's time to store the pair before the nex
 # here: its codes are in dispute between the sources until a panel look proves them.
 _VFO_RECORD_BASE = {"A": 0x00BA, "B": 0x027A}
 _RECORD_BYTES = 28
-FRONTEND_MASKS = {0x006A: 0x20, 0x00A8: 0x20}
+# Menu 037 is in the SECOND byte. No bits of 007C may change.
+DIG_PAIR, DIG_MASK = 0x007C, 0x7F
+FRONTEND_MASKS = {0x006A: 0x20, 0x00A8: 0x20, DIG_PAIR: 0}
 for _vfo, _base in _VFO_RECORD_BASE.items():
     for _i in range(16):
         FRONTEND_MASKS[_base + _RECORD_BYTES * _i + 2] = 0x30
@@ -389,7 +403,10 @@ def yaesu5_check_frame(frame, set_codes, tx_meter=False, frontend_set=False):
         if p[2:] != b"\x00\x00":
             raise Refused("read EEPROM (BB): P3 and P4 must be zero")
     elif op == OP_WRITE_EEPROM:
-        if (p[0] << 8 | p[1]) not in FRONTEND_MASKS:
+        addr = p[0] << 8 | p[1]
+        if addr == DIG_PAIR and p[3] & DIG_MASK > 100:
+            raise Refused("DIG GAIN must be 0 to 100")
+        if addr not in FRONTEND_MASKS:
             raise Refused("write EEPROM (BC): the address is not one of the front end's (issue #116)")
     elif op == OP_SET_MODE:
         if p[0] not in set_codes or p[1:] != b"\x00\x00\x00":
@@ -429,7 +446,17 @@ def frame_write_eeprom(addr, d1, d2):
         raise Refused("write EEPROM (BC): the address is not one of the front end's (issue #116)")
     if not all(isinstance(x, int) and not isinstance(x, bool) and 0 <= x <= 255 for x in (d1, d2)):
         raise Refused("write EEPROM (BC): the data are two bytes")
+    if addr == DIG_PAIR and d2 & DIG_MASK > 100:
+        raise Refused("DIG GAIN must be 0 to 100")
     return bytes([addr >> 8, addr & 0xFF, d1, d2, OP_WRITE_EEPROM])
+
+
+def check_dig_write(driver, d1, d2):
+    """Consume the preceding BB read. Preserve FM MIC GAIN and the unnamed high bit."""
+    pair = getattr(driver, "_dig_pair", None)
+    driver._dig_pair = None
+    if not pair or pair[1] is None or d1 != pair[0] or (d2 ^ pair[1]) & ~DIG_MASK:
+        raise Refused("DIG GAIN requires a matching read of 007C and unchanged neighbour bits")
 
 
 def merge_frontend(addr, pair, bits):
@@ -537,6 +564,7 @@ class Yaesu5(Driver):
     def read_eeprom(self, addr):
         """The two bytes the radio answers to Read EEPROM (BB) at addr: the byte at addr, then the
         one at addr + 1. Read only: the frame passes the guard and the allow-list like every other."""
+        self._dig_pair = None
         frame = frame_read_eeprom(addr)
         self._flush_input()
         self._write_frame(frame)
@@ -544,6 +572,8 @@ class Yaesu5(Driver):
         if len(r) != 2:
             raise CatError(f"no answer to Read EEPROM ({len(r)} of 2 bytes)")
         self._check_quiet("Read EEPROM")
+        if addr == DIG_PAIR:
+            self._dig_pair = bytes(r)
         return bytes(r)
 
     def write_eeprom(self, addr, d1, d2):
@@ -552,6 +582,8 @@ class Yaesu5(Driver):
         acknowledgement byte, when the radio sends one, is read and dropped. The caller read the pair first
         and re-reads it after (tools/frontend_set.py)."""
         frame = frame_write_eeprom(addr, d1, d2)
+        if addr == DIG_PAIR:
+            check_dig_write(self, d1, d2)
         self._flush_input()
         self._write_frame(frame)
         time.sleep(WRITE_EEPROM_SETTLE_S)
@@ -871,13 +903,262 @@ class YaesuASCII(Ascii):
     mode_set = mode_read = "MD0"  # P1 0: the main receiver
 
 
-FAMILIES = {c.family: c for c in (Yaesu5, IcomCIV, KenwoodASCII, YaesuASCII)}
+# ---- Icom IC-PCR1500/PCR2500: set-only (issue #172) ------------------------------------------
+# Icom IC-PCR1500/PCR2500 Instruction Manual pp.136-137; Hamlib rigs/pcr/pcr.c (LGPL), reference
+# only. Every command is one ASCII line ending in LF. The radio answers a set with G000 (accepted)
+# or G001 (rejected); it cannot report its frequency. K0 is the main receiver; K1 (the sub
+# receiver) and every other command are refused.
+PCR_END = b"\n"
+PCR_OK, PCR_REJECTED = "G000", "G001"
+PCR_EXACT = frozenset({b"H101\n", b"H1?\n", b"G300\n", b"G0?\n", b"I0?\n", b"I1?\n"})
+PCR_MODE_USB, PCR_FILTER, PCR_K0_TAIL = "01", "00", "00"  # USB, the 2.8 kHz filter, then 00
+PCR_K0_RE = re.compile(rb"^K0(\d{10})(\d{2})(\d{2})(\d{2})\n$")
+PCR_J41_RE = re.compile(rb"^J41[0-9A-F]{2}\n$")
+PCR_SQUELCH = {"04": "closed", "07": "open"}  # I0's answer (Hamlib rigs/pcr/pcr.c)
+PCR_SQUELCH_OPEN = b"J4100\n"  # squelch level 00: fully open, so the audio always carries the band (issue #172)
+# The radio's answers and status are frames: I, G or H and three hex digits (G000, H101, I004), or NE and a run of hex
+# digits (the band scope's NE1 frames). With auto update off each ends in CR LF; with auto update on (G301, which other
+# software can leave set) the radio streams status frames of its own with no CR LF between them, and its answers come
+# in that stream. So the reader takes frames, never lines: CR and LF are skipped wherever they come, and a frame's end
+# is its fixed length, or for NE the first byte that is not a hex digit. No frame starts with a hex digit, so after a
+# flush cuts a frame the reader resyncs by skipping hex digits (PCR_RESYNC_MAX at most) to the next I, G, H or N.
+PCR_FRAME_RE = re.compile(r"^[GHI][0-9A-F]{3}$")
+PCR_HEX = frozenset(b"0123456789ABCDEF")
+PCR_SCOPE_MAX = 64  # hex digits after NE; more is a misshapen frame
+PCR_RESYNC_MAX = 2 * PCR_SCOPE_MAX
+# Status frames (I0xx, I1xx, ..., NE...) that may come ahead of the answer asked for: _ask skips at most this many.
+PCR_UNSOLICITED_MAX = 64
+PCR_UNSOLICITED_RE = re.compile(r"^I[0-9A-F]{3}$|^NE$")
+# After the first G300: the line must fall quiet (no byte for reply_quiet) within this many seconds, or auto update
+# did not stop and identify fails.
+PCR_RESYNC_S = 2.0
+
+
+def pcr_k0(hz):
+    """The one K0 frame: K0, 10-digit Hz, USB 01, filter 00, 00, LF. HF only (check_hz)."""
+    check_hz(hz)
+    return f"K0{hz:010d}{PCR_MODE_USB}{PCR_FILTER}{PCR_K0_TAIL}".encode() + PCR_END
+
+
+def pcr_check_frame(frame):
+    """The frame as bytes when it may be sent to an icom-pcr radio; Refused otherwise. The allow-list:
+    H101, H1?, G300, G0?, I0?, I1?, J41xx, and K0 with 10-digit Hz on HF, USB 01, filter 00, 00. The
+    caller has run guard() first."""
+    frame = bytes(frame)
+    if frame in PCR_EXACT or PCR_J41_RE.match(frame):
+        return frame
+    m = PCR_K0_RE.match(frame)
+    if m:
+        hz = int(m.group(1))
+        if not FREQ_RANGE_HZ[0] <= hz <= FREQ_RANGE_HZ[1]:
+            raise Refused("K0: outside HF")
+        if m.group(2).decode() != PCR_MODE_USB or m.group(3).decode() != PCR_FILTER or m.group(4).decode() != PCR_K0_TAIL:
+            raise Refused("K0: USB (01), filter 00 and 00 only")
+        return frame
+    if frame.startswith(b"K1"):
+        raise Refused("K1 (the sub receiver) is refused")
+    raise Refused("command is not in the icom-pcr allow-list (H101, H1?, G300, G0?, K0, J41xx, I0?, I1?)")
+
+
+class IcomPCR(Driver):
+    """Icom IC-PCR1500/PCR2500. SET-ONLY: set() sends one K0 frame and returns when the radio answers
+    G000 (G001 raises CatError); identify() turns auto update off whatever state the radio was left in, powers it
+    on, checks it and opens the squelch; confirm() asks G0? and reads squelch (I0?) and signal (I1?) as status, never
+    as a read back. read() and tune() raise Refused: no caller can claim a read back."""
+
+    family = "icom-pcr"
+    set_only = True
+    SET_ONLY_WHY = ("icom-pcr is set-only: the radio cannot report its frequency or mode, so there is no "
+                    "read back; its G000 answer is the confirmation")
+
+    def __init__(self, spec, path=None, port=None):
+        super().__init__(spec, path, port)
+        self.unsolicited = 0  # status frames skipped ahead of an answer since open
+        self.resynced = 0  # bytes skipped to find a frame's start, or drained after the first G300, since open
+        self._held = b""  # one byte read past an NE frame: the next frame's first
+
+    def check_frame(self, frame):
+        return pcr_check_frame(frame)
+
+    def frames_for(self, hz, mode):
+        self.mode_entry(mode)
+        return [pcr_k0(hz)]
+
+    def _flush_input(self):
+        self._held = b""
+        super()._flush_input()
+
+    def _byte(self, deadline):
+        if self._held:
+            b, self._held = self._held, b""
+            return b
+        left = deadline - time.monotonic()
+        return self._read(1, max(0.01, left), idle_on_short=False) if left > 0 else b""
+
+    def _frame(self, what):
+        """The next frame from the radio, with or without CR LF around it: "G000", "I004", ..., or "NE" for a band
+        scope frame (its data is not kept). None when nothing whole comes within the reply timeout. CatError when
+        the bytes are no frame."""
+        deadline = time.monotonic() + self.reply_timeout_s
+        skipped = 0
+        while True:
+            b = self._byte(deadline)
+            if not b:
+                return None
+            if b in (b"\r", b"\n"):
+                continue
+            if b in (b"G", b"H", b"I"):
+                rest = b""
+                while len(rest) < 3:
+                    c = self._byte(deadline)
+                    if not c:
+                        return None
+                    rest += c
+                f = (b + rest).decode("ascii", "replace")
+                if not PCR_FRAME_RE.match(f):
+                    break
+                return f
+            if b == b"N":
+                if self._byte(deadline) != b"E":
+                    break
+                for _ in range(PCR_SCOPE_MAX + 1):
+                    c = self._byte(deadline)
+                    if not c or c[0] not in PCR_HEX:
+                        self._held = c
+                        return "NE"
+                break
+            if b[0] not in PCR_HEX or skipped >= PCR_RESYNC_MAX:
+                break
+            skipped += 1  # the tail of a frame a flush cut
+            self.resynced += 1
+        self._idle_until = time.monotonic() + self.resync_idle_s
+        self._flush_input()
+        raise CatError(f"{what}: answer misshapen")
+
+    def _answer(self, want, what):
+        """The first frame starting with want, skipping status frames (I and NE, PCR_UNSOLICITED_MAX at most). None
+        when no frame comes within the reply timeout; CatError when another frame comes, or too many status ones."""
+        for _ in range(PCR_UNSOLICITED_MAX + 1):
+            r = self._frame(what)
+            if r is None or r.startswith(want):
+                return r
+            if not PCR_UNSOLICITED_RE.match(r):
+                self._idle_until = time.monotonic() + self.resync_idle_s
+                raise CatError(f"{what}: answer misshapen")
+            self.unsolicited += 1
+        self._idle_until = time.monotonic() + self.resync_idle_s
+        raise CatError(f"{what}: answer misshapen: over {PCR_UNSOLICITED_MAX} status frames and no answer")
+
+    def _ask(self, frame, what):
+        """One command and its answer: the first frame whose first two characters are the command's (I0 for I0?, I1
+        for I1?, H1 for H1?) or, for every other command, a G answer. Status frames ahead of it are skipped
+        (_answer). CatError when none comes."""
+        self._flush_input()
+        self._write_frame(frame)
+        want = frame[:2].decode() if frame in (b"I0?\n", b"I1?\n", b"H1?\n") else "G0"
+        r = self._answer(want, what)
+        if r is None:
+            self._idle_until = time.monotonic() + self.resync_idle_s
+            raise CatError(f"no answer to {what}")
+        return r
+
+    def _accepted(self, frame, what):
+        r = self._ask(frame, what)
+        if r == PCR_REJECTED:
+            raise CatError(f"the radio rejected {what} (G001)")
+        if r != PCR_OK:
+            raise CatError(f"{what}: no G000")
+        self.acks += 1
+        return r
+
+    def _drain(self, what):
+        """Read and drop what the radio still sends until the line is quiet for reply_quiet; CatError when it is not
+        quiet within PCR_RESYNC_S (auto update did not stop)."""
+        self._held = b""
+        end = time.monotonic() + PCR_RESYNC_S
+        while True:
+            got = self._read(64, self.reply_quiet_s, idle_on_short=False)
+            if not got:
+                return
+            self.resynced += len(got.replace(b"\r", b"").replace(b"\n", b""))  # CR LF is no resync
+            if time.monotonic() > end:
+                self._idle_until = time.monotonic() + self.resync_idle_s
+                self._flush_input()
+                raise CatError(f"{what}: the radio kept sending for {PCR_RESYNC_S:g} s: auto update did not stop")
+
+    def identify(self):
+        """From either auto update state: G300 (auto update off), with its answer read from the radio's status stream
+        and allowed to be missing (a radio that is off may not answer), then the line drained until quiet; H101
+        (power on), G300 again (a radio that was off is now on, so auto update is surely off), G0? (the check), and
+        J4100 (squelch fully open, so the audio carries the band and a receive walk never hears a closed squelch's
+        silence): each answered G000. CatError otherwise."""
+        what = "auto update off (G300)"
+        self._flush_input()
+        self._write_frame(b"G300\n")
+        r = self._answer("G0", what)
+        if r == PCR_REJECTED:
+            raise CatError(f"the radio rejected {what} (G001)")
+        if r is not None and r != PCR_OK:
+            raise CatError(f"{what}: no G000")
+        self._drain(what)
+        self._accepted(b"H101\n", "power on (H101)")
+        self._accepted(b"G300\n", what)
+        self._accepted(b"G0?\n", "the check (G0?)")
+        self._accepted(PCR_SQUELCH_OPEN, "squelch open (J4100)")
+
+    def set(self, hz, mode):
+        """One K0 frame for (hz, mode), confirmed by G000: the seconds from the write to the G000. A set,
+        not a tune: nothing is read back. after_set is slept after the G000, outside the seconds."""
+        frame = self.frames_for(hz, mode)[0]
+        t0 = time.monotonic()
+        self._accepted(frame, "set frequency (K0)")
+        took = time.monotonic() - t0
+        if self.after_set_s:
+            time.sleep(self.after_set_s)
+        return took
+
+    def confirm(self):
+        """{"confirm": "G000", "squelch": "open"|"closed"|"code XX", "signal": 0-255}: G0? answered G000,
+        then squelch and signal as status. Never a read back of the dial."""
+        out = {"confirm": self._accepted(b"G0?\n", "the check (G0?)")}
+        sq = self._ask(b"I0?\n", "squelch (I0?)")
+        sig = self._ask(b"I1?\n", "signal (I1?)")
+        if not sq.startswith("I0") or not sig.startswith("I1"):
+            raise CatError("squelch or signal: answer misshapen")
+        try:
+            out["signal"] = int(sig[2:], 16)
+        except ValueError:
+            raise CatError("signal (I1?): answer misshapen")
+        out["squelch"] = PCR_SQUELCH.get(sq[2:], f"code {sq[2:]}")
+        return out
+
+    def read(self):
+        raise Refused(self.SET_ONLY_WHY)
+
+    def tune(self, hz, mode):
+        raise Refused(self.SET_ONLY_WHY)
+
+    def send_data(self, e):
+        raise Refused("icom-pcr has no data-mode command")
+
+    def data_ok(self, e):
+        return False
+
+
+def is_set_only(spec):
+    """True when spec's family cannot read back (a set-only family: icom-pcr)."""
+    fam = FAMILIES.get(spec.get("family")) if isinstance(spec, dict) else None
+    return bool(fam is not None and fam.set_only)
+
+
+FAMILIES = {c.family: c for c in (Yaesu5, IcomCIV, KenwoodASCII, YaesuASCII, IcomPCR)}
 QUIRKS = {
     "yaesu-5byte": {"ack_byte": lambda v: isinstance(v, bool), "mode_mask": lambda v: _hex(v, 1)},
     "icom-civ": {"controller_address": lambda v: _hex(v, 1) and v.upper() not in ("FE", "FD", "BE"),
                  "freq_bytes": lambda v: v in (4, 5)},
     "kenwood-ascii": {"freq_digits": lambda v: v in (11,)},
     "yaesu-ascii": {"freq_digits": lambda v: v in (8, 9)},
+    "icom-pcr": {},
 }
 
 
@@ -905,9 +1186,10 @@ def _data_entry(family, d):
     return False  # the 5-byte and Yaesu ASCII families have no data-mode command
 
 
-def parse_radio_file(data, name):
+def parse_radio_file(data, name, transmit=False):
     """The data file's contents as a spec dict, or Refused naming the field (never a value). One
-    JSON object with exactly FILE_KEYS. No frequency, call or serial has a field here."""
+    JSON object with exactly FILE_KEYS. No frequency, call or serial has a field here. transmit: the
+    radio table row transmits; a set-only family is refused on such a row (issue #172)."""
     def bad(field):
         raise Refused(f"{name}: {field} is not valid")
     try:
@@ -932,6 +1214,14 @@ def parse_radio_file(data, name):
             bad("address")
     elif obj["address"] is not None:
         bad("address (null for this family)")
+    if fam == "icom-pcr":
+        if obj["modes"] != {"DIG": {"code": PCR_MODE_USB, "data": []}}:
+            bad("modes (icom-pcr: DIG as USB 01, with no data set-up)")
+        if obj["read_modes"] != {}:
+            bad("read_modes (icom-pcr is set-only: it reads nothing back)")
+    if transmit and FAMILIES[fam].set_only:
+        raise Refused(f"{name}: family {fam} is set-only (no read back): it is allowed on a receive-only row "
+                      "only, never on a row that transmits")
     if obj["baud"] not in BAUDS:
         bad("baud")
     if obj["stop_bits"] not in (1, 2):
@@ -956,9 +1246,11 @@ def parse_radio_file(data, name):
             or (has_data and order.index("data") < order.index("mode")):
         bad("tune_order (freq and mode, and data after mode when a mode has a data set-up)")
     st = obj["settle_s"]
-    if not isinstance(st, dict) or set(st) != set(SETTLE_KEYS) or not all(
-            isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 5 for v in st.values()):
-        bad(f"settle_s (exactly {', '.join(SETTLE_KEYS)}, 0 to 5 s)")
+    keys = SET_ONLY_SETTLE_KEYS if FAMILIES[fam].set_only else SETTLE_KEYS
+    if not isinstance(st, dict) or set(st) != set(keys) or not all(
+            (k == "cat" and v is None) or (isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 5)
+            for k, v in st.items()):
+        bad(f"settle_s (exactly {', '.join(keys)}, 0 to 5 s" + ("; cat null until measured)" if "cat" in keys else ")"))
     q, schema = obj["quirks"], QUIRKS[fam]
     if not isinstance(q, dict) or set(q) != set(schema) or not all(ok(q[k]) for k, ok in schema.items()):
         bad(f"quirks (exactly {', '.join(sorted(schema))})")

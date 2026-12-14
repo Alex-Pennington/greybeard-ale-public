@@ -8,6 +8,7 @@ import { Confirmer, type ConfirmSpec, type OpenConfirm } from './confirm/control
 import { Question } from './confirm/ConfirmPanel';
 import { withBarEnd } from './frame/bar-end';
 import { ActionBar, FKeyBar, HelpLine, KeyRail, StatusStrip, TitleBar } from './frame/parts';
+import { askEmcon } from './screens/settings/acts';
 import { Screen } from './screens/index';
 import { HelpMarks, clearMarks, marksWaiting } from './frame/help-marks';
 import { rememberScreen } from './frame/screen-snapshot';
@@ -245,10 +246,20 @@ export function App({ transport, initial }: { transport: Transport; initial?: Pa
     a.run(k);
   }, [guardCtx, confirmer]);
 
-  const onFKey = useCallback((fkey: string) => {
+  const onFKey = useCallback((fkey: string, fromKeyboard = false) => {
     const cmd = fkeyCommand(fkey, guardCtx());
+    if (cmd.kind === 'emcon' && confirmer.busy) return;
+    if (fromKeyboard && stateRef.current.note) rawDispatch({ type: 'clearNote' });
     switch (cmd.kind) {
       case 'none': return;
+      case 'emcon': {
+        const { training, status } = stateRef.current;
+        const on = status?.emcon === true;
+        const ask = (spec: ConfirmSpec) => void confirmer.ask(spec, on ? undefined : { training });
+        return askEmcon(ask, api, on, () => {
+          void api.status().then((st) => { if (st.ok) rawDispatch({ type: 'status', status: st }); });
+        });
+      }
       case 'theme': return dispatch({ type: 'theme' });
       case 'guide': return dispatch({ type: 'guide' });
       case 'layer': return dispatch({ type: 'layer' });
@@ -257,7 +268,7 @@ export function App({ transport, initial }: { transport: Transport; initial?: Pa
       case 'station-only':
         return dispatch({ type: 'note', text: t('note.station-only', { what: cmd.fkey }), error: false });
     }
-  }, [guardCtx, dispatch]);
+  }, [guardCtx, dispatch, api, confirmer]);
 
   // gale-key (api.md 270063f): a y dialog belongs to the WebSocket that opened it, and the core
   // drops it when that connection closes. The link leaving 'up' (down, or reconnecting) closes an
@@ -313,10 +324,10 @@ export function App({ transport, initial }: { transport: Transport; initial?: Pa
       // any key taken ends the settle, so q, an F-key or Esc then a letter work at once.
       questionClosedAt.current = null;
       e.preventDefault();
+      if (cmd.kind === 'fkey') return onFKey(cmd.fkey, true);
       if (s.note && cmd.kind !== 'scale') rawDispatch({ type: 'clearNote' });
       switch (cmd.kind) {
         case 'scale': return rawDispatch({ type: 'scale', by: cmd.by });
-        case 'fkey': return onFKey(cmd.fkey);
         case 'block': return;
         case 'blur': return (e.target as HTMLElement).blur();
         case 'close': {

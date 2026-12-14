@@ -25,7 +25,9 @@
   {
    "label": "14BALE",
    "dial_hz": 14109000,
-   "mode": "USB"
+   "mode": "USB",
+   "ale_net": "HFN20",
+   "ale_role": "calling"
   },
   {
    "label": "18AALE",
@@ -46,6 +48,20 @@
    "label": "28BALE",
    "dial_hz": 28146000,
    "mode": "USB"
+  },
+  {
+   "label": "14ALE-DATA",
+   "dial_hz": 14103500,
+   "mode": "USB",
+   "ale_net": "HFN20",
+   "ale_role": "data"
+  },
+  {
+   "label": "14ALE-VOICE",
+   "dial_hz": 14283500,
+   "mode": "USB",
+   "ale_net": "HFN20",
+   "ale_role": "voice"
   }
  ]
 }

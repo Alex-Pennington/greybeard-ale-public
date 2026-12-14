@@ -21,7 +21,8 @@
 //                         opens with a scanning call MS long (Tsc, MIL-STD-188-141B A.5.5.3.1; at most
 //                         Ts max, 50 s) and waits Twr + Tt for the response; AMD: a message in the call
 //   RELEASE ADDR          end the link to ADDR (a TWAS frame)
-//   ACTIVITY ADDR         traffic with ADDR: the wait for activity starts over
+//   ACTIVITY ADDR [MS]    traffic with ADDR: restart Twa, optionally with a longer preset
+//   SPECTRUM ON|OFF       subscribe to this channel’s audio spectrum on this connection
 //   STATUS                answered by one STATUS line
 //   HOLD                  the station's modem wants the radio: answered HELD once nothing of
 //                         ours is on the air, no handshake of ours is under way and the
@@ -104,6 +105,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iomanip>
 #include <map>
 #include <set>
 #include <sstream>
@@ -157,7 +159,7 @@ std::optional<unsigned> aqc_resource(std::string_view text) {
 void usage() {
     std::fprintf(stderr,
                  "usage: ale-link --self ADDR [--control IPv4:PORT] [--rate 8000|48000] [--amplitude N]\n"
-                 "                [--offsets LIST] [--soft] [--max-fec N] [--twr-ms MS] [--tt-ms MS] [--twt-ms MS]\n"
+                 "                [--channel-hz HZ] [--offsets LIST] [--soft] [--max-fec N] [--twr-ms MS] [--tt-ms MS] [--twt-ms MS]\n"
                  "                [--twa-ms MS] [--tries N] [--retry-jitter-ms MS] [--busy-max-ms MS]\n"
                  "                [--busy-db DB] [--out-latency-ms MS] [--no-lqa|--lqa-poll]\n"
                  "                [--aqc-resource N]... [--no-phase] [--tx-dir DIR [--tx-wait-ms MS]] [-v]\n"
@@ -202,6 +204,7 @@ bool write_wav(const std::string& path, const std::vector<int16_t>& x, unsigned 
 int main(int argc, char** argv) {
     al::Config cfg;
     std::string control = "127.0.0.1:4790";
+    unsigned channel_hz = 0;
     unsigned rate = 48000, max_fec = 3;
     double amplitude = 9900, busy_db = 4, out_latency_ms = 30, tx_wait_ms = 30000;
     std::string tx_dir;
@@ -218,6 +221,11 @@ int main(int argc, char** argv) {
         const std::string a = argv[i];
         if (a == "--self" && i + 1 < argc) cfg.self = argv[++i];
         else if (a == "--control" && i + 1 < argc) control = argv[++i];
+        else if (a == "--channel-hz") {
+            const double hz = num(i, 1, 4294967295.0);
+            if (!std::isfinite(hz) || hz != std::floor(hz)) die("--channel-hz needs whole Hz");
+            channel_hz = unsigned(hz);
+        }
         else if (a == "--rate") rate = unsigned(num(i, 8000, 48000));
         else if (a == "--amplitude") amplitude = num(i, 1, 32767);
         else if (a == "--offsets" && i + 1 < argc) {
@@ -307,6 +315,7 @@ int main(int argc, char** argv) {
         ctl.on_word(w, w.t_end);
     }, cfg.aqc_enabled);
     al::Level level(busy_db);
+    double hold_start = 0;
 
     logf("self %s, control %s, audio %u Hz, peak %.0f; Twr %.1f ms, Twt %.0f ms, Twa %.0f ms, %u tries, LQA %s, "
          "word phase %s, busy at %.1f dB over the floor",
@@ -336,6 +345,26 @@ int main(int argc, char** argv) {
 
     auto broadcast = [&](const std::string& line) {
         for (auto& [fd, c] : clients) c.out += line + "\n";
+    };
+
+    // The analyser calls back synchronously at its own cadence. Format once
+    // and skip rows for lagging clients so display traffic stays bounded.
+    std::set<int> subscribers;
+    auto spectrum = [&](const float* bins, size_t count, float hz_per_bin) {
+        std::ostringstream row;
+        row << "SPECTRUM channel_hz=" << channel_hz << " at=" << std::fixed << std::setprecision(3)
+            << wall_s() << " unit=dBFS count=" << count << " hz_per_bin=" << std::setprecision(6)
+            << hz_per_bin << " bins=" << std::setprecision(1);
+        for (size_t i = 0; i < count; ++i) row << (i ? "," : "") << bins[i];
+        row << '\n';
+        const auto line = row.str();
+        for (int fd : subscribers) {
+            auto& out = clients.at(fd).out;
+            if (out.size() < 16384) out += line;
+        }
+    };
+    auto unsubscribe = [&](int fd) {
+        if (subscribers.erase(fd) && subscribers.empty()) rx.set_spectrum_callback(nullptr);
     };
 
     auto handle_events = [&]() {
@@ -374,8 +403,11 @@ int main(int argc, char** argv) {
                     broadcast("LINKED " + e.peer + " " + e.text + " rx=" + lqa_text(e.rx) + " tx=" + lqa_text(e.tx) + reply);
                     break;
                 }
+                case al::Event::CHANNEL_REFUSED:
+                    logf("CHANNEL_REFUSED %s", e.text.c_str());
+                    break;
                 case al::Event::CHANNEL_OFFER:
-                    logf("CHANNEL_OFFER %s", e.peer.c_str());
+                    logf("CHANNEL_OFFER peer_length=%zu", e.peer.size());
                     broadcast("CHANNEL_OFFER " + e.peer + " " + e.text);
                     break;
                 case al::Event::POLLED: {
@@ -439,6 +471,24 @@ int main(int argc, char** argv) {
         std::string verb, addr;
         is >> verb >> addr;
         for (auto& ch : verb) ch = char(std::toupper(ch));
+        if (verb == "SPECTRUM") {
+            std::string extra;
+            if ((addr != "ON" && addr != "OFF") || is >> extra) {
+                c.out += "ERROR SPECTRUM expects ON or OFF\n";
+                return;
+            }
+            if (addr == "OFF") {
+                unsubscribe(c.fd);
+            } else {
+                if (!channel_hz || (subscribers.empty() && !rx.set_spectrum_callback(spectrum))) {
+                    c.out += "ERROR SPECTRUM needs --channel-hz and a zero offset\n";
+                    return;
+                }
+                subscribers.insert(c.fd);
+            }
+            c.out += "OK SPECTRUM " + addr + "\n";
+            return;
+        }
         if (verb == "STATUS") {
             std::string links;
             for (auto& [p, l] : ctl.links()) links += (links.empty() ? "" : ",") + p + (l.caller ? "(caller)" : "(called)");
@@ -455,6 +505,10 @@ int main(int argc, char** argv) {
             const bool first = holders.empty();
             holders.insert(c.fd);
             if (first && !ctl.held()) logf("command HOLD%s", ctl.transmitting() ? " (waiting for our transmission)" : "");
+            if (first) {
+                hold_start = now;
+                if (!level.observed_since(now)) ctl.set_busy(true, now);
+            }
             ctl.hold(now);
             return;
         }
@@ -577,7 +631,14 @@ int main(int argc, char** argv) {
             logf("command RELEASE %s", addr.c_str());
             ctl.release(addr, now);
         } else if (verb == "ACTIVITY") {
-            ctl.activity(addr, now);
+            int ms = 0;
+            std::string extra;
+            is >> std::ws;
+            if (!is.eof() && (!(is >> ms) || ms <= 0 || (is >> extra))) {
+                c.out += "ERROR ACTIVITY expects PEER and optional positive Twa in ms\n";
+                return;
+            }
+            ctl.activity(addr, now, ms);
         } else {
             c.out += "ERROR unknown command '" + verb + "'\n";
         }
@@ -631,7 +692,7 @@ int main(int argc, char** argv) {
             // and they are still the frame's (docs/ale-link.md, "The protocol as built", "A frame's end").
             if (!d8.empty()) ctl.heard(now);
         }
-        ctl.set_busy(level.busy(now), now);
+        ctl.set_busy(level.busy(now) || (ctl.hold_asked() && !level.observed_since(hold_start)), now);
 
         // Control clients.
         if (pf[2].revents & POLLIN) {
@@ -754,6 +815,7 @@ int main(int argc, char** argv) {
         }
         for (auto it = clients.begin(); it != clients.end();) {
             if (it->second.dead) {
+                unsubscribe(it->first);
                 close(it->first);
                 logf("control client gone");
                 if (holders.erase(it->first) && holders.empty()) {

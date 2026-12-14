@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """ALE link control under the station controller (docs/station-controller.md, "ALE link control").
 
-Data link, the ALE sublayer: the station controller (tools/gale_rx.py) runs one ale-link
-(src/ale_link.cpp) for the radio it keys through gale-key. ale-link makes, holds and ends 2G ALE
+The station controller (tools/gale_rx.py) runs ale-link (src/ale_link.cpp), RLSU
+(tools/ale_rlsu.py), or both on one radio. ale-link makes, holds and ends 2G ALE
 links (MIL-STD-188-141B Appendix A). It never writes CAT, never asserts PTT and never talks to the
 core. Each frame it makes comes here as a WAV (ale-link --tx-dir) and goes on the air only as one
 gale-key order under a claim of the controller's, through every gate a burst passes.
@@ -19,8 +19,8 @@ Nothing here touches CAT or PTT: tuning is the controller's (claim_tune), keying
 On a radio head (the 857Draws unit, Alex, 2026-12-01) there is no gale-key: with the held-open ssh
 connection configured, ale-link runs the same way, its frames go to the controller's unit spool, and
 two kinds of frame key there, through the controller's unit_ale_order: the answer to an individual call
-to this station's own address, under its own grant of ale; and, since Alex's ruling of 2026-12-01 that
-Har places the call while Gangleri scans, the frames of an operator's call to an individual address
+to this station's own address and termination of that link under the grant of ale, and the frames
+of an operator's call to an individual address
 (the call, the acknowledgment, the TWAS), under the operator's y, the key limits and EMCON. No
 automatic claim places a call from a radio head, and the DUMMY LOAD attestation is not on the call's path
 (Alex, 2026-12-01: "a dev only hook").
@@ -88,10 +88,9 @@ SILENT_MAX_S = 3 * TWA_S
 STATUS_MISSING_MAX = 2
 STATUS_RE = re.compile(r"^STATUS (\S+) links=(\S+)")
 # A link ended on Twa (MIL-STD-188-141B A.5.5.3.5.2): ale-link reports UNLINKED with this why, then keys a courtesy
-# TWAS (src/ale_link.h, twas_on_twa, on by default). The caller's claim is kept for that frame (state "ending") and
+# TWAS (src/ale_link.h, twas_on_twa, on by default). The link's claim is kept for that frame (state "ending") and
 # released when it is done, so the radio is not retuned under it; a TWAS that is not asked for within TWAS_WAIT_S
-# releases the claim anyway (choice 6, 2026-12-01). The answer claim keys no TWAS (the ale grant covers the answer
-# alone), so it is released at once.
+# releases the claim anyway (choice 6, 2026-12-01).
 TWA_WHY = "no activity for Twa"
 TWAS_WAIT_S = 10.0
 AQC_UNDECLARED_RESOURCE = 15  # MIL-STD-188-141B Appendix A, Table A-XXXIX
@@ -237,13 +236,15 @@ def address_of(table, local_dir):
 
 
 class Proc:
-    """One ale-link and its receive feed. The pipe into ale-link's stdin is kept open here, so a
-    feed that ends (no packets for 2 s) leaves ale-link deaf for a moment, never at its end."""
+    """One modem control socket and process. A standalone 2G feed can restart
+    independently. In dual mode the RLSU feed also writes the 2G stdin pipe."""
 
     def __init__(self, service, address, link_argv, feed_argv, log_path):
         self.service, self.address = service, address
         self.link_argv, self.feed_argv, self.log_path = link_argv, feed_argv, log_path
         self.link = self.feed = self.sock = None
+        self.stdin = subprocess.DEVNULL
+        self.pass_fds = ()
         self.w = None
         self.buf = b""
         self.out = b""
@@ -260,7 +261,7 @@ class Proc:
         if self.feed_argv is None:
             lf = self._log_fd()
             try:
-                self.link = subprocess.Popen(self.link_argv, stdin=subprocess.DEVNULL,
+                self.link = subprocess.Popen(self.link_argv, stdin=self.stdin, pass_fds=self.pass_fds,
                                              stdout=subprocess.DEVNULL, stderr=lf, start_new_session=True)
             finally:
                 os.close(lf)
@@ -374,13 +375,16 @@ class Proc:
 
 
 class Manager:
-    """The controller's ALE link control: one ale-link for the radio gale-key keys. r is the
+    """The controller's ALE link control: one claim for the radio gale-key keys. r is the
     gale_rx Runner; this reads its tables, claims and radio position and calls its claim, tune,
     release and log, from its loop alone (threads only ask gale-key)."""
 
     def __init__(self, r):
         self.r = r
-        self.proc = None
+        self.proc = None  # selected modem for this claim, including asynchronous key completions
+        self.generation = None
+        self.modems = {}
+        self.calls = {}
         self.why = "not started"
         self.next_try = 0.0
         self.alts = {}     # frame number: the other reply's WAV, announced with a prepared RLSU reply (TX alt=)
@@ -394,6 +398,7 @@ class Manager:
         self.leads = []    # each keyed ALE frame's PTT lead (key_lead), newest first: status.ale.key_leads
         self.held = False  # ale-link answered HELD to our HOLD
         self.holding = False
+        self.hold_proc = None
         self.local_tx_active = False
         self.called = {}  # peer: (the address its call was to, time.monotonic()), from ale-link's CALLED
         self.heard_mono = None  # the last line from ale-link (time.monotonic()), while a claim holds a link
@@ -405,27 +410,50 @@ class Manager:
     def program(self):
         return (self.r.conf.get("ale-link") or "").strip()
 
+    def default_generation(self):
+        return "3g" if self.r.conf.get("ale-rlsu-addresses") else "2g"
+
+    def generations(self):
+        return (["3g"] if self.r.conf.get("ale-rlsu-addresses") else []) + (["2g"] if self.program() else [])
+
+    def has_2g(self):
+        return self.default_generation() == "2g" or bool(self.program())
+
+    def select(self, generation):
+        if self.modems:
+            self.generation = generation
+            self.proc = self.modems[generation]
+            self.called = self.calls[generation]
+
+    def rlsu(self):
+        return (self.generation or self.default_generation()) == "3g"
+
+    def channel_refusal(self, row, generation):
+        if row.get("ale_" + generation, True) is not True:
+            return f"{generation.upper()} ALE is disabled on this channel"
+        return None
+
     def aqc_enabled(self, service):
         """Whether the station works the service with AQC-ALE: its table lists aqc-ale beside ale among its
-        waveforms (a per-service option, docs/ale-aqc.md), and the station runs the 2G ale-link, not RLSU."""
+        waveforms (a per-service option, docs/ale-aqc.md), and the station runs the 2G ale-link."""
         table = (getattr(self.r, "tables", None) or {}).get(service)
         waveforms = (table or {}).get("radio", {}).get("waveforms") or []
-        return (not self.r.conf.get("ale-rlsu-addresses")
+        return (self.has_2g()
                 and ALE_WAVEFORM in waveforms and AQC_ALE_WAVEFORM in waveforms)
 
     def lqa_poll_enabled(self):
-        return (not self.r.conf.get("ale-rlsu-addresses")
+        return (self.has_2g()
                 and self.r.conf.get("ale-lqa-poll") == "yes")
 
     def radio_tx(self, radio, active):
         """Report the radio head's outstanding key order to the 2G level detector."""
-        if self.r.conf.get("ale-rlsu-addresses") or not self.r.unit() or radio != self.r.cat_radio():
+        if not self.has_2g() or not self.r.unit() or radio != self.r.cat_radio():
             return
         self.local_tx_active = active
         self.sync_local_tx()
 
     def sync_local_tx(self):
-        proc = self.proc
+        proc = self.modems.get("2g") if self.modems else self.proc
         if proc is not None and proc.connected() and self.local_tx_active != getattr(proc, "local_tx", False):
             proc.send("LOCAL-TX ON" if self.local_tx_active else "LOCAL-TX OFF")
             proc.local_tx = self.local_tx_active
@@ -445,6 +473,10 @@ class Manager:
         o = self.r.host.get("outbox")
         return os.path.expanduser(o) if o else None
 
+    def tx_dir(self):
+        """Only 2G ALE may use the controller's private frame directory without an outbox."""
+        return self.outbox() or os.path.join(self.r.pdir, "ale-tx")
+
     def radio(self):
         """(the radio name, None) for the radio ALE runs on, or (None, why)."""
         if not (self.program() or self.r.conf.get("ale-rlsu-addresses")):
@@ -461,7 +493,7 @@ class Manager:
             return None, "no radio this controller keys through gale-key"
         if not self.source():
             return None, "the radio has no RTP receive stream (audio-source or ale-audio-source rtp:GROUP:PORT)"
-        if not self.outbox():
+        if self.r.conf.get("ale-rlsu-addresses") and not self.outbox():
             return None, "no outbox in gale-key's host file"
         return name, None
 
@@ -491,20 +523,36 @@ class Manager:
 
     # -- the loop
     def fds(self):
-        fd = self.proc.fileno() if self.proc is not None else None
-        return [fd] if fd is not None else []
+        return [p.fileno() for p in self.modems.values() if p.fileno() is not None]
 
     def handle(self, readable):
-        if self.proc is None or self.proc.fileno() not in readable:
+        for generation, proc in self.modems.items():
+            if proc.fileno() not in readable:
+                continue
+            lines = proc.lines()
+            if lines is None:
+                self.fail_proc("ALE modem closed its control socket")
+                return
+            for line in lines:
+                self.dispatch(generation, proc, line)
+
+    def dispatch(self, generation, proc, line):
+        # Modem-local peer names and frame numbers can coincide. Never let a
+        # second modem complete, cancel or refresh the first modem's claim.
+        held = self.r.claims.get(self.r.cat_radio())
+        if held and held.get("to") and held.get("generation", self.default_generation()) != generation:
+            m = TX_RE.match(line)
+            if m:
+                proc.send(f"TXFAIL {m[1]} radio claimed by another ALE generation")
+                for path in (m[4], m[7]):
+                    if path:
+                        self.r.remove_spool(path)
+            elif line.startswith("LINKED "):
+                proc.send("RELEASE " + line.split()[1])
             return
-        lines = self.proc.lines()
-        if lines is None:
-            self.fail_proc("ale-link closed its control socket")
-            return
-        if lines:
-            self.heard_mono = self.clock()
-        for ln in lines:
-            self.on_line(ln)
+        self.select(generation)
+        self.heard_mono = self.clock()
+        self.on_line(line)
 
     def poll(self, mono):
         want, why = self.wanted()
@@ -515,12 +563,12 @@ class Manager:
             self.why = why
         elif self.proc is None and mono >= self.next_try:
             self.start(want, mono)
-        if self.proc is not None:
-            bad = self.proc.poll(mono, self.port())
+        for generation, proc in self.modems.items():
+            bad = proc.poll(mono, self.modem_port(generation))
             if bad:
                 self.fail_proc(bad)
-            else:
-                self.sync_local_tx()
+                break
+        self.sync_local_tx()
         self.claims(mono)
         arq = getattr(self.r, "arq", None)
         for c in list(self.r.claims.values()):  # the end key's BREAK over: its TWAS now
@@ -568,6 +616,10 @@ class Manager:
         m = STATUS_RE.match(ln)
         if not m:
             return
+        if self.holding and not self.held:
+            wait = re.search(r" hold-asked wait=(tx|audio|busy|frame-or-handshake)$", ln)
+            if wait:
+                self.r.log("ale-hold-wait", why=wait[1])
         peers = set() if m.group(2) == "-" else {x.split("(", 1)[0] for x in m.group(2).split(",")}
         for c in self.link_claims():
             peer = c["to"]
@@ -580,23 +632,59 @@ class Manager:
                 self.r.log("ale-link-gone", ok=False, kind=c["kind"], why="ale-link's STATUS lists no such link")
                 self.on_ended("FAILED", peer, "ale-link's STATUS lists no such link")
 
+    def modem_port(self, generation):
+        if generation == "2g" and self.r.conf.get("ale-rlsu-addresses"):
+            base = self.port()
+            return int(self.r.conf.get("ale-2g-port") or (base + 10000 if base <= 55535 else base - 10000))
+        return self.port()
+
     def start(self, want, mono):
+        pipe = None
+        if len(self.generations()) == 2:
+            try:
+                port = self.modem_port("2g")
+                if not 1 <= port <= 65535 or port == self.port():
+                    raise ValueError
+            except ValueError:
+                self.fail_start("ale-2g-port must be a distinct TCP port", mono)
+                return
+            # C.5.2 ListenForCalls: the RLSU capture writes identical PCM to
+            # ale-link. Only the children keep their respective pipe ends.
+            try:
+                pipe = os.pipe()
+            except OSError as e:
+                self.fail_start(f"cannot share ALE receive audio ({e.strerror})", mono)
+                return
+        try:
+            for generation in self.generations():
+                if not self.start_modem(want, mono, generation, pipe):
+                    self.stop(self.why, ok=False)
+                    return
+            self.select(self.default_generation())
+        finally:
+            for fd in pipe or ():
+                os.close(fd)
+
+    def start_modem(self, want, mono, generation, pipe):
         svc, addr = want
-        link = [self.program(), "--self", addr, "--control", f"127.0.0.1:{self.port()}", "--tx-dir", self.outbox(),
-                "--rate", "48000"]
-        if self.aqc_enabled(svc):
-            link.extend(("--aqc-resource", str(AQC_UNDECLARED_RESOURCE)))
-        if self.lqa_poll_enabled():
-            link.append("--lqa-poll")
         src = self.source()[4:].split(":")
         lag = os.path.join(self.r.pdir, LAG_FILE)
-        feed = [sys.executable, "-I", os.path.join(HERE, "live_110a.py"), "cat", "--group", src[0], "--port", src[1],
-                "--lag-file", lag] + (["--iface", src[2]] if len(src) > 2 and src[2] else [])
-        addr_map = self.r.conf.get("ale-rlsu-addresses")
-        if addr_map:
+        iface = ["--iface", src[2]] if len(src) > 2 and src[2] else []
+        feed = None
+        if generation == "2g":
+            link = [self.program(), "--self", addr, "--control", f"127.0.0.1:{self.modem_port(generation)}",
+                    "--tx-dir", self.tx_dir(), "--rate", "48000"]
+            if self.aqc_enabled(svc):
+                link.extend(("--aqc-resource", str(AQC_UNDECLARED_RESOURCE)))
+            if self.lqa_poll_enabled():
+                link.append("--lqa-poll")
+            if not pipe:
+                feed = [sys.executable, "-I", os.path.join(HERE, "live_110a.py"), "cat", "--group", src[0],
+                        "--port", src[1], "--lag-file", lag] + iface
+        else:
             conf = self.r.conf
             link = [sys.executable, "-I", os.path.join(HERE, "ale_rlsu.py"), "--self", addr,
-                    "--port", str(self.port()), "--tx-dir", self.outbox(), "--addresses", addr_map,
+                    "--port", str(self.port()), "--tx-dir", self.outbox(), "--addresses", conf["ale-rlsu-addresses"],
                     "--generator", conf["ale-rlsu-generator"], "--decoder", conf["ale-rlsu-decoder"],
                     "--group", src[0], "--rtp-port", src[1],
                     "--clock-file", os.path.join(self.r.pdir, "ale-rlsu-clock.json"),
@@ -605,19 +693,28 @@ class Manager:
             # Every reply is prepared: ordered at once and keyed at its time (920 ms after the call's end) whatever the
             # traffic listen reads. gale-key holds it at its PTT (rlsu_gate); a radio head holds it at draws-txwav's go?
             # (gale_rx unit_rlsu_release).
-            if len(src) > 2 and src[2]:
-                link.extend(("--iface", src[2]))
-            feed = None
+            link.extend(iface)
+            if pipe:
+                link.extend(("--copy-fd", str(pipe[1]), "--lag-file", lag))
         self.proc = Proc(svc, addr, link, feed, os.path.join(self.r.pdir, "ale-link.log"))
+        if pipe:
+            if generation == "3g":
+                self.proc.pass_fds = (pipe[1],)
+            else:
+                self.proc.stdin = pipe[0]
+        self.modems[generation] = self.proc
+        self.calls[generation] = {}
         self.proc.lag_path = lag
         try:
+            if not self.outbox():
+                os.makedirs(self.tx_dir(), mode=0o700, exist_ok=True)
             self.proc.start(mono)
         except OSError as e:
-            self.proc = None
             self.fail_start(f"ale-link could not start ({e.strerror})", mono)
             return
         self.why = ""
-        self.r.log("ale-link-start", ok=True, service=svc)
+        self.r.log("ale-link-start", ok=True, service=svc, generation=generation)
+        return True
 
     def fail_start(self, why, mono):
         self.why = why
@@ -631,18 +728,29 @@ class Manager:
     def stop(self, why, ok=True):
         """ale-link stops: every frame not answered is not keyed, every link ends at this end, and
         every claim held for one is released."""
+        self.unhold("modem-stop")
         if self.proc is not None:
-            self.proc.stop()
+            for proc in self.modems.values() or (self.proc,):
+                proc.stop()
+            self.generation = None
+            self.modems.clear()
+            self.calls.clear()
+            self.called = {}
             self.proc = None
             self.r.log("ale-link-stop", ok=ok, why=why)
         self.why = why
         self.frames.clear()
+        self.alts.clear()
+        self.after_arq.clear()
         self.links.clear()
         self.missing.clear()
         self.heard_mono = None
-        self.held = self.holding = False
         for c in list(self.r.claims.values()) + [e for e in self.r.line if e.get("to")]:
-            if c.get("ale") and not c.get("send"):
+            if c.get("ale"):
+                self.cancel_unkeyed(c)
+                if c.get("send"):
+                    c.update(ale="ending", release_pending=True)
+                    continue
                 self.note(c, "failed", f"ale-link stopped: {why}")
                 self.r.release(c, "ALE: ale-link stopped")
 
@@ -662,6 +770,8 @@ class Manager:
         why = self.radio()[1] or self.service_refusal(svc)
         if why:
             return f"no ALE link to {to}: {why}"
+        if kind == "automatic" and not self.outbox():
+            return "only an operator may place an ALE call without an outbox"
         if kind == "automatic" and self.link_mode(svc) is None:
             return (f"no standing grant for service {svc} that covers a call: an automatic claim keys under one, "
                     f"and the {ANSWER_MODE} grant covers only the answer to a call")
@@ -678,6 +788,7 @@ class Manager:
         c = self.r.claims.get(name) if name else None
         if c is None or not c.get("to") or not c.get("caller"):
             return
+        self.select(c.get("generation", self.default_generation()))
         state = c.get("ale")
         if state is None:
             self.set_up(c)
@@ -692,7 +803,10 @@ class Manager:
             command = f"{verb} {c['to']}"
             if c["scan_call_ms"]:
                 command += f" SCAN {c['scan_call_ms']:.0f}"
-            if verb == "LINK" and self.aqc_enabled(c["service"]):
+            if c.get("amd"):
+                # 141B A.5.5.3, Figure A-29: ale-link puts AMD in the message section before TIS.
+                command += " AMD " + c["amd"]
+            elif verb == "LINK" and not self.rlsu() and self.aqc_enabled(c["service"]):
                 command += f" AQC {AQC_UNDECLARED_RESOURCE}"
             self.proc.send(command)
             self.r.log("ale-link-asked", kind=c["kind"], service=c["service"], channel=c["ale_channel"],
@@ -705,7 +819,8 @@ class Manager:
         """A claim kept for its courtesy TWAS after a Twa end (on_ended): released once that frame is done
         (order_done), or here when none came within TWAS_WAIT_S. A frame under way waits for its key's end."""
         for c in list(self.r.claims.values()):
-            if c.get("ale") == "ending" and not c.get("keyed") and mono > c.get("ending_until", 0.0):
+            if (c.get("ale") == "ending" and not c.get("send") and not c.get("keyed")
+                    and mono > c.get("ending_until", 0.0)):
                 self.r.release(c, c.get("ending_why") or "ALE: unlinked")
 
     def scan_call_ms(self, svc):
@@ -718,7 +833,7 @@ class Manager:
         return ms
 
     def remember_lqa(self, c, pair):
-        if not c.get("ale_channel") or self.r.conf.get("ale-rlsu-addresses"):
+        if not c.get("ale_channel") or self.rlsu():
             return
         key = (c["service"], c["to"], c["ale_channel"])
         self.lqa_memory.pop(key, None)
@@ -743,11 +858,11 @@ class Manager:
             age = float(self.r.conf.get("ale-lqa-max-age-s") or 0)
         except ValueError:
             return 0.0
-        return age if math.isfinite(age) and age > 0 and not self.r.conf.get("ale-rlsu-addresses") else 0.0
+        return age if math.isfinite(age) and age > 0 and self.has_2g() else 0.0
 
     def lqa_channel(self, c, table):
         age = self.lqa_max_age()
-        if not age:
+        if not age or c.get("generation", self.default_generation()) != "2g":
             return None
         now = self.clock()
         ranked = []
@@ -761,7 +876,8 @@ class Manager:
             ranked.append((score, -stamp, label))
         for _, _, label in sorted(ranked):
             row, why = self.r.channel_of(c["service"], label)
-            if why is None and self.r.pick_radio(row)[0] == c["radio"] and not self.r.table_refusal(table, row, self.control(c)):
+            if (why is None and not self.channel_refusal(row, "2g") and self.r.pick_radio(row)[0] == c["radio"]
+                    and not self.r.table_refusal(table, row, self.control(c))):
                 return label
         return None
 
@@ -772,6 +888,8 @@ class Manager:
         table = self.r.tables.get(svc)
         label = c.get("channel") or self.lqa_channel(c, table) or self.r.send_channel(svc)
         row, why = self.r.channel_of(svc, label) if label else (None, f"no channel for service {svc}")
+        if why is None:
+            why = self.channel_refusal(row, c.get("generation", self.default_generation()))
         if why is None:
             why = self.r.table_refusal(table, row, self.control(c))
         if why is None and c.get("follow_on_role") and not self.follow_on_candidates(c, label):
@@ -792,6 +910,8 @@ class Manager:
         UNLINKED. A claim not yet linking ends at once. break_first (the end key, r, at the station that called):
         with a 5066 physical link made on the link, its PHYSICAL LINK BREAK, reason 1, goes first, and the RELEASE
         waits for its CONFIRM or one link wait (tools/arq_ctl.py break_first, break_over; issue #90)."""
+        if c.get("generation") in self.modems:
+            self.select(c["generation"])
         if c.get("arq_break") is not None:
             return False  # the BREAK is under way: the RELEASE follows it (poll)
         arq = getattr(self.r, "arq", None)
@@ -813,7 +933,7 @@ class Manager:
     def control(self, c, *, state=None):
         """The control and standing mode a claim's frames key under: an operator's claim, local; an
         automatic link claim, its service's first granted mode other than ale; the answer claim,
-        ale, which covers its one frame, the answer."""
+        ale, which covers the answer and termination of that link."""
         if state == "channel-reply":
             return {"control": "automatic", "standing": ALE_FOLLOW_ON_MODE}
         if c["kind"] == "operator":
@@ -832,6 +952,8 @@ class Manager:
         e = {"claim": c["claim"], "to": c.get("to"), "service": c["service"], "channel": c.get("ale_channel"),
              "role": "called" if c.get("owner") == "ale" else "caller", "result": result, "why": why,
              "at": self.r.now_text()}
+        if "generation" in c:
+            e["generation"] = c["generation"]
         if c.get("ale_protocol"):
             e["protocol"] = c["ale_protocol"]
             e["reply_ms"] = c.get("ale_rlsu_reply_ms")
@@ -916,7 +1038,7 @@ class Manager:
                 self.called[m.group(1)] = (m.group(2), time.monotonic(), float(m.group(3)) if m.group(3) else None,
                                            time.time())
             self.r.log("ale-called", ok=True, service=self.proc.service if self.proc else None)
-        elif word == "RLSU_CLEAR" and self.r.conf.get("ale-rlsu-addresses"):
+        elif word == "RLSU_CLEAR" and self.rlsu():
             frame = self.frames.get(peer)
             m = RLSU_CLEAR_RE.match(rest)
             if frame and frame.get("rlsu_latest") and m:
@@ -925,7 +1047,7 @@ class Manager:
                 if was is None or was["clear"] != listen["clear"]:
                     self.r.log("ale-rlsu-listen", frame=peer, **listen)
         elif word == "HELD":
-            self.held = True
+            self.held = self.holding and self.proc is self.hold_proc
         elif word == "STATUS":
             self.on_status(ln)
         elif word == "LEVEL":
@@ -1004,7 +1126,8 @@ class Manager:
             elif c is None or self.claim_for(peer) is not c:
                 why = "the claim ended while the frame waited for the ARQ frame's withdrawal"
             else:
-                why = self.frame_refusal(c, path)
+                why = self.answer_refusal(c, state, peer) if state == "terminating" and c.get("owner") == "ale" else None
+                why = why or self.frame_refusal(c, path)
             self.r.log("ale-frame-waited", ok=why is None, state=state,
                        wait_ms=round((time.monotonic() - w["since"]) * 1000.0, 1))
             if why:
@@ -1036,7 +1159,7 @@ class Manager:
         elif ctl["standing"] == ALE_FOLLOW_ON_MODE:
             order["ale_follow_on"] = {"to": self.proc.address, "peer": peer}
         self.frames[n] = {"claim": c["claim"], "file": path, "peer": peer, "state": state, "ms": ms}
-        if state == "responding" and self.r.conf.get("ale-rlsu-addresses"):
+        if state == "responding" and self.rlsu():
             got = self.called.get(peer) or ()
             end = got[2] if len(got) > 2 else None
             if end is None:
@@ -1052,7 +1175,7 @@ class Manager:
                 # The reply the listen selects when it reads busy: bound by its own sha256, released at the go.
                 order["rlsu_reply"]["alt"] = {"wav": alt, "wav_sha256": digest_alt}
                 self.frames[n]["alt"] = alt
-        if c.get("owner") == "ale":
+        if state == "responding" and c.get("owner") == "ale":
             # The answer's stamps (docs/ale-link.md, "The answer's timing"): the call's end as ale-link decoded it, its
             # TX, and the order, each on this host's wall clock.
             got = self.called.get(peer) or ()
@@ -1066,7 +1189,7 @@ class Manager:
 
     def rlsu_ready(self, n, claim):
         """A prepared RLSU reply's go at its PTT: True while frame n under claim is ordered, the claim and the ale grant
-        hold and its latest start has not passed, else None. The traffic listen is not waited on: §C.5.2.4.2.3 has
+        hold and its latest start has not passed. False waits for the verdict, None refuses. §C.5.2.4.2.3 has
         the responder listen about 800 ms "to determine occupancy" and then key its response at §C.5.2.4.2.10.2's
         time, and Table C-XXXII sends it on FinishedListening with no branch that withholds it; listen before transmit
         (§C.5.2.4.2.1) binds a scanning call or a sound. The first go logs what the listen read (ale-rlsu-ready)."""
@@ -1078,9 +1201,14 @@ class Manager:
                 ANSWER_MODE not in self.r.grants.get(c["service"], ()) or
                 time.time() >= frame["rlsu_latest"]):
             return None
-        if frame.get("alt") and not (frame.get("rlsu_listen") or {}).get("final") \
-                and time.time() < frame.get("rlsu_target", 0):
-            return False   # the listen selects the waveform: its verdict is due before the slot (target)
+        listen = frame.get("rlsu_listen") or {}
+        # A radio head can have an announced alternative without binding it to the order.
+        # Only the endpoint can finalize a vacant listen, even when it received no blocks.
+        if n in self.alts or frame.get("alt"):
+            if not listen.get("final"):
+                return False if time.time() < frame["rlsu_target"] else None
+            if listen.get("busy") and not frame.get("alt"):
+                return None
         if not frame.get("rlsu_ready_logged"):
             frame["rlsu_ready_logged"] = True
             self.r.log("ale-rlsu-ready", frame=n, **self.rlsu_listen(n))
@@ -1101,9 +1229,22 @@ class Manager:
             return None
         return dict(frame.get("rlsu_listen") or {"rlsu_clear": "absent"})
 
+    def called_link(self, c, peer):
+        link = self.links.get(peer)
+        return (c.get("ale") in ("linked", "releasing") and link is not None
+                and link["role"] == "called" and link["claim"] == c["claim"])
+
     def answer_refusal(self, c, state, peer):
-        """The ale grant covers one frame (Alex, 2026-11-30): the answer to an individual call whose
-        TO address is this station's own. None when this frame is that answer, else why."""
+        """Only the individual answer and the termination of its own established link."""
+        # 141B A.5.8.1.5.9.1–2, Table A-XLIV. Twa can report UNLINKED before TX.
+        if state == "terminating":
+            ending = c.get("ale") == "ending" and time.monotonic() <= c.get("ending_until", 0)
+            if (c.get("owner") != "ale" or c.get("to") != peer or not INDIVIDUAL_RE.fullmatch(peer)
+                    or not (self.called_link(c, peer) or ending)):
+                return "the answer grant can terminate only its own established called link"
+            if ANSWER_MODE not in self.r.grants.get(c["service"], ()):
+                return f"no standing grant for {ANSWER_MODE} in service {c['service']}"
+            return None
         if state != "responding":
             return (f"the {ANSWER_MODE} grant covers only the answer to a call to this station's own address: "
                     f"no {state} frame keys under it")
@@ -1133,13 +1274,17 @@ class Manager:
         row, why = self.r.channel_of(svc, at.get("channel"))
         if why:
             return None, why
+        generation = "3g" if self.rlsu() else "2g"
+        why = self.channel_refusal(row, generation)
+        if why:
+            return None, why
         c = self.r.add_claim(name, "ale", svc, "automatic", table["priority"]["automatic"],
                              float(self.r.conf["claim-max-s"]), False, channel=row["label"], to=peer)
         if not c["granted"]:
             if c in self.r.line:
                 self.r.line.remove(c)
             return None, f"the radio is not free ({c['why']})"
-        c.update(ale="answering", ale_channel=row["label"])
+        c.update(generation=generation, ale="answering", ale_channel=row["label"])
         self.r.log("ale-answer-claim", kind="automatic", service=svc, channel=row["label"])
         return c, None
 
@@ -1147,7 +1292,7 @@ class Manager:
         """The controller's own check of each frame, before gale-key's: the claim is granted and not
         keying, the radio is on the claim's channel in its service, the service's table allows the
         key there (send sequence step 1, the automatic segments for an automatic one), the tuner has
-        answered, and the frame is in the outbox. arq_held_ok: an ALE frame's check while the claim is keyed
+        answered, and the frame is in the transmit directory. arq_held_ok: an ALE frame's check while the claim is keyed
         only by an ARQ frame its PTT owner holds and has not put on the air (on_tx withdraws that one first)."""
         if not c.get("granted"):
             return "the claim is not granted"
@@ -1159,14 +1304,18 @@ class Manager:
         row, why = self.r.channel_of(c["service"], c.get("ale_channel"))
         if why:
             return why
+        if c.get("ale") != "moving":
+            why = self.channel_refusal(row, c.get("generation", self.default_generation()))
+            if why:
+                return why
         control = self.control(c, state=state) if state == "channel-reply" else self.control(c)
         why = self.r.table_refusal(self.r.tables[c["service"]], row, control)
         if why:
             return why
         if self.r.tuner_busy():
             return "the tuner has not answered: nothing keys yet"
-        if os.path.dirname(os.path.abspath(path)) != os.path.abspath(self.outbox()):
-            return "the frame is not in the outbox"
+        if os.path.dirname(os.path.abspath(path)) != os.path.abspath(self.tx_dir()):
+            return "the frame is not in the ALE transmit directory"
         return None
 
     def key(self, c, on, audio_start=None):
@@ -1198,7 +1347,7 @@ class Manager:
         c = self.r.claim_by_id(f["claim"])
         if c is not None:
             self.key(c, False, self.audio_start(rep, unit_times))
-            if unit_times is not None:
+            if unit_times is not None and f["state"] != "terminating":
                 c["unit_times"] = unit_times
         keyed = sent and rep is not None and rep.get("exit") == 0 and rep.get("keyed") is True
         lead = key_lead(rep, unit_times, f["state"]) if keyed else None
@@ -1227,7 +1376,7 @@ class Manager:
             c["answer_at"]["done"] = True
         if self.proc is not None:
             if keyed:
-                start = self.audio_start(rep, unit_times) if self.r.conf.get("ale-rlsu-addresses") else None
+                start = self.audio_start(rep, unit_times) if self.rlsu() else None
                 self.proc.send(f"TXDONE {n}" + (f" end={end:.3f}" if end is not None else "") +
                                (f" start={start:.6f}" if start is not None else ""))
             else:
@@ -1271,16 +1420,25 @@ class Manager:
         self.proc.send(f"CHANNEL {c['to']} {units} {units} {mode} {mode}")
 
     def on_channel_offer(self, peer, offer):
+        def refused(reason):
+            self.r.log("ale-offer-refused", ok=False, why=reason)
+
         c = self.claim_for(peer)
         if (c is None or c.get("ale") not in ("linked", "moving") or c.get("owner") != "ale" or
                 "ale_aqc_resource" not in c or not self.aqc_enabled(c["service"])):
-            return
+            return refused("no matching called AQC link")
         svc = c["service"]
-        if ALE_FOLLOW_ON_MODE not in self.r.grants.get(svc, ()) or c.get("keyed") or c.get("send"):
-            return
+        if ALE_FOLLOW_ON_MODE not in self.r.grants.get(svc, ()):
+            return refused("no standing grant for the follow-on reply")
+        if c.get("keyed") or c.get("send"):
+            return refused("radio keyed or send in progress")
         match = re.fullmatch(r"([0-9]{1,7}) ([0-9]{1,7}) (USB|LSB) (USB|LSB)", offer)
-        if (match is None and offer != "invalid-command") or channels is None:
-            return
+        if channels is None:
+            return refused("channel tables unavailable")
+        if match is None:
+            refused("invalid channel definition")
+            if offer != "invalid-command":
+                return
         wire = None
         if match is not None:
             rx, tx, rx_mode, tx_mode = match.groups()
@@ -1291,6 +1449,8 @@ class Manager:
                     not self.r.tuner_busy() and (wire is None or wire == transaction["wire"])):
                 transaction.update(frame="channel-reply", phase="verify")
                 self.proc.send(f"CHANNEL-REPLY {peer} " + ("NAK" if wire is None else "ACK"))
+            elif wire is not None:
+                refused("traffic channel not ready or verification offer differs")
             return
         rows = (self.r.channel_tables or {}).get(svc, [])
         candidates = [
@@ -1299,6 +1459,8 @@ class Manager:
                                           automatic=role == "data", wire=wire)
         ]
         target = candidates[0]["label"] if len(candidates) == 1 else None
+        if target is None and wire is not None:
+            refused("no unique eligible traffic channel")
         c["ale"] = "moving"
         c["follow_on"] = {"channel": target, "frame": "channel-reply", "phase": "offer",
                           "wire": wire, "deadline": self.clock() + FOLLOW_ON_TIMEOUT_S}
@@ -1369,6 +1531,9 @@ class Manager:
         role = rest.split(" ", 1)[0]
         lqa = dict(x.split("=", 1) for x in rest.split()[1:] if "=" in x)
         c = self.claim_for(peer)
+        if c is not None and c.get("ale") == "ending":
+            self.proc.send(f"RELEASE {peer}")
+            return
         self.links[peer] = {"role": role, "since": self.r.now_text(), "rx": lqa.get("rx"), "tx": lqa.get("tx"),
                             "claim": c["claim"] if c else None}
         resource = lqa.get("aqc_resource")
@@ -1379,7 +1544,7 @@ class Manager:
         if c is not None and c.get("ale") != "releasing" and role in ("caller", "called"):
             self.remember_link_quality(c, lqa.get("rx"), lqa.get("tx"))
         m = REPLY_RE.search(rest)
-        if c is not None and self.r.conf.get("ale-rlsu-addresses") and lqa.get("protocol") == "rlsu":
+        if c is not None and self.rlsu() and lqa.get("protocol") == "rlsu":
             c["ale_protocol"] = "rlsu"
             try:
                 c["ale_rlsu_reply_ms"] = float(lqa["reply_ms"])
@@ -1413,14 +1578,37 @@ class Manager:
         if c is None:  # a link no claim holds (its claim ended): end it
             self.proc.send(f"RELEASE {peer}")
 
+    def cancel_unkeyed(self, c):
+        """A late HELD must never order a message on a link that has ended."""
+        s = getattr(self.r, "sends", {}).get(c.get("send"))
+        if s and s["state"] in ("waiting", "tuner", "ale-hold"):
+            self.r.finish(s, "refused", "ALE link ended before the message was keyed")
+            c["send"] = None
+
     def on_ended(self, word, peer, rest):
-        self.links.pop(peer, None)
         c = self.claim_for(peer)
+        can_end = c is not None and (c.get("owner") != "ale" or self.called_link(c, peer))
+        link = self.links.pop(peer, None)
+        arq = getattr(self.r, "arq", None)
+        if link is not None and arq is not None:
+            # Stamp the end before status can show the unlink (141B A.5.5.3.5.2).
+            arq.end_watch()
         if c is not None:
             c.pop("arq_break", None)  # the link ended under the end key's BREAK: nothing left to release
         self.r.log("ale-unlinked" if word == "UNLINKED" else "ale-failed", ok=word == "UNLINKED", why=rest[:200])
         if c is None:
+            # A delayed end from another peer must not free the current ride.
+            if not self.link_claims():
+                self.unhold("orphan-" + word.lower(), terminal=True)
             return
+        path = ("failed" if word == "FAILED" else "twa" if rest.startswith(TWA_WHY)
+                else "rlsu-idle" if rest.startswith("RLSU link idle")
+                else "release" if c.get("ale") == "releasing" else "peer")
+        self.cancel_unkeyed(c)
+        if c.get("send") and c.get("keyed"):
+            c["unhold_path"] = path
+        else:
+            self.unhold(path, terminal=True)
         if c.get("ale") == "ending" or c.get("release_after_key") is not None:
             return  # the link's end is noted already; this is ale-link's word on its courtesy TWAS
         if word == "FAILED" and c.get("ale") == "linking" and rest.startswith("no response"):
@@ -1428,10 +1616,11 @@ class Manager:
         self.note(c, "released" if word == "UNLINKED" else "failed", rest)
         why = f"ALE: {word.lower()} ({rest[:120]})"
         if c.get("send"):
-            c["ale"] = None  # the message keys under the claim to its end; the claim ends with it
+            # Keep the ride through UNHOLD. None would restart a caller and skip
+            # ride_done on an answer. The claim ends when the send finishes.
+            c["ale"] = "ending"
             c["release_pending"] = True
-        elif word == "UNLINKED" and rest.startswith(TWA_WHY) and c.get("owner") != "ale" and not c.get("keyed") \
-                and c.get("ale") != "ending":
+        elif word == "UNLINKED" and rest.startswith(TWA_WHY) and can_end and not c.get("keyed"):
             # a Twa end: ale-link keys its courtesy TWAS next; the claim waits for that frame (endings, order_done)
             c.update(ale="ending", ending_why=why, ending_until=time.monotonic() + TWAS_WAIT_S)
             self.r.log("ale-twas-wait", kind=c["kind"], why=f"Twa ended the link: its TWAS keys under the claim")
@@ -1462,16 +1651,23 @@ class Manager:
             return True
         if not self.holding:
             self.holding, self.held = True, False
+            self.hold_proc = self.proc
             self.proc.send("HOLD")
         return self.held
 
-    def ride_done(self, c):
-        if self.proc is not None:
-            if c.get("to"):
-                self.proc.send(f"ACTIVITY {c['to']}")
-            if self.holding:
-                self.proc.send("UNHOLD")
+    def unhold(self, path, *, terminal=False):
+        """Release only our socket's request, including one still awaiting HELD."""
+        proc = self.hold_proc or self.proc
+        if proc is not None and (self.holding or terminal):
+            proc.send("UNHOLD")
+        self.r.log("ale-unhold", path=path, requested=self.holding, granted=self.held)
         self.holding = self.held = False
+        self.hold_proc = None
+
+    def ride_done(self, c):
+        if self.proc is not None and c.get("to") and c.get("ale") != "ending":
+            self.proc.send(f"ACTIVITY {c['to']}")
+        self.unhold(c.pop("unhold_path", "send-over"))
 
     def heard(self, svc):
         """A burst heard on the radio while linked in svc: traffic on the link (Twa starts over)."""
@@ -1488,9 +1684,12 @@ class Manager:
         for peer, l in sorted(self.links.items()):
             if c and c["claim"] == l["claim"] and c.get("ale") == "moving":
                 continue
-            out.append({"radio": name, "service": self.proc.service if self.proc else None,
+            svc = self.proc.service if self.proc else None
+            arq = getattr(self.r, "arq", None)
+            label = arq.peer_label(svc, peer) if arq is not None else peer
+            out.append({"radio": name, "service": svc,
                         "channel": c.get("ale_channel") if c and c["claim"] == l["claim"] else (self.r.at or {}).get("channel"),
-                        "to": peer, "role": l["role"], "claim": l["claim"], "since": l["since"],
+                        "to": label, "role": l["role"], "claim": l["claim"], "since": l["since"],
                         "lqa": {"rx": l["rx"], "tx": l["tx"]}})
             if "aqc_resource" in l:
                 out[-1]["aqc_resource"] = l["aqc_resource"]
@@ -1504,7 +1703,7 @@ class Manager:
             if not self.aqc_enabled(svc) or svc not in self.r.tables:
                 continue
             for row in rows:
-                if row.get("ale_role") != "calling":
+                if row.get("ale_role") != "calling" or self.channel_refusal(row, "2g"):
                     continue
                 for role in ("data", "voice"):
                     if channels.follow_on(rows, self.r.tables[svc], row["label"], role, automatic=False):
@@ -1513,14 +1712,17 @@ class Manager:
 
     def view(self):
         name, why = self.radio()
-        return {"radio": name, "running": self.proc is not None and self.proc.connected(),
+        running = self.proc is not None and all(p.connected() for p in self.modems.values() or (self.proc,))
+        return {"radio": name, "running": running,
                 "service": self.proc.service if self.proc else None, "why": self.why if self.proc is None else "",
+                "generations": [g for g, p in self.modems.items() if p.connected()],
                 "lqa_poll": bool(name and self.lqa_poll_enabled()),
                 "lqa_select": bool(name and self.lqa_max_age()),
                 "lqa": self.lqa_view(),
                 "last": list(self.last), "follow_on": self.follow_on_choices() if name else [],
                 "call_handoffs": [{"from": peer, "to": got[0], "controller_utc": got[3]}
-                                  for peer, got in self.called.items() if len(got) == 4 and got[2] is not None],
+                                  for calls in self.calls.values() or (self.called,)
+                                  for peer, got in calls.items() if len(got) == 4 and got[2] is not None],
                 "rx_level": list(self.levels), "key_leads": list(self.leads)}
 
     def lqa_view(self):

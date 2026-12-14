@@ -150,6 +150,12 @@ inline const WaveformParams* waveform_params(int wid) {
 
 // Table D-XXXVII (frames per interleaver block, interleaver size in bits, input bits) and
 // Table D-LI (interleaver increment), 3 kHz. Index: [wid][interleaver 0..3 = US, S, M, L].
+// Table D-XLIX, 3 kHz: user data rate of each Waveform ID in bit/s.
+inline int wid_data_rate(int wid) {
+    static const int r[14] = {75, 150, 300, 600, 1200, 1600, 3200, 4800, 6400, 8000, 9600, 12000, 16000, 2400};
+    return (wid >= 0 && wid <= 13) ? r[wid] : 0;
+}
+
 struct InterleaverParams {
     int frames;
     int bits;

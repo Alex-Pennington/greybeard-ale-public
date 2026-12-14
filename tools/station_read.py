@@ -7,6 +7,12 @@
                                      test service left by an earlier run (test_service.py probe), the WWV switch and
                                      the scanner (wwv_hold.py status), and saga's station lock. Exit 0 when a run may
                                      start, 1 when not, 2 when a station cannot be asked.
+  station_read.py --ready TIER [--prekey] [STEP...]
+                                     check deployment, lock access and station state before dispatch.
+  station_read.py --deploy [STEP...]
+                                     check deployment before bench tiers and locks. Fresh steps before the first
+                                     deploy-dependent step skip the stations they replace (--fresh skips both).
+                                     Exit 0 on a match and 2 on refusal.
   station_read.py --in-run --head SHA
                                      inside choice 6, after a harness fault (scripts/test-menu.sh): is each station in
                                      the state the run left it in? Its checkout at SHA (what --fresh deployed) and clean,
@@ -23,12 +29,16 @@ commits and unit names only: no call or address is read or printed.
 import argparse
 import concurrent.futures
 import os
+import re
+import socket
 import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+import agent_walk  # noqa: E402
+import prekey_check  # noqa: E402
 
 STATIONS = ("gangleri", "har")
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30"]
@@ -39,21 +49,23 @@ UNITS_SEEN = ("gale-key.service",)                        # reported only (Har h
 LOCK = os.environ.get("GALE_STATION_LOCK") or os.path.expanduser("~/t9-station.lock")
 CHECKOUT = "~/greybeard-ale"
 ASK_S = 30
+# Parallel quick checks, one host-script budget per sequential T2 walk, and startup overhead.
+PREKEY_TIMEOUT_S = prekey_check.ASK_S + len(STATIONS) * agent_walk.HOST_SCRIPT_TIMEOUT_S + 10
 
 
-def on(station, cmd):
+def on(station, cmd, timeout=ASK_S):
     """(exit, stdout) of cmd on the station over ssh; exit 255 and the reason when ssh fails or times out."""
     try:
         p = subprocess.run(SSH + [station, cmd], stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                           timeout=ASK_S)
-    except subprocess.TimeoutExpired:
-        return 255, f"no answer within {ASK_S} s"
+                           timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return 255, f"no answer within {timeout} s"
     return p.returncode, p.stdout
 
 
 def eng(station):
     """(0|1|2, line or ""): the engineering take-over's marker."""
-    rc, _ = on(station, f"test ! -e {ENG_MARKER}")
+    rc, _ = on(station, f"test ! -e {ENG_MARKER}", 6)
     if rc == 0:
         return 0, ""
     if rc == 1:
@@ -63,7 +75,7 @@ def eng(station):
 
 def busy(station):
     """(0|1|2, [lines]): a round-trip unit running."""
-    rc, out = on(station, f"systemctl is-active {' '.join(ROUND_TRIP_UNITS)}; true")
+    rc, out = on(station, f"systemctl is-active {' '.join(ROUND_TRIP_UNITS)}; true", 6)
     if rc != 0:
         return 2, [f"{station}: cannot be asked"]
     lines = [f"{station} {u} is {s}" for u, s in zip(ROUND_TRIP_UNITS, out.split())
@@ -74,20 +86,150 @@ def busy(station):
 def units(station):
     """{unit: state} of UNITS_UP and UNITS_SEEN, or None when the station cannot be asked."""
     names = UNITS_UP + UNITS_SEEN
-    rc, out = on(station, f"systemctl is-active {' '.join(names)}; true")
+    rc, out = on(station, f"systemctl is-active {' '.join(names)}; true", 6)
     if rc != 0:
         return None
     got = out.split()
     return {u: (got[i] if i < len(got) else "unknown") for i, u in enumerate(names)}
 
 
-def checkout(station):
+def checkout(station, timeout=ASK_S):
     """(head, [modified tracked files]) of the station's greybeard-ale checkout, or (None, why)."""
-    rc, out = on(station, f"cd {CHECKOUT} && git rev-parse HEAD && git status --porcelain --untracked-files=no")
+    rc, out = on(station, f"cd {CHECKOUT} && git rev-parse HEAD && "
+                 "git --no-optional-locks status --porcelain --untracked-files=no", timeout)
     if rc != 0 or not out.strip():
         return None, "the checkout cannot be read"
     lines = out.splitlines()
     return lines[0].strip(), [ln[3:] for ln in lines[1:] if ln.strip()]
+
+
+# Read-only checks and cleanup can precede a refresh. Other steps require both deployments by default.
+DEPLOY_INDEPENDENT = {"prekey", "scan-cleanup", "t2-both", "word-label", "tx-read"}
+FRESH_STEPS = {f"fresh-{st}": st for st in STATIONS}
+
+
+def table_only(deployed, head):
+    """Only a known ancestor whose diff is confined to the mode table can stand in for head."""
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=REPO, capture_output=True, timeout=6)
+
+    if git("merge-base", "--is-ancestor", deployed, head).returncode:
+        return False
+    diff = git("diff", "--name-only", "-z", "--no-renames", deployed, head, "--")
+    paths = set(diff.stdout.rstrip(b"\0").split(b"\0"))
+    return diff.returncode == 0 and paths <= {b"docs/mode-table.jsonl", b"docs/mode-table.md"}
+
+
+def deploy_check(steps, out=print, tier="stations", stations=STATIONS):
+    """Check each station unless it will be refreshed before its deployment is needed."""
+    pending = list(stations)
+    for step in steps:
+        if step in DEPLOY_INDEPENDENT:
+            continue
+        if step == "--fresh":
+            return 0
+        if step not in FRESH_STEPS:
+            break
+        station = FRESH_STEPS[step]
+        if station in pending:
+            pending.remove(station)
+    if not pending:
+        return 0
+
+    import agent_walk
+    try:
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True, stderr=subprocess.DEVNULL).strip()
+    except (OSError, subprocess.CalledProcessError):
+        out(f"REFUSED: {tier}: unreadable checkout HEAD: restore the checkout")
+        return 2
+
+    def check(st):
+        try:
+            if socket.gethostname().split(".")[0] == st:
+                edits = subprocess.check_output(["git", "--no-optional-locks", "status", "--porcelain",
+                                                 "--untracked-files=no"], cwd=REPO, timeout=6, stderr=subprocess.DEVNULL)
+                deployed = head
+            else:
+                deployed, edits = checkout(st, timeout=6)
+            if not deployed or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", deployed):
+                return "unknown", "checkout unreadable"
+            if edits or (deployed != head and not table_only(deployed, head)):
+                return deployed[:12], "checkout differs"
+            if deployed != head:
+                out(f"{st}: table-only difference (deployed {deployed[:12]}, checkout {head[:12]})")
+            if agent_walk.StationIO(st).manifest(early=True)[0]:
+                return deployed[:12], "T2 manifest verification failed"
+        except (OSError, subprocess.SubprocessError):
+            return "unknown", "deployment unreadable"
+        return None
+
+    with concurrent.futures.ThreadPoolExecutor(len(pending)) as pool:
+        failures = [(st, result) for st, result in zip(pending, pool.map(check, pending)) if result]
+    if failures:
+        st, (sha, why) = failures[0]
+        if tier == "mode-matrix" and os.environ.get("T6_MATRIX_NO_SETUP") == "1":
+            detail = f" ({why})" if sha == head[:12] or sha == "unknown" else ""
+            out(f"REFUSED: {tier}: T6_MATRIX_NO_SETUP=1 but {st} is deployed at {sha}, "
+                f"checkout is {head[:12]}{detail}: run without it (or --fresh)")
+        else:
+            out(f"REFUSED: {tier}: {st}: {why} (deployed {sha}, checkout {head[:12]}): run --fresh first")
+        return 2
+    return 0
+
+
+def ready(steps, out=print, tier="stations", stations=STATIONS, engineering=False, keyed=True, check_prekey=False):
+    if deploy_check(steps, out, tier, stations):
+        return 2
+    if "rlsu" in steps or tier == "choice6":
+        import rlsu_leg
+        try:
+            for station in stations:
+                rlsu_leg.map_programs(station)
+        except rlsu_leg.Refused as exc:
+            out(f"REFUSED: {tier}: {exc}: check the ALE station deploy maps")
+            return 2
+    import test_slot
+    if not test_slot.lock_available(test_slot.station_path()):
+        out(f"REFUSED: {tier}: station lock not writable: check GALE_STATION_LOCK and its directory")
+        return 2
+    checks = [] if engineering else ["eng"]
+    if keyed:
+        checks.append("busy")
+    repair = steps and steps[0].startswith(("fresh-", "scan-cleanup"))
+    if not engineering and not repair:
+        checks.append("state")
+    for name in checks:
+        lines = []
+        if only(name, stations, lines.append):
+            out(f"REFUSED: {tier}: {lines[0]}: clear the station conflict and retry")
+            return 2
+    return prekey(tier, out) if check_prekey and not repair else 0
+
+
+def prekey(tier, out=print):
+    try:
+        # Bound the whole process group, including the T2 walks started by prekey_check.
+        p = subprocess.run(["timeout", "-k", "1", str(PREKEY_TIMEOUT_S), sys.executable, "-I",
+                            os.path.join(HERE, "prekey_check.py"), "--progress"],
+                           capture_output=True, text=True, timeout=PREKEY_TIMEOUT_S + 3)
+    except (OSError, subprocess.TimeoutExpired):
+        out(f"REFUSED: {tier}: pre-key check unavailable: check both stations and retry")
+        return 2
+    if p.returncode in (124, 137):
+        reason = f"pre-key check took over {PREKEY_TIMEOUT_S} s"
+        steps = ["reading bare files", "quick checks", *(f"{st} t2" for st in STATIONS)]
+        for line in reversed(p.stderr.splitlines()):
+            if line.startswith("STEP ") and line[5:] in steps:
+                reason += f" during {line[5:]}"
+                break
+        out(f"REFUSED: {tier}: {reason}")
+        return 2
+    if p.returncode:
+        reason = next((line for line in p.stdout.splitlines() if line.startswith(("FAIL ", "REFUSED "))),
+                      "station state check failed")
+        out(f"REFUSED: {tier}: {reason}: run the read-only T2 check and correct station state")
+        return 2
+    return 0
 
 
 def wwv(station):
@@ -132,6 +274,36 @@ def saga_main():
     return p.stdout.strip() if p.returncode == 0 else None
 
 
+def service_state(station, say):
+    """Shared with the full station read. Return true if the units could not be read."""
+    u = units(station)
+    if u is None:
+        say("units", "cannot be asked", True)
+    else:
+        for name in UNITS_UP:
+            say(name, u[name], u[name] != "active")
+        for name in UNITS_SEEN:
+            say(name, u[name])
+    pr = probe(station)
+    if not pr.get("ok"):
+        say("test service left by an earlier run", f"cannot be read: {pr.get('why')}", True)
+    else:
+        left = pr.get("marker") is not None
+        say("test service left by an earlier run", (pr.get("service") or "a step's folder") if left else "none", left)
+    return u is None
+
+
+def state_check(station):
+    problems = []
+
+    def record(what, value, red=False):
+        if red:
+            problems.append(f"{station}: {what}")
+
+    service_state(station, record)
+    return int(bool(problems)), problems
+
+
 def read_station(station, in_run, head, main):
     """([lines], verdict): verdict 0 known, 1 not, 2 cannot be asked."""
     lines, bad, cant = [], [], False
@@ -148,15 +320,7 @@ def read_station(station, in_run, head, main):
     b, blines = busy(station)
     cant = cant or b == 2
     say("round trip running", "; ".join(blines) if b else "none", b != 0)
-    u = units(station)
-    if u is None:
-        cant = True
-        say("units", "cannot be asked", True)
-    else:
-        for name in UNITS_UP:
-            say(name, u[name], u[name] != "active")
-        for name in UNITS_SEEN:
-            say(name, u[name])
+    cant = service_state(station, say) or cant
     h, edits = checkout(station)
     if h is None:
         say("checkout", edits, True)
@@ -167,12 +331,6 @@ def read_station(station, in_run, head, main):
         else:
             say("checkout", f"{h[:12]} ({'saga/main' if h == main else 'not saga/main ' + (main or '?')[:12] + ': --fresh moves it'})")
         say("hand edits to tracked files", ", ".join(edits) if edits else "none", bool(edits))
-    pr = probe(station)
-    if not pr.get("ok"):
-        say("test service left by an earlier run", f"cannot be read: {pr.get('why')}", True)
-    else:
-        left = pr.get("marker") is not None
-        say("test service left by an earlier run", (pr.get("service") or "a step's folder") if left else "none", left)
     w = wwv(station)
     if w is None:
         say("WWV", "cannot be read", in_run)
@@ -212,7 +370,7 @@ def full(stations, in_run=False, head=None, out=print):
 
 def only(check, stations, out=print):
     """The menu's busy or eng_marker, as they printed and exited: 0 none, 1 one is, 2 one cannot be asked."""
-    fn = {"busy": busy, "eng": eng}[check]
+    fn = {"busy": busy, "eng": eng, "state": state_check}[check]
     with concurrent.futures.ThreadPoolExecutor(len(stations)) as ex:
         res = list(ex.map(fn, stations))
     rc = 0
@@ -230,11 +388,26 @@ def only(check, stations, out=print):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="station_read", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--ready", metavar="TIER")
+    ap.add_argument("--engineering", choices=(*STATIONS, "both"))
+    ap.add_argument("--read-only", action="store_true")
+    ap.add_argument("--prekey", action="store_true")
+    ap.add_argument("--deploy", action="store_true", help="check deployment before the supplied steps")
     ap.add_argument("--only", choices=("busy", "eng"))
     ap.add_argument("--in-run", action="store_true")
     ap.add_argument("--head", help="with --in-run: the commit choice 6 deployed")
     ap.add_argument("stations", nargs="*")
+    # Keep --fresh in step order. Parsing it as a flag would also exempt earlier steps.
+    argv = sys.argv[1:] if argv is None else argv
+    if "--fresh" in argv and ("--deploy" in argv or "--ready" in argv):
+        argv = [step for arg in argv for step in (FRESH_STEPS if arg == "--fresh" else (arg,))]
     a = ap.parse_args(argv)
+    if a.ready:
+        stations = (a.engineering,) if a.engineering in STATIONS else STATIONS
+        return ready(a.stations, print, a.ready, stations, engineering=bool(a.engineering),
+                     keyed=not a.read_only, check_prekey=a.prekey)
+    if a.deploy:
+        return deploy_check(a.stations)
     sts = tuple(a.stations) or STATIONS
     unknown = [s for s in sts if s not in STATIONS]
     if unknown:

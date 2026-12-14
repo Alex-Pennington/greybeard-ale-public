@@ -11,6 +11,7 @@
   python3 -I tools/station_char.py [--private-root DIR] record LABEL rx --ssh
   python3 -I tools/station_char.py [--private-root DIR] record LABEL eng --ssh [--leak-from ALIAS]
   python3 -I tools/station_char.py [--private-root DIR] record LABEL scan --ssh
+  python3 -I tools/station_char.py [--private-root DIR] record LABEL walk --ssh [--ptt-port P] [--audio-device D] < HZ
   python3 -I tools/station_char.py [--private-root DIR] export LABEL --public --out DIR
 
 The template is templates/station-characterization/ in this repo: the profile schema, the checklist (each item
@@ -106,13 +107,34 @@ flight). [--testers-root DIR] goes before the command, as --private-root does.
           million, visits its gain rule stepped down on, timeline breaks, ale-scan's CPU and the load. They fill the checklist
           row ale_scan (Alex, 2026-12-05), whole, and the export carries it like any other. An older results.json
           may hold the same scan under extras.ale_scan: it is left as it is, shown by show, and not exported. pass: ale-scan ran its time to the end; fail: it did not (with its last line, digits masked).
+          walk --ssh is the radio walk of a tester station (issue #169), which has no take-over: tools/radio_walk.py,
+          the tools it imports and the radio's data file (radio.data_file) go by scp to a mktemp scratch in the
+          station's home, the walk runs there with its job on stdin, and the scratch is removed with ssh whatever
+          happened. The caller gives two different HF frequencies in Hz on stdin; none is printed or recorded. The
+          job carries them, cat.port, ptt.port (--ptt-port overrides), ptt.method and sound_card.device
+          (--audio-device overrides), and e9's tone. Before any ssh: the checklist's radio_cat and keyed conditions
+          apply to the profile, the second frequency (the one keyed) is inside the Step 0 service table's segments
+          (plans/services, services.key_refusal), and the tone fits that table's max_key_s. On the station:
+          identify, DIG set and read back on both frequencies, a key into the dummy load on the second, and the
+          saved dial restored, always (tools/radio_walk.py). It fills radio_identify (identify, DIG, restore) and,
+          when the key ran, ptt. Its exit code is the walk's: 0 passed, 1 a step failed, 5 PTT off not confirmed;
+          2 refused, nothing recorded.
+          A radio whose family is set-only (radio_drivers.is_set_only: icom-pcr), or a station with ptt.method
+          none, walks receive-only (issue #172): nothing keys, so only the checklist's radio_cat conditions apply,
+          and the job carries cat.port, sound_card.device (--audio-device overrides), the two frequencies and the
+          measure's sizes. The station's ale-rx (GALE_PI_OUT or GALE_X86_OUT, by uname -m) goes into the scratch
+          beside the walk. On the station: identify, set on both frequencies, a short recording decoded by ale-rx,
+          the CAT and audio settle times, the route's scan step, and restore (for a set-only radio "not run:
+          set-only, no saved dial"). It fills radio_identify alone, pass on the walk's exit 0, with each step's
+          values; the words decoded are a count, never a pass condition.
           rx and scan need the dongle: before they open it, they stop the station's long-running scanner
           (tools/tester_scan.py stop) when one runs, and start it again afterwards, whatever happened; the output
           says both. A scanner that cannot be stopped refuses the run, with nothing recorded.
 
 It reads the template, the menu and the private instance, and writes only the instance (or --out). record runs the
 measuring script on this host, which must be the station measured, or with --ssh on the station over ssh (record
-eng only reads there); nothing else reaches a station. Exit: 0 done; 2 refused or bad use.
+eng only reads there); nothing else reaches a station. Exit: 0 done; 2 refused or bad use; record walk: the walk's
+code (1 a step failed, 5 PTT off not confirmed).
 """
 import argparse
 import ast
@@ -687,7 +709,8 @@ UNSAFE = (
     ("a serial", re.compile(r"\b(?=[0-9A-Za-z]*\d)(?=[0-9A-Za-z]*[A-Za-z])[0-9A-Za-z]{8,}\b")),
     ("a call", re.compile(r"\b[A-Z]{1,2}\d{1,4}[A-Z]{1,4}\b", re.I)),
 )
-PRIVATE_TEXT = ("call", "cat.port", "radio.make", "radio.model", "antenna.kind", "access.ssh_host")
+PRIVATE_TEXT = ("call", "cat.port", "ptt.port", "sound_card.device", "radio.make", "radio.model", "antenna.kind",
+                "access.ssh_host", "scan.extra_qrg_file", "scan.extra_qrg_groups")
 
 
 def unsafe(text, profile):
@@ -850,11 +873,12 @@ SSH_STEP_TIMEOUT_S = 120
 REMOTE_MAKE = 'd=$(mktemp -d "$HOME/gale-e1.XXXXXX") && mkdir "$d/scripts" "$d/tools" "$d/out" && printf "%s\\n" "$d"'
 
 
-def pc_files(script):
-    """The repo paths e1 needs on the station: its script, and tools/m4_measure.py (which it runs) with every
-    tools/ module it imports, followed through their own imports, as the source says."""
+def tool_closure(root, deep=True):
+    """The tools/ modules root imports, root among them, followed through their own imports, as the source says.
+    deep: every import anywhere in each module; else every import in root, and the module-level ones (a try
+    block's too) in the modules it reaches."""
     tools = os.path.join(REPO, "tools")
-    todo, seen = ["m4_measure"], set()
+    todo, seen = [root], set()
     while todo:
         name = todo.pop()
         if name in seen:
@@ -862,11 +886,21 @@ def pc_files(script):
         seen.add(name)
         with open(os.path.join(tools, name + ".py")) as f:
             tree = ast.parse(f.read())
-        for n in ast.walk(tree):
+        if deep or name == root:
+            nodes = list(ast.walk(tree))
+        else:
+            nodes = [y for x in tree.body for y in (x.body if isinstance(x, ast.Try) else [x])]
+        for n in nodes:
             mods = ([a.name for a in n.names] if isinstance(n, ast.Import)
                     else [n.module] if isinstance(n, ast.ImportFrom) and n.module and not n.level else [])
             todo += [m for m in mods if os.path.isfile(os.path.join(tools, m + ".py"))]
-    return [script] + [f"tools/{m}.py" for m in sorted(seen)]
+    return seen
+
+
+def pc_files(script):
+    """The repo paths e1 needs on the station: its script, and tools/m4_measure.py (which it runs) with every
+    tools/ module it imports, followed through their own imports, as the source says."""
+    return [script] + [f"tools/{m}.py" for m in sorted(tool_closure("m4_measure"))]
 
 
 def ssh_step(argv, what, capture=False, timeout=None):
@@ -1398,8 +1432,9 @@ SCAN_TARGETS = {
 }
 
 
-def scan_binary(host):
-    """Choose the matching scanner using only a read-only SSH probe."""
+def scan_binary(host, name="ale-scan"):
+    """Choose the matching scanner (or another binary of the same build output, name) using only a read-only SSH
+    probe."""
     rc, said = rx_ssh(host)["ssh"](SCAN_ARCH_PROBE, "architecture", capture=True)
     if rc != 0:
         raise Refused(f"the station cannot be reached over ssh (exit {rc}); nothing was recorded")
@@ -1407,12 +1442,12 @@ def scan_binary(host):
     if target is None:
         raise Refused("unsupported station architecture; nothing was recorded")
     machine, title, output, directory, build = target
-    path = os.path.join(os.environ.get(output) or os.path.join(REPO, ".t", directory), "ale-scan")
+    path = os.path.join(os.environ.get(output) or os.path.join(REPO, ".t", directory), name)
     try:
         with open(path, "rb") as f:
             head = f.read(20)
     except OSError:
-        raise Refused(f"no {title} ale-scan at {path}: build it with {build}; nothing was recorded") from None
+        raise Refused(f"no {title} {name} at {path}: build it with {build}; nothing was recorded") from None
     if len(head) != 20 or head[:6] != b"\x7fELF\x02\x01" or int.from_bytes(head[18:20], "little") != machine:
         raise Refused(f"{path} is not an {title} ELF: build it with {build}; nothing was recorded")
     return path
@@ -1713,6 +1748,390 @@ def cmd_record(root, label, group, out=print, from_file=None, runner=None, now=N
     write_private(os.path.join(d, "results.json"), results)
     how = f"{cmd}{where} exited {rc}" if rc is not None else f"read {os.path.basename(from_file)}"
     out(f"{label}: {how}; " + ", ".join(f"{item} {status}" for item, status, _ in mapped))
+
+
+# ---------------------------------------------------------------- walk: the radio walk of a tester station, over ssh
+
+WALK_SCRIPT = "tools/station_char.py record LABEL walk --ssh"
+WALK_TOOL = "radio_walk"  # tools/radio_walk.py, run on the station
+WALK_REMOTE_MAKE = 'd=$(mktemp -d "$HOME/gale-walk.XXXXXX") && mkdir "$d/tools" "$d/radios" && printf "%s\\n" "$d"'
+WALK_SCRATCH_RE = re.compile(r"^/[A-Za-z0-9._/-]+/gale-walk\.[A-Za-z0-9]{6,}$")
+WALK_TIMEOUT_S = 300  # the walk's run: two tunes, one key of at most gale-key's MAX_KEY_CAP_S, the restore
+WALK_STEPS = ("identify", "dig", "key", "restore")
+WALK_STATUS = ("pass", "fail", "not run")
+RX_WALK_STEPS = ("identify", "set", "audio", "measure", "scan", "restore")  # tools/radio_walk.py RX_STEPS
+RX_WALK_AUDIO_S = 10   # the audio step's recording
+RX_WALK_TUNES = 20     # the measure step's sets, alternating between the two frequencies
+RX_WALK_DWELL_S = 1.0  # after each set, the audio the settle time is read from
+RX_WALK_SCAN_S = 60    # route (b)'s scan step (issue #172): ale-scan --source cat-audio this long
+ROUTE_B_PLAN = "walk-scan.plan"  # radio_walk.ROUTE_B_PLAN: the station's plan, made an audio receiver's
+
+
+def tools_import(*names):
+    """tools/ modules, beside this file (python -I adds nothing to sys.path)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import importlib
+    return [importlib.import_module(n) for n in names]
+
+
+def walk_files():
+    """The repo paths the walk needs on the station: tools/radio_walk.py and the tools it imports."""
+    return [f"tools/{m}.py" for m in sorted(tool_closure(WALK_TOOL, deep=False))]
+
+
+def walk_command(remote, data_file):
+    return f"cd {shlex.quote(remote)} && python3 -I tools/{WALK_TOOL}.py --data-file radios/{shlex.quote(data_file)}"
+
+
+def ssh_input(argv, data, timeout):
+    """One ssh run with data on its stdin: (exit code, stdout). Its stderr is not printed: it may name the station."""
+    try:
+        p = subprocess.run(argv, input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                           timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 124, ""
+    except OSError:
+        return 127, ""
+    return p.returncode, (p.stdout or "")
+
+
+def walk_ssh(host):
+    """The remote steps of record walk, each one ssh or scp against host: make (the scratch path), send (local
+    paths to a subdir of it), run (the walk, its job on stdin: exit code and stdout), remove."""
+    if not SSH_HOST_RE.match(host or ""):
+        raise Refused("access.ssh_host is not an ssh alias; nothing was recorded")
+    ssh = ["ssh", *SSH_OPTS, host]
+    scp = ["scp", "-q", "-p", *SSH_OPTS]
+
+    def make():
+        rc, said = ssh_step([*ssh, WALK_REMOTE_MAKE], "make", capture=True)
+        if rc != 0:
+            raise Refused(f"the station cannot be reached over ssh (exit {rc}); nothing was recorded")
+        return said.strip()
+
+    return {"make": make,
+            "send": lambda paths, remote, sub: ssh_step([*scp, *paths, f"{host}:{remote}/{sub}/"], "copy")[0],
+            "run": lambda remote, data_file, job: ssh_input([*ssh, walk_command(remote, data_file)], job,
+                                                            WALK_TIMEOUT_S),
+            "remove": lambda remote: ssh_step([*ssh, f"rm -rf -- {shlex.quote(remote)}"], "remove")[0]}
+
+
+def walk_frequencies(text):
+    """The two HF frequencies, Hz, from the caller's stdin. Refused naming the rule, never a value."""
+    (rd,) = tools_import("radio_drivers")
+    words = (text or "").split()
+    if len(words) != 2 or not all(w.isdigit() for w in words):
+        raise Refused("the walk reads two frequencies in Hz on stdin; nothing was recorded")
+    hz = [int(w) for w in words]
+    for h in hz:
+        try:
+            rd.check_hz(h)
+        except rd.Refused:
+            raise Refused("a frequency on stdin is not HF; nothing was recorded")
+    if hz[0] == hz[1]:
+        raise Refused("the walk's two frequencies must differ: a set that does nothing cannot pass; nothing was "
+                      "recorded")
+    return hz
+
+
+def walk_service(scratch):
+    """The Step 0 service table from this checkout's plans/services, read by services.step0_service from a private
+    copy (the loader takes only files no one else can write)."""
+    (services,) = tools_import("services")
+    d = os.path.join(scratch, "services")
+    os.mkdir(d, 0o700)
+    src = os.path.join(REPO, "plans", "services")
+    for n in sorted(os.listdir(src)):
+        if n.endswith(".json"):
+            shutil.copyfile(os.path.join(src, n), os.path.join(d, n))
+            os.chmod(os.path.join(d, n), 0o600)
+    try:
+        return services.step0_service(d, owner_uid=os.getuid())
+    except services.ServiceError as e:
+        raise Refused(f"the service table: {e}; nothing was recorded")
+
+
+def walk_preconditions(profile, ptt_port=None, audio_device=None):
+    """(host, data file, cat port, ptt port, ptt line, audio device) from the profile, the PTT port and audio
+    device overridable; Refused, nothing recorded, when the checklist's radio_cat and keyed conditions do not
+    apply or a value the walk needs is unknown."""
+    checklist = template("checklist.json")
+    why = [r for c in checklist["conditions"]["radio_cat"] + checklist["conditions"]["keyed"]
+           for o, r in [eval_condition(c, profile)] if o != "applies"]
+    if why:
+        raise Refused("the walk does not apply: " + "; ".join(why) + "; nothing was recorded")
+    vals = {}
+    for field, given in (("access.ssh_host", None), ("cat.port", None), ("ptt.port", ptt_port),
+                         ("sound_card.device", audio_device)):
+        v = given if given is not None else get_known(profile, field)
+        if not isinstance(v, str) or v in (UNKNOWN, ""):
+            raise Refused(f"{profile['label']}'s {field} is unknown: record it with set {profile['label']} {field} "
+                          "VALUE; nothing was recorded")
+        vals[field] = v
+    return (vals["access.ssh_host"], profile["radio"]["data_file"], vals["cat.port"], vals["ptt.port"],
+            profile["ptt"]["method"], vals["sound_card.device"])
+
+
+def walk_receive_only(profile, data_file):
+    """True when the walk is receive-only (issue #172): the data file's family is set-only, or the station does not
+    transmit (ptt.method none)."""
+    (rd,) = tools_import("radio_drivers")
+    try:
+        with open(os.path.join(RADIOS_DIR, data_file), "rb") as f:
+            spec = rd.parse_radio_file(f.read(), data_file)
+    except (OSError, rd.Refused) as e:
+        raise Refused(f"the radio's data file: {e}; nothing was recorded")
+    return rd.is_set_only(spec) or profile["ptt"]["method"] == "none"
+
+
+def rx_walk_preconditions(profile, audio_device=None):
+    """(host, data file, cat port, audio device) for the receive-only walk: the checklist's radio_cat conditions
+    only (nothing keys). Refused, nothing recorded, otherwise or when a value the walk needs is unknown."""
+    checklist = template("checklist.json")
+    why = [r for c in checklist["conditions"]["radio_cat"] for o, r in [eval_condition(c, profile)] if o != "applies"]
+    if why:
+        raise Refused("the walk does not apply: " + "; ".join(why) + "; nothing was recorded")
+    vals = {}
+    for field, given in (("access.ssh_host", None), ("cat.port", None), ("sound_card.device", audio_device)):
+        v = given if given is not None else get_known(profile, field)
+        if not isinstance(v, str) or v in (UNKNOWN, ""):
+            raise Refused(f"{profile['label']}'s {field} is unknown: record it with set {profile['label']} {field} "
+                          "VALUE; nothing was recorded")
+        vals[field] = v
+    return vals["access.ssh_host"], profile["radio"]["data_file"], vals["cat.port"], vals["sound_card.device"]
+
+
+def walk_result(text):
+    """The walk's one JSON line: {"exit", "refused", "steps"}, and "receive_only": true for the receive-only walk,
+    whose steps carry "values" too. Refused when it is not one."""
+    try:
+        doc = json.loads(text.strip().splitlines()[-1])
+        steps = doc["steps"]
+        rx = doc.get("receive_only") is True
+        names = RX_WALK_STEPS if rx else WALK_STEPS
+        ok = (doc["exit"] in (0, 1, 2, 5) and set(steps) == set(names)
+              and all(steps[s]["status"] in WALK_STATUS and isinstance(steps[s]["why"], str) for s in names)
+              and (not rx or all(isinstance(steps[s]["values"], list) and all(
+                  isinstance(v, list) and len(v) == 2 and all(isinstance(x, str) for x in v)
+                  for v in steps[s]["values"]) for s in names)))
+    except (ValueError, IndexError, KeyError, TypeError):
+        ok = False
+    if not ok:
+        raise Refused("the walk gave no result line; nothing was recorded")
+    return doc
+
+
+def walk_rows(steps):
+    """{row: (status, [(label, value)])}: radio_identify from identify, DIG and restore; ptt from the key, only when
+    the key ran (a walk that stopped before it leaves the ptt row as it was)."""
+    def part(step, label):
+        st = steps[step]
+        return [(f"walk {label}", st["status"])] + ([(f"walk {label} why", st["why"])] if st["status"] == "fail" else [])
+
+    ident = [steps[s]["status"] for s in ("identify", "dig", "restore")]
+    status = "fail" if "fail" in ident else "pass" if ident == ["pass"] * 3 else "not run"
+    rows = {"radio_identify": (status, part("identify", "identify") + part("dig", "DIG set and read back")
+                               + part("restore", "restore"))}
+    if steps["key"]["status"] != "not run":
+        rows["ptt"] = (steps["key"]["status"], part("key", "key into the dummy load"))
+    return rows
+
+
+def rx_walk_rows(steps, rc):
+    """{row: (status, [(label, value)])}: radio_identify alone, pass on the walk's exit 0, fail otherwise; each step's
+    status, its reason when it did not pass, and its values."""
+    found = []
+    for s in RX_WALK_STEPS:
+        st = steps[s]
+        found.append((f"walk {s}", st["status"]))
+        if st["status"] != "pass" and st["why"]:
+            found.append((f"walk {s} why", st["why"]))
+        found += [(f"walk {s} {a}", b) for a, b in st["values"]]
+    return {"radio_identify": ("pass" if rc == 0 else "fail", found)}
+
+
+def cmd_record_walk(root, label, hz_text, out=print, ptt_port=None, audio_device=None, remote=None, now=None,
+                    commit=None, ale_rx=None, route=None, ale_scan=None):
+    """The radio walk on a tester station over ssh (issue #169): tools/radio_walk.py and the radio's data file copied
+    to a scratch in the station's home, the walk run there with its job on stdin, the scratch removed whatever
+    happened. Its result fills radio_identify (identify, DIG on two frequencies, restore) and ptt (the key). Returns
+    the walk's exit code: 0 passed, 1 a step failed, 5 PTT off not confirmed. Refused (exit 2), nothing recorded,
+    when a precondition fails before the walk, ssh or scp fails, or the walk refuses (exit 2)."""
+    d, profile, results = load_instance(root, label)
+    data_file = profile["radio"]["data_file"]
+    if data_file in os.listdir(RADIOS_DIR) and walk_receive_only(profile, data_file):
+        return cmd_record_rx_walk(root, label, hz_text, d, profile, results, out, audio_device, remote, now, commit,
+                                  ale_rx, route, ale_scan)
+    if route is not None:
+        raise Refused("--route is for the receive-only walk (a set-only radio, or a station that does not transmit); "
+                      "nothing was recorded")
+    host, data_file, cat_port, ptt_p, line, device = walk_preconditions(profile, ptt_port, audio_device)
+    if data_file not in os.listdir(RADIOS_DIR):
+        raise Refused(f"{label}'s radio.data_file is not in plans/radios; nothing was recorded")
+    hz = walk_frequencies(hz_text)
+    (eng_direct,) = tools_import("eng_direct")
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    files = walk_files()
+    commit = commit or repo_commit(tuple(files + [f"plans/radios/{data_file}", "tools/station_char.py"]))
+    scratch = tempfile.mkdtemp(prefix="record-walk-", dir=d)
+    try:
+        os.chmod(scratch, 0o700)
+        table = walk_service(scratch)
+        (services,) = tools_import("services")
+        why = services.key_refusal(table, hz[1], data=True)
+        if why:
+            raise Refused(f"the key's frequency (the second): {why}; nothing was recorded")
+        job = json.dumps({"cat_port": cat_port, "ptt_port": ptt_p, "ptt_line": line, "audio_device": device,
+                          "hz": hz, "tone_hz": eng_direct.TONE_HZ, "tone_s": eng_direct.TONE_S,
+                          "tone_dbfs": eng_direct.TONE_DBFS, "max_key_s": table["keying"]["max_key_s"]})
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    r = remote or walk_ssh(host)
+    rdir = r["make"]()
+    if not WALK_SCRATCH_RE.match(rdir):
+        raise Refused("the station's mktemp gave no scratch path; nothing was recorded, and nothing was removed")
+    failed = None
+    try:
+        for sub, paths in (("tools", [os.path.join(REPO, f) for f in files]),
+                           ("radios", [os.path.join(RADIOS_DIR, data_file)])):
+            rc = r["send"](paths, rdir, sub)
+            if rc != 0:
+                raise Refused(f"copying the walk's {sub} to the station failed (scp exit {rc}); nothing was recorded")
+        rc, said = r["run"](rdir, data_file, job)
+        if rc == 255:
+            raise Refused("the station dropped the ssh session running the walk (exit 255); nothing was recorded")
+        doc = walk_result(said)
+        if doc["exit"] != rc:
+            raise Refused(f"the walk exited {rc} and its result says {doc['exit']}; nothing was recorded")
+        if rc == 2:
+            raise Refused(f"the walk refused on the station: {doc['refused']}; nothing was recorded")
+    except Refused as e:
+        failed = e
+        raise
+    finally:
+        gone = r["remove"](rdir)
+        if gone != 0:
+            why = f"the station's scratch was not removed (ssh exit {gone}); nothing was recorded"
+            raise Refused(f"{failed}; {why}" if failed else why)
+    date, script = now.strftime("%Y-%m-%d"), f"walk (python3 -I {WALK_SCRIPT})"
+    rows = walk_rows(doc["steps"])
+    for item, (status, found) in rows.items():
+        results["rows"][item] = {"status": status, "results": screened(item, found, profile, out), "date": date,
+                                 "script": script, "commit": commit}
+    errs = validate(results, template("results.schema.json"))
+    if errs:
+        raise Refused("the results do not validate: " + "; ".join(errs))
+    write_private(os.path.join(d, "results.json"), results)
+    out(f"{label}: the radio walk on the station over ssh exited {rc}; "
+        + ", ".join(f"{s} {doc['steps'][s]['status']}" for s in WALK_STEPS))
+    return rc
+
+
+def route_b_plan(scratch):
+    """The station's scan plan (SCAN_PLAN, what tools/tester_scan.py installs) made an audio receiver's by
+    tools/merge_plan.py --audio-receiver, written to scratch/ROUTE_B_PLAN. Its service is the plan's own service
+    line. Refused when the plan does not read or merge."""
+    (mp,) = tools_import("merge_plan")
+    path = os.path.join(REPO, SCAN_PLAN)
+    try:
+        with open(path, encoding="utf-8") as f:
+            svc = next((ln.split()[1] for ln in f if ln.split()[:1] == ["service"] and len(ln.split()) == 2), None)
+        if svc is None:
+            raise Refused(f"{SCAN_PLAN} names no service; nothing was recorded")
+        lines, _ = mp.merge([mp.read_plan(path, svc)], audio_receiver=True)
+    except (OSError, mp.PlanError) as e:
+        raise Refused(f"route b: the station's plan does not make an audio receiver's plan: {e}; nothing was recorded")
+    out = os.path.join(scratch, ROUTE_B_PLAN)
+    mp.write_plan(lines, out)
+    return out
+
+
+def cmd_record_rx_walk(root, label, hz_text, d, profile, results, out, audio_device, remote, now, commit, ale_rx,
+                       route=None, ale_scan=None):
+    """The receive-only walk (issue #172), cmd_record_walk's for a set-only radio or a station that does not
+    transmit: the walk, the tools it imports, the station's ale-rx and the data file copied to the scratch, the walk
+    run with its job on stdin, the scratch removed whatever happened. Fills radio_identify. Returns the walk's exit
+    code: 0 passed, 1 a step failed. Refused (exit 2), nothing recorded, as cmd_record_walk.
+    route "b" (issue #172, route (b)): the scan step runs ale-scan --source cat-audio for RX_WALK_SCAN_S, so the
+    station's ale-scan, tools/radio_cat.py and the station's plan made an audio receiver's (route_b_plan) are copied
+    beside the walk too. Without a route the scan step is not run."""
+    if route not in (None, "b"):
+        raise Refused("--route is b; nothing was recorded")
+    host, data_file, cat_port, device = rx_walk_preconditions(profile, audio_device)
+    hz = walk_frequencies(hz_text)
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    files = walk_files() + (["tools/radio_cat.py"] if route == "b" else [])
+    commit = commit or repo_commit(tuple(files + [f"plans/radios/{data_file}", "tools/station_char.py"]
+                                         + (["src", SCAN_PLAN, "tools/merge_plan.py"] if route == "b" else [])))
+    rx_job = {"receive_only": True, "cat_port": cat_port, "audio_device": device, "hz": hz,
+              "audio_s": RX_WALK_AUDIO_S, "tunes": RX_WALK_TUNES, "dwell_s": RX_WALK_DWELL_S}
+    if route == "b":
+        rx_job.update(route="b", scan_s=RX_WALK_SCAN_S)
+    job = json.dumps(rx_job)
+    binary = ale_rx or scan_binary(host, "ale-rx")
+    extra, local = [], None
+    if route == "b":
+        extra = [ale_scan or scan_binary(host, "ale-scan")]
+        local = tempfile.mkdtemp(prefix="record-walk-", dir=d)
+        try:
+            os.chmod(local, 0o700)
+            extra.append(route_b_plan(local))
+        except BaseException:
+            shutil.rmtree(local, ignore_errors=True)
+            raise
+    try:
+        return _record_rx_walk_run(label, d, profile, results, out, remote, host, data_file, files, binary, extra,
+                                   job, now, commit, route)
+    finally:
+        if local:
+            shutil.rmtree(local, ignore_errors=True)
+
+
+def _record_rx_walk_run(label, d, profile, results, out, remote, host, data_file, files, binary, extra, job, now,
+                        commit, route):
+    """cmd_record_rx_walk's remote part: make, send, run, remove, then the results."""
+    r = remote or walk_ssh(host)
+    rdir = r["make"]()
+    if not WALK_SCRATCH_RE.match(rdir):
+        raise Refused("the station's mktemp gave no scratch path; nothing was recorded, and nothing was removed")
+    failed = None
+    try:
+        for sub, paths in (("tools", [os.path.join(REPO, f) for f in files] + [binary] + extra),
+                           ("radios", [os.path.join(RADIOS_DIR, data_file)])):
+            rc = r["send"](paths, rdir, sub)
+            if rc != 0:
+                raise Refused(f"copying the walk's {sub} to the station failed (scp exit {rc}); nothing was recorded")
+        rc, said = r["run"](rdir, data_file, job)
+        if rc == 255:
+            raise Refused("the station dropped the ssh session running the walk (exit 255); nothing was recorded")
+        doc = walk_result(said)
+        if doc.get("receive_only") is not True:
+            raise Refused("the walk's result is not the receive-only walk's; nothing was recorded")
+        if doc["exit"] != rc:
+            raise Refused(f"the walk exited {rc} and its result says {doc['exit']}; nothing was recorded")
+        if rc == 2:
+            raise Refused(f"the walk refused on the station: {doc['refused']}; nothing was recorded")
+    except Refused as e:
+        failed = e
+        raise
+    finally:
+        gone = r["remove"](rdir)
+        if gone != 0:
+            why = f"the station's scratch was not removed (ssh exit {gone}); nothing was recorded"
+            raise Refused(f"{failed}; {why}" if failed else why)
+    date, script = now.strftime("%Y-%m-%d"), f"walk (python3 -I {WALK_SCRIPT})"
+    for item, (status, found) in rx_walk_rows(doc["steps"], rc).items():
+        results["rows"][item] = {"status": status, "results": screened(item, found, profile, out), "date": date,
+                                 "script": script, "commit": commit}
+    errs = validate(results, template("results.schema.json"))
+    if errs:
+        raise Refused("the results do not validate: " + "; ".join(errs))
+    write_private(os.path.join(d, "results.json"), results)
+    out(f"{label}: the receive-only radio walk{' (route b)' if route == 'b' else ''} on the station over ssh exited {rc}; "
+        + ", ".join(f"{s} {doc['steps'][s]['status']}" for s in RX_WALK_STEPS))
+    return rc
 
 
 # ---------------------------------------------------------------- eng: a reference station's own kiosk records
@@ -2054,7 +2473,7 @@ def cmd_record_eng(root, label, out=print, leak_from=None, reader=None, menu_tex
 
 # ---------------------------------------------------------------- main
 
-def main(argv=None, out=print):
+def main(argv=None, out=print, stdin=None):
     ap = argparse.ArgumentParser(prog="station_char.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("--private-root", default=None,
                     help="every label's root, overriding the resolution (default: see station_root)")
@@ -2077,7 +2496,7 @@ def main(argv=None, out=print):
                    help="the copy for the repo: named LABEL-YYYYMMDDTHHMMZ.json, with no call")
     r = sub.add_parser("record")
     r.add_argument("label")
-    r.add_argument("group", choices=("pc", "rx", "eng", "scan"))
+    r.add_argument("group", choices=("pc", "rx", "eng", "scan", "walk"))
     how = r.add_mutually_exclusive_group()
     how.add_argument("--from", dest="from_file", help="a step0-pc.json a run of e1 wrote, instead of running it here")
     how.add_argument("--ssh", action="store_true",
@@ -2085,6 +2504,11 @@ def main(argv=None, out=print):
                           "the profile's access.ssh_host, instead of here")
     r.add_argument("--leak-from", metavar="ALIAS",
                    help="eng only: the ssh alias of the station whose SDR recorded this one's e15 leak (#133)")
+    r.add_argument("--ptt-port", help="walk only: the PTT port's by-id path, over the profile's ptt.port")
+    r.add_argument("--audio-device", help="walk only: the ALSA device, over the profile's sound_card.device")
+    r.add_argument("--route", choices=("b",),
+                   help="receive-only walk only: run route (b)'s scan step (issue #172): ale-scan --source cat-audio "
+                        "on the station's plan, a test path in which ale-scan is a second CAT writer")
     try:
         a = ap.parse_args(argv)
     except SystemExit as x:
@@ -2104,7 +2528,14 @@ def main(argv=None, out=print):
             if a.from_file or not a.ssh:
                 raise Refused("record eng reads the station's records over ssh only: give --ssh; nothing was recorded")
             cmd_record_eng(root, a.label, out, leak_from=a.leak_from)
+        elif a.cmd == "record" and a.group == "walk":
+            if a.from_file or not a.ssh or a.leak_from is not None:
+                raise Refused("record walk runs on the station over ssh only: give --ssh; nothing was recorded")
+            return cmd_record_walk(root, a.label, (stdin or sys.stdin).read(256), out, ptt_port=a.ptt_port,
+                                   audio_device=a.audio_device, route=a.route)
         elif a.cmd == "record":
+            if a.ptt_port is not None or a.audio_device is not None or a.route is not None:
+                raise Refused("--ptt-port, --audio-device and --route are for record walk only; nothing was recorded")
             if a.leak_from is not None:
                 raise Refused("--leak-from is for record eng only; nothing was recorded")
             cmd_record(root, a.label, a.group, out, from_file=a.from_file, ssh=a.ssh)

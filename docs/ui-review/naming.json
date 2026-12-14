@@ -3,7 +3,7 @@
   "new": {
    "counts": {
     "files": 153,
-    "operator_strings": 6873
+    "operator_strings": 6913
    },
    "features": [
     {
@@ -27,11 +27,12 @@
        ]
       },
       {
-       "count": 17,
+       "count": 19,
        "name": "Station setup",
        "surfaces": [
         "F-key bar",
         "F-key help",
+        "action bar",
         "body text",
         "help line",
         "panel heading",
@@ -92,7 +93,7 @@
      "id": "outbox",
      "names": [
       {
-       "count": 42,
+       "count": 44,
        "name": "Waiting to send (OUTBOX)",
        "surfaces": [
         "F-key bar",
@@ -223,11 +224,12 @@
      "id": "inbox",
      "names": [
       {
-       "count": 8,
+       "count": 9,
        "name": "Received (INBOX)",
        "surfaces": [
         "F-key help",
         "body text",
+        "help line",
         "menu + title bar",
         "screen heading",
         "status strip / frame",
@@ -282,11 +284,12 @@
        ]
       },
       {
-       "count": 5,
+       "count": 6,
        "name": "Machine mode / MACHINE MODE",
        "surfaces": [
         "F-key help",
         "body text",
+        "help line",
         "help line (menu)"
        ]
       },
@@ -316,17 +319,15 @@
      "tier": "B"
     },
     {
-     "basis": "One screen: RESENDS (screens.ts:44), F11.",
+     "basis": "One screen: RESENDS (screens.ts:65), e.",
      "feature": "Parts asked for again",
      "flagged": true,
      "id": "resends",
      "names": [
       {
-       "count": 13,
+       "count": 11,
        "name": "Parts asked for again (RESENDS)",
        "surfaces": [
-        "F-key bar",
-        "F-key help",
         "body text",
         "help line (menu)",
         "menu + title bar",
@@ -474,7 +475,7 @@
        ]
       },
       {
-       "count": 16,
+       "count": 17,
        "name": "Guard list / GUARD LIST",
        "surfaces": [
         "F-key help",
@@ -583,23 +584,29 @@
      "id": "radio-silence",
      "names": [
       {
-       "count": 33,
+       "count": 35,
        "name": "radio silence",
        "surfaces": [
+        "F-key help",
         "body text",
+        "help line",
         "status strip / frame"
        ]
       },
       {
-       "count": 6,
+       "count": 8,
        "name": "EMCON alone",
        "surfaces": [
+        "F-key bar",
+        "action bar",
         "body text",
         "status strip / frame"
        ]
       }
      ],
-     "navigation_names": [],
+     "navigation_names": [
+      "EMCON alone"
+     ],
      "ruling": "Converge on the one fixed pairing the UI already uses most, \"Radio silence (EMCON)\", at every place; both terms are standard.",
      "same_screen": {
       "RESENDS": [
@@ -617,7 +624,7 @@
      "id": "recordings",
      "names": [
       {
-       "count": 37,
+       "count": 38,
        "name": "Recordings",
        "surfaces": [
         "F-key help",
@@ -663,23 +670,26 @@
      "id": "routing",
      "names": [
       {
-       "count": 6,
+       "count": 8,
        "name": "Pass traffic on",
        "surfaces": [
         "F-key bar",
         "F-key help",
+        "action bar",
         "body text",
+        "help line",
         "menu + title bar",
         "screen heading",
         "title bar"
        ]
       },
       {
-       "count": 32,
+       "count": 33,
        "name": "Routing / ROUTING",
        "surfaces": [
         "F-key help",
         "body text",
+        "help line",
         "help line (menu)"
        ]
       }
@@ -740,11 +750,12 @@
      "id": "activity",
      "names": [
       {
-       "count": 8,
+       "count": 9,
        "name": "What happened (ACTIVITY)",
        "surfaces": [
         "F-key help",
         "body text",
+        "help line",
         "menu + title bar",
         "screen heading",
         "title bar"
@@ -773,7 +784,7 @@
      "id": "scanner",
      "names": [
       {
-       "count": 75,
+       "count": 76,
        "name": "scanner",
        "surfaces": [
         "F-key help",
@@ -875,7 +886,7 @@
     },
     {
      "found": "Guide: ~",
-     "found_at": "apps/gale-web/src/screens/guide/Guide.tsx:373",
+     "found_at": "apps/gale-web/src/screens/guide/Guide.tsx:384",
      "kind": "heading differs from menu/title-bar label",
      "menu_at": "apps/gale-web/lang/en/new/frame.json:419",
      "menu_label": "Guide (GUIDE)",
@@ -909,7 +920,7 @@
  },
  "counts": {
   "files": 153,
-  "operator_strings": 6873
+  "operator_strings": 6913
  },
  "features": [
   {
@@ -933,11 +944,12 @@
      ]
     },
     {
-     "count": 17,
+     "count": 19,
      "name": "Station setup",
      "surfaces": [
       "F-key bar",
       "F-key help",
+      "action bar",
       "body text",
       "help line",
       "panel heading",
@@ -989,82 +1001,32 @@
    "tier": "A"
   },
   {
-   "basis": "One screen: RESENDS (screens.ts:44), F11.",
-   "feature": "Parts asked for again",
-   "flagged": true,
-   "id": "resends",
-   "names": [
-    {
-     "count": 7,
-     "name": "Parts asked for again (RESENDS)",
-     "surfaces": [
-      "F-key help",
-      "body text",
-      "menu + title bar",
-      "screen heading",
-      "status strip / frame",
-      "title bar"
-     ]
-    },
-    {
-     "count": 8,
-     "name": "Resends / RESENDS",
-     "surfaces": [
-      "F-key bar",
-      "body text",
-      "help line (menu)",
-      "status strip / frame"
-     ]
-    },
-    {
-     "count": 4,
-     "name": "send it again",
-     "surfaces": [
-      "action bar",
-      "body text",
-      "help line",
-      "panel heading"
-     ]
-    }
-   ],
-   "navigation_names": [
-    "Parts asked for again (RESENDS)",
-    "Resends / RESENDS"
-   ],
-   "ruling": "",
-   "same_screen": {
-    "RESENDS": [
-     "Parts asked for again (RESENDS)",
-     "Resends / RESENDS"
-    ]
-   },
-   "standard": "ACP 167(I) pdf p174: \"Retransmission. The repetition of a message which was previously transmitted\"; locator only (FOUO): AM 6 Net Plan Annex J (Message Procedures, MAR2016) pdf p9; the UI uses RETRANSMIT (View) for whole messages and RESENDS for parts: two names for related acts.",
-   "tier": "A"
-  },
-  {
    "basis": "One screen: BBS-ROUTES (screens.ts:48), F9.",
    "feature": "Routing rules",
    "flagged": true,
    "id": "routing",
    "names": [
     {
-     "count": 5,
+     "count": 6,
      "name": "Pass traffic on",
      "surfaces": [
       "F-key help",
       "body text",
+      "help line",
       "menu + title bar",
       "screen heading",
       "title bar"
      ]
     },
     {
-     "count": 33,
+     "count": 35,
      "name": "Routing / ROUTING",
      "surfaces": [
       "F-key bar",
       "F-key help",
+      "action bar",
       "body text",
+      "help line",
       "help line (menu)"
      ]
     }
@@ -1090,13 +1052,14 @@
    "id": "outbox",
    "names": [
     {
-     "count": 26,
+     "count": 28,
      "name": "Waiting to send (OUTBOX)",
      "surfaces": [
       "F-key bar",
       "F-key help",
       "action bar",
       "body text",
+      "help line",
       "menu + title bar",
       "screen heading",
       "status strip / frame",
@@ -1225,11 +1188,12 @@
    "id": "activity",
    "names": [
     {
-     "count": 6,
+     "count": 7,
      "name": "What happened (ACTIVITY)",
      "surfaces": [
       "F-key help",
       "body text",
+      "help line",
       "menu + title bar",
       "screen heading",
       "title bar"
@@ -1270,11 +1234,12 @@
    "id": "inbox",
    "names": [
     {
-     "count": 8,
+     "count": 9,
      "name": "Received (INBOX)",
      "surfaces": [
       "F-key help",
       "body text",
+      "help line",
       "menu + title bar",
       "screen heading",
       "status strip / frame",
@@ -1327,7 +1292,7 @@
      ]
     },
     {
-     "count": 18,
+     "count": 19,
      "name": "Machine mode / MACHINE MODE",
      "surfaces": [
       "F-key help",
@@ -1359,13 +1324,63 @@
    "tier": "B"
   },
   {
+   "basis": "One screen: RESENDS (screens.ts:65), e.",
+   "feature": "Parts asked for again",
+   "flagged": true,
+   "id": "resends",
+   "names": [
+    {
+     "count": 6,
+     "name": "Parts asked for again (RESENDS)",
+     "surfaces": [
+      "body text",
+      "menu + title bar",
+      "screen heading",
+      "status strip / frame",
+      "title bar"
+     ]
+    },
+    {
+     "count": 7,
+     "name": "Resends / RESENDS",
+     "surfaces": [
+      "body text",
+      "help line (menu)",
+      "status strip / frame"
+     ]
+    },
+    {
+     "count": 4,
+     "name": "send it again",
+     "surfaces": [
+      "action bar",
+      "body text",
+      "help line",
+      "panel heading"
+     ]
+    }
+   ],
+   "navigation_names": [
+    "Parts asked for again (RESENDS)"
+   ],
+   "ruling": "",
+   "same_screen": {
+    "RESENDS": [
+     "Parts asked for again (RESENDS)",
+     "Resends / RESENDS"
+    ]
+   },
+   "standard": "ACP 167(I) pdf p174: \"Retransmission. The repetition of a message which was previously transmitted\"; locator only (FOUO): AM 6 Net Plan Annex J (Message Procedures, MAR2016) pdf p9; the UI uses RETRANSMIT (View) for whole messages and RESENDS for parts: two names for related acts.",
+   "tier": "B"
+  },
+  {
    "basis": "One subsystem: the scanner (screens.ts:53 RADIO), title-bar state word, MAIN strip.",
    "feature": "The radio / scanner",
    "flagged": true,
    "id": "scanner",
    "names": [
     {
-     "count": 74,
+     "count": 75,
      "name": "scanner",
      "surfaces": [
       "F-key help",
@@ -1518,7 +1533,7 @@
      ]
     },
     {
-     "count": 16,
+     "count": 17,
      "name": "Guard list / GUARD LIST",
      "surfaces": [
       "F-key help",
@@ -1627,23 +1642,29 @@
    "id": "radio-silence",
    "names": [
     {
-     "count": 26,
+     "count": 28,
      "name": "radio silence",
      "surfaces": [
+      "F-key help",
       "body text",
+      "help line",
       "status strip / frame"
      ]
     },
     {
-     "count": 13,
+     "count": 15,
      "name": "EMCON alone",
      "surfaces": [
+      "F-key bar",
+      "action bar",
       "body text",
       "status strip / frame"
      ]
     }
    ],
-   "navigation_names": [],
+   "navigation_names": [
+    "EMCON alone"
+   ],
    "ruling": "Converge on the one fixed pairing the UI already uses most, \"Radio silence (EMCON)\", at every place; both terms are standard.",
    "same_screen": {
     "RESENDS": [
@@ -1665,7 +1686,7 @@
    "id": "recordings",
    "names": [
     {
-     "count": 35,
+     "count": 36,
      "name": "Recordings",
      "surfaces": [
       "F-key help",
@@ -1793,14 +1814,6 @@
    "screen": "MSG-SEARCH"
   },
   {
-   "found": "Resends",
-   "found_at": "apps/gale-web/sheets/classic/frame.json:86",
-   "kind": "F-key bar label differs from the screen's menu label",
-   "menu_at": "apps/gale-web/lang/en/classic/frame.json:401",
-   "menu_label": "Parts asked for again (RESENDS)",
-   "screen": "RESENDS"
-  },
-  {
    "found": "What happened (IN/OUT)",
    "found_at": "apps/gale-web/src/screens/bbs/acts.ts:103",
    "kind": "cross-reference names a screen with a term that is not its own",
@@ -1858,7 +1871,7 @@
   },
   {
    "found": "Guide: ~",
-   "found_at": "apps/gale-web/src/screens/guide/Guide.tsx:373",
+   "found_at": "apps/gale-web/src/screens/guide/Guide.tsx:384",
    "kind": "heading differs from menu/title-bar label",
    "menu_at": "apps/gale-web/lang/en/classic/frame.json:419",
    "menu_label": "Guide (GUIDE)",

@@ -91,6 +91,20 @@ class RoadmapEdits(unittest.TestCase):
         r = self.check()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_moving_roadmap_citations_down_twenty_lines_keeps_check_green(self):
+        text = self.roadmap.read_text(encoding="utf-8")
+        self.roadmap.write_text("\n" * 20 + text, encoding="utf-8")
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_removing_a_cited_roadmap_line_makes_check_stale(self):
+        lines = self.roadmap.read_text(encoding="utf-8").splitlines(keepends=True)
+        cited = next(line for line in lines if "*Core, RC-06 and RC-07:*" in line)
+        lines.remove(cited)
+        self.roadmap.write_text("".join(lines), encoding="utf-8")
+        r = self.check()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
     def test_edit_to_a_cited_roadmap_line_makes_check_stale(self):
         text = self.roadmap.read_text(encoding="utf-8")
         anchor = "*Core, RC-06 and RC-07:*"

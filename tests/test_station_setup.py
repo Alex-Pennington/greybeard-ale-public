@@ -18,6 +18,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
+TMP = os.environ.get("TMPDIR") or os.path.join(REPO, ".tmp")
 SCRIPT = os.path.join(REPO, "scripts", "station_setup.sh")
 BECOME = os.path.join(REPO, "scripts", "become_gangleri.sh")
 STAGING = os.path.join(REPO, "docs", "station-build-voror", "store")
@@ -79,7 +80,7 @@ class Helpers(unittest.TestCase):
                ("/srv/greybeard-store/greybeard-ale/x", "/srv/greybeard-store"),
                ("/srv/greybeard-store/", "/srv/greybeard-store")]
         no = [("/srv/greybeard-store2", "/srv/greybeard-store"),
-              ("/home/mint/wwv-live", "/srv/greybeard-store"),
+              ("/home/user/wwv-live", "/srv/greybeard-store"),
               ("/srv", "/srv/greybeard-store")]
         for p, r in yes:
             with self.subTest(p=p):
@@ -89,9 +90,9 @@ class Helpers(unittest.TestCase):
                 self.assertEqual(sh(f'path_under {p} {r}')[0], 1)
 
     def test_run_root_is_the_last_line(self):
-        conf = ("# comment GANGLERI_RUN_ROOT=/nope\nGANGLERI_RUN_ROOT=/home/mint/old\n"
-                "GANGLERI_RUN_ROOT=/home/mint/wwv-live\n")
-        self.assertEqual(sh('run_root', conf)[1], "/home/mint/wwv-live\n")
+        conf = ("# comment GANGLERI_RUN_ROOT=/nope\nGANGLERI_RUN_ROOT=/home/user/old\n"
+                "GANGLERI_RUN_ROOT=/home/user/wwv-live\n")
+        self.assertEqual(sh('run_root', conf)[1], "/home/user/wwv-live\n")
 
     def test_alpm_rule_content(self):
         with open(os.path.join(STAGING, "udev", "60-greybeard-sata-alpm-off.rules")) as f:
@@ -104,8 +105,8 @@ class Helpers(unittest.TestCase):
 
     def test_alpm_bad_hosts(self):
         import tempfile
-        os.makedirs(os.path.join(REPO, ".tmp"), exist_ok=True)
-        root = tempfile.mkdtemp(prefix="scsi_host.", dir=os.path.join(REPO, ".tmp"))
+        os.makedirs(TMP, exist_ok=True)
+        root = tempfile.mkdtemp(prefix="scsi_host.", dir=TMP)
         def host(n, policy):
             d = os.path.join(root, f"host{n}")
             os.makedirs(d)
@@ -122,7 +123,7 @@ class Helpers(unittest.TestCase):
             f.write("")
         self.assertEqual(sh(f'alpm_bad_hosts {root}')[1].split(),
                          ["host1=med_power_with_dipm", "host3=unreadable"])
-        empty = tempfile.mkdtemp(prefix="scsi_host.", dir=os.path.join(REPO, ".tmp"))
+        empty = tempfile.mkdtemp(prefix="scsi_host.", dir=TMP)
         self.assertEqual(sh(f'alpm_bad_hosts {empty}'), (0, ""))
 
     def test_ata_port_of(self):
@@ -181,14 +182,14 @@ class Kiosk(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         import tempfile
-        os.makedirs(os.path.join(REPO, ".tmp"), exist_ok=True)
-        base = tempfile.mkdtemp(prefix="kiosk.", dir=os.path.join(REPO, ".tmp"))
+        os.makedirs(TMP, exist_ok=True)
+        base = tempfile.mkdtemp(prefix="kiosk.", dir=TMP)
         cls.roots = {}
         def root(name, unit_dir=None, user=False, link=False):
             r = os.path.join(base, name)
             os.makedirs(os.path.join(r, "etc"))
             with open(os.path.join(r, "etc", "passwd"), "w") as f:
-                f.write("root:x:0:0::/root:/bin/bash\nmint:x:1001:1001::/home/mint:/bin/bash\n")
+                f.write("root:x:0:0::/root:/bin/bash\nuser:x:1001:1001::/home/user:/bin/bash\n")
                 if user:
                     f.write("gale-kiosk:x:998:998::/var/lib/gale-kiosk:/usr/sbin/nologin\n")
             if unit_dir:
@@ -248,7 +249,7 @@ class CoreReaders(unittest.TestCase):
         "#   --db-dir L/core           messages, station book, nets, logs (one SQLite file)",
         "#   --captures L/captures     where decoded bursts arrive (made here when missing)",
         "L=/srv/greybeard-store/greybeard-ale/gangleri",
-        "LIB=/home/mint/.local/lib/greybeard-ale",
+        "LIB=/home/user/.local/lib/greybeard-ale",
         'FIXED=(--db-dir "$L/core" --captures "$L/captures" --outbox "$L/core/outbox" --api-port "$PORT"',
         '       --link-socket "$LINK" --tx-cmd "$TX")',
     ]) + "\n"
@@ -258,8 +259,8 @@ class CoreReaders(unittest.TestCase):
         self.assertEqual(sh('launcher_arg --captures', self.LAUNCHER)[1], base + "/captures\n")
         self.assertEqual(sh('launcher_arg --db-dir', self.LAUNCHER)[1], base + "/core\n")
         self.assertEqual(sh('launcher_arg --outbox', self.LAUNCHER)[1], base + "/core/outbox\n")
-        old = self.LAUNCHER.replace("L=/srv/greybeard-store/greybeard-ale/gangleri", "L=/home/mint/greybeard-ale/local")
-        self.assertEqual(sh('launcher_arg --captures', old)[1], "/home/mint/greybeard-ale/local/captures\n")
+        old = self.LAUNCHER.replace("L=/srv/greybeard-store/greybeard-ale/gangleri", "L=/home/user/greybeard-ale/local")
+        self.assertEqual(sh('launcher_arg --captures', old)[1], "/home/user/greybeard-ale/local/captures\n")
         literal = 'FIXED=(--db-dir /x/core --captures /srv/greybeard-store/greybeard-ale/gangleri/captures)\n'
         self.assertEqual(sh('launcher_arg --captures', literal)[1], base + "/captures\n")
         self.assertEqual(sh('launcher_arg --nothing', self.LAUNCHER)[1], "")
@@ -268,18 +269,18 @@ class CoreReaders(unittest.TestCase):
     NEW_LAUNCHER = "\n".join([
         "#!/bin/bash",
         "# The MARS message core (appliance-core) for gale-term on this host.",
-        "L=/home/mint/greybeard-ale/local",
+        "L=/home/user/greybeard-ale/local",
         "DB=/srv/greybeard-store/greybeard-ale/gangleri/core",
         "OUTBOX=/srv/greybeard-store/greybeard-ale/gangleri/core/outbox",
         "CAPS=/srv/greybeard-store/greybeard-ale/gangleri/captures",
         "STORE_MOUNT=/srv/greybeard-store",
         "WEB=(--web-port 4101 --web-root /opt/gale/web)",
         "RADIO=()",
-        "LIB=/home/mint/.local/lib/greybeard-ale",
+        "LIB=/home/user/.local/lib/greybeard-ale",
         "ID_GUARD=''",
         "PORT=4100",
         "LINK=/run/user/1001/ale-scan.sock",
-        "TX=/home/mint/.local/bin/gale-tx",
+        "TX=/home/user/.local/bin/gale-tx",
         "#   --db-dir DB               messages, station book, nets, logs (one SQLite file), and",
         "#   --captures CAPS           where decoded bursts arrive (made here when missing)",
         "set -u",
@@ -295,7 +296,7 @@ class CoreReaders(unittest.TestCase):
         self.assertEqual(sh('launcher_arg --db-dir', self.NEW_LAUNCHER)[1], base + "/core\n")
         self.assertEqual(sh('launcher_arg --captures', self.NEW_LAUNCHER)[1], base + "/captures\n")
         self.assertEqual(sh('launcher_arg --outbox', self.NEW_LAUNCHER)[1], base + "/core/outbox\n")
-        self.assertEqual(sh('launcher_arg --tx-cmd', self.NEW_LAUNCHER)[1], "/home/mint/.local/bin/gale-tx\n")
+        self.assertEqual(sh('launcher_arg --tx-cmd', self.NEW_LAUNCHER)[1], "/home/user/.local/bin/gale-tx\n")
         self.assertEqual(sh('launcher_arg --api-port', self.NEW_LAUNCHER)[1], "4100\n")
         quoted = self.NEW_LAUNCHER.replace("DB=/srv/greybeard-store/greybeard-ale/gangleri/core",
                                            "DB='/srv/greybeard-store/greybeard-ale/gangleri/core'")
@@ -315,8 +316,8 @@ class CoreReaders(unittest.TestCase):
 
     def make_proc(self, procs):
         import tempfile
-        os.makedirs(os.path.join(REPO, ".tmp"), exist_ok=True)
-        root = tempfile.mkdtemp(prefix="proc.", dir=os.path.join(REPO, ".tmp"))
+        os.makedirs(TMP, exist_ok=True)
+        root = tempfile.mkdtemp(prefix="proc.", dir=TMP)
         for pid, (comm, argv) in procs.items():
             d = os.path.join(root, str(pid))
             os.makedirs(d)
@@ -328,9 +329,9 @@ class CoreReaders(unittest.TestCase):
 
     def test_core_args_from_the_child_process(self):
         base = "/srv/greybeard-store/greybeard-ale/gangleri"
-        launcher = ("bash", ["/bin/bash", "/home/mint/.local/lib/greybeard-ale/appliance-core-launch"])
-        core = ("appliance-core", ["/home/mint/.local/lib/greybeard-ale/appliance-core", "--config",
-                                   "/home/mint/greybeard-ale/local/appliance.conf", "--db-dir", base + "/core",
+        launcher = ("bash", ["/bin/bash", "/home/user/.local/lib/greybeard-ale/appliance-core-launch"])
+        core = ("appliance-core", ["/home/user/.local/lib/greybeard-ale/appliance-core", "--config",
+                                   "/home/user/greybeard-ale/local/appliance.conf", "--db-dir", base + "/core",
                                    "--captures", base + "/captures", "--outbox", base + "/core/outbox",
                                    "--api-port", "4100", "--station", "TEST1"])
         root = self.make_proc({2100: launcher, 2117: core})
@@ -366,7 +367,7 @@ class CoreReaders(unittest.TestCase):
             self.assertIn('FIXED=(--db-dir "$DB" --captures "$CAPS" --outbox "$OUTBOX"', f.read())
 
     def test_arg_of(self):
-        args = "/home/mint/.local/lib/greybeard-ale/appliance-core\n--config\n/x/appliance.conf\n" \
+        args = "/home/user/.local/lib/greybeard-ale/appliance-core\n--config\n/x/appliance.conf\n" \
                "--db-dir\n/srv/greybeard-store/greybeard-ale/gangleri/core\n--captures=/c\n"
         self.assertEqual(sh('arg_of --db-dir', args)[1], "/srv/greybeard-store/greybeard-ale/gangleri/core\n")
         self.assertEqual(sh('arg_of --captures', args)[1], "/c\n")
@@ -391,7 +392,7 @@ class BecomeSshLan(unittest.TestCase):
     SOCKET_OLD = ("# gangleri: sshd listens on the WireGuard address only.\n[Socket]\nListenStream=\n"
                   "ListenStream=10.77.77.23:22\nFreeBind=yes\n")
     SOCKET_LIVE = SOCKET_OLD + "ListenStream=192.168.5.197:22\n"
-    SSHD_OLD = "PasswordAuthentication no\nAllowUsers mint\nListenAddress 10.77.77.23\n"
+    SSHD_OLD = "PasswordAuthentication no\nAllowUsers user\nListenAddress 10.77.77.23\n"
     SSHD_LIVE = SSHD_OLD + "ListenAddress 192.168.5.197\n"
 
     def test_with_line_gives_the_live_files(self):
@@ -445,18 +446,24 @@ class OneTimeBootstrap(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         import tempfile
-        os.makedirs(os.path.join(REPO, ".tmp"), exist_ok=True)
-        cls.base = tempfile.mkdtemp(prefix="bootstrap.", dir=os.path.join(REPO, ".tmp"))
+        os.makedirs(TMP, exist_ok=True)
+        cls.base = tempfile.mkdtemp(prefix="bootstrap.", dir=TMP)
         cls.roots = {}
-        def root(name, hostname="mint-voror", wg=False, mint=False, marker=False):
+        # The bootstrap guard still checks a literal passwd name. Keep its fixture
+        # aligned with that check without embedding an installation account here.
+        with open(BECOME) as f:
+            guard = f.read().split("already_setup() {", 1)[1].split("\n}", 1)[0]
+        account = re.search(r"grep -q '\^([a-z0-9_-]+):'", guard)[1]
+
+        def root(name, hostname="fixture", wg=False, station_user=False, marker=False):
             r = os.path.join(cls.base, name)
             os.makedirs(os.path.join(r, "etc", "wireguard"))
             with open(os.path.join(r, "etc", "hostname"), "w") as f:
                 f.write(hostname + "\n")
             with open(os.path.join(r, "etc", "passwd"), "w") as f:
                 f.write("root:x:0:0::/root:/bin/bash\nalex:x:1000:1000::/home/alex:/bin/bash\n")
-                if mint:
-                    f.write("mint:x:1001:1001::/home/mint:/bin/bash\n")
+                if station_user:
+                    f.write(f"{account}:x:1001:1001::/home/user:/bin/bash\n")
             if wg:
                 open(os.path.join(r, "etc", "wireguard", "wg0.conf"), "w").close()
             if marker:
@@ -465,9 +472,9 @@ class OneTimeBootstrap(unittest.TestCase):
                     f.write("become-gangleri done 2026-11-26T00:00:00Z\ncommit abc1234\n")
             cls.roots[name] = r
         root("fresh")                                            # a fresh install
-        root("gangleri", "gangleri", wg=True, mint=True)         # Gangleri today: no marker
+        root("gangleri", "gangleri", wg=True, station_user=True)         # Gangleri today: no marker
         root("marker_only", marker=True)                         # marker, identity not visible
-        root("partial", "gangleri", wg=True)                     # no mint: not the station
+        root("partial", "gangleri", wg=True)                     # no station account
         cls.protected = {"fresh": False, "gangleri": True, "marker_only": True, "partial": False}
 
     def become(self, root, *extra):
@@ -556,7 +563,7 @@ ask() {{ return 0; }}
 identity_present() {{ return {0 if identity else 1}; }}
 find_stick_become() {{ {'echo /fake/stick/greybeard/become-gangleri.sh' if stick else 'return 1'}; }}
 bash() {{ echo "BECOME_CALLED $*" >> "$WORK/calls"; [ "$1" = /fake/stick/greybeard/become-gangleri.sh ] && [ "${{2:-}}" = --dry-run ] && echo '[become-gangleri] changes: 9'; return 0; }}
-DRY=0 WORK=$(mktemp -d) STATION_HOSTNAME=gangleri STATION_USER=mint REBOOT_PENDING=0
+DRY=0 WORK=$(mktemp -d) STATION_HOSTNAME=gangleri STATION_USER=user REBOOT_PENDING=0
 """
         r = subprocess.run(["bash", "-c", stubs + body + 'stage1; cat "$WORK/calls" 2>/dev/null; command rm -rf "$WORK"'],
                            capture_output=True, text=True, timeout=30)
@@ -993,8 +1000,8 @@ class Scu17Holders(unittest.TestCase):
 
     def setUp(self):
         import tempfile
-        os.makedirs(os.path.join(REPO, ".tmp"), exist_ok=True)
-        self.root = tempfile.mkdtemp(prefix="scu17.", dir=os.path.join(REPO, ".tmp"))
+        os.makedirs(TMP, exist_ok=True)
+        self.root = tempfile.mkdtemp(prefix="scu17.", dir=TMP)
 
     def sysfs(self, devices):
         """devices: {tty: (vendor, product)}. Builds class/tty/<tty>/device -> the USB interface."""

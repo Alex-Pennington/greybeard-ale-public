@@ -499,7 +499,7 @@ feature("activity", "Message activity log",
          ("ACTIVITY", r"\bACTIVITY\b")],
         "none found.")
 feature("resends", "Parts asked for again",
-        "One screen: RESENDS (screens.ts:44), F11.",
+        "One screen: RESENDS (screens.ts:65), e.",
         [("Parts asked for again (RESENDS)", r"Parts asked for again"), ("Resends / RESENDS", r"\b(Resends|RESENDS)\b|resend queue"),
          ("send it again", r"[Ss]end (it|them) again")],
         "ACP 167(I) pdf p174: \"Retransmission. The repetition of a message which was previously transmitted\"; locator only (FOUO): AM 6 Net Plan Annex J (Message Procedures, MAR2016) pdf p9; "
@@ -958,7 +958,7 @@ def build(src_dir, profile=None):
 # ---------------------------------------------------------------------------------------------
 RECS = {
     "settings": "FOR: the F-key label \"Station setup\" names a layer: it switches between the Operate layer and the Station layer, which adds the setup screens (screens.ts:3-5, 141-143); SETTINGS holds the operator settings (screens.ts:62); SETUP is the first-start form that gives a new box its call (screens.ts:84-89, Setup.tsx:177). Three near-names for three things. Suggest: keep three names that do not overlap (layer / screen / first start); the first-start heading drops \"(SETUP)\" or the layer drops \"setup\".",
-    "resends": "FOR: RESENDS lists parts of long tapes and bundles other stations asked for (screens.ts:44). The menu says \"Parts asked for again\", the F11 key and body text say \"Resends\". Suggest: one name on menu, title bar, F-key bar and heading. For the act itself the standard term is retransmission (ACP 167 p174); MSG-VIEW already says RETRANSMIT.",
+    "resends": "FOR: RESENDS lists parts of long tapes and bundles other stations asked for (screens.ts:65). The menu says \"Parts asked for again\", the body text says \"Resends\". Suggest: one name on menu, title bar and heading. For the act itself the standard term is retransmission (ACP 167 p174); MSG-VIEW already says RETRANSMIT.",
     "guard": "FOR: BBS-GUARD edits the list of calls and RIs this station delivers for (screens.ts:47). Menu says \"Calls we deliver for (GUARD LIST)\"; in-screen headings and body say \"Guard list\". Suggest: one name in the menu and the heading.",
     "heard": "FOR: the MAIN panel \"Contacts\" (Main.tsx:231) draws the heard list, the same data as HEARD. Suggest: call the panel what the screen it opens is called.",
     "routing": "FOR: BBS-ROUTES holds the routing rules and the routing ON/OFF switch (screens.ts:48). Menu: \"Pass traffic on (ROUTING)\"; F9 key and body: \"Routing\". Suggest: one name for menu, title bar, F-key and heading. ACP 127(G) p28 uses \"routing line\" and \"routing indicator\" for message routing.",

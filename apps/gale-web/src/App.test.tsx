@@ -24,6 +24,19 @@ function setup(initialScreen = 'MAIN', row?: string) {
 const calls = (core: StubCore, cmd: string) => core.calls.filter((c) => c.cmd === cmd).length;
 
 describe('the frame', () => {
+  it('F11 enters radio silence, revokes grants and asks before leaving', async () => {
+    const { core } = setup();
+    core.standing.add('machine');
+    await waitFor(() => expect(screen.getByTestId('station').textContent).toBe('AAM491'));
+    fireEvent.keyDown(window, { key: 'F11' });
+    await waitFor(() => expect(screen.getByTestId('st-emcon').textContent).toBe(sheetT('strip.emcon-on')));
+    expect(core.standing.size).toBe(0);
+    fireEvent.click(screen.getByTestId('fkey-F11'));
+    expect((await screen.findByTestId('confirm')).textContent).toContain(sheetT('act.emcon.off.ask'));
+    expect(core.calls.filter((c) => c.cmd === 'emcon').map((c) => c.on)).toEqual(['Y']);
+    expect(screen.getByTestId('screen-id').textContent).toBe('MAIN');
+  });
+
   it('shows the controller cap as full even when core automatic traffic has room', async () => {
     class FullControllerCore extends StubCore {
       override status() {

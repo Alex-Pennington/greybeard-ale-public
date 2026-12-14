@@ -113,7 +113,7 @@ const LINK_TONE: Record<LinkTone, string | undefined> = {
  */
 export function CallPanel({ link = [] }: { link?: LinkRow[] }) {
   const up = link.some((r) => r.tone === 'up');
-  // The layout that keeps the link on the strip: the route, then the calling lines or the last call (main/link.ts callRows).
+  // The new layout shows live links alongside calls in progress or the last call.
   const stripLink = lastCallLayout();
   return (
     <div className={css.panel} data-testid="main-call" data-title={t('main-call-title')}>

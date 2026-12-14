@@ -2,25 +2,41 @@
 
 The live RTP receiver delivers bursts to the controller on the station. The recording worker
 runs on the compute host and reads closed recordings on the data store. Its decoder reuses
-the existing recording passes, with a wider, finer 110A offset search. The recording result
-goes to the store's existing capture catalogue. Live SIS delivery, ARQ and ALE reply handling
+the existing recording passes, with a wider, finer 110A offset search and a bounded sample-phase retry
+for uncertain 110D WID 10 Short decodes. Complete WID 10 retry candidates are ranked by the fraction
+of soft-bit confidence that supports their re-encoded path. The reported re-encode agreement still
+counts decisions by sign. The recording result goes to the store's existing capture catalogue. Live SIS delivery, ARQ and ALE reply handling
 continue through the station's live receiver.
 
 ## Enable and run
 
-Set `recorded-decode-worker = yes` in the recorder's `gale-rx.conf`, with `decode = yes` and
-`events = yes`. The recorder uses the service's existing `receive.overflow_engine` setting
-to select recordings. Services without permission keep their local recording decode. The
-mover transfers the selected FLAC and sidecar after the recording closes and settles. It
-stamps the sidecar with the source digest as `decode_pending`. While the compute host is
-unavailable, the recording waits on the store.
+Gangleri runs it (issue #115). munin is Gangleri's big brain and decodes Gangleri's recordings only, so Har's map sets the
+switch to `no` and Har decodes its own (Alex, 2026-12-11: "we can stop hars big brain system"; #225). Gangleri's map sets `recorded-decode-worker = yes` in the recorder's `gale-rx.conf`, with
+`decode = yes` and `events = yes`, and name the services whose recordings go in `recorded-decode-services`.
 
-Expose the terminal's data store to the compute account through an approved mount. Give
-that account read access to the recording tree and RX event log and write access to the
-radio's `captures` directory. Create the capture directory if the account cannot create
-directories at the radio folder. Use a dedicated account-owned mode-0700 scratch directory
-outside `/tmp`, `/var/tmp` and `/dev/shm`. Keep the same scratch directory across invocations.
-T2's `store` check reads Gangleri's side only; it does not check the munin compute account's own mount.
+**Which recordings go.** A closed recording goes when its service's table says `receive.overflow_engine: true`, or when
+its service is named in `recorded-decode-services`. The amateur table says `false`, because its scan windows never go to
+the overflow engine, so each station names the amateur service in its map. The overflow engine of the scanner is not
+touched. Other recordings keep their local decode. The mover transfers the selected FLAC and sidecar after the
+recording closes and settles. It stamps the sidecar with the source digest as `decode_pending`. While munin is
+unavailable the recording waits on the store, and the live receive path on the station goes on.
+
+**Munin.** `scripts/deploy_recorded_decode.sh`, run on saga, puts the worker on munin. It copies the worker's code, the
+decoder's binaries from the station's own build, and the user unit templates
+(`deploy/munin/gale-recorded-decode@.service` and `gale-recorded-decode@.timer`). Deployment disables the old shared
+service and timer and enables one timer per store in `~/recorded-decode/stores.list`. Each timer starts its worker two
+minutes after that store's pass ends. Each service runs at nice 19 with idle I/O, a CPU quota of 600% and a six-hour
+timeout. `deploy/munin/run.sh` logs and skips an unmounted store. `--export STATION` makes a station share its store with munin alone, as `station-setup` stage 3 does.
+`--mounts` installs the NFS client on munin and mounts each terminal's folder of its store at
+`/mnt/greybeard-store/NAME` (NFSv4, soft with a timeout, mounted on first use). `--status` prints each store's timer, last run and mount, plus the scratch job count.
+
+The compute account reads the recording tree and the RX event log, and writes only the radio's `captures`
+folder. The store's export maps every client user to the station user. The worker uses a dedicated mode-0700 scratch
+directory, `~/recorded-decode/scratch`, outside `/tmp`, `/var/tmp` and `/dev/shm`, and it stays between invocations.
+T2's `store` check reads Gangleri's side only. T2's `recorded` check reads each station's recordings against munin's
+listings, and its `munin-decode` check reads munin's timers, caps, mounts and scratch folder (see "T2").
+
+Run the worker by hand, on munin, with:
 
 ```sh
 python3 -I tools/recorded_decode.py \
@@ -28,9 +44,14 @@ python3 -I tools/recorded_decode.py \
 ```
 
 This command drains pending recordings in order. It runs at nice 19, pins the worker and
-modem children to one CPU, handles one recording at a time, and allows one hour per decode.
-A second invocation on the compute host exits while a worker is active, including
-when it names a different scratch directory or radio folder. The worker reads the
+modem children to six allowed CPUs by default (`--cpus`), handles one recording at a time, and allows one hour per decode.
+The worker runs up to one 110A offset attempt per pinned CPU in parallel.
+A second invocation on the same radio folder exits while a worker is active there, even
+when it names a different scratch directory. Workers on different radio folders run side by
+side with separate scratch folders (`scratch/NAME`). The worker sorts the allowed CPUs and
+assigns each store its CPU set starting at its zero-based index in `stores.list` times the CPU count,
+wrapping through the allowed set. If you change the deployed CPU count, set the service's CPU quota to
+100% times that count. The worker reads the
 committed FLAC through the mount. Intermediate
 WAVs and decoder files are private and cleaned up after each job. A new invocation clears
 private job directories left by an abrupt stop before starting more work.
@@ -72,3 +93,22 @@ It checks live recovery of the first burst, recording recovery of both bursts, f
 correlation using private fallback evidence, idempotent publication and rejection of a source
 hash mismatch. It interrupts a real decode and checks scratch cleanup and the absence of
 a published result before retry. It also checks cleanup after successful and failed decodes.
+
+To include the WID 10 Short recovery case, add `m110d_rx` and `m110d_chan` to the build
+targets and set `RECORDED_WID10_VECTORS` to the independent 110D vector directory containing
+its README and the source WAV. The worker reads the impaired FLAC from the bench store and
+publishes the recovered payload. The test checks the reference text after publication.
+
+## T2
+
+Choice 6 runs two read-only checks for the worker (`tools/agent_walk.py`, `recorded_verdict` and `munin_verdict`):
+
+- `recorded`, on each station, as the user gale-rx runs as. Over the last two day folders of the radio's recordings, it
+  counts the recordings stamped `decode_pending`, those with munin's listing for that exact digest and profile (and,
+  for the first three, the FLAC's own digest), those that wait over 3 hours with no listing, listings or files that do
+  not match, and recordings decoded on the station anyway. It fails on the switch not being `yes`, any mismatch and
+  any local decode. Recordings waiting over 3 hours are munin's backlog: the check reports their count and passes
+  (Alex, 2026-12-11: "do not wait on the recording drain we would never do that in real world").
+- `munin-decode`, on munin, from saga. It checks each store's timer, nice 19, CPU quota, timeout, last run result
+  and mount. A pass that ended `timeout` or `signal` is reported as backlog. The check also verifies that the scratch folder holds
+  no job folder (`decode-*`) or a job is running. On the station itself, where the link to munin carries the engine's port only, it skips.

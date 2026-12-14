@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,7 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class EmptyRecordingTest(unittest.TestCase):
     def test_empty_closed_recording_is_skipped_and_the_run_exits_zero(self):
-        with tempfile.TemporaryDirectory(dir=os.environ.get("RECORDED_DECODE_WORK")) as tmp:
+        # The worker rejects system temp directories, even through the harness's /proc alias.
+        with tempfile.TemporaryDirectory(dir=os.environ.get("RECORDED_DECODE_WORK") or ROOT) as tmp:
             bench = Path(tmp)
             scratch = bench / "scratch"
             scratch.mkdir(mode=0o700)
@@ -91,6 +93,26 @@ class StoreWorkerTest(unittest.TestCase):
         self.assertEqual(verdict, "fail")
         self.assertIn("store-two: recorded-decode timer is not active", evidence[0])
         self.assertIn("store-two: last run of the worker ended exit-code", evidence[0])
+
+    def test_worker_defaults_are_relative_to_the_script(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            for name in ("scripts/deploy_recorded_decode.sh", "tools/deploy_station.py"):
+                (repo / name).parent.mkdir()
+                shutil.copy(ROOT / name, repo / name)
+            ssh = repo / "ssh"
+            ssh.write_text('#!/bin/sh\n[ "$5" = worker.example.invalid ]\n')
+            ssh.chmod(0o700)
+            command = ["bash", repo / "scripts/deploy_recorded_decode.sh", "--status"]
+            env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}")
+            missing = subprocess.run(command, env=env, capture_output=True, text=True)
+            self.assertEqual(missing.returncode, 2)
+            self.assertIn("station_private/config.json", missing.stderr)
+            (repo / "station_private").mkdir()
+            (repo / "station_private/config.json").write_text(json.dumps({
+                "worker_host": "worker.example.invalid", "bin_from": "decoder.example.invalid", "store": "fixture:radio"
+            }))
+            subprocess.run(command, env=env, check=True)
 
     def test_deploy_installs_and_enables_one_timer_per_store(self):
         with tempfile.TemporaryDirectory() as tmp:

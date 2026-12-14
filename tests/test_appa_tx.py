@@ -14,6 +14,9 @@ never skipped. The exit code is the result.
 Scratch goes under APPA_TX_WORK, default tests/.appa-tx-work, never /tmp; it is removed on a pass.
 """
 import array
+import contextlib
+import hashlib
+import json
 import math
 import os
 import random
@@ -22,6 +25,7 @@ import shutil
 import socket
 import struct
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -29,7 +33,9 @@ import wave
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.join(HERE, "..", "tools")
+sys.path.insert(0, HERE)
 sys.path.insert(0, TOOLS)
+from socket_scratch import socket_scratch  # noqa: E402
 import appa_tx as A  # noqa: E402
 import live_110a as la  # noqa: E402
 
@@ -196,7 +202,6 @@ class DteTest(unittest.TestCase):
         self.assertEqual((t.nbytes, t.rate, t.bf, t.mode), (5, 600, 360, "600S"))
         self.assertAlmostEqual(t.seconds, (960 * 2 + 4800) / 48000)
         with open(self.wav, "rb") as f:
-            import hashlib
             self.assertEqual(hashlib.sha256(f.read()).hexdigest(), t.sha256)
         self.assertFalse(os.path.exists(self.spool), "the spool is cleared after the hand-off")
         self.assertIsNotNone(t.ready_utc)
@@ -229,6 +234,14 @@ class DteTest(unittest.TestCase):
         x = A.wav_pcm(self.wav)
         self.assertEqual(max(abs(v) for v in x), round(10 ** (-6 / 20) * 32767))
         self.assertEqual(list(x[:960]), [0] * 960, "the lead silence is kept")
+
+    def test_unit_feedback_attenuates_before_hashing(self):
+        self.m = FakeModem(self.spool)
+        conf = {"appa-tx": f"127.0.0.1:{self.m.port}", "appa-tx-spool": self.spool, "unit-gain-db": -2}
+        t = A.build_burst(b"from conf", self.wav, conf)
+        self.assertEqual(max(map(abs, A.wav_pcm(t.wav))), round(10 ** (-8 / 20) * 32767))
+        with open(t.wav, "rb") as f:
+            self.assertEqual(t.sha256, hashlib.sha256(f.read()).hexdigest())
 
     def test_stale_spool_removed_before_arm(self):
         burst_wav(self.spool)
@@ -350,10 +363,10 @@ class Receiver:
     """The existing Appendix A receiver as live_110a runs it: its Modem (m110_lan --rx-in - --rx-fast,
     fed by a writer thread) and its Dte. Each reception is CARRIER DETECTED, data, NO CARRIER."""
 
-    def __init__(self, m110_lan, out_dir):
+    def __init__(self, m110_lan, out_dir, feed):
         self.receptions, self.cur = [], None
         self.port = free_base()
-        self.modem = la.Modem(m110_lan, self.port, out_dir)
+        self.modem = la.Modem(m110_lan, self.port, out_dir, rx_110d=False, feed=feed, radio="r1")
         wait_port(self.port, self.modem.p)
         self.dte = la.Dte(self.port)
         self.dte.connect()
@@ -397,6 +410,20 @@ class Receiver:
         self.modem.stop()
 
 
+@contextlib.contextmanager
+def mode_result(mode):
+    error = None
+    try:
+        yield
+    except Exception as exc:
+        error = str(exc) or type(exc).__name__
+        raise
+    finally:
+        if os.environ.get("APPA_RESULTS"):
+            with open(os.environ["APPA_RESULTS"], "a") as f:
+                print(json.dumps([mode, error]), file=f)
+
+
 def frames():
     """(name, bytes): several frame sizes around the 600S blocking factor (45 bytes), the MTU (2048)
     and Appendix A's packet limit (4072), seeded random, and one run of zeros."""
@@ -422,22 +449,41 @@ class LoopbackGate(unittest.TestCase):
         spool = os.path.join(d, "spool", "appa-tx.wav")
         port = free_base(15600, 15900)
         import subprocess
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        feed = os.path.join(tmp.name, "live.sock")
+        short = socket_scratch(feed)
+        if short:
+            self.addCleanup(short.cleanup)
+            feed = os.path.join(short.name, "live.sock")
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        self.addCleanup(listener.close)
+        listener.bind(feed)
+        listener.listen()
+        listener.settimeout(2)
+
+        def activity(direction):
+            with listener.accept()[0] as conn:
+                self.assertEqual(json.loads(conn.recv(1024)), {"radio": "r1", "appa_activity": direction})
+
         txp = subprocess.Popen([sys.executable, "-I", os.path.join(TOOLS, "appa_tx.py"), "serve", "--modem", m110_lan,
-                                "--port", str(port), "--spool", spool],
+                                "--port", str(port), "--spool", spool, "--activity-feed", feed, "r1"],
                                stdout=subprocess.DEVNULL, stderr=open(os.path.join(d, "tx-modem.log"), "wb"))
         rx, passed = None, False
         try:
             wait_port(port, txp)
-            rx = Receiver(m110_lan, os.path.join(d, "rx"))
+            rx = Receiver(m110_lan, os.path.join(d, "rx"), feed)
             tx = A.AppaTx(port, spool)
             silence = array.array("h", bytes(2 * 48000))
             rx.feed(silence)
             for name, data in frames():
-                with self.subTest(frame=name):
+                with self.subTest(frame=name), mode_result("600S"):
                     wav = os.path.join(d, f"burst-{len(data)}.wav")
                     t0 = time.monotonic()
                     t = tx.send(data, wav, 60)
                     built = time.monotonic() - t0
+                    if len(data) == 1:
+                        activity("tx")
                     # As gale-key reads it, and as gale-rx reads its length for the 857Draws unit.
                     rate, x = gale_key.load_wav(wav)
                     self.assertEqual(rate, 48000)
@@ -456,13 +502,16 @@ class LoopbackGate(unittest.TestCase):
                     end = time.monotonic() + 1.0           # a second reception would show here
                     while time.monotonic() < end:
                         rx.poll(0.1)
+                    if len(data) == 1:
+                        activity("rx")
+                        listener.close()
                     got = rx.receptions[before:]
                     print(f"\n{name}: {len(data)} bytes, {t.seconds:.2f} s of audio built in {built:.2f} s; "
                           f"receptions {len(got)}, bytes back {[len(g) for g in got]}", file=sys.stderr)
                     self.assertEqual(len(got), 1, f"{name}: one reception, not {len(got)}")
                     self.assertEqual(got[0], data, f"{name}: the bytes back are not the bytes sent")
             for mode in (*A.MODES, "600S"):
-                with self.subTest(mode=mode):
+                with self.subTest(mode=mode), mode_result(mode):
                     data = f"switch to {mode}".encode()
                     wav = os.path.join(d, "switch.wav")
                     t = tx.send(data, wav, 60, mode=mode)

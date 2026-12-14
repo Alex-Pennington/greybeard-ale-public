@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -1080,6 +1081,14 @@ class ArqTransmitMode(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("5066 least ACK-start margin after advertised EOT -3500.0 ms", evidence)
 
+    def test_turnaround_uses_only_its_own_data_allowance(self):
+        turns = [{"ms": 9405, "ack_extra_ms": 31113, "key_end_at": ale_leg.utc(10)},
+                 {"ms": 6319, "key_end_at": ale_leg.utc(20)}]
+        after = {name: {"ack_wait_ms": 9000, "turnarounds": turns} for name in ("a", "b")}
+        self.assertEqual(ale_leg.arq_turnaround_gate("a", "b", after, 0, 30, lambda _: None), 0)
+        turns[1]["ms"] = 9405
+        self.assertEqual(ale_leg.arq_turnaround_gate("a", "b", after, 0, 30, lambda _: None), 1)
+
     def test_matrix_case_runs_both_call_directions_even_if_one_fails(self):
         pair = ("gangleri", "har")
         with tempfile.TemporaryDirectory() as root:
@@ -1137,6 +1146,188 @@ class ArqTransmitMode(unittest.TestCase):
             self.assertIn("ARQ 600L gangleri to har: PASS", lines)
 
 
+class ArqDataLinkQuality(unittest.TestCase):
+    def case(self, events, keyed=True, error="ARQ delivery failed: the far station's node did not respond"):
+        g, h = pair(on=True)
+        runner = FakeArq([g, h], result="B's inbox shows it", code=1)
+        runner.sis_delivery = True
+        runner.res["steps"][-1]["error"] = error
+
+        def stamp(sec):
+            return ale_leg.utc(KEEP_T0 + sec)
+
+        def result():
+            ale_leg.now.t += 250
+            g.arq["link"]["setup_ms"] = 5000
+            for i, sec in enumerate((10, 35, 60, 93)):
+                h.arq["tx"].append({"at": stamp(sec), "result": "sent", "frames": [{"type": "ACK-ONLY"}]})
+                g.arq["rx"].append({"at": stamp(sec + 1), "type": "ACK-ONLY", "result": "to the node"})
+            for fsn, sec in enumerate((50, 82, 119, 161, 229)):
+                g.arq["tx"].append({"at": stamp(sec), "key_at": stamp(sec - 5),
+                                    "result": "sent" if keyed else "refused",
+                                    "frames": [{"type": "DATA-ONLY", "kind": "operator data", "fsn": fsn}]})
+            h.arq["test_drop"]["dropped"] = [{"at": stamp(119), "type": "DATA-ONLY", "fsn": 2}]
+            h.arq["ale_ends"] = [{"at": stamp(191)}]
+            return FakeTraffic.result(runner)
+
+        runner.result = result
+        lines = []
+        ale_leg.REFUSED_AFTER_R.clear()
+        with tempfile.TemporaryDirectory() as home:
+            folder = os.path.join(home, ".local/share/greybeard-ale/private/rx-sched")
+            os.makedirs(folder)
+            with open(os.path.join(folder, "gale-rx.log"), "w") as log:
+                for sec in (9, 34, 50, 82, 119):
+                    print(json.dumps(dict(t=stamp(sec), event="live-burst", ok=True, to="5066 node")), file=log)
+                print(json.dumps(dict(t=stamp(119), event="arq-test-drop", kind="DATA-ONLY")), file=log)
+                for sec, event in events:
+                    print(json.dumps(dict(event, t=stamp(sec))), file=log)
+
+            def run(argv, **kw):
+                return subprocess.run([sys.executable, *argv[argv.index("-I"):]], env=dict(os.environ, HOME=home), **kw)
+
+            probe = ale_leg.lq.Probe(run)
+            probe.mark = lambda station: {}
+            with patch.object(ale_leg, "WATCH", lambda a, b: ale_leg.lq.Watch(a, b, probe)), \
+                    patch.object(ale_leg, "read_ale_reply_window", return_value=0), \
+                    patch.object(ale_leg, "arq_tx_mode", return_value=(True, "ok")):
+                rc = with_clock(Clock(), lambda: ale_leg.arq_link(
+                    "gangleri", "har", {"gangleri": g, "har": h}, ADDR, None, kiosk, lines.append,
+                    runner, reply_windows=True, arq_mode="75S"))
+        return rc, lines
+
+    failed = (161, dict(event="live-burst", ok=False, why="live modem did not verify the burst (decode-failed)"))
+    withheld = (161, dict(event="arq-withheld"))
+
+    def test_drop_then_decode_miss_loses_link(self):
+        for events in ([self.failed, self.withheld],
+                       [self.withheld, (161, dict(event="live-burst", ok=False, to="withheld"))]):
+            rc, lines = self.case(events)
+            self.assertEqual(rc, 0, lines)
+            miss, = [line for line in lines if ale_leg.lq.is_line(line)]
+            for word in ("5 decoded", "1 missed", "data3", ale_leg.utc(KEEP_T0 + 161), "ok=False", "arq-withheld"):
+                self.assertIn(word, miss)
+            self.assertIn("ARQ 75S gangleri to har: LINK QUALITY (#190)", lines)
+            self.assertFalse(any(line.startswith("FAIL ") for line in lines))
+
+    def test_drop_alone_verified_silence_or_incomplete_evidence_fails(self):
+        for events in ([], [self.withheld], [self.failed], [(161, dict(event="live-burst", ok=True))],
+                       [self.failed, (180, self.withheld[1])],
+                       [(161, dict(event="live-burst", ok=False, why="core refused")), self.withheld],
+                       [(210, self.failed[1]), (210, self.withheld[1])]):
+            with self.subTest(events=events):
+                rc, lines = self.case(events)
+                self.assertEqual(rc, 1, lines)
+                self.assertFalse(any(ale_leg.lq.is_line(line) for line in lines))
+
+    def test_unkeyed_or_other_error_fails_even_with_miss(self):
+        for kw in (dict(keyed=False), dict(error="screen failed")):
+            rc, lines = self.case([self.failed, self.withheld], **kw)
+            self.assertEqual(rc, 1, lines)
+            self.assertFalse(any(ale_leg.lq.is_line(line) for line in lines))
+
+
+class CasLinkQuality(unittest.TestCase):
+    def case(self, caller="gangleri", mode="2400S", second=0, refused=False, screen=False, final=False):
+        g, h = pair(on=True)
+        called = "har" if caller == "gangleri" else "gangleri"
+        runner = FakeArq([g, h], caller, called, result="B's inbox shows it", code=1)
+        runner.sis_delivery = True
+        runner.res["steps"][-1]["error"] = "screen failed" if screen else "the core has msg in: not within 60000 ms"
+
+        air = 11 if mode.endswith("L") else 3
+        if final:
+            runner.res["steps"][-1]["error"] = (
+                "TESTHC: TESTGC-4 is failed (ARQ delivery failed: not delivered: the far station's node did not "
+                "respond): a final state ends the wait at once")
+
+        def tx(sec, typ):
+            return {"at": ale_leg.utc(KEEP_T0 + sec), "result": "sent", "frames": [{"type": typ}], "mode": mode,
+                    "audio_start": ale_leg.utc(KEEP_T0 + sec + 1), "air_s": air,
+                    "ordered_at": ale_leg.utc(KEEP_T0 + sec), "ptt_on": ale_leg.utc(KEEP_T0 + sec + 0.9)}
+
+        def result():
+            ale_leg.now.t += 60
+            typ = "PHYSICAL LINK REQUEST"
+            if caller == "har":
+                h.arq["tx"].append(tx(2, typ))
+                g.arq["rx"].append({"at": ale_leg.utc(KEEP_T0 + 4 + air), "type": typ, "result": "to the node"})
+                typ = "PHYSICAL LINK ACCEPTED"
+            first = 7 + air
+            g.arq["tx"].extend([tx(first, typ), tx(first + 20, typ)])
+            if refused:
+                g.arq["tx"][-1]["result"] = "refused"
+            return FakeTraffic.result(runner)
+
+        runner.result = result
+        probe = unittest.mock.Mock()
+        probe.mark.return_value = {}
+        probe.window.side_effect = [{"bursts": [{"bytes": 0, "mode": mode}]},
+                                    {"bursts": [{"bytes": second, "mode": mode}]} if second is not None else {"bursts": []}]
+        lines = []
+        ale_leg.REFUSED_AFTER_R.clear()
+        with patch.object(ale_leg, "WATCH", lambda a, b: ale_leg.lq.Watch(a, b, probe)), \
+                patch.object(ale_leg, "read_ale_reply_window", return_value=0), \
+                patch.object(ale_leg, "arq_tx_mode", return_value=(True, "ok")):
+            rc = with_clock(Clock(), lambda: ale_leg.arq_link(
+                caller, called, {"gangleri": g, "har": h}, ADDR, None, kiosk, lines.append,
+                runner, reply_windows=True, arq_mode=mode))
+        return rc, lines, probe
+
+    def test_each_missing_request_or_acceptance_needs_its_own_burst(self):
+        for caller, mode, typ in (("gangleri", "2400S", "PHYSICAL LINK REQUEST"),
+                                  ("har", "2400L", "PHYSICAL LINK ACCEPTED")):
+            rc, lines, probe = self.case(caller, mode)
+            self.assertEqual(rc, 0, lines)
+            miss, = [s for s in lines if ale_leg.lq.is_line(s)]
+            for word in ("gangleri to har", typ, mode, "CAS-1", "delivered no bytes"):
+                self.assertIn(word, miss)
+            self.assertEqual(len(probe.window.call_args_list), 2)
+            air = 11 if mode.endswith("L") else 3
+            for call, sec in zip(probe.window.call_args_list, (7 + air, 27 + air)):
+                station, start, end = call.args
+                self.assertEqual(station, "har")
+                self.assertTrue(KEEP_T0 + sec <= start < KEEP_T0 + sec + 1 + air < end < KEEP_T0 + sec + air + 7)
+            self.assertFalse(any(s.startswith("FAIL ") for s in lines))
+            self.assertEqual(sum(s.startswith("MEASURED ") for s in lines), 9)
+            skipped = " ".join(s for s in lines if s.startswith("not run:"))
+            for word in ("B's inbox", ale_leg.SIS_STEP_DELIVERED, "drop", "resend", "receipt", "ACK timing"):
+                self.assertIn(word, skipped)
+            self.assertIn("test drop cleared", " ".join(lines))
+
+    def test_long_interleave_node_failure_judges_each_send(self):
+        for mode in ("2400L", "75L"):
+            for caller in ("gangleri", "har"):
+                with self.subTest(mode=mode, caller=caller):
+                    rc, lines, probe = self.case(caller, mode, final=True)
+                    self.assertEqual(rc, 0, lines)
+                    miss, = [s for s in lines if ale_leg.lq.is_line(s)]
+                    self.assertIn(f"CAS-1 set-up for ARQ {mode}", miss)
+                    self.assertFalse(any(s.startswith("FAIL ") for s in lines))
+                    self.assertEqual(probe.window.call_count, 2)
+                    for call, sec in zip(probe.window.call_args_list, (18, 38)):
+                        _, start, end = call.args
+                        self.assertTrue(start < KEEP_T0 + sec + 12 < end < KEEP_T0 + sec + 20)
+
+    def test_final_state_without_decoder_proof_names_the_missing_burst(self):
+        rc, lines, _ = self.case(mode="2400L", final=True, second=None)
+        self.assertEqual(rc, 1)
+        failure, = [s for s in lines if s.startswith("FAIL ") and "CAS-1 set-up" in s]
+        self.assertIn("har logged no burst", failure)
+        self.assertFalse(any(ale_leg.lq.is_line(s) for s in lines))
+
+    def test_no_credit_for_another_retry_or_a_screen_failure(self):
+        for args, why in (({"second": None}, "logged no burst"), ({"second": 12}, "delivered 1 burst"),
+                          ({"refused": True}, "keyed"), ({"screen": True}, "screen failed")):
+            rc, lines, _ = self.case(**args)
+            self.assertEqual(rc, 1)
+            failures = " ".join(s for s in lines if s.startswith("FAIL "))
+            self.assertIn(why, failures)
+            if args.get("screen"):
+                self.assertIn("no inbox timeout or ARQ node non-response reported", failures)
+            self.assertFalse(any(ale_leg.lq.is_line(s) for s in lines))
+
+
 class ArqAckTimeoutIsLinkQuality(unittest.TestCase):
     """choice 6 run 20261211T101150Z: gangleri's data ACK reached har below the 110A gate (2.1 dB), har's node waited
     it out and resent; the timing check's unexpected ACK timeout is link quality (#190) when har's decoder delivered
@@ -1152,6 +1343,38 @@ class ArqAckTimeoutIsLinkQuality(unittest.TestCase):
 
     GANGLERI = {"tx": [{"result": "sent", "at": "2026-12-11T10:26:00Z"}, {"result": "sent", "at": "2026-12-11T10:26:30Z"},
                        {"result": "sent", "at": "2026-12-11T10:20:00Z"}, {"result": "refused", "at": "2026-12-11T10:26:40Z"}]}
+
+    def test_150l_each_ack_wait_needs_its_own_link_quality_proof(self):
+        for missing in (False, True):
+            g, h = pair(on=True)
+            for station in (g, h):
+                station.arq["ack_timeouts"] = [{"at": ale_leg.utc(KEEP_T0 + 50), "fsns": [0]}]
+
+            def watch(sender, receiver):
+                probe = unittest.mock.Mock()
+                probe.mark.side_effect = [{"key_used": 44}, {}, {"key_used": 65}]
+                probe.window.return_value = None if missing and receiver == "gangleri" else {"bursts": [{"bytes": 0}]}
+                return ale_leg.lq.Watch(sender, receiver, probe)
+
+            lines = []
+            ale_leg.REFUSED_AFTER_R.clear()
+            with patch.object(ale_leg, "WATCH", watch), patch.object(ale_leg, "read_ale_reply_window", return_value=0), \
+                    patch.object(ale_leg, "arq_tx_mode", return_value=(True, "ok")):
+                rc = with_clock(Clock(), lambda: ale_leg.arq_link(
+                    "gangleri", "har", {"gangleri": g, "har": h}, ADDR, None, kiosk, lines.append,
+                    FakeArq([g, h]), reply_windows=True, arq_mode="150L"))
+            self.assertEqual(rc, int(missing), lines)
+            misses = [line for line in lines if ale_leg.lq.is_line(line)]
+            self.assertEqual(len(misses), 1 if missing else 2)
+            self.assertIn("har's node waited out a data ACK from gangleri", misses[-1])
+            self.assertTrue(any(line.startswith("MEASURED har: turnarounds") for line in lines))
+            self.assertTrue(any(line.startswith("MEASURED gangleri: resends") for line in lines))
+            if missing:
+                failure, = [line for line in lines if line.startswith("FAIL ")]
+                self.assertIn("gangleri's node waited out a data ACK from har", failure)
+                self.assertIn("missing decoder evidence from gangleri", failure)
+            else:
+                self.assertIn("ARQ 150L gangleri to har: LINK QUALITY (#190)", lines)
 
     def test_an_unexpected_ack_timeout_asks_the_rule_for_every_ack_burst_the_far_station_keyed(self):
         w = self.W("LINK QUALITY (to test on air, #190): x")
@@ -1422,6 +1645,16 @@ class Walk(unittest.TestCase):
             "FAIL har: the message by ARQ: its test drop cleared (arq_test_drop: ok; status.arq.test_drop reads data3)",
             "FAIL har: ITS TEST DROP MAY STILL BE SET: restart its gale-rx, or send arq_test_drop with an empty spec; T2 "
             "fails while it is"])
+
+    def test_reply_windows_grant_both_stations_before_calling_from_answers_off(self):
+        g, h = pair(on=False)
+        g.on = False
+        with patch.object(ale_leg, "LinkSend"), patch.object(ale_leg, "after_grant", return_value=1) as first_call:
+            ale_leg.leg("har", "gangleri", {"gangleri": g, "har": h}, ADDR, on_kiosk=kiosk,
+                        out=lambda *_: None, reply_windows=True, sis_delivery=True)
+        first_call.assert_called_once()
+        self.assertTrue(g.on, "Gangleri must answer the first call")
+        self.assertTrue(h.on, "Har must answer the reverse ARQ call")
 
     def test_reply_windows_run_the_reverse_leg_with_the_receipt_and_its_gate(self):
         """--reply-windows: after the leg, the called station calls back and the same ARQ walk runs the other way,
@@ -2084,7 +2317,7 @@ class SisDelivery(unittest.TestCase):
         self.assertEqual(rc, 0, [x for x in lines if x.startswith("FAIL")])
         self.assertIn(f"PASS gangleri: the message by ARQ: {ale_leg.SIS_STEP_DELIVERED}", lines)
 
-    def sis_leg(self, non_arq_steps):
+    def sis_leg(self, non_arq_steps, miss=None, keys=None):
         """leg() with --reply-windows --sis-delivery, the forward and reverse ARQ walks stubbed to pass: each runner
         made, and the leg's exit code and lines. non_arq_steps: the steps the non-ARQ runs' results carry."""
         made, linked = [], []
@@ -2097,6 +2330,15 @@ class SisDelivery(unittest.TestCase):
                 self.non_arq, self.sis_delivery = kw.get("non_arq", False), kw.get("sis_delivery", False)
                 if self.non_arq:
                     self.res = SisDelivery.result(non_arq_steps)
+
+            def go(self):
+                super().go()
+                if self.non_arq and keys is not None:
+                    keys[self.sender] += 1
+                if self.non_arq and self.sender == miss:
+                    self.res = SisDelivery.result(non_arq_steps[:3], failed=("B's inbox shows it",))
+                    self.res["steps"][-1]["error"] = "the core has msg in: not within 60000 ms"
+                    self.code = 1
 
             def result(self, cap_s=ale_leg.LEG_SEND_CAP_S):
                 if not self.non_arq:
@@ -2125,6 +2367,46 @@ class SisDelivery(unittest.TestCase):
                 setattr(ale_leg, n, f)
             shutil.rmtree(tmp, ignore_errors=True)
         return rc, lines, made, linked
+
+    def watched_sis(self, miss=None, window=None):
+        keys = {"gangleri": 0, "har": 0}
+        probe = unittest.mock.Mock()
+        probe.mark.side_effect = lambda st: {"key_used": keys[st]}
+        probe.window.return_value = window
+        with patch.object(ale_leg, "WATCH", lambda a, b: ale_leg.lq.Watch(a, b, probe)):
+            rc, lines, _, _ = self.sis_leg(self.NON_ARQ_STEPS, miss, keys)
+        return rc, lines, probe
+
+    def test_non_arq_proved_inbox_miss(self):
+        for source, target in (("gangleri", "har"), ("har", "gangleri")):
+            rc, lines, probe = self.watched_sis(source, {"bursts": [{"burst": 472, "rate": 600, "bytes": 0}]})
+            self.assertEqual(rc, 0, lines)
+            miss, = [line for line in lines if ale_leg.lq.is_line(line)]
+            for word in (f"{source} to {target}", "SIS non-ARQ transmission", "burst 472", "delivered no bytes"):
+                self.assertIn(word, miss)
+            probe.window.assert_called_once()
+            self.assertEqual(probe.window.call_args.args[0], target)
+            self.assertFalse(any(line.startswith("FAIL ") for line in lines))
+            self.assertIn(f"MEASURED {source}: SIS non-ARQ transmission took 3 s of steps", lines)
+            self.assertIn(f"PASS {target}: SIS non-ARQ transmission: {ale_leg.SIS_STEP_SENT}", lines)
+
+    def test_non_arq_unproved_inbox_miss(self):
+        for window, reason in ((None, "missing decoder evidence from har"),
+                               ({"bursts": [{"bytes": 12}]}, "har delivered 1 burst")):
+            rc, lines, _ = self.watched_sis("gangleri", window)
+            self.assertEqual(rc, 1, lines)
+            self.assertTrue(any(line.startswith("FAIL ") and reason in line for line in lines), lines)
+            self.assertFalse(any(ale_leg.lq.is_line(line) for line in lines))
+            self.assertIn("MEASURED gangleri: SIS non-ARQ transmission took 3 s of steps", lines)
+
+    def test_non_arq_delivered_skips_judgment(self):
+        rc, lines, probe = self.watched_sis()
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual([c.args[0] for c in probe.mark.call_args_list], ["gangleri", "har", "har", "gangleri"])
+        probe.window.assert_not_called()
+        self.assertFalse(any(ale_leg.lq.is_line(line) for line in lines))
+        for st in ("gangleri", "har"):
+            self.assertIn(f"PASS {st}: SIS non-ARQ transmission: {ale_leg.SIS_STEP_SENT}", lines)
 
     def test_sis_delivery_runs_the_reverse_arq_walk_for_delivery_and_non_arq_both_ways(self):
         rc, lines, made, linked = self.sis_leg(self.NON_ARQ_STEPS)
@@ -2379,7 +2661,7 @@ class Remote(unittest.TestCase):
         os.chmod(ssh, os.stat(ssh).st_mode | stat.S_IXUSR)
         self.log = os.path.join(self.tmp, "ssh.argv")
         env = {"PATH": bin_ + os.pathsep + os.environ.get("PATH", ""), "FAKE_SSH_LOG": self.log,
-               "FAKE_SSH_FAIL": "mint@gangleri: Permission denied (publickey)."}
+               "FAKE_SSH_FAIL": "user@station.example.invalid: Permission denied (publickey)."}
         saved = {k: os.environ.get(k) for k in env}
         self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
                                  for k, v in saved.items()])
@@ -2396,7 +2678,7 @@ class Remote(unittest.TestCase):
         rc = ale_leg.leg("gangleri", "har", ios, ADDR, out=lines.append)
         self.assertEqual(rc, 1)
         self.assertEqual(lines, ["FAIL gangleri: SETTINGS: the ssh tunnel to gangleri failed: "
-                                 "mint@gangleri: Permission denied (publickey)."])
+                                 "user@station.example.invalid: Permission denied (publickey)."])
         with open(self.log) as fh:
             argv = json.load(fh)
         forwards = [argv[i + 1] for i, x in enumerate(argv) if x == "-L"]

@@ -28,7 +28,7 @@
 //                [--snr DB] [--path DELAY_MS:GAIN_DB:DOPPLER_HZ ...] [--foff HZ]
 //                [--tone F:SIR ...] [--sweep SIR] [--fsk SIR] [--voice SIR] [--cochannel SIR]
 //                [--co-foff HZ] [--co-skip S]
-//                [--no-excise] [--tune FIELD=VALUE ...] [--save SEED:OUT.f32] [--trace OUT.bin] [-v]
+//                [--no-excise] [--tune FIELD=VALUE ...] [--save SEED:OUT.f32] [--trace OUT.bin] [--stream-cm] [-v]
 
 #include "api/modem.h"
 #include "channel/appe_channel.h"
@@ -39,6 +39,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <chrono>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -58,7 +59,7 @@ constexpr double PI = 3.14159265358979323846;
     fprintf(stderr,
             "usage: m75_ber --mode 75S|75L [--rx-mode AUTO|75S|75L] [--bytes N] [--seeds A:B] [--snr DB]\n"
             "               [--path D:G:F ...] [--foff HZ] [--tone F:SIR ...] [--sweep SIR] [--fsk SIR]\n"
-            "               [--voice SIR] [--cochannel SIR] [--no-excise] [--save SEED:OUT.f32]\n");
+            "               [--voice SIR] [--cochannel SIR] [--no-excise] [--save SEED:OUT.f32] [--stream-cm]\n");
     exit(2);
 }
 
@@ -194,7 +195,7 @@ struct Opts {
     std::vector<std::pair<double, double>> tones;
     double sweep_sir = NAN, fsk_sir = NAN, voice_sir = NAN, co_sir = NAN;
     double co_foff = NAN, co_skip = NAN;  // pin the co-channel interferer's offset / entry (s)
-    bool excise = true, verbose = false;
+    bool excise = true, verbose = false, stream_cm = false;
     long save_seed = -1;
     std::string save_path;
     std::string trace_path;  // --trace: per seed, the decode's code-order soft bits and the truth
@@ -235,6 +236,7 @@ int main(int argc, char** argv) {
         else if (a == "--co-foff") o.co_foff = atof(val().c_str());
         else if (a == "--co-skip") o.co_skip = atof(val().c_str());
         else if (a == "--no-excise") o.excise = false;
+        else if (a == "--stream-cm") o.stream_cm = true;
         else if (a == "-v") o.verbose = true;
         else if (a == "--tune") {  // RxTuning field=value, for exploring the receiver's constants
             const std::string v = val();
@@ -338,6 +340,26 @@ int main(int argc, char** argv) {
         api::DecodeResult r = api::decode(in, rc);
         std::cout.rdbuf(so);
         std::cerr.rdbuf(se);
+        if (o.stream_cm) {
+            using Clock = std::chrono::steady_clock;
+            api::ModemRX stream(rc);
+            stream.start();
+            auto last = Clock::now();
+            bool ok = true;
+            for (size_t i = 0; i < in.size(); i += FS / 50) {
+                last = Clock::now();
+                ok &= stream.push_samples(api::Samples(in.begin() + i, in.begin() + std::min(i + FS / 50, in.size()))).ok();
+            }
+            const auto got = stream.finish();
+            const auto blocks = stream.take_blocks();
+            const double ms = std::chrono::duration<double, std::milli>(Clock::now() - last).count();
+            ok &= m75::last_rx().cm_tried && r.success && got.success == r.success &&
+                  got.data == r.data && got.mode == r.mode && got.quality_db == r.quality_db &&
+                  got.block_fec_mismatches == r.block_fec_mismatches && got.eom_sequence == r.eom_sequence &&
+                  got.eom_detected == r.eom_detected && !blocks.empty() && blocks.back().last;
+            fprintf(stderr, "CM retry same=%d tail=%.3f ms q=%.6f\n", ok, ms, got.quality_db);
+            if (!ok || ms > (o.mode == api::Mode::M75_SHORT ? 600 : 4800)) return 1;
+        }
         if (o.verbose) {  // the receiver's own log lines
             std::string line;
             while (std::getline(sink, line))

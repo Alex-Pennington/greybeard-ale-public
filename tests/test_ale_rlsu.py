@@ -14,6 +14,7 @@ No decoder, generator, radio or socket: the endpoint is driven in process, its s
 stood in. The addresses and levels are made up, never a station's.
 """
 import argparse
+import io
 import json
 import os
 import shutil
@@ -192,6 +193,27 @@ class ReplyKeysInItsSlot(unittest.TestCase):
         self.assertIsNotNone(e.frame, "ordered at its time, the listen busy throughout")
         self.assertEqual(e.frame["state"], "responding")
 
+    def test_caller_tracks_a_risen_floor_but_a_burst_still_holds_the_call(self):
+        e = endpoint(self)
+        s = Stream(e, time.time() - 14)
+        floor = NOISE + 5
+        s.blocks(12, floor)
+        s.blocks(2, floor + 6)
+        e.command(f"LINK {PEER}")
+        e.tick()
+        self.assertIsNone(e.frame)
+        s.blocks(2.04, floor)
+        self.assertIsNotNone(e.frame)
+        self.assertEqual(e.frame["state"], "calling")
+
+    def test_muted_blocks_do_not_set_the_caller_floor(self):
+        e = endpoint(self)
+        s = Stream(e, time.time() - 3.04)
+        s.blocks(1, -120.0)
+        e.command(f"LINK {PEER}")
+        s.blocks(2.04, NOISE)
+        self.assertIsNotNone(e.frame)
+
     def test_the_caller_still_listens_before_its_call(self):
         # §C.5.2.4.2.1: listen before a scanning call. A busy channel holds the call.
         e = endpoint(self)
@@ -214,7 +236,7 @@ class TheListenIsLogged(unittest.TestCase):
         listen = m.rlsu_listen(e.frame["number"])
         self.assertEqual(listen["max_dbfs"], NOISE + 6.0, "the 0.44 s block over the threshold")
         self.assertEqual(listen["busy_dbfs"], BUSY)
-        self.assertFalse(listen["clear"], "a block over the threshold 0.44 s after the end: no clear from 0.08 s")
+        self.assertFalse(listen["clear"], "a block over the threshold 0.44 s after the end: outside the call tail")
         self.assertAlmostEqual(listen["quiet_since_ms"], 440.0, delta=0.2)
         self.assertAlmostEqual(listen["quiet_end_ms"], 880.0, delta=0.2)
         self.assertIsNone(listen["until_ms"])
@@ -292,6 +314,63 @@ class BusyListenSendsContinue(unittest.TestCase):
     occupied sends LE_Hshake(CONTINUE, NO_TRAF_CHAN, Table C-XXIV reason 2) and goes to R_Continue, then Scanning:
     the responder is not linked. Vacant sends COMMENCE with the traffic channel."""
 
+    def test_no_blocks_after_call_orders_commence_on_wall_time(self):
+        for lead, order_ms in ((252, 760), (100, 820), (0, 920)):
+            with self.subTest(lead=lead), unittest.mock.patch.object(time, "time") as now:
+                e = endpoint(self, prepare=False, lead_ms=lead)
+                now.return_value = 1000.0
+                end = Stream(e, now.return_value).call()
+                now.return_value = end + (order_ms - 1) / 1000
+                e.tick()
+                self.assertIsNone(e.frame)
+                now.return_value = end + order_ms / 1000
+                e.tick()
+                self.assertIs(e.frame["busy"], False)
+                self.assertEqual(commands(e), [(1, 3)])
+                self.assertTrue(828 <= order_ms + lead <= 1012)
+
+    def test_no_blocks_after_call_finalize_the_prepared_reply_before_the_slot(self):
+        with unittest.mock.patch.object(time, "time") as now:
+            e = endpoint(self)
+            now.return_value = 1000.0
+            end = Stream(e, now.return_value).call()
+            now.return_value = end
+            e.tick()
+            n = e.frame["number"]
+            m = manager([])
+            m.frames[n] = {"claim": "C-1", "rlsu_latest": end + 1.012, "rlsu_end": end,
+                           "rlsu_target": end + 0.920, "alt": "a"}
+            m.alts[n] = "a"
+            for elapsed in (0.759, 0.760):
+                now.return_value = end + elapsed
+                e.tick()
+                for line in e.client.lines:
+                    if line.startswith("RLSU_CLEAR "):
+                        m.on_line(line)
+                e.client.lines.clear()
+                self.assertEqual(m.frames[n]["rlsu_listen"]["final"], elapsed == 0.760)
+            now.return_value = end + 0.860
+            self.assertTrue(m.rlsu_ready(n, "C-1"))
+            self.assertIs(m.rlsu_listen(n)["busy"], False)
+            self.assertFalse(m.rlsu_busy(n))
+            self.assertEqual(commands(e)[0], (1, 3))
+            # A radio head can release COMMENCE without binding the alternative.
+            del m.frames[n]["alt"]
+            self.assertTrue(m.rlsu_ready(n, "C-1"))
+            e.command(f"TXDONE {n} start={end + 0.920 - 0.01:.6f}")
+            self.assertEqual(e.linked["role"], "called")
+            self.assertTrue(828 <= e.linked["reply_ms"] <= 1012)
+
+    def test_lost_endpoint_cannot_release_commence_at_the_target(self):
+        m = manager([])
+        m.alts["5"] = "a"
+        m.frames["5"] = {"claim": "C-1", "rlsu_latest": 101.012, "rlsu_end": 100.0,
+                         "rlsu_target": 100.920, "alt": "a"}
+        with unittest.mock.patch.object(time, "time", return_value=100.919) as now:
+            self.assertIs(m.rlsu_ready("5", "C-1"), False)
+            now.return_value = 100.920
+            self.assertIsNone(m.rlsu_ready("5", "C-1"))
+
     def test_both_replies_are_rendered_at_once_and_announced_together(self):
         go, e, m, events, end = run_reply(self, NOISE)
         self.assertEqual(commands(e), [(1, 3), (0, 2)], "COMMENCE on channel 3, then CONTINUE NO_TRAF_CHAN")
@@ -304,6 +383,16 @@ class BusyListenSendsContinue(unittest.TestCase):
         last = [ln for ln in e.client.lines if ln.startswith("RLSU_CLEAR ")][-1]
         self.assertTrue(last.endswith(" busy=0 final=1"), last)
         self.assertFalse(m.rlsu_busy(e.frame["number"]) if "alt" in m.frames[e.frame["number"]] else False)
+
+    def test_call_tail_is_release_plus_one_receive_block(self):
+        e = endpoint(self)
+        end = 100.0
+        e.quiet_end = end + 0.84
+        e.levels.append((end + 0.80, e.quiet_end, NOISE))
+        for delay, busy in ((0.032 + BLOCK / RATE, False), (0.073, True)):
+            e.quiet_since = end + delay
+            self.assertEqual(e.listen_verdict(end, e.quiet_end), (True, busy))
+            self.assertEqual("until=0.000000 " in e.listen_line(end, e.quiet_end), busy)
 
     def test_a_busy_listen_reads_busy_and_final(self):
         go, e, m, events, end = run_reply(self, NOISE + 4.5)
@@ -335,8 +424,7 @@ class BusyListenSendsContinue(unittest.TestCase):
         m = manager([])
         m.frames["5"] = {"claim": "C-1", "rlsu_latest": time.time() + 0.05, "rlsu_end": time.time() - 0.9,
                          "rlsu_target": time.time() - 0.01, "alt": "a"}
-        self.assertTrue(m.rlsu_ready("5", "C-1"))
-        self.assertFalse(m.rlsu_busy("5"), "no verdict: COMMENCE, as before")
+        self.assertIsNone(m.rlsu_ready("5", "C-1"), "no verdict at the slot: refuse")
 
     def test_the_busy_reply_is_not_a_link(self):
         for floor, linked in ((NOISE, True), (NOISE + 4.5, False)):
@@ -383,6 +471,197 @@ class BusyListenSendsContinue(unittest.TestCase):
                "command": 1, "argument": 3}
         e.receive({"verdict": "pass", "pdu": pdu, "start_sample": 100.92, "end_sample": 101.5})
         self.assertEqual(e.linked["role"], "caller")
+
+
+class Coexistence(unittest.TestCase):
+    """One fake radio head, two modem control sockets and a single multicast source."""
+
+    def setUp(self):
+        import gale_rx
+        self.rx = gale_rx
+        conf = {"ale-link": "ale-link", "ale-rlsu-addresses": "map", "ale-rlsu-generator": "gen",
+                "ale-rlsu-decoder": "decode", "ale-rlsu-channel": "0", "ale-rlsu-busy-dbfs": "-50",
+                "ale-rlsu-order-lead-ms": "100", "ale-audio-source": "rtp:239.1.2.3:5004:lo", "claim-max-s": "60"}
+        table = {"service": SVC, "transmit": True, "priority": {"automatic": 1, "operator": 2}}
+        self.row = {"label": "C1"}
+        self.orders = []
+        self.r = r = types.SimpleNamespace(
+            conf=conf, pdir=".", unit=lambda: True, unit_spool=lambda: ".", cat_radio=lambda: "radio",
+            log=lambda *a, **kw: None, now_text=lambda: "now", claims={}, line=[], grants={SVC: ["ale"]}, tables={SVC: table},
+            at={"service": SVC, "channel": "C1"}, channel_of=lambda *a: (self.row, None),
+            service_table=lambda req: table, pick_radio=lambda row, receive: ("radio", None),
+            claim_tune=lambda *a: None, tuner_busy=lambda: False, table_refusal=lambda *a: None,
+            remove_spool=lambda path: None, sha256_of=lambda path: "fake", add_claim=self.add_claim,
+            release=lambda c, why: r.claims.pop("radio"), claim_by_id=lambda cid: r.claims.get("radio"),
+            unit_ale_order=lambda n, c, order: self.orders.append(order))
+        self.m = r.ale = ale_ctl.Manager(r)
+        self.m.radio = lambda: ("radio", None)
+        self.m.service_refusal = lambda svc: None
+        self.m.scan_call_ms = lambda svc: 0
+        self.start()
+
+    def start(self):
+        with unittest.mock.patch.object(ale_ctl.Proc, "start"):
+            self.m.start((SVC, SELF), 0)
+        for fd, p in enumerate(self.m.modems.values(), 3):
+            p.sock = unittest.mock.Mock()
+            p.sock.fileno.return_value = fd
+            p.sock.send.side_effect = BlockingIOError
+            p.lines = unittest.mock.Mock(return_value=[])
+
+    def add_claim(self, radio, owner, svc, kind, priority, hold, caller, channel, to):
+        self.assertFalse(self.r.claims)
+        c = dict(claim="C", radio=radio, owner=owner, service=svc, kind=kind, caller=caller,
+                 channel=channel, to=to, granted=True, since_mono=0)
+        self.r.claims[radio] = c
+        return c
+
+    def hear(self, g, *lines):
+        p = self.m.modems[g]
+        p.lines.return_value = lines
+        self.m.handle([p.fileno()])
+
+    def call(self, g):
+        self.hear(g, f"CALLED {PEER} to={SELF} end=123.000", f"TX 1 responding {PEER} {g}.wav 100")
+
+    def place(self, g):
+        return self.rx.Runner.req_claim(self.r, dict(service=SVC, channel="C1", to=PEER, generation=g))
+
+    def test_book_release_uses_the_claim_modem(self):
+        self.call("3g")
+        self.m.order_done("1", True, {"keyed": True, "exit": 0}, None)
+        self.hear("3g", f"LINKED {PEER} called protocol=rlsu")
+        c = self.r.claims["radio"]
+        self.m.select("2g")
+        self.rx.Runner.req_release(self.r, {"claim": c["claim"]})
+        self.assertTrue(b"RELEASE " in self.m.modems["3g"].out)
+        self.assertFalse(b"RELEASE " in self.m.modems["2g"].out)
+        self.hear("3g", f"UNLINKED {PEER} operator released")
+        self.assertFalse(self.r.claims)
+
+    def test_book_release_during_send_reaches_rlsu_when_the_key_ends(self):
+        self.place("3g")
+        self.m.claims(0)
+        c = self.r.claims["radio"]
+        e = endpoint(self)
+        e.linked_at(PEER, "caller", time.time(), 0)
+        e.tick()
+        self.hear("3g", e.client.lines.pop())
+        self.m.proc.send = e.command
+        c["send"] = "message"
+        self.m.hold()
+        self.hear("3g", e.client.lines.pop())
+        self.assertTrue(self.m.held)
+        result = self.rx.Runner.req_release(self.r, {"claim": c["claim"]})
+        self.assertFalse(result["released"])
+        self.assertTrue(e.hold)
+        self.m.ride_done(c)
+        self.rx.Runner.after_send(self.r, c)
+        self.assertTrue(e.linked is None and not e.hold)
+        self.hear("3g", e.client.lines.pop())
+        self.assertFalse(self.r.claims or self.m.links)
+
+    def test_rlsu_activity_preset_then_idle_and_fresh_hold(self):
+        e = endpoint(self)
+        e.linked_at(PEER, "caller", 100, 0)
+        with unittest.mock.patch("time.time", return_value=101):
+            e.tick()
+            e.command(f"ACTIVITY {PEER} 120000")
+        with unittest.mock.patch("time.time", return_value=162):
+            e.tick()
+            self.assertTrue(e.linked is not None)
+            e.command("HOLD")
+        with unittest.mock.patch("time.time", return_value=222):
+            e.tick()
+            self.assertIsNone(e.linked)
+            self.assertFalse(e.hold)
+
+    def test_same_dwell_and_distinct_control_sockets(self):
+        two, three = (self.m.modems[g] for g in ("2g", "3g"))
+        import live_110a
+        self.assertIsNone(two.feed_argv)
+        self.assertIsNone(three.feed_argv)
+        args = three.link_argv
+        self.assertEqual([args[args.index(k)+1] for k in ("--group", "--rtp-port", "--iface")],
+                         ["239.1.2.3", "5004", "lo"])
+        self.assertEqual(three.pass_fds, (int(args[args.index("--copy-fd")+1]),))
+        self.assertGreaterEqual(two.stdin, 0)
+        outputs = [io.BytesIO(), io.BytesIO()]
+        dwell = bytes(range(256)) * 375
+        live_110a.write_pcm(outputs, dwell)
+        self.assertEqual([stream.getvalue() for stream in outputs], [dwell, dwell])
+        self.assertNotEqual(two.link_argv[two.link_argv.index("--control")+1].split(":")[1],
+                            three.link_argv[three.link_argv.index("--port")+1])
+        self.m.handle(self.m.fds())
+        for p in (two, three):
+            p.lines.assert_called_once()
+
+    def test_answers_in_turn_and_rejects_colliding_frames_and_end_events(self):
+        for i, (g, other) in enumerate((("2g", "3g"), ("3g", "2g")), 1):
+            self.call(g)
+            self.call(other)
+            self.hear(other, f"FAILED {PEER} busy")
+            self.assertEqual(len(self.orders), i)
+            self.assertEqual(self.orders[-1]["standing"], "ale")
+            self.assertEqual("rlsu_reply" in self.orders[-1], g == "3g")
+            self.assertIn(b"TXFAIL 1", self.m.modems[other].out)
+            self.assertEqual(self.r.claims["radio"]["generation"], g)
+            self.m.order_done("1", True, {"keyed": True, "exit": 0}, None)
+            self.assertIn(b"TXDONE 1", self.m.modems[g].out)
+            self.hear(g, f"LINKED {PEER} called")
+            self.assertEqual(self.m.last[0]["generation"], g)
+            self.hear(g, f"UNLINKED {PEER} done")
+            self.assertFalse(self.r.claims)
+
+    def test_operator_and_channel_flags(self):
+        for g in ("2g", "3g"):
+            self.row["ale_" + g] = False
+            with self.assertRaises(self.rx.Refused):
+                self.place(g)
+            self.call(g)
+            self.assertFalse(self.orders)
+            self.row["ale_" + g] = True
+            self.assertTrue(self.place(g)["granted"])
+            self.m.claims(0)
+            self.assertIn(f"LINK {PEER}".encode(), self.m.modems[g].out)
+            self.hear(g, f"FAILED {PEER} done")
+        with self.assertRaises(self.rx.Refused):
+            self.place("unknown")
+
+    def test_emcon_refuses_calls_and_answers_of_either_generation(self):
+        r = self.r
+        r.cat = r.unit_halt = None
+        r.tables[SVC].update(messages={"automatic_modes": ["ale"]}, keying={})
+        r.unit_key_refusal = lambda *args: None
+        r.unit_ale_refusal = lambda: None
+        r.unit_revoke = unittest.mock.Mock()
+        r.emcon_refusal = unittest.mock.Mock(return_value="EMCON on")
+        for name in ("unit_ale_order", "unit_call_gate", "unit_ale_gate"):
+            setattr(r, name, types.MethodType(getattr(self.rx.Runner, name), r))
+        with unittest.mock.patch.object(self.rx.radio_head, "wav_seconds", return_value=0.1):
+            for g in ("2g", "3g"):
+                self.call(g)
+                self.hear(g, f"FAILED {PEER} refused")
+                self.place(g)
+                self.m.claims(0)
+                self.hear(g, f"TX 2 calling {PEER} call.wav 100", f"FAILED {PEER} refused")
+                self.assertIn(b"TXFAIL 1 EMCON on", self.m.modems[g].out)
+                self.assertIn(b"TXFAIL 2 EMCON on", self.m.modems[g].out)
+        self.assertEqual(r.emcon_refusal.call_count, 4)
+        self.assertEqual(r.unit_revoke.call_count, 2)
+
+    def test_grant_required_and_single_modem_defaults(self):
+        self.r.grants.clear()
+        for g in ("2g", "3g"):
+            self.call(g)
+        self.assertFalse(self.orders)
+        for g, absent in (("2g", "ale-rlsu-addresses"), ("3g", "ale-link")):
+            self.m.stop_all()
+            with unittest.mock.patch.dict(self.r.conf, {absent: ""}):
+                self.start()
+                self.assertEqual(list(self.m.modems), [g])
+                self.assertEqual(self.m.default_generation(), g)
+                self.assertEqual(self.m.modem_port(g), 4790)
 
 
 if __name__ == "__main__":

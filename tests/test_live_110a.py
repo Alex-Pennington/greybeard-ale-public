@@ -187,9 +187,12 @@ class CatTest(unittest.TestCase):
         self.port = free_base(2, socket.SOCK_DGRAM)
 
     def test_gaps_filled_and_reported_then_exit(self):
+        copy = tempfile.TemporaryFile(dir=os.environ.get("TMPDIR"))
+        self.addCleanup(copy.close)
         p = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "..", "tools", "live_110a.py"), "cat",
-                              "--group", self.GROUP, "--port", str(self.port), "--silence-s", "1.5"],
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                              "--group", self.GROUP, "--port", str(self.port), "--silence-s", "1.5",
+                              "--copy-fd", str(copy.fileno())],
+                             pass_fds=(copy.fileno(),), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             time.sleep(0.5)                     # inside --silence-s: the child is joined
             tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -211,6 +214,8 @@ class CatTest(unittest.TestCase):
             if p.poll() is None:
                 p.kill()
         self.assertEqual(p.returncode, 3, err.decode())
+        copy.seek(0)
+        self.assertEqual(copy.read(), out, "both ALE decoders receive identical PCM, including gap fill")
         lines = [x for x in err.decode().splitlines() if "overrun" in x]
         gaps = [(20 * 480, 480), (41 * 480, 4800)]
         self.assertEqual(lines, [

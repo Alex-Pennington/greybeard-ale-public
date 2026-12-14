@@ -117,6 +117,11 @@ void Modulator::advance_queue_()
 Demodulator::Demodulator()
     : ring_(BUF_CAP, 0)
 {
+    // greybeard-ale: stage-1's per-tone triple times start as reset() leaves them: no tone seen. Left unset, a new demodulator
+    // reads whatever the memory held (in a scanner, often the freed demodulator of the last visit: its tones'
+    // recent triples), so one triple of one tone met MIN_DISTINCT_TONES and fired the detector on noise (#172).
+    for (uint32_t t = 0; t < NUM_TONES; ++t)
+        last_triple_pos_[t] = -static_cast<int64_t>(DIVERSITY_WINDOW) - 1;
 }
 
 void Demodulator::reset()

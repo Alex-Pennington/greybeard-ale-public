@@ -67,7 +67,7 @@
         ],
         "ui_asks_all": [],
         "ui_settings_list_calls": [
-          "apps/gale-web/src/App.tsx:203",
+          "apps/gale-web/src/App.tsx:204",
           "apps/gale-web/src/confirm/other-names.ts:79",
           "apps/gale-web/src/screens/radio/engineering.ts:33",
           "apps/gale-web/src/screens/settings/acts.ts:28",
@@ -121,7 +121,7 @@
           "why": "a control look-alike with no action"
         }
       ],
-      "source_digest": "46ed6c210364e269",
+      "source_digest": "fe8d0b67080458fb",
       "standards": {
         "141B-C526": {
           "doc": "MIL-STD-188-141B",
@@ -324,7 +324,7 @@
     ],
     "ui_asks_all": [],
     "ui_settings_list_calls": [
-      "apps/gale-web/src/App.tsx:203",
+      "apps/gale-web/src/App.tsx:204",
       "apps/gale-web/src/confirm/other-names.ts:79",
       "apps/gale-web/src/screens/radio/engineering.ts:33",
       "apps/gale-web/src/screens/settings/acts.ts:28",
@@ -383,7 +383,7 @@
       "why": "a control look-alike with no action"
     }
   ],
-  "source_digest": "46ed6c210364e269",
+  "source_digest": "fe8d0b67080458fb",
   "standards": {
     "141B-C526": {
       "doc": "MIL-STD-188-141B",

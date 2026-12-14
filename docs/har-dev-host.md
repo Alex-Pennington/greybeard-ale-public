@@ -121,7 +121,7 @@ The unit's side, the protocol and the measurements are in phoenix_nest_mars
 | Its socket buffer | `/etc/sysctl.d/60-draws-rtp.conf` raises `net.core.rmem_max` to 1 MiB; the kernel gives the receiver 2 MiB, which held 911 of the stream's packets (9.1 s) in a test on Har |
 | Recording the radio | `arecord -D hw:CARD=Draws857,DEV=0 -f S16_LE -r 48000 -c 1`, gale-rx's form. The device is root:audio 0660: a program that records needs the `audio` group. rayven is not in it over ssh |
 | The channel table of record | `/etc/greybeard-ale/channels/amateur.json`, a root-owned copy of the checkout's public `plans/channels/amateur.json`, beside the service table copy above. Copy it again after the table changes |
-| The unit's authorised channel list | made from that table and put on the Pi with `python3 -I tools/channels.py draws-list --out - \| ~/.local/bin/draws-chanload -`. Run it again after the table changes. `draws-setfreq` on the Pi takes no frequency that is not on it (exit 8) |
+| The unit's authorised channel list | Har's deploy (including `--fresh`) and every gale-rx start run `python3 -I tools/channels.py draws-install` from the checkout. This feeds the installed tables' authorised channels, including eligible follow-on data and voice, to `draws-chanload`. A missing or stale list can cause `draws-setfreq` exit 8. |
 
 Nothing on Har keys the unit. `draws-send` orders a transmit, and every guard for it is on the
 Pi: above all `/etc/draws-station/tx-enabled`, which stays absent except while the dummy-load

@@ -160,6 +160,7 @@ struct Config {
     bool have_address = false;
     uint32_t address = 0;
     Endpoint listen;
+    std::set<in_addr_t> sis_clients;
     uint16_t mtu = 2048;
     bool have_channel = false;
     Endpoint channel;
@@ -217,6 +218,11 @@ Config load_config(const char* path) {
             c.have_address = true;
         } else if (key == "listen") {
             if (!parse_endpoint(val, &c.listen)) die("%s:%d: listen: want IPv4:PORT", path, n);
+        } else if (key == "sis_client") {
+            in_addr ip{};
+            if (inet_pton(AF_INET, val.c_str(), &ip) != 1 || ip.s_addr == INADDR_ANY)
+                die("%s:%d: sis_client: want one IPv4 host", path, n);
+            c.sis_clients.insert(ip.s_addr);
         } else if (key == "mtu") {
             c.mtu = uint16_t(integer(1, 65535 - 13));
         } else if (key == "channel") {
@@ -567,8 +573,14 @@ private:
 
     void accept_clients() {
         for (;;) {
-            const int fd = accept4(lfd_, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+            sockaddr_in peer{};
+            socklen_t len = sizeof peer;
+            const int fd = accept4(lfd_, (sockaddr*)&peer, &len, SOCK_NONBLOCK | SOCK_CLOEXEC);
             if (fd < 0) return;
+            if (!cfg_.sis_clients.empty() && !cfg_.sis_clients.count(peer.sin_addr.s_addr)) {
+                close(fd);
+                continue;
+            }
             int one = 1;
             setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
             Client c;

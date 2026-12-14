@@ -100,10 +100,11 @@ package NAME                                a Debian package --fresh installs wh
 ### Build steps
 
 `check-services REPO:BUILD SERVICES-DIR` runs the mapped core build's service-table check
-against the installed directory after building and before copying files. A missing or rejected
-table set, failed execution, or timeout stops the copy. The built core must support
-`--check-services`. The check reads the installed tables with the core's production ownership
-rules and exits before loading startup settings. Dry runs only print the check.
+against a temporary directory containing the map's candidate service tables after building
+and before copying files into place. A missing or rejected table set, failed execution, or timeout
+stops the copy. The built core must support `--check-services`. The staged tables have the mapped
+names, owners, groups, and modes. The check exits before loading startup settings. Dry runs only
+print the check.
 
 A `make` or `build` line prefixed `when REPO:DIR` applies only while DIR is in the checkout (tracked at the commit
 deployed, or side-loaded and untracked); otherwise the deploy prints `SKIPPED` and verify leaves it out, as the
@@ -518,7 +519,7 @@ the greybeard-ale and core checkouts ("A fresh station", "The core it deploys"):
   (exit 2) with nothing changed. The bundle is fetched into the object store it shares with
   `~/phoenix_nest_mars`, which writes only objects and the worktree's `FETCH_HEAD`, and the dry run checks
   the deploy against the commit being deployed.
-- **The move** is a fast-forward (`git merge --ff-only`) just before the deploy (step 9). The worktree
+- **The move** is a fast-forward (`git merge --ff-only`) before the build (step 3). The worktree
   stays detached. Nothing is forced, reset or checked out over a change.
 
 It is named `MOVED the draws checkout ... (fast-forward)` in the log. Before 2026-12-01 nothing moved it,
@@ -533,6 +534,11 @@ so a change to the Pi's scripts never reached the Pi.
 | `/etc/draws-station/station.env` | none: the unit's ports, rig and `TX_ENABLE_*` | present, root:root 0644 |
 | `/etc/draws-station/channels` | none: the authorised channel list, from `draws-chanload` | present, root:audio 0640 |
 | `/etc/draws-station/tx-enabled` | none: the transmit gate, written by gale-rx | present, root:root 0644, optional |
+
+Har refreshes the Pi's authorised list on every deploy, after `--fresh` has installed any station
+tables, and before each gale-rx start (#184). Both run `channels.py draws-install`, which passes
+the full authorised list to `draws-chanload` on stdin. A refused table or failed load stops the
+deploy or service start. Dry runs and verify leave the list alone.
 
 The owners and modes are those of the CHECKLIST's install block (step 4) and steps 18 and 23.
 
@@ -640,6 +646,20 @@ changed. A records breach fails the run (`FAILED records`), and T2 is not run ov
 checkout it runs from, and T2's summary `local/fresh/<station>-<UTC>-t2/last.txt`. Every value is masked by its
 role.
 
+**A commit that is not merged is not deployed (#230).** Before it changes anything, `--fresh` (not `--dry-run`, which changes nothing) refuses (exit 2) a
+greybeard-ale commit that is not an ancestor of saga's `main`, and `scripts/deploy_station.sh --ssh` (not `--dry-run`),
+`deploy_gangleri.sh`, `deploy_engine.sh` (not `--dry-run`) and `deploy_recorded_decode.sh` do the same
+(`tools/fresh_station.py saga-main [--ref REF]`; exit 2 and the reason when REF is not on saga main).
+
+**A core that will not start (#226).** When no core process runs, `--fresh` stops the unit and repairs the core.
+It does this even if the launcher keeps the unit active. The core's last command line is the newest earlier `--fresh`
+backup's `argv.nul`, else `core.argv`. When the installed core's own `--check-services` (the map's `check-services`
+line) refuses a table, `--fresh` puts back, after the stop and before installation, the newest
+`TABLE.bak-deploy-*` copy the core accepts. The refused file stays beside it as `TABLE.refused-fresh-<UTC>`, and any
+copy tried and rejected as `TABLE.tried-fresh-<UTC>-N`. A refused table with no earlier copy refuses the run before
+anything changes. If no copy passes, the run fails with the refused table back in place.
+More than one core process still blocks the run.
+
 **The bare files.** These are one folder per station, the master on saga in
 `~/.local/share/greybeard-ale/station-bare-files/<station>/` (or `--bare-from DIR` or `--bare-from HOST:DIR`).
 They are never in a repo. They travel on the ssh stdin and in the process environment only. `MINIMAL.md` there
@@ -681,7 +701,7 @@ checkout must be clean (no change to a tracked file) and still at the commit sag
 into its object store, which writes only objects and `FETCH_HEAD`, and the dry run checks the deploy against
 the commit being deployed: every mapped file must be tracked there, and what is copied is that commit's blob. A
 file that runs from the checkout must still match the checkout's own commit (so the clean fast-forward makes it
-the new commit's), and a file the new commit adds must not be in the working tree yet. The checkout is fast-forwarded to it just before the deploy (step 9).
+the new commit's), and a file the new commit adds must not be in the working tree yet.
 
 **The core it deploys** is what is merged: the head of `feat/appliance-core` in saga's own phoenix_nest_mars
 repository, `/opt/repos/phoenix_nest_mars.git` (`GALE_CORE_SAGA_REPO` names another). On 2026-11-30 Gangleri
@@ -692,26 +712,41 @@ HEAD over ssh and refuses (exit 2) when saga has no such branch, or when the sta
 ancestor of the branch head (a station-only commit, or main's own commit). It sends a bundle of the branch from
 the station's HEAD, or nothing when the station is there already. On the station the checkout must be clean and
 still at the commit saga read. The bundle is fetched into its object store, and the checkout is fast-forwarded
-just before the deploy (step 9). The deploy builds the core by the map's `make` line, and step 9 restarts the
-core on that build. Har's `~/draws-pi-src`, a worktree of the same repository and the map's `draws` repo,
+after the build and checks pass. The map's `make` line builds the core. Har's `~/draws-pi-src`, a worktree of the same repository and the map's `draws` repo,
 moves to the same branch head the same way, with the same refusals ("The DRAWS Pi", "The source").
+
+**Extra checkouts.** Both maps track Saga's `main` for `~/greybeard-guide-agent` and
+`~/mars-suite` from the matching repositories under `/opt/repos/`. Saga sends Git bundles to
+both Har and Gangleri. Neither checkout needs a build. Dirty or diverged checkouts stop
+the run, as does a missing guide agent. If the docs directory is absent, `--fresh` plans a
+first clone of `mars-suite` from a full bundle after builds and checks pass. The `PLAN` lines show the targets
+and any clone or restart even on `--dry-run`.
+
+Before selecting the `mars-suite` commit, Saga fetches GitHub main into a temporary ref
+and fast-forwards its bare main. If the fetch fails or Saga cannot fast-forward, the run
+stops before sending the deployment. A dry run prints the planned fast-forward and previews
+the current Saga main without contacting GitHub.
 
 **On the station**, in order:
 
 1. Refuses, changing nothing, when: the host is not the station; `sudo -n` is refused; the store is not
-   mounted; the core runs as other than one process; core.argv differs from the running line beyond
+   mounted; more than one core process runs; core.argv differs from the running line beyond
    `--station` (launcher); the launcher would start under another call; an install's switch holds the lock;
    or the deploy's own dry run refuses.
-2. Measures what must not change. This is every file in the store outside the db-dir (inode, size, mtime,
-   sha256); the scanners' units (state, main pid, start); gale-key's state directory, the DUMMY LOAD
+2. Measures what must not change. This is the station records but the db-dir it replaces: the earlier db-dir
+   backups under `core-backups/` (inode, size, mtime, by lstat; `tools/fresh_station.py` STATION_RECORDS names the
+   records). Recordings and other working data in the store are not records: they get no check (Alex, 2026-12-10,
+   ROADMAP "Landing order", "Guard the code"); the scanners' units (state, main pid, start); gale-key's state directory, the DUMMY LOAD
    marker included; and the 857Draws unit's gate (stat only).
-3. Copies each setup file it will replace or move aside into
+3. Builds the target commits in temporary checkouts. Only after the builds and service checks pass does it
+   fast-forward the station checkouts, including Har's `draws` worktree.
+   It copies each setup file it will replace or move aside into
    `<store>/greybeard-ale/<station>/core-backups/<UTC>-fresh/setup/`, each verified by sha256.
 4. Stops the core and checks no process holds a file in the db-dir.
 5. Copies the db-dir to `core-backups/<UTC>-fresh/db-dir.copy` and verifies every entry by sha256. Only then
    does it rename the db-dir to `core-backups/<UTC>-fresh/db-dir`, and checks the moved tree. A copy that does
    not verify starts the old core again and stops (exit 1). It makes a new, empty db-dir.
-6. Writes each bare file whose bytes, owner or mode differ, keeping the old one beside it as
+6. Installs the checked build, then writes each bare file whose bytes, owner or mode differ, keeping the old one beside it as
    `.bak-fresh-<UTC>`. It renames each cleared file to `.bak-fresh-<UTC>` and, on Har, rewrites the unit's
    ExecStart. It sets each `key` line's setting that its file does not already hold, keeping the old file
    beside it as `.bak-fresh-<UTC>` with its owner and mode, and reads the setting back. Step 1 refuses when a
@@ -723,23 +758,21 @@ moves to the same branch head the same way, with the same refusals ("The DRAWS P
 7. Starts the core on the empty store under the station call. With the launcher's identity guard it uses
    the installer's new-station handshake (`switch.lock` held, `switch.run`, `new-station`). It checks the
    permit was taken, that there is exactly one identity for the call, and that the running command line is
-   core.argv.
+   core.argv. When the guide agent moves or the docs are first cloned, it restarts the user unit
+   `greybeard-guide-runner` once and checks that it is active. The runner discovers directories
+   at startup, so later docs updates alone need no restart.
 8. Loads `book.csv` through `book_import` and reads it back with `book_list`. It loads `core-channels.csv`
    (name, label, service and ports, no frequency) into the core's channel plan through `channel_put`, and
    reads it back with `channels_list` (core `docs/api.md` at ebb2e76, "The channel plan's other calls"). An
    empty plan refuses every send, as T3 found on 2026-11-30.
-9. Fast-forwards the greybeard-ale checkout, the phoenix_nest_mars checkout and, on Har, the `draws` checkout
-   to the commits being deployed, then deploys (the manifest for this map; the `make` lines build the core). It restarts the core on that build,
-   waits until it answers, and checks its command line is core.argv. Then it restarts gale-rx and waits until
-   the core reads the controller as answering. Then, where the station has them (Gangleri), it restarts gale-key's approver and
+9. Restarts gale-rx and waits until the core reads the controller as answering. Then, where the station has them (Gangleri), it restarts gale-key's approver and
    gale-key, so they run the code the deploy installed and step 11 is written by it. gale-key resolves the
    controller's control group only at its start, so it comes after gale-rx. It waits until the core's `steps`
    has a DUMMY LOAD row. Their state directory is not touched.
    Then it restarts every other running unit whose files changed after its start. It reads the map's `unit`
    lines with verify's own check (`unit_check` in `tools/deploy_station.py`), so it restarts exactly what verify
-   would name, here or on the Pi, and waits until each is active. The order is the core, gale-rx, gale-key's
-   approver and gale-key, then the rest; the core restarts first when the check names it. It never starts a `job`
-   unit or a unit that is not running. It restarts ale-scan only when its build or its launcher changed
+   would name, here or on the Pi, and waits until each is active. The core is already running on the new build.
+   It never starts a `job` unit or a unit that is not running. It restarts ale-scan only when its build or its launcher changed
    (`build/ale-scan`, or its `run` file `scripts/ale_scan_gangleri.sh`, changed after its start; Alex, 2026-12-01:
    "--fresh restarts it"; ROADMAP 4.1 rule 12 as amended; the launcher, Alex 2026-12-03), by the same route, and
    prints `scanner ale-scan.service: restarted: its build or launcher changed (...)` or `... not restarted`.
@@ -747,16 +780,21 @@ moves to the same branch head the same way, with the same refusals ("The DRAWS P
    restart"): `--fresh` leaves the one-shot file `local/scan/wwv-defer-once` (30 minutes) in the checkout, and the
    scanner's launcher takes it at that start, removes it, and passes `--wwv-defer-mins 30`. No WWV block falls in
    those minutes; the plan's blocks keep their times after them, and no later start carries anything.
-   Before that pass it turns WWV off on the scanner (Alex, 2026-12-01: "The wwv needs to be disabled while we proof
-   the rest of the system"): it writes `local/scan/wwv-off` in the scanner's checkout, and the launcher passes ale-scan
-   `--no-wwv` on every start while the file is there. Nothing removes it; it stays until the WWV feature comes back
-   (ROADMAP.md, "WWV clock"). It prints `scanner ale-scan.service: WWV turned off (...)` or `... WWV off already`.
+   Before that pass it turns WWV on for the scanner (ROADMAP.md, landing order item 9; on 2026-12-01 Alex had it turned
+   off while the rest of the system was proofed): it removes `local/scan/wwv-off` from the scanner's checkout when an
+   earlier `--fresh` wrote it, and the launcher then passes ale-scan no `--no-wwv`, so the plan's WWV blocks run. A
+   `wwv-off` file with any other text is an operator's own: it stays, WWV stays off, and the run warns. It prints
+   `scanner ale-scan.service: WWV turned on (...)`, `... WWV on already` or `... WWV stays off: ...`.
    After the pass it makes sure the scanner is scanning (Alex, 2026-12-01: "Make sure scanning's turned on"): it
    starts sdrplay where it is not running; it starts ale-scan where it is not running, and restarts it where this run
-   turned WWV off or it does not read scanning, unless the pass just restarted it for its build or launcher. Each is a line,
+   turned WWV on or it does not read scanning, unless the pass just restarted it for its build or launcher. Each of
+   those starts and restarts skips the opening WWV block, as the stale pass's does, so the scanner reads `scan` at
+   once. Each is a line,
    `scanner ale-scan.service: started: ...`, `restarted: ...` or `left running: already scanning`. Then it reads the
    controller's `scan_status` until the scanner reads state `scan` (at most 60 s), and prints
-   `PASS scanner ale-scan.service: scan_status reads state scan, plan <plan> (<services>), WWV off`; a scanner that
+   `PASS scanner ale-scan.service: scan_status reads state scan, plan <plan> (<services>), WWV on, clock <wwv|host>, <n> WWV blocks run`
+   (`WWV on, no wwv_live` and a `WARNING` where the station has no `~/wwv-live/mbfcf6fa/build/wwv_live`: no block can run,
+   and word times come from the host's clock); a scanner that
    does not read `scan` in that time fails the run (exit 1), naming the state it read. A start or restart of the
    scanner made here or for its build or launcher is on purpose and is no records breach, for sdrplay as well: the scanner's
    launcher stops sdrplay when it stops and starts it when it starts.
@@ -778,9 +816,8 @@ moves to the same branch head the same way, with the same refusals ("The DRAWS P
     `steps`. Where the row does not apply, its reason is logged and the run passes: on Har, a `gale-rx.conf`
     without `draws-ssh-hold = yes`. With it, which the map's key line sets, Har's row applies and is walked. A row that says `ale-link is not set in gale-rx.conf` on a station whose map sets it fails the
     run (exit 1): the controller does not read what step 6 wrote.
-12. Measures again. The records hold when: the db-dir's copy and the moved db-dir match; no store file
-    outside the db-dir is gone, replaced or shorter, or changed with its mtime unchanged (a live writer's
-    append is not a breach); and the scanners' units and gale-key's state are as measured, except a scanner
+12. Measures again. The records hold when: the db-dir's copy and the moved db-dir match; no earlier
+    db-dir backup is gone, replaced or shorter; and the scanners' units and gale-key's state are as measured, except a scanner
     started or restarted on purpose in step 9 (with sdrplay, which its launcher cycles), and the DUMMY LOAD marker and
     key log that step 11 writes. A breach is a `RECORDS BREACH` line in the log, and it fails the run: the station
     side says `FAILED records` and exits 1, so T2 is not run. Nothing is undone or deleted. A store file that its own writer replaces by rename on a timer is not a
@@ -810,8 +847,8 @@ disk.
   beside gale-rx.service and, on Gangleri, gale-key.service; the Appendix A transmitter's units, whose `--spool` is
   `/run/greybeard/tx/appa-tx/spool.wav` and which need the mount too; gale-rx.conf's `appa-tx-spool` (both) and
   `unit-spool` (Har) by key lines.
-- **The order in a `--fresh`.** Step 6 writes `gale-key.conf` and the mount, and starts the mount. Step 9 deploys
-  the new units and drop-ins, and restarts gale-rx, gale-key and the transmitter on them. Between steps 6 and 9 a
+- **The order in a `--fresh`.** Step 5 installs the new units and drop-ins. Step 6 writes `gale-key.conf` and the mount.
+  It starts the mount. Step 9 restarts gale-rx, gale-key and the transmitter. Between steps 6 and 9 a
   running gale-rx reads the new `outbox` from `gale-key.conf`, and it is there already. The running gale-key still
   holds its old host file until step 9 restarts it. It keys a burst from the new outbox as it keys any order's WAV
   (an absolute path, read once and hashed). Because the burst is not in its own outbox, it writes no `BURST.key.json`
@@ -830,8 +867,10 @@ may assign them later.
   A.2.2.28.1). 0 and `0x0FFFFFFF` (all stations) are refused. `#` starts a comment. For example, `0x0000101`, made up
   from the test range the node's own docs use.
 - **The peer map is built, never typed.** `--fresh` builds each station's `peer/<service>/peer_5066_addresses.txt`
-  from the other station's identity address and 5066 address in that service, one line `ALE-ADDRESS 0xADDRESS` per
-  peer, and its bare line puts it at `~/greybeard-ale/local/<service>/peer_5066_addresses.txt`. A `peer/` file in the
+  from every self address of the other station in that service (MIL-STD-188-141B §A.4.3.2). Each
+  `ALE-ADDRESS 0xADDRESS` row maps one self address to the same peer node. The book call comes first
+  for MAIN when it belongs to that identity. The identity file still determines the send address.
+  The bare line puts the map at `~/greybeard-ale/local/<service>/peer_5066_addresses.txt`. A `peer/` file in the
   bare folder itself is refused (exit 2). So the value is typed once, in its own station's file.
 - **The checks.** On saga, `--fresh` refuses (exit 2) a value that does not parse. An empty file passes `--fresh`'s
   checks, and T2 then fails: after `agent_walk.py t2`, `--fresh` and `fresh_station.py t2` check from the bare files

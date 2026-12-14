@@ -41,6 +41,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+import mode_table  # noqa: E402
 
 import link_quality as lq  # noqa: E402
 
@@ -133,7 +134,7 @@ NOT_RUN = "not run: an earlier mode failed"
 
 def air_miss(result, watch):
     """The LINK QUALITY line when the walk's one failed mode is the wait for the far decode and the stations' records
-    show the sender keyed and the far decoder delivered fewer bursts than the modes sent (tools/link_quality.py), else
+    show the sender keyed and the far decoder missed or corrupted the payload (tools/link_quality.py), else
     None. A failed content check, a refusal, a y question that did not name the mode and every other step fail."""
     steps = [x for x in result.get("steps") or [] if isinstance(x, dict)]
     bad = [x for x in steps if not x.get("ok") and x.get("error") != NOT_RUN]
@@ -144,8 +145,9 @@ def air_miss(result, watch):
         return None
     sent = sum(1 for x in steps if x.get("ok")) + 1
     dec = re.search(re.escape(AIR_WAIT.format(mode=mode)) + r", DEC-([0-9a-f]{12}):", err)
-    return watch.judge(f"{mode}: the far station's core never held the decode", expected=sent,
-                       payload=dec.group(1) if dec else None)
+    return watch.judge(f"{mode}: the far station's core never held the decode", expected=sent, kind="payload",
+                       payload=dec.group(1) if dec else None, mode=mode,
+                       row_missing=bool(re.search(r'last seen \{\s*"row"\s*:\s*"none"\s*\}', err)))
 
 
 def report(result, code, log, sender, receiver, out, watch=None):
@@ -157,6 +159,10 @@ def report(result, code, log, sender, receiver, out, watch=None):
     miss = air_miss(result, watch) if code == 1 else None
     for s in result.get("steps") or []:
         words = f"{s.get('name')}{': ' + s['note'] if s.get('note') else ''}{': ' + s['error'] if s.get('error') else ''}"
+        if s.get("mode") and s.get("error") != NOT_RUN:
+            mode_table.record(mode_table.payload(s["mode"]), sender, s.get("ok"), s.get("error") or words,
+                              miss if not s.get("ok") else None,
+                              silent=getattr(watch, "silent_proof", None) if code == 1 and not s.get("ok") else None)
         if miss and not s.get("ok"):
             out(miss if s.get("error") != NOT_RUN else f"not run: {s.get('name')}: {NOT_RUN}")
             continue
@@ -246,6 +252,7 @@ def main(argv=None):
     ap.add_argument("where", nargs="?", choices=("step0",), help="on a station: its Step 0 service, one JSON line")
     ap.add_argument("--bare-from", default=fresh_station.DEFAULT_BARE)
     ap.add_argument("--modes", help="comma-separated payload modes in send order")
+    ap.add_argument("--matrix-start", type=int)
     a = ap.parse_args(argv)
     selected = tuple(a.modes.split(",")) if a.modes is not None else DEFAULT_MODES
     if a.where == "step0":
@@ -295,7 +302,10 @@ def main(argv=None):
             return res, code, log
 
         out(f"== payload modes on the air: {PAIR[0]} to {PAIR[1]}, then back, in the Step 0 service, into the dummy loads")
-        rc = run(ios, reports, spec, out=out, home=lambda io: aw.kiosk_home(io, out=lambda s: None), watch=lq.Watch,
+        def watch(sender, receiver):
+            return lq.Watch(sender, receiver, matrix_start=a.matrix_start if len(selected) == 1 else None)
+
+        rc = run(ios, reports, spec, out=out, home=lambda io: aw.kiosk_home(io, out=lambda s: None), watch=watch,
                  selected=selected)
     except Refused as e:
         out(f"refused: {e}")
@@ -311,4 +321,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import agent_walk
+    with mode_table.recording(agent_walk.mask):
+        sys.exit(main())

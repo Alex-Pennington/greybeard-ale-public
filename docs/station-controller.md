@@ -321,10 +321,18 @@ controller and for the scanner's scan set, below), the installer writes nothing 
 |---|---|
 | `service` | Departure: no MIB column. It equals the file's stem and names a service that has a table. A file whose service has no table is loaded and none of its rows is tuned or scanned |
 | `label` | Departure: `hfChannelIndex` is a number. Ours is the label the screens and the nets use, 1 to 32 of `A-Za-z0-9 _.+-`, starting with a letter or digit. A label is unique in its service; the same label in two services is two channels |
-| `dial_hz` | `hfChannelRxFreq` and `hfChannelTxFreq` as one value, because every channel here is simplex. Whole Hz, the USB dial |
-| `mode` | `hfChannelRxMode` and `hfChannelTxMode` as one value. `USB`: the channel has a USB dial and is worked in DIG (statement 9 of [1]). Any other mode is loaded and never tuned |
+| `dial_hz` | `hfChannelRxFreq` and `hfChannelTxFreq` as one value, because every channel here is simplex. Whole Hz at the row's dial. ALE follow-on traffic dials must be on 100 Hz boundaries |
+| `mode` | `hfChannelRxMode` and `hfChannelTxMode` as one value. [The controller's channel record](../tools/gale_rx.py#L3987) maps USB rows to DIG (statement 9 of [1]) and assigns other rows no tunable mode. [ALE follow-on selection](../tools/channels.py#L167) can match USB or LSB on the wire. [The controller's follow-on move](../tools/ale_ctl.py#L1314) refuses a row with no tunable mode |
 | `use` | Optional. Departure: no MIB column. What the channel is for, as the screens show it: 0 to 40 printable characters, never a frequency (no run of four digits). Left out, the core keeps the use it holds |
 | `ant_rx`, `ant_tx` | Optional, Physical. The tuner ports the channel receives and transmits on, `1` or `2` (`docs/ldg-tuner.md`, rule 7). Left out, each is 1 for the tuner, and the core keeps the ports it holds |
+| `ale_net`, `ale_role` | Optional pair for AQC-ALE follow-on. [The loader](../tools/channels.py#L103) requires a net of 1 to 32 letters, digits, underscores or hyphens, starting with a letter, and a role of `calling`, `data` or `voice`. Omit both to keep the row outside the follow-on mapping |
+
+[Follow-on selection](../tools/channels.py#L167) considers eligible traffic rows in table order
+within the calling row's service and net. A received offer must match exactly one eligible simplex
+row by dial and sideband. The service's keying rules apply to the target, and callers may request
+voice only under operator control. The shipped amateur table maps the park channel to one data
+and one voice target. The exchange requires AQC enabled for the service and a standing
+`ale_follow_on` reply grant on the called station. See [ALE follow-on channels](ale-follow-on-channel.md).
 
 A channel's service is its file's. A row is a channel of a service only when that service has a
 table (`tools/services.py`). It is never read as MARS or as any default.
@@ -1239,7 +1247,7 @@ A station that scans is reached by a scanning call ("A call heard on the scanner
   (`docs/live-receive-plan.md`, fan-out F2). A radio with no RTP stream runs no ale-link, and
   `status` says why.
 - **Transmit audio** goes to the controller, never to a sound card. With `--tx-dir DIR` (the
-  controller's outbox), ale-link renders each frame whole to a WAV there (48 kHz mono S16) and
+  controller's outbox or private ALE directory), ale-link renders each frame whole to a WAV there (48 kHz mono S16) and
   announces it on its control socket: `TX N STATE PEER FILE MS`. It counts the frame as on the air
   from that moment, and as over only when the controller answers `TXDONE N` (gale-key's key has
   ended). `TXFAIL N REASON` (not keyed) ends the handshake under way, reported `FAILED PEER not
@@ -1254,6 +1262,25 @@ A station that scans is reached by a scanning call ("A call heard on the scanner
   answered `TXFAIL` and logged `ALE-FRAME-REFUSED`.
 
 ### Asking for a link, and reporting it (link control [4, D.4.2.8.1])
+
+An operator terminal without a messaging outbox sends a controller claim after its own
+confirmation dialog, for example
+`{"cmd":"claim","kind":"operator","service":"S","to":"TEST2","confirmed":true,"amd":"TEST 123"}`.
+Omit `amd` for a plain call. The terminal attests to confirmation with the JSON boolean
+`true`. The controller requires it for every operator call without an outbox and for every
+AMD call. Existing plain calls with an outbox keep their confirmation flow.
+
+With no outbox, 2G ale-link writes frames in `PRIVATE/ale-tx` (0700). The station still
+needs its channel and identity settings and a live EMCON authority at gale-key's loopback
+`core-api`. The terminal can answer both `status` and `emcon` there with `ok` true and
+the current boolean `emcon`. Missing or uncertain status prevents keying. Automatic
+origination requires an outbox. Answers still require the standing grant.
+
+AMD is one to 90 Expanded-64 characters (ASCII space through underscore, MIL-STD-188-141B
+A.5.7.2.3 and Table A-XV). Invalid input is refused before queuing. The individual 2G
+call uses `LINK TO [SCAN MS] AMD TEXT`, with AMD between the calling cycle and TIS
+(A.5.5.3, Figure A-29). It uses baseline ALE even on an AQC-enabled service. Polls,
+follow-on requests and RLSU cannot carry inline AMD.
 
 No new core request. A link is asked for with the existing `claim`, with `to`:
 
@@ -1292,14 +1319,15 @@ No new core request. A link is asked for with the existing `claim`, with `to`:
    `send-wait-s`, bounds the wait; one that runs out is refused, with why. When the link ends before its turn, it
    goes on as any message no link carries (`send-link-ended`): under a claim of its own, through every gate, on the
    channel it was taken for, never keyed as though it had ridden. The same on gale-key's path and a radio head's.
+   If the link ends during the key, the claim stays in `ending` until the send finishes. The controller
+   sends `UNHOLD` without refreshing the ended link. A later receipt needs its own `HOLD` and `HELD` (#184).
    Every refused send logs its why (`send-done`).
 6. `release` of the claim sends `RELEASE TO`, keys the TWAS under the claim, and on `UNLINKED`
    releases the claim and returns to the schedule. Nothing else ends a link from this end: its claim's `hold_s` does
    not ("How long a link lives", below).
 7. A link that ends on Twa (MIL-STD-188-141B A.5.5.3.5.2): ale-link reports `UNLINKED TO no activity for Twa`, then
-   keys its courtesy TWAS. The caller's claim is kept for that frame (ale state `ending`) and released when the frame
-   is done, keyed or refused, or after 10 s when none comes (`TWAS_WAIT_S`). The answer claim keys no TWAS (the `ale`
-   grant covers the answer alone), so it is released at once.
+   keys its courtesy TWAS. Each side keeps its claim for that frame (ALE state `ending`) and releases it
+   when the frame finishes, on refusal or after 10 s if no frame arrives (`TWAS_WAIT_S`).
 8. No claim is released while a key under it is under way. `release` keeps the release (`release_after_key`, logged
    `claim-release-deferred`) and makes it on the first pass after the key ends, so the radio is never retuned to the
    schedule under a burst. A key that does not report its end is released anyway after `KEYED_RELEASE_BOUND_S`
@@ -1515,12 +1543,11 @@ Every gate stays per key: the automatic-control segments, EMCON, the caps and th
   controller takes a claim for the answer: owner `ale`, kind `automatic`, on the channel the radio
   is on, at the service's `priority.automatic`, granted now or not at all (the reply window cannot
   wait in line). It holds the radio while the link holds (no retune), and ends with the link.
-- **What `ale` covers** (Alex, 2026-11-30: "The grant covers only answering calls addressed to the
-  station's own self-address, never group or all-station calls"). Exactly one frame: the answer to
-  an individual call whose TO address is this station's own address in the service. ale-link's
-  `CALLED PEER to=SELF` names the call. The controller keys a frame under `ale` only when it is
-  `responding`, to an individual address, within 5 s of a `CALLED` whose `to` is the address ale-link
-  runs as. It refuses a call, an acknowledgment or a TWAS under it. The order carries
+- **What `ale` covers** (#184). The station can answer an individual call to its own service address.
+  The controller accepts `responding` within 5 s of a matching `CALLED` from ale-link. It accepts
+  `terminating` only for the same peer and claim on an established called link, including the bounded
+  Twa wait above. MIL-STD-188-141B §§A.5.8.1.5.9.1–2 define departure from the linked state and
+  directed termination (Table A-XLIV, transaction 4). Calls and acknowledgments remain excluded. The order carries
   `ale_answer {to, peer}`, and gale-key refuses an `ale` key whose `to` is not the service's own
   address (its identity file, as the ID call is read), or whose `to` or `peer` is a wildcard, net,
   group or AllCall address. It also refuses `ale_answer` under any other grant. A message never keys
@@ -1599,6 +1626,18 @@ and the exact grant again. Attestation loss or EMCON revokes the radio head's gr
 Alex, 2026-12-01: STANAG 5066 ARQ goes over the client interface (SIS-01), with the 5066 node behind this
 controller, so the core's message engine does not change. `tools/arq_ctl.py` runs it.
 
+**Remote SIS clients (#181).** By default the node listens only on TCP 127.0.0.1:4791.
+To serve trusted hosts, set `s5066-clients = 192.0.2.10 192.0.2.11` in `gale-rx.conf` with
+their exact IPv4 source addresses separated by spaces, then restart gale-rx. The node listens on
+all IPv4 interfaces at `s5066-port` and closes connections from any other address except 127.0.0.1
+before reading a bind. Remove the setting and restart to restore loopback. This checks source
+addresses only. Use a trusted network.
+
+Connect to the station's address and bind an unused SAP (the controller uses 13 and 14 by default).
+Send to the peer's 5066 address on the station's outgoing ALE link. The same link, PTT, band and
+EMCON checks apply. The controller's record port and the core's per-service Unix sockets stay private.
+Leave the appliance-core launcher settings alone.
+
 **The node.** gale-rx runs one `s5066-node` (docs/s5066-node.md) as its child, in the service ale-link runs in,
 once `gale-rx.conf` names it (`s5066-node`). It is the node's client on SIS, one TCP connection per SAP (13 and 14,
 the core's), on 127.0.0.1 (`s5066-port`). It is also the node's channel: the node connects to gale-rx's record socket
@@ -1620,6 +1659,30 @@ node's timers follow Annex C, and `gale-rx.conf` may set any of them as `s5066-<
 | `link_tries` | 10 | PHYSICAL LINK REQUEST tries (Annex B) |
 | `ack_repeats` | 2 | each ACK-ONLY sent twice on a lossy channel |
 
+**Data ACK timing.** Edition 4 §C.7.5.6 permits retransmission without an ACK and leaves the
+interval open (MX C-0911, C-1120). The quiet wait covers burst end detection, peer decode and
+handoff, one receive guard, reply preparation and carrier detection. Carrier pauses the timer.
+At 75S and 75L the modem falls back to decoding the whole burst at finish
+(`third_party/m110-modem/api/modem_rx.cpp`, `stream` fallback). The guard starts after that handoff.
+For these modes the node uses at least 100% for `ack_wait_tx_pct` on data, the whole-burst
+allowance in [Timers on this path](s5066-node.md#timers-on-this-path). The measured hand-over
+to completion includes the selected preamble and all interleaver blocks. Streaming rates keep
+the configured percentage (default zero). The controller reports the extra milliseconds from
+its own hand-over to completion, a lower bound that excludes node jitter.
+
+**ALE during the ACK wait.** MIL-STD-188-141B §A.5.5.3.4 and Table A-XV give 30 s as
+the typical programmable Twa. §A.5.5.3.5.2 requires voice, data or control traffic sent
+or received. Waiting in silence does not restart it. At the end of a 75S/L DATA-ONLY
+or DATA-ACK key and on receipt of such data from the linked peer, the controller
+selects the station's existing `link_timeout_ms` as the Twa preset for that interval
+if longer. This is a station choice using the DTS no-answer bound (Ed4 §C.7.5.2.1,
+MX C-1250). Ordinary traffic restores normal Twa. The answer grant is unchanged.
+
+At 75L each full segment can occupy a separate key. The receiver acknowledges each
+one after the guard (Ed4 §C.4.4.3, Table C-18, MX C-0174, C-0658). If the test drops
+the sole D_PDU in the next burst, the radio still received data but the DTS owes
+no new ACK. The sender waits the full §C.7.5.6 interval above before retrying.
+
 **A message with ARQ.** The core asks for ARQ (transmission mode 1, client delivery confirm) while `status.linked`
 shows `arq` true for the message's service and station. That holds only while the node runs, its SIS is bound, and an
 ALE link is up to that station: one this station called, or one it answered while the caller's 5066 link is up (the
@@ -1628,6 +1691,21 @@ addressed to the linked station's node. The node's confirm comes when the far cl
 A.2.1.7). gale-rx answers the core with it, and `status.last` says `delivered`. The node's reject is the core's reject.
 With no such link, a request with ARQ is rejected (reason 3, the far node does not respond), and the core sends without
 ARQ, as before.
+
+Once the node reports CAS-1 made on the current ALE claim, gale-rx also routes an operator message
+or receipt submitted as non-ARQ through that node, on either radio. A node refusal ends the send.
+A plain burst queued before setup is refused if the link is made before its order. Voice and
+channel-constrained submissions cannot be converted to ARQ. The journal records the SIS choice
+(`sis-route`), outgoing D_PDU types (`arq-frame-route`) and receive filter result (`arq-frame-received`).
+
+The node returns DATA DELIVERY CONFIRM by ARQ. Its sender therefore expects an Annex C ACK
+(§C.7.5.6). ACK-ONLY copies need no further ACK. With no outstanding data, neither side has
+a retry due and ALE can expire on inactivity (MIL-STD-188-141B §A.5.5.3.5.2).
+
+A station can have several self addresses (MIL-STD-188-141B §A.4.3.2). For a mapped peer,
+`status.arq.link.to` and `status.arq.ale_ends[].to` use the same station label as `status.linked[].to`.
+The controller keeps the wire peer and claim for cancelling frames. A receipt can name another
+self address of the same node on the established two-way link (STANAG 5066 Annex B §B-0005).
 
 **The gate, on every transmission.** The node keys nothing itself. Each transmission it hands gale-rx passes the
 gate first. Alex, 2026-12-01: the keying grant is scoped to the ALE link.
@@ -1687,7 +1765,8 @@ draws-send, and keyed 1.4 s after Twa had ended the ALE link: nothing checked th
 the order. Alex, 2026-12-02: *"An ARQ frame keying after its ALE link ended is a transmission with no link, so it
 matters most on air. At link end, cancel any ARQ frame the transmit unit holds and refuse new ones."*
 
-Each pass of the loop reads the ALE link up now, by peer and claim (`end_watch`). When it is no longer the one seen
+The controller checks the current peer and claim on unlink and on each loop pass (`end_watch`).
+It records the end before status shows the link gone. When the link is no longer the one seen
 last, its end is stamped (`status.arq.ale_ends`), and every frame passed for it and not yet keyed is cancelled:
 
 - *Queued, or being built*: cancelled at once. A build that comes back later is thrown away, never ordered.
@@ -1879,7 +1958,7 @@ it is set. The receiving modem detects the mode from the preamble.
   (`result` `cancelled`, `cancelled_at`), and a key that ran across it (`link_end_at`);
 - the T1 stand's hold (`test_hold`: its setting, and whether a frame is held).
 
-`status.linked[].arq` is the core's switch.
+`status.linked[].arq` is the core's switch. The controller also checks the current claim at submission.
 
 **The records come only when asked.** The plain `{"cmd":"status"}` carries the node's state above (running, the
 link, the air, the test drop, `physical`, `breaking`, `test_hold`) and `"history": false`, and none of its records:
@@ -2190,8 +2269,10 @@ head the controller does them, with gale-key's own rules:
   line comes back on draws-send's own output, so no extra ssh is made. `audio_s` is the WAV's
   length as draws-txwav read it, and `ssh` says whether the send's orders rode the held-open
   connection (`held`) or each opened its own session (`plain`). Every time is a UTC time to the
-  millisecond, or null where it was not read. A dry run records none from the Pi. Not recorded: when draws-send's copy ends (it
-  writes no time), and when the audio starts on the Pi (draws-txwav logs PTT on, not the play).
+  millisecond, or null where it was not read. A dry run records none from the Pi. On the held SSH path,
+  `copy_end` is Har's time when the WAV upload SSH command succeeds, before the send command.
+  The Pi reports `ptt_order` before it asks for PTT and `play_start` at playback. The interval from
+  copy end to PTT order includes verification, remote preparation and LOAD, plus any clock offset.
 - **The hourly count survives a restart.** Each order to draws-send (a dry run is not one) is
   written to `PRIVATE/unit-keys.jsonl` (0600) before it is given, and the file is read at the first
   send after a start. It keeps the last hour.

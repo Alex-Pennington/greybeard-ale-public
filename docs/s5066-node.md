@@ -59,6 +59,7 @@ Node config file, one `key = value` per line, `#` starts a comment:
 |---|---|---|
 | `address` | this node's address, 0 to `0x0FFFFFFF`. Annex C carries 28 bits (choice 9). Clients never set it. | required |
 | `listen` | SIS server, IPv4:PORT | `127.0.0.1:5066` |
+| `sis_client` | one allowed IPv4 source per line, repeat for each client including loopback. On a station use [`s5066-clients`](station-controller.md#the-5066-node-data-link-stanag-5066-arq-on-the-ale-link) | no source filter |
 | `mtu` | largest U_PDU accepted, advertised in S_BIND_ACCEPTED | `2048` |
 | `channel` | the s5066-channel side this node connects to, IPv4:PORT; retried every second | none |
 | `modem` | instead of `channel`: a modem's Appendix A TCP data socket, IPv4:PORT; retried every second. Giving both is refused | none |

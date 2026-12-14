@@ -70,6 +70,7 @@ the far station ("Measured", below).*
 | option | meaning | default |
 |---|---|---|
 | `--self ADDR` | own address, 1 to 15 of A-Z 0-9 ? | required |
+| `--channel-hz HZ` | fixed receive frequency in whole Hz for spectrum subscribers | unset |
 | `--control IPv4:PORT` | control socket | `127.0.0.1:4790` |
 | `--rate HZ` | 8000 or 48000; 48 kHz is low-passed at 3.4 kHz and decimated to 8 kHz for the decoder | `48000` |
 | `--amplitude N` | transmit peak, s16. 9900 is an RMS of 7000/32768 of full scale, m110_lan's level, so one SNR setting of the relay means the same for both | `9900` |
@@ -95,7 +96,8 @@ TCP, one line per message. To ale-link:
 |---|---|
 | `LINK ADDR [SCAN MS] [AMD TEXT]` | make a link to ADDR, with an AMD message in the call. SCAN: ADDR may be scanning, so the call opens with a scanning call MS long (0 to 50000, Ts max) and waits Twrt ("The scanning call", below). A link already up is reported again at once |
 | `RELEASE ADDR` | end the link (a TWAS frame) |
-| `ACTIVITY ADDR` | traffic with ADDR: the wait for activity starts over |
+| `ACTIVITY ADDR [MS]` | traffic with ADDR restarts Twa. A longer preset in milliseconds applies to this interval only |
+| `SPECTRUM ON` / `SPECTRUM OFF` | start or stop waterfall rows on this connection only |
 | `STATUS` | answered with `STATUS STATE links=...`, then ` held` or ` hold-asked` while a hold is in force or asked for |
 | `HOLD` | the station's modem wants the radio: answered `HELD` once nothing of ours is on the air, no handshake or TWAS of ours is under way, and the channel is clear to our receiver (no level over the floor, no frame arriving) |
 | `UNHOLD` | the modem's audio has left the air: the hold ends |
@@ -109,8 +111,30 @@ here, "The answer's timing", below), `AMD ADDR TEXT`, `ERROR TEXT`, and for each
 `LEVEL ADDR over=DB level=DB floor=DB busy_db=DB blocks=N at=S` (how far over our noise floor it read, "Listen
 before transmit and the floor", below). To a client that sent `HOLD`: `HELD`.
 
+**Waterfall.** Start ale-link with the radio's receive frequency, for example
+`--channel-hz 7100000`. The audio source must stay on that channel. ale-link cannot
+read the dial, so restart it with the new frequency after a retune. Keep zero in
+`--offsets` (the default). Without both settings, `SPECTRUM ON` returns an error.
+
+After `OK SPECTRUM ON`, read newline-delimited rows alongside the usual events.
+A row looks like this with the bin list shortened.
+
+```text
+SPECTRUM channel_hz=7100000 at=1780000000.123 unit=dBFS count=1025 hz_per_bin=3.906250 bins=-91.2,-90.8,...,-102.0
+```
+
+`at` is the Unix time in seconds when the analyser produced the row. The comma-separated
+values are dBFS to one decimal place. Bin k (starting at zero) is at k × `hz_per_bin`
+Hz in the channel's unshifted baseband audio, spanning 0–4000 Hz. The analyser
+produces one row per 800 samples at 8 kHz after warm-up (10 rows per second of
+audio). A slow client can miss rows. No rows follow `OK SPECTRUM OFF` until that
+client subscribes again. Disconnecting also cancels the subscription. Subscriptions
+default to off and ale-link never writes rows to logs or station records.
+
 **The hold.** ale-link and the modem share one radio, and only the node knows when the modem
-keys. While a hold is asked for or in force, ale-link starts no new handshake and answers no
+keys. With level detection enabled, ale-link waits for a full 100 ms audio block after the
+first hold request before granting it. The last quiet block can predate a far station's TWAS.
+While a hold is asked for or in force, ale-link starts no new handshake and answers no
 call: a reply during the modem's transmission would key over it, and one after it would be
 late, so the caller calls again. While it is in force no frame goes out: a TWAS after Twa, or
 one for a `RELEASE`, waits and goes when the hold ends. A hold asked for during a handshake or
@@ -439,10 +463,11 @@ gale-web's MAIN alerts the operator when an ALE link comes up and when it ends, 
 station placed and for a call to it that it answered (`apps/gale-web/src/screens/main/link.ts`, drawn
 in MAIN's Call panel). BOOK still lists every call; MAIN shows the state of the link now.
 
-The new screen profile (UI review, Phase 7, MAIN choice B) keeps the link on the status strip only: "linked
-<peer>" or "no link", read from `ale_calls`, the station controller's own view (MIL-STD-188-141B A.3.1, the
-linked state; A.5.5.3.4, the alert). MAIN's Call panel then shows each call still calling and, with none calling,
-"Last call: <peer> (<role>) on <channel> (<service>) at <time>: <why>" or "Last call: none". Classic keeps the
+The new screen profile (UI review, Phase 7, MAIN choice B) reads the status strip and Call panel
+from `ale_calls`, the station controller's own view (MIL-STD-188-141B A.3.1 and A.5.5.3.4).
+The strip says "linked <peer>" or "no link". The panel shows each live link using the station
+label in `linked.to`, even when the call used a shorter service address. It also shows calls in
+progress or the last call when available. Classic keeps the
 lines described here and the strip's link from `status.link`.
 
 **What 141B requires.** MIL-STD-188-141B Appendix A, read from the copy in the standards library

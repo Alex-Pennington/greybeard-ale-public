@@ -41,7 +41,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import radio_frontend as rf  # noqa: E402
-from radio_drivers import FRONTEND_MASKS, Refused  # noqa: E402
+from radio_drivers import CatError, DIG_MASK, DIG_PAIR, FRONTEND_MASKS, Refused  # noqa: E402
 
 # The records the station works: 1.8, 3.5, 5, 7, 10, 14, 18, 21, 24 and 28 MHz, and the general-coverage HF
 # record the radio uses for a frequency outside the HF band records (rf.BANDS order). Not 50 MHz, FM, air, 144, 430.
@@ -77,6 +77,30 @@ def _read(rw, addrs):
         if a not in got or got[a][0] is None or got[a][1] is None:
             raise ReadFailed(f"no usable answer at {a:04X}")
     return got
+
+
+def dig_gain(rw, value=None, *, step_from=None):
+    """Menu 037. A controller step uses the same fresh read for the decrement and the merge."""
+    pair = _read(rw, [DIG_PAIR])[DIG_PAIR]
+    old = pair[1] & DIG_MASK
+    if old > 100:
+        raise ReadFailed("invalid DIG GAIN")
+    if step_from is not None:
+        if not old or old > step_from:
+            raise Refused("DIG GAIN at zero or above last verified limit")
+        value = old - 1
+    if value is None:
+        return old
+    if type(value) is not int or not 0 <= value <= 100:
+        raise Refused("DIG GAIN must be 0 to 100")
+    if value != old:
+        want = (pair[0], (pair[1] & ~DIG_MASK) | value)
+        if 0x08 in want or 0xBE in want:
+            raise Refused("DIG GAIN pair contains 08 or BE")
+        rw.write(DIG_PAIR, *want)
+        if _read(rw, [DIG_PAIR])[DIG_PAIR] != want:
+            raise NotApplied("DIG GAIN pair differs after write")
+    return value
 
 
 def plan(want, vfo_records, globals_pairs, record_pairs):
@@ -478,8 +502,11 @@ def _main(argv=None):
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--draws-unit", metavar="UPSTREAM_ENV")
     g.add_argument("--cat", action="store_true")
-    ap.add_argument("--check", action="store_true", help="read and print the writes; write nothing")
-    ap.add_argument("--liveness", action="store_true", help="measure whether a BC write is taken live (receive only)")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--dig-gain", type=int, metavar="N", help="set menu 037 (0 to 100)")
+    mode.add_argument("--dig-gain-read", action="store_true", help="read menu 037")
+    mode.add_argument("--check", action="store_true", help="read and print the writes; write nothing")
+    mode.add_argument("--liveness", action="store_true", help="measure whether a BC write is taken live (receive only)")
     ap.add_argument("--hop", action="store_true", help="with --liveness: the band-hop route (CAT only)")
     ap.add_argument("--bands", action="store_true", help="with --liveness --audio: the band-record measurement (live and by a hop)")
     ap.add_argument("--audio", metavar="CARD", help="with --liveness: witness by the receive audio's level from this sound card "
@@ -500,6 +527,9 @@ def _main(argv=None):
         print(json.dumps({"ok": False, "why": f"{type(e).__name__}: {e}"}))
         return 2
     try:
+        if a.dig_gain_read or a.dig_gain is not None:
+            print(json.dumps({"ok": True, "dig_gain": dig_gain(rw, a.dig_gain)}))
+            return 0
         if a.liveness:
             hop = None
             if a.hop:
@@ -522,7 +552,7 @@ def _main(argv=None):
         out = apply(rw, check=a.check)
         print(json.dumps(out))
         return 0
-    except (ReadFailed, Refused) as e:
+    except (ReadFailed, Refused, CatError, OSError) as e:
         print(json.dumps({"ok": False, "why": f"{type(e).__name__}: {e}"}))
         return 2
     except NotApplied as e:

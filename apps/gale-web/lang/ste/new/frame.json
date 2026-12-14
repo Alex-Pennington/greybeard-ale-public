@@ -41,6 +41,10 @@
         "help": "New message (COMPOSE).",
         "label": "New message"
       },
+      "emcon": {
+        "help": "Turn on radio silence (EMCON) now. Press again and confirm with y to turn it off.",
+        "label": "EMCON"
+      },
       "guide": {
         "help": "The guide page for this screen.",
         "label": "Guide"
@@ -68,10 +72,6 @@
       "pending": {
         "help": "Needs action (PENDING).",
         "label": "Needs action"
-      },
-      "resends": {
-        "help": "Parts asked for again (RESENDS).",
-        "label": "Parts asked for again"
       },
       "routes": {
         "help": "Pass traffic on (ROUTING).",

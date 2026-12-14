@@ -534,11 +534,9 @@ public:
         st_->cfg = config_;
         const RxConfig& c = config_;
         // What the stream does not follow is decoded whole at finish(): the equalizers
-        // other than the DFE (and none), the AFC other than the two-stage one, and 75 bps
-        // (its own demodulator, m75::decode)
-        const bool forced75 = c.mode == Mode::M75_SHORT || c.mode == Mode::M75_LONG;
+        // other than the DFE (and none), and the AFC other than the two-stage one.
         if ((c.equalizer != Equalizer::DFE && c.equalizer != Equalizer::NONE) ||
-            !c.use_fft_coarse_afc || c.coarse_search_range <= 0.0f || forced75)
+            !c.use_fft_coarse_afc || c.coarse_search_range <= 0.0f)
             st_->phase = StreamState::Phase::FALLBACK;
     }
     
@@ -2084,10 +2082,12 @@ private:
     // is decoded whole at finish().
 
     struct StreamState {
-        enum class Phase { CUT, AFC, HEADER, DATA, DONE, FALLBACK };
+        enum class Phase { CUT, AFC, HEADER, DATA, M75, DONE, FALLBACK };
         Phase phase = Phase::CUT;
         RxConfig cfg;
         Samples raw;
+        std::unique_ptr<m75::Stream> walsh;
+        Samples rf75;
         bool eof = false;
         // the cut before the first preamble (BrainDecoder::first_preamble_cut)
         std::unique_ptr<BrainDecoder> scan;
@@ -2174,6 +2174,7 @@ private:
                 case StreamState::Phase::CUT: stream_cut(); break;
                 case StreamState::Phase::AFC: stream_afc(); break;
                 case StreamState::Phase::HEADER: stream_header(); break;
+                case StreamState::Phase::M75: stream_75(); break;
                 case StreamState::Phase::DATA: stream_data(); break;
                 default: return;
             }
@@ -2194,9 +2195,27 @@ private:
         }
         S.feed(*S.scan_bb, 0);
         const long c = S.scan->scan_first_preamble(S.scan_bb->out(), S.scan_t);
-        if (c < 0 && !S.eof) return;
+        const bool forced75 = S.cfg.mode == Mode::M75_SHORT || S.cfg.mode == Mode::M75_LONG;
+        if (c < 0 && !S.eof) {
+            // A weak 75 bps preamble may never cross the shared threshold.
+            // Until a cut is found, lead_in starts at sample zero.
+            if (forced75 || (S.cfg.mode == Mode::AUTO && S.raw.size() >= S.cfg.sample_rate)) {
+                if (forced75) S.mode_id = api_to_internal_mode(S.cfg.mode);
+                stream_75();
+            }
+            return;
+        }
         S.cut = c < 0 ? 0 : static_cast<size_t>(c);
         S.scan_bb.reset();
+        if (S.cut > 5.0 * S.cfg.sample_rate) {
+            S.walsh.reset();
+            S.rf75.clear();
+        }
+        if (forced75) {
+            S.mode_id = api_to_internal_mode(S.cfg.mode);
+            S.phase = StreamState::Phase::M75;
+            return;
+        }
         S.afc = std::make_unique<BrainDecoder>(afc_config(S.cfg));
         S.phase = StreamState::Phase::AFC;
     }
@@ -2258,12 +2277,12 @@ private:
             }
             record_preamble(dr, S.result);
             if (!found || dr.mode_name == "UNKNOWN" || dr.correlation < 0.5f) {
-                S.phase = StreamState::Phase::FALLBACK;  // decode() fails, or finds 75 bps below its reach
+                S.phase = StreamState::Phase::M75;  // try the whole countdown below the shared threshold
                 return;
             }
             S.mode_id = string_to_mode_id(dr.mode_name);
             S.result.mode = internal_to_api_mode(S.mode_id);
-            if (m75::is_m75(S.mode_id)) { S.phase = StreamState::Phase::FALLBACK; return; }
+            if (m75::is_m75(S.mode_id)) { S.phase = StreamState::Phase::M75; return; }
             S.detected = true;
             S.hdr_wait = 0;
             report_sync(dr);
@@ -2586,7 +2605,54 @@ private:
     /// as blocks of the mode's info bits, every block judged by its verdict
     void stream_fallback() {
         StreamState& S = *st_;
-        DecodeResult result = decode_locked(S.raw);
+        stream_records(decode_locked(S.raw));
+    }
+
+    void stream_75() {
+        StreamState& S = *st_;
+        const auto& cfg = S.cfg;
+        const size_t back = std::min(S.cut, static_cast<size_t>(5.0 * cfg.sample_rate));
+        const size_t start = S.cut - back;
+        S.rf75.insert(S.rf75.end(), S.raw.begin() + start + S.rf75.size(), S.raw.end());
+        if (!S.walsh) S.walsh = std::make_unique<m75::Stream>();
+        auto& track = S.walsh->advance(S.rf75, cfg, S.mode_id, S.eof);
+        const bool low = cfg.mode == Mode::AUTO && !m75::is_m75(S.mode_id);
+        if (!S.sync_ready && (!low || m75::takes_75(track.rx.acq)) && track.data.first && !track.data.first->coded.empty()) {
+            S.sync.mode = internal_to_api_mode(track.mode);
+            S.sync.d1 = track.rx.acq.d1;
+            S.sync.d2 = track.rx.acq.d2;
+            S.sync.freq_offset_hz = track.rx.acq.freq_offset_hz;
+            S.sync.preamble_sample = start + std::max(0L, track.rx.acq.data_start -
+                static_cast<long>(brain::P_FRAME_LENGTH * cfg.sample_rate / 2400));
+            S.sync_ready = true;
+            state_ = RxState::RECEIVING;
+        }
+        if (!S.eof) return;
+        const auto& t = m75::default_tuning();
+        ModeId candidate;
+        const bool check_gate = low && !m75::takes_75(track.rx.acq);
+        if (check_gate && !m75::d1_only(track.rx.acq, candidate)) {
+            S.phase = StreamState::Phase::FALLBACK;
+            return;
+        }
+        auto& rx = m75::last_rx();
+        rx = m75::finish_receive(S.rf75, track.mode, cfg.sample_rate, cfg.carrier_freq, cfg.coarse_search_range,
+                                 t, S.walsh->stats, std::move(track.rx), track.shift, track.alt, &S.walsh->cm);
+        if (check_gate && !m75::gate_passes(rx, track.mode, t)) {
+            S.phase = StreamState::Phase::FALLBACK;
+            return;
+        }
+        auto result = m75::verdict(rx, track.mode, S.result, cfg.mode != Mode::AUTO, t);
+        if (result.success) { stats_.bytes_received += result.data.size(); stats_.frames_received++; }
+        state_ = result.success ? RxState::COMPLETE : RxState::DECODE_ERROR;
+        last_result_ = result;
+        stream_records(result);
+    }
+
+    // 75 bps chooses the profile and judges reliability over the message.
+    // Its records therefore share the final verdict, as in the whole decode.
+    void stream_records(const DecodeResult& result) {
+        StreamState& S = *st_;
         const bool quality_fail = result.quality_db < result.quality_threshold_db ||
                                   result.block_quality_min_db < result.block_quality_threshold_db;
         if (!S.sync_ready && result.mode != Mode::AUTO) {

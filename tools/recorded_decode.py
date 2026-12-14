@@ -13,6 +13,7 @@ import shutil
 import signal
 import socket
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -29,6 +30,10 @@ JOB_SECONDS = 3600
 FORBIDDEN_SCRATCH = (Path("/tmp"), Path("/var/tmp"), Path("/dev/shm"))
 
 
+class DecoderFailed(Exception):
+    """The child has reported a decoder failure. Stop the queue."""
+
+
 def stop(_signum, _frame):
     raise InterruptedError("worker stopped")
 
@@ -42,6 +47,15 @@ def decode(base, conf, directory):
             os.environ["TMPDIR"] = str(directory)
             tempfile.tempdir = str(directory)
             rx._decode(str(base) + ".flac", str(directory / "decode.wav"), conf)
+        except subprocess.CalledProcessError as exc:
+            path = exc.cmd[0]
+            error = exc.stderr or b""
+            if isinstance(error, bytes):
+                error = error.decode(errors="replace")
+            reason = error.splitlines()[0] if error else "no stderr"
+            print(f"ERROR {Path(path).name} ({path}) exit {exc.returncode}: {reason}. "
+                  f"Redeploy {Path(path).name} with scripts/deploy_recorded_decode.sh", file=sys.stderr, flush=True)
+            os._exit(2)
         except Exception as exc:
             print(f"Recording decoder failed ({type(exc).__name__})", file=sys.stderr, flush=True)
             os._exit(1)
@@ -55,6 +69,8 @@ def decode(base, conf, directory):
         while time.monotonic() < deadline:
             done, status = os.waitpid(pid, os.WNOHANG)
             if done:
+                if os.waitstatus_to_exitcode(status) == 2:
+                    raise DecoderFailed
                 if status:
                     raise RuntimeError("recording decoder exited unsuccessfully")
                 return
@@ -69,6 +85,20 @@ def decode(base, conf, directory):
             os.waitpid(pid, 0)
         except ChildProcessError:
             pass
+
+
+def check_decoders(conf, scratch):
+    """Exercise the actual decoder options on one second of silence before opening the queue."""
+    import gale_flac
+
+    with tempfile.TemporaryDirectory(prefix="decode-", dir=scratch) as work:
+        base = Path(work) / "probe"
+        writer = gale_flac.FlacWriter(base.with_suffix(".flac"), rx.RATE, 1)
+        try:
+            writer.write(bytes(rx.RATE * 2))
+        finally:
+            writer.close()
+        decode(base, conf, Path(work))
 
 
 def merge_evidence(result, live):
@@ -201,7 +231,12 @@ def main():
                                         "m110a-offsets": ",".join(map(str, OFFSETS)),
                                         "m110a-offset-jobs": len(os.sched_getaffinity(0)),
                                         "m110d-phase-retry": True,
+                                        "strict-decoders": True,
                                         "modem-commit": args.modem_commit})
+            try:
+                check_decoders(conf, scratch)
+            except RuntimeError:
+                return 1
             events = recordings.parent / "modem-rx"
             store_fd = os.open(recordings, os.O_RDONLY | os.O_DIRECTORY)
             dev = os.fstat(store_fd).st_dev
@@ -244,6 +279,8 @@ def main():
                 os.close(fd)
             serial.close()
         return int(failed)
+    except DecoderFailed:
+        return 1
     except (OSError, ValueError) as exc:
         print(f"Worker stopped ({type(exc).__name__})", file=sys.stderr)
         return 1

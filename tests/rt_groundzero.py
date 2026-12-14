@@ -63,7 +63,7 @@ class StandNode(gz.Node):
         why = rt_services.set_services(self.x, (service,))
         if why:
             raise gz.GzFail(f"{self.name}: services worked {service}: {why}")
-        gz.wait_for(lambda: rt_services.parked_in(self.x, service), 90, f"{self.name} parked on {service}'s park channel")
+        gz.wait_for(lambda: rt_services.parked_in(self.x, service), 60, f"{self.name} parked on {service}'s park channel")
 
 
 def sha256(path):

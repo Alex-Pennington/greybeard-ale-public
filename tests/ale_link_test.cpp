@@ -339,6 +339,48 @@ void test_absent() {
     CHECK(s.a.ctl.state() == al::Controller::Hs::NONE, "A available again");
 }
 
+void test_data_twa() {
+    Sim s(config("TSA"), config("TSB"), 10, 3);
+    s.run_until(3000);
+    s.a.ctl.link("TSB", s.t);
+    bool ok = s.run_until(s.t + 30000, [&] { return s.a.ctl.linked("TSB") && s.b.ctl.linked("TSA"); });
+    CHECK(ok, "linked for slow data");
+    if (!ok) return;
+    // One 75L DATA burst, then silence through the DTS pair's retry.
+    s.a.ctl.activity("TSB", s.t, 120000);
+    s.b.ctl.activity("TSA", s.t, 120000);
+    const double deadline = s.t + 120000;
+    s.run_until(s.t + 38748);
+    CHECK(s.a.ctl.linked("TSB") && s.b.ctl.linked("TSA"), "both up at retry");
+    CHECK(s.a.ctl.next_deadline() == deadline && s.b.ctl.next_deadline() == deadline, "same data deadline");
+    s.a.ctl.activity("TSB", s.t);
+    CHECK(s.a.ctl.next_deadline() == s.t + s.a.ctl.config().twa_ms, "ordinary traffic restores default Twa");
+    s.b.ctl.tick(deadline);
+    CHECK(!s.b.ctl.linked("TSA"), "data Twa expires without traffic");
+}
+
+void test_appa_twa() {
+    Sim s(config("TSA"), config("TSB"), 10, 3);
+    s.run_until(3000);
+    s.a.ctl.link("TSB", s.t);
+    bool ok = s.run_until(s.t + 30000, [&] { return s.a.ctl.linked("TSB") && s.b.ctl.linked("TSA"); });
+    CHECK(ok, "linked for Appendix A");
+    if (!ok) return;
+    // #182: Appendix A TX and RX report ACTIVITY once per second, then both go idle.
+    for (int i = 0; i <= 60; ++i) {
+        s.a.ctl.activity("TSB", s.t);
+        s.b.ctl.activity("TSA", s.t);
+        if (i < 60) s.run_until(s.t + 1000);
+    }
+    CHECK(s.a.ctl.linked("TSB") && s.b.ctl.linked("TSA"), "Appendix A data keeps both links past Twa");
+    const double deadline = s.t + s.a.ctl.config().twa_ms;
+    s.run_until(deadline - 1);
+    CHECK(s.a.ctl.linked("TSB") && s.b.ctl.linked("TSA"), "still linked just before Twa");
+    s.a.ctl.tick(deadline);
+    s.b.ctl.tick(deadline);
+    CHECK(!s.a.ctl.linked("TSB") && !s.b.ctl.linked("TSA"), "idle links drop at Twa");
+}
+
 void test_twa() {
     std::printf("wait for activity:\n");
     al::Config ca = config("TSA"), cb = config("TSB");
@@ -983,15 +1025,31 @@ static void test_aqc_follow_on() {
         const auto* proposal = find(answer, al::Event::CHANNEL_OFFER);
         CHECK(proposal->peer == from && proposal->text == "1 2 USB LSB", "peer receives the channel definition");
         CHECK(!answer.ctl.reply_channel(to, true, sim.t), "an unrelated peer cannot be acknowledged");
+        const double offer_end = proposal->t;
+        // A controller decision after the last whole Trw still falls inside Twr.
+        if (outcome == 2) sim.run_until(offer_end + 3 * al::TRW + 10);
         if (outcome >= 0) {
             CHECK(answer.ctl.reply_channel(from, outcome > 0, sim.t), "reply to pending channel offer");
             CHECK(!answer.ctl.reply_channel(from, true, sim.t), "the same offer cannot be answered twice");
+            // Hold the called radio busy until just inside Twr. Both reply words
+            // arrive in time, but the receiver still needs its frame-end wait.
+            const double clear = offer_end + answer.ctl.config().twr_ms - 30;
+            while (sim.t < clear) {
+                answer.ctl.set_busy(true, sim.t);
+                sim.step();
+            }
+            CHECK(sim.run_until(sim.t + 2000, [&] { return find(answer, al::Event::CHANNEL_RESULT); }),
+                  "called radio finishes its reply");
         }
         CHECK(sim.run_until(sim.t + 6000, [&] { return find(caller, al::Event::CHANNEL_RESULT); }),
               "caller gets a bounded outcome");
         const auto* result = find(caller, al::Event::CHANNEL_RESULT);
         const char* expected = outcome > 0 ? "accepted" : outcome == 0 ? "rejected" : "no reply";
         CHECK(result && result->peer == to && result->text == expected, "caller sees %s", expected);
+        if (outcome < 0) {
+            const auto* expiry = find(answer, al::Event::CHANNEL_RESULT);
+            CHECK(expiry && expiry->text == "expired: no controller decision", "missing decision has a reason");
+        }
         if (!result || result->text != "accepted") continue;
 
         // Use a different simulated traffic channel. Only the relay's
@@ -1109,6 +1167,8 @@ int main(int argc, char** argv) {
     test_handshake();
     test_absent();
     test_twa();
+    test_appa_twa();
+    test_data_twa();
     test_hold();
     test_amd();
     test_extended();

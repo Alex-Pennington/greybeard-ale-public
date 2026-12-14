@@ -57,6 +57,13 @@ function stubAir(): Plugin {
     name: 'gale-stub-air',
     apply: 'serve',
     configureServer(server) {
+      // In the kiosk the station maps install these under the core's web root.
+      for (const file of ['NIFOG-2.02-2025-01.pdf', 'AUXFOG-1.1.pdf']) {
+        server.middlewares.use('/references/' + file, (_req, res) => {
+          res.setHeader('Content-Type', 'application/pdf');
+          res.end(readFileSync(new URL('../../docs/references/cisa/' + file, import.meta.url)));
+        });
+      }
       server.middlewares.use('/__stub_air', (req, res) => {
         res.setHeader('Content-Type', 'application/json');
         if (req.method === 'POST') {

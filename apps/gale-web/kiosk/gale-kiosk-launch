@@ -30,6 +30,7 @@
 #   GALE_KIOSK_WALK_SOCKET the relay's socket (default /run/gale-kiosk-walk/walk.sock, in the
 #                       unit's RuntimeDirectory, mode 0750, group gale-kiosk)
 #   GALE_KIOSK_RELAY    the relay (default /opt/gale/kiosk/gale-kiosk-walk-relay)
+#   GALE_KIOSK_START_S  seconds for cage to spawn chromium (default 60)
 #   GALE_KIOSK_STOP_S   seconds each stop step waits (default 5). A stop takes at most
 #                       3 x GALE_KIOSK_STOP_S + 2 s: up to 2 x for chromium and cage, then up
 #                       to 1 x for a chromium left on the profile, and the rest for the work in
@@ -137,6 +138,8 @@ mkdir -p "$STATE/profile" "$STATE/config" "$STATE/cache" || die "cannot make $ST
 export XDG_CONFIG_HOME=$STATE/config XDG_CACHE_HOME=$STATE/cache XDG_SESSION_TYPE=wayland
 # Chromium's own environment hooks, cleared: only this file sets its flags.
 unset CHROMIUM_FLAGS CHROME_FLAGS DISPLAY WAYLAND_DISPLAY
+START_S=${GALE_KIOSK_START_S:-60}
+[[ $START_S =~ ^[1-9][0-9]*$ ]] || die "GALE_KIOSK_START_S must be positive whole seconds"
 STOP_S=${GALE_KIOSK_STOP_S:-5}
 case $STOP_S in ''|*[!0-9]*) die "GALE_KIOSK_STOP_S must be a number of seconds" ;; esac
 echo "gale-kiosk: the wait page ($PAGE) in $BROWSER under cage; it opens $URL when the core answers"
@@ -155,7 +158,20 @@ end_profile() {
   while [ "$SECONDS" -lt "$end" ]; do [ -n "$(profile_pids)" ] || return 0; sleep 0.1; done
   p=$(profile_pids); [ -z "$p" ] || kill -KILL $p 2>/dev/null
 }
-CAGE= STOPPING= TIMER=
+# Cage and the walk relay carry the profile argument too. Check the kernel
+# process name (as the installer does) or the configured executable for a
+# custom build. Neither argv[0] nor the browser's parent has to stay fixed.
+browser_started() {
+  local pid name
+  for pid in $(profile_pids); do
+    [[ /proc/$pid/exe -ef $BROWSER ]] && return 0
+    if IFS= read -r name 2>/dev/null < "/proc/$pid/comm" && [[ $name = chromium ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+CAGE= STOPPING= TIMER= START_FAILED=
 on_stop() {
   [ -z "$STOPPING" ] || return 0
   STOPPING=1
@@ -173,6 +189,17 @@ trap on_stop TERM INT
 end_profile   # a chromium a SIGKILLed or crashed launcher left on the profile
 "${CMD[@]}" &
 CAGE=$!
+deadline=$((SECONDS + START_S))
+while [ -z "$STOPPING" ] && kill -0 "$CAGE" 2>/dev/null; do
+  browser_started && break
+  if (( SECONDS >= deadline )); then
+    echo "gale-kiosk: no chromium under cage after $START_S seconds; check the seat and DRM backend" >&2
+    START_FAILED=1
+    on_stop
+    break
+  fi
+  sleep 0.2
+done
 while :; do
   wait "$CAGE"; rc=$?
   [ -n "$STOPPING" ] && break
@@ -184,6 +211,7 @@ if [ -n "$STOPPING" ]; then
   kill "$TIMER" 2>/dev/null; wait "$TIMER" 2>/dev/null
   echo "gale-kiosk: stopped (cage's status $rc)"
   end_profile
+  [ -z "$START_FAILED" ] || exit 1
   exit 0
 fi
 echo "gale-kiosk: cage ended by itself with status $rc"

@@ -114,11 +114,18 @@ def main(argv=None, on=None, t2=None, out=print):
     ap.add_argument("--services-dir", default=SERVICES_DIR,
                     help="a copy of the tables on the station to check instead of the installed ones (a proof; not root's)")
     ap.add_argument("--core-port", type=int, default=CORE_PORT, help="the line API port (a closed one proves a stopped core)")
+    ap.add_argument("--progress", action="store_true", help="report the current step on stderr")
     a = ap.parse_args(argv)
+
+    def progress(step):
+        if a.progress:
+            print(f"STEP {step}", file=sys.stderr, flush=True)
+
     mask = fs.Mask()
     sets = env = None
     if not a.quick:
         try:
+            progress("reading bare files")
             sets = fs.add_peer_files(fs.read_bare(a.bare_from))
             for st in STATIONS:
                 for v, role in fs.mask_pairs(sets, st):
@@ -131,6 +138,7 @@ def main(argv=None, on=None, t2=None, out=print):
     def say(s):
         out(mask(s))
     failed, unasked = [], []
+    progress("quick checks")
     with concurrent.futures.ThreadPoolExecutor(len(STATIONS)) as pool:
         readings = dict(zip(STATIONS, pool.map(lambda st: quick(st, on=on, port=a.core_port, sdir=a.services_dir), STATIONS)))
     for st in STATIONS:
@@ -152,6 +160,7 @@ def main(argv=None, on=None, t2=None, out=print):
             lines = []
             argv = t2 or [sys.executable, "-I", os.path.join(REPO, "tools", "agent_walk.py"), "t2", "--preflight-only",
                           "--summary-dir", tdir]
+            progress(f"{st} t2")
             rc = fs.run_t2(lines.append, env, tdir, st, REPO, argv, sets=sets)
             say(f"{'PASS' if rc == 0 else 'FAIL'} {st} t2: T2 on {st} alone exit {rc} ({os.path.join(tdir, 'last.txt')})")
             if rc != 0:

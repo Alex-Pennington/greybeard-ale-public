@@ -62,6 +62,92 @@ def live_decode(bench, modem, audio):
         proc.wait(timeout=10)
 
 
+class DecoderExitTest(unittest.TestCase):
+    def test_option_refusal_and_runtime_failure_leave_recording_pending(self):
+        with tempfile.TemporaryDirectory(dir=os.environ.get("RECORDED_DECODE_WORK") or ROOT) as tmp:
+            bench = Path(tmp)
+            scratch = bench / "scratch"
+            scratch.mkdir(mode=0o700)
+            store = bench / "radio"
+            day = store / "rec" / "2000-01-01"
+            day.mkdir(parents=True)
+            command = [sys.executable, "-I", ROOT / "tools/recorded_decode.py", "--bin-dir", bench,
+                       "--recordings", store, "--scratch", scratch]
+            m110a = bench / "m110a_rx"
+            m110a.write_text("#!/bin/sh\necho 'm110a_rx: 0 preamble(s) found, 0 decoded with success' >&2\nexit 1\n")
+            m110a.chmod(0o700)
+            receiver = bench / "m110d_rx"
+            receiver.write_text("""#!/bin/sh
+if [ "$2" = --phase-retry ]; then
+    echo 'unknown --phase-retry' >&2
+    echo 'usage details' >&2
+    exit 2
+fi
+""")
+            receiver.chmod(0o700)
+
+            def refused(code, reason):
+                result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+                self.assertNotEqual(result.returncode, 0, result.stderr)
+                errors = [line for line in result.stderr.splitlines() if "ERROR" in line]
+                self.assertEqual(len(errors), 1, result.stderr)
+                for detail in (str(receiver), f"exit {code}", reason, "scripts/deploy_recorded_decode.sh"):
+                    self.assertIn(detail, errors[0])
+                self.assertNotIn("usage details", result.stderr)
+                self.assertFalse(list((store / "captures").glob("*.json")))
+                self.assertEqual(list(scratch.iterdir()), [])
+
+            refused(2, "unknown --phase-retry")  # startup, even with an empty queue
+            recording = day / "bench.flac"
+            writer = FlacWriter(recording, 48000, 1)
+            try:
+                writer.write(bytes(2 * 48000 * 2))
+            finally:
+                writer.close()
+            recording.with_suffix(".json").write_text(json.dumps({
+                "closed": True, "decode_pending": hashlib.sha256(recording.read_bytes()).hexdigest(),
+            }))
+            refused(2, "unknown --phase-retry")
+            receiver.write_text("""#!/bin/sh
+if [ "$(wc -c)" -gt 20000 ]; then
+    echo 'stream failed' >&2
+    exit 1
+fi
+""")
+            refused(1, "stream failed")
+            receiver.write_text("""#!/bin/sh
+[ "$*" = "--stream --phase-retry" ] || exit 2
+cat >/dev/null
+printf 'message=1\nacquired=1\nwid=10\ntext=bench\n'
+""")
+            result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            captures = store / "captures"
+            listing = json.loads((captures / "bench.modems.json").read_text())
+            verdict, = listing["verdicts"]
+            self.assertEqual(verdict["waveform"], "110D")
+            self.assertEqual((captures / verdict["payload_file"]).read_bytes(), b"bench")
+
+    def test_other_configured_decoders_are_checked_before_queue_scan(self):
+        with tempfile.TemporaryDirectory(dir=os.environ.get("RECORDED_DECODE_WORK") or ROOT) as tmp:
+            bench = Path(tmp)
+            scratch = bench / "scratch"
+            scratch.mkdir(mode=0o700)
+            store = bench / "radio"
+            store.mkdir()
+            for name, option in (("ale-rx", "--soft"), ("appc_rx", "--out-dir"), ("m110a_rx", "--format")):
+                with self.subTest(program=name):
+                    binary = bench / name
+                    binary.write_text(f'#!/bin/sh\n[ "$1" = "{option}" ] || exit 0\necho refused >&2\nexit 1\n')
+                    binary.chmod(0o700)
+                    result = subprocess.run(
+                        [sys.executable, "-I", ROOT / "tools/recorded_decode.py", "--bin-dir", bench,
+                         "--recordings", store, "--scratch", scratch], capture_output=True, text=True, timeout=30)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"ERROR {name} ({binary}) exit 1: refused", result.stderr)
+                    binary.unlink()
+
+
 class RecordedDecodeTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

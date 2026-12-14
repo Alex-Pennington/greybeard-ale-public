@@ -54,7 +54,7 @@ import step0_keyed as s0  # noqa: E402
 
 NAME = "bench-steps"
 TONE_S = 5.0
-CONFIRM_SLACK_S = 60.0
+CONFIRM_SLACK_S = 60.0 - TONE_S
 PTT_STEP = "ptt_line"
 PTT_PHRASE = "IT KEYED"
 

@@ -5,14 +5,39 @@
 // and no grant comes back. tools/emcon_leg.py walks the same keys on each station in choice 6; tools/agent_walk.py
 // t1 --emcon walks them on the real core first.
 import { expect, test } from '@playwright/test';
-import { openByRail, openStub, yes } from './helpers';
+import { openByRail, openStub, stubCalls, yes } from './helpers';
 import { expectEntry, expectHolds, words } from './sheet';
 
 const help = (page: import('@playwright/test').Page) => page.getByTestId('help-line');
-type Stub = { __galeStub: { core: { standing: Set<string>; calls: { cmd: string; on?: string }[] } } };
+type Stub = { __galeStub: { core: { status(): { emcon: boolean }; standing: Set<string>; calls: { cmd: string; on?: string }[] } } };
 const standing = (page: import('@playwright/test').Page) => page.evaluate(() => [...(window as unknown as Stub).__galeStub.core.standing].sort());
 const emconCalls = (page: import('@playwright/test').Page) =>
   page.evaluate(() => (window as unknown as Stub).__galeStub.core.calls.filter((c) => c.cmd === 'emcon' && c.on).map((c) => c.on));
+
+test('F11 enters EMCON in Operate, blocks NOW in Station and requires y to leave', async ({ page }) => {
+  await openStub(page, '&resends=1');
+  await page.keyboard.press('F2');
+  await expect(page.getByTestId('screen-id')).toHaveText('MSG-COMPOSE');
+  await page.keyboard.press('F11');
+  await expectEntry(page.getByTestId('st-emcon'), 'strip.emcon-on');
+  await expect(page.getByTestId('screen-id')).toHaveText('MSG-COMPOSE');
+  await page.keyboard.press('F10');
+  await page.keyboard.press('F8');
+  await page.keyboard.press('e');
+  await page.getByTestId('resends-row-0').click();
+  await page.keyboard.press('s');
+  await expectHolds(help(page), 'resends-acts.emcon-now');
+  await expect(page.getByTestId('confirm')).toHaveCount(0);
+  expect(await emconCalls(page)).toEqual(['Y']);
+  for (const cmd of ['parts_queue_send', 'key_prepare', 'key_confirm']) expect(await stubCalls(page, cmd)).toBe(0);
+  await page.keyboard.press('F11');
+  await expect(page.getByTestId('confirm')).toContainText(words('act.emcon.off.ask'));
+  expect(await emconCalls(page)).toEqual(['Y']);
+  await yes(page, { id: 'act.emcon.off.ask' });
+  await expectEntry(page.getByTestId('st-emcon'), 'strip.emcon-off');
+  expect(await emconCalls(page)).toEqual(['Y', 'N']);
+  expect(await page.evaluate(() => (window as unknown as Stub).__galeStub.core.status().emcon)).toBe(false);
+});
 
 test('SETTINGS e: radio silence ON revokes every standing grant, shown on screen; OFF grants none back; each asked with y', async ({ page }) => {
   await openStub(page);

@@ -26,10 +26,13 @@ import tarfile
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "tools"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from station_fixture import CONFIG  # noqa: E402
 
 import deploy_station as ds  # noqa: E402
 import fresh_station as fs  # noqa: E402
@@ -174,14 +177,14 @@ class Parse(unittest.TestCase):
         self.bad("local /a\nunit system a.service\n", "'unit user|system UNIT FILE...'")
 
     def test_present_lines(self):
-        m = self.parse("local /etc/a\npresent /etc/greybeard-ale/x.env root:mint 0640\n")
-        self.assertEqual(m["present"], [{"run": "/etc/greybeard-ale/x.env", "owner": "root", "group": "mint",
+        m = self.parse("local /etc/a\npresent /etc/greybeard-ale/x.env root:user 0640\n")
+        self.assertEqual(m["present"], [{"run": "/etc/greybeard-ale/x.env", "owner": "root", "group": "user",
                                          "mode": 0o640, "optional": False, "line": "t.map:4"}])
         self.bad("local /a\npresent /etc/x root 0640\n", "'present RUNNING-PATH USER:GROUP MODE [optional]'")
         self.bad("local /a\npresent /etc/x root:root 0640 maybe\n", "[optional]'")
         m = self.parse("local /etc/a\npresent /etc/tx root:root 0644 optional\n")
         self.assertTrue(m["present"][0]["optional"])
-        self.bad("local /a\npresent /etc/x root:mint rw\n", "octal")
+        self.bad("local /a\npresent /etc/x root:user rw\n", "octal")
         self.bad("local /a\npresent /a root:root 0640\n", "mapped twice")
 
     def test_a_remote_key_line_is_the_one_allow_listed_key_in_range(self):
@@ -305,9 +308,32 @@ class ShippedMaps(unittest.TestCase):
         self.assertIn("har.map", names)
         return names
 
+    def test_checkout_resolves_templates_at_target_commit_for_copy_and_verify(self):
+        with tempfile.TemporaryDirectory() as repo:
+            sh("git", "init", "-q", repo)
+            for station in ("gangleri", "har"):
+                src = f"deploy/units/gale-rx-payload-tx-{station}.conf"
+                write(os.path.join(repo, src), read(os.path.join(REPO, src)))
+                src = f"deploy/units/gale-rx-{station}.service"
+                write(os.path.join(repo, src), read(os.path.join(REPO, src)))
+            write(os.path.join(repo, ds.CONFIG), json.dumps(CONFIG))
+            sh("git", "add", ".", cwd=repo)
+            sh("git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+               "commit", "-qm", "fixture", cwd=repo)
+            write(os.path.join(repo, ds.CONFIG), "{}")
+            checkout = ds.Checkout(repo)
+            for station in ("gangleri", "har"):
+                src = f"deploy/units/gale-rx-payload-tx-{station}.conf"
+                data = checkout.blob(src)
+                self.assertIn(f"/home/{CONFIG[station + '_user']}/{CONFIG[station + '_bin']}/appc_tx".encode(), data)
+                self.assertEqual(checkout.blob_sha256(src), ds.sha256_bytes(data))
+                src = f"deploy/units/gale-rx-{station}.service"
+                rendered = ds.render(read(os.path.join(REPO, src)), CONFIG).encode()
+                self.assertEqual(checkout.blob_sha256(src), ds.sha256_bytes(rendered))
+
     def test_scanner_maps_track_the_input_selector(self):
         for name in self.maps():
-            manifest = ds.parse_map(read(os.path.join(STATIONS, name)), "/home/u", name)
+            manifest = ds.parse_map(ds.load_map(os.path.join(STATIONS, name), CONFIG), "/home/u", name)
             running = {entry["src"]: entry["run"] for entry in manifest["entries"]
                        if entry["kind"] == "run" and entry["repo"] == "greybeard-ale"}
             launcher = running.get("scripts/ale_scan_gangleri.sh")
@@ -322,16 +348,29 @@ class ShippedMaps(unittest.TestCase):
     def test_parse_and_name_their_station(self):
         for n in self.maps():
             with self.subTest(map=n):
-                m = ds.parse_map(read(os.path.join(STATIONS, n)), "/home/u", n)
+                m = ds.parse_map(ds.load_map(os.path.join(STATIONS, n), CONFIG), "/home/u", n)
                 self.assertEqual(m["station"], n[:-4])
+                for repo in ("greybeard-guide-agent", "mars-suite"):
+                    self.assertEqual(m["repos"][repo], f"/home/u/{repo}")
+
+    def test_field_guides_are_copies_under_each_web_root(self):
+        for name in ("gangleri.map", "har.map"):
+            m = ds.parse_map(ds.load_map(os.path.join(STATIONS, name), CONFIG), "/home/u", name)
+            root = next(e["run"] for e in m["entries"] if e["src"] == "apps/gale-web/dist")
+            for file in ("NIFOG-2.02-2025-01.pdf", "AUXFOG-1.1.pdf"):
+                with self.subTest(map=name, file=file):
+                    row = next(e for e in m["entries"] if e["run"] == f"{root}/references/{file}")
+                    self.assertEqual((row["kind"], row["repo"], row["src"]),
+                                     ("copy", "greybeard-ale", f"docs/references/cisa/{file}"))
 
     def test_paths_only(self):
-        # A frequency, a serial or a long number has no place in a map: modes are the only numbers.
+        # A frequency, a serial or a long number has no place in a map: allow modes and the NIFOG edition date.
         for n in self.maps():
-            text = read(os.path.join(STATIONS, n))
+            text = ds.load_map(os.path.join(STATIONS, n), CONFIG)
             for line in text.splitlines():
                 body = line.split("#", 1)[0]
                 body = re.sub(r"\s0[0-7]{3}(\s+optional)?\s*$", "", body)  # the mode column
+                body = body.replace("/NIFOG-2.02-2025-01.pdf", "/NIFOG.pdf")
                 with self.subTest(map=n, line=line):
                     self.assertNotRegex(body, r"(?<![\w.])\d{4,}(?![\w])")
                     self.assertNotRegex(body, r"\d+\.\d{3,}")
@@ -343,7 +382,7 @@ class ShippedMaps(unittest.TestCase):
                                      text=True, check=True).stdout.split())
         retired = set()
         for n in self.maps():
-            m = ds.parse_map(read(os.path.join(STATIONS, n)), "/home/u", n)
+            m = ds.parse_map(ds.load_map(os.path.join(STATIONS, n), CONFIG), "/home/u", n)
             for e in m["entries"]:
                 if e["repo"] == "greybeard-ale" and e["kind"] in ("copy", "run") and e["src"] not in retired:
                     with self.subTest(map=n, src=e["src"]):
@@ -351,7 +390,7 @@ class ShippedMaps(unittest.TestCase):
 
     def test_gangleri_gale_key_copy_is_whole(self):
         """#34: the installed gale-key carries gale_key.py and every tools module it imports."""
-        m = ds.parse_map(read(os.path.join(STATIONS, "gangleri.map")), "/home/u", "gangleri.map")
+        m = ds.parse_map(ds.load_map(os.path.join(STATIONS, "gangleri.map"), CONFIG), "/home/u", "gangleri.map")
         lib = "/usr/local/lib/greybeard-ale"
         copies = {os.path.basename(e["run"]): e["src"] for e in m["entries"]
                   if e["kind"] == "copy" and os.path.dirname(e["run"]) == lib}
@@ -379,7 +418,7 @@ class ShippedMaps(unittest.TestCase):
         """Every greybeard-ale and core (phoenix_nest_mars) build and tree source on a station is the output
         of one of its make lines (#36: Har too; the core, so --fresh builds what is merged)."""
         for n in ("gangleri.map", "har.map"):
-            m = ds.parse_map(read(os.path.join(STATIONS, n)), "/home/u", n)
+            m = ds.parse_map(ds.load_map(os.path.join(STATIONS, n), CONFIG), "/home/u", n)
             cos = {r: type("C", (), {"path": p})() for r, p in m["repos"].items()}
             outs = [ds.make_dirs(mk, cos)[1] for mk in m["makes"]]
             self.assertIn("/home/u/greybeard-ale/apps/gale-web/dist", outs)
@@ -394,30 +433,30 @@ class ShippedMaps(unittest.TestCase):
                     src = os.path.join(m["repos"][e["repo"]], e["src"])
                     with self.subTest(map=n, src=src):
                         self.assertTrue(any(src == o or src.startswith(o + "/") for o in outs), src)
-        g = ds.parse_map(read(os.path.join(STATIONS, "gangleri.map")), "/home/u", "gangleri.map")
+        g = ds.parse_map(ds.load_map(os.path.join(STATIONS, "gangleri.map"), CONFIG), "/home/u", "gangleri.map")
         self.assertEqual({u["unit"] for u in g["retired"]}, {"ale-world.path", "ale-world-restart.service"})
 
     def test_gangleri_installs_the_round_trip_units(self):
         """Test protocol item 9: two oneshot units, copied as root 0644, never enabled; their env
         file is checked for owner and mode only."""
-        m = ds.parse_map(read(os.path.join(STATIONS, "gangleri.map")), "/home/mint", "gangleri.map")
+        m = ds.parse_map(ds.load_map(os.path.join(STATIONS, "gangleri.map"), CONFIG), "/home/stationa", "gangleri.map")
         copies = {e["run"]: e for e in m["entries"] if e["kind"] == "copy"}
         for name in ("gale-roundtrip.service", "gale-roundtrip-preflight.service"):
             with self.subTest(unit=name):
                 e = copies[f"/etc/systemd/system/{name}"]
                 self.assertEqual((e["src"], e["owner"], e["group"], e["mode"]),
                                  (f"deploy/units/{name}", "root", "root", 0o644))
-                text = read(os.path.join(REPO, "deploy", "units", name))
+                text = ds.render(read(os.path.join(REPO, "deploy", "units", name)), CONFIG)
                 self.assertNotRegex(text, r"(?m)^\[Install\]")  # it can never be enabled
                 self.assertNotRegex(text, r"(?m)^Restart=")
-                for line in ("Type=oneshot", "User=mint", "StateDirectory=gale-roundtrip",
-                             "StateDirectoryMode=0755", "UMask=0022", "WorkingDirectory=/home/mint/greybeard-ale",
+                for line in ("Type=oneshot", "User=stationa", "StateDirectory=gale-roundtrip",
+                             "StateDirectoryMode=0755", "UMask=0022", "WorkingDirectory=/home/stationa/greybeard-ale",
                              "EnvironmentFile=/etc/greybeard-ale/gale-roundtrip.env"):
                     self.assertRegex(text, r"(?m)^" + re.escape(line) + r"$")
-                self.assertRegex(text, r"(?m)^Environment=HOME=/home/mint$")
+                self.assertRegex(text, r"(?m)^Environment=HOME=/home/stationa$")
                 self.assertRegex(text, r"(?m)^TimeoutStartSec=\S+$")
                 ex = re.search(r"(?m)^ExecStart=(.*)$", text).group(1).split()
-                self.assertEqual(ex[:3], ["/usr/bin/python3", "-I", "/home/mint/greybeard-ale/tools/agent_walk.py"])
+                self.assertEqual(ex[:3], ["/usr/bin/python3", "-I", "/home/stationa/greybeard-ale/tools/agent_walk.py"])
                 self.assertEqual(ex[3:], ["t3"] if name == "gale-roundtrip.service"
                                  else ["t2", "--summary-dir", "/var/lib/gale-roundtrip", "--stem", "preflight"])
                 # on demand: named by its own job line, never by a long-running unit's
@@ -425,16 +464,16 @@ class ShippedMaps(unittest.TestCase):
         # the env file holds addresses: a bare file (ROADMAP 4.1 rule 12), written only by --fresh, recorded by name only
         env = [e for e in m["entries"] if e["run"] == "/etc/greybeard-ale/gale-roundtrip.env"]
         self.assertEqual([(e["kind"], e["src"], e["owner"], e["group"], e["mode"]) for e in env],
-                         [("bare", "test/gale-roundtrip.env", "root", "mint", 0o640)])
+                         [("bare", "test/gale-roundtrip.env", "root", "stationa", 0o640)])
 
     def test_har_maps_the_draws_pi(self):
         """The 857Draws unit: every file of stations/draws-pi the Pi runs is copied from Har's
         draws checkout, as root with the install block's modes; its station-only files are
         present-only (tx-enabled optional); the map holds no address."""
-        text = read(os.path.join(STATIONS, "har.map"))
-        m = ds.parse_map(text, "/home/rayven", "har.map")
-        self.assertEqual(m["repos"]["draws"], "/home/rayven/draws-pi-src")
-        self.assertEqual(m["remotes"]["pi"], {"name": "pi", "env": "/home/rayven/.config/draws-station/upstream.env",
+        text = ds.load_map(os.path.join(STATIONS, "har.map"), CONFIG)
+        m = ds.parse_map(text, "/home/stationb", "har.map")
+        self.assertEqual(m["repos"]["draws"], "/home/stationb/draws-pi-src")
+        self.assertEqual(m["remotes"]["pi"], {"name": "pi", "env": "/home/stationb/.config/draws-station/upstream.env",
                                               "host_var": "DRAWS_PI_HOST", "opts_var": "DRAWS_PI_SSH_OPTS"})
         pi = {e["run"][3:]: e for e in m["entries"] if e["run"].startswith("pi:")}
         want = {f"/usr/local/bin/{b}": (f"bin/{b}", 0o755) for b in
@@ -464,12 +503,12 @@ class ShippedMaps(unittest.TestCase):
         self.assertEqual(pres["pi:/etc/draws-station/station.env"], ("root", "root", 0o644, False))
         self.assertEqual(pres["pi:/etc/draws-station/channels"], ("root", "audio", 0o640, False))
         # Har's login to the Pi and the Pi's pinned host key are bare files, written by --fresh (the wired address)
-        self.assertNotIn("/home/rayven/.config/draws-station/upstream.env", pres)
+        self.assertNotIn("/home/stationb/.config/draws-station/upstream.env", pres)
         bare = {e["run"]: (e["src"], e["owner"], e["group"], e["mode"]) for e in m["entries"] if e["kind"] == "bare"}
-        self.assertEqual(bare["/home/rayven/.config/draws-station/upstream.env"],
-                         ("draws/upstream.env", "rayven", "rayven", 0o644))
-        self.assertEqual(bare["/home/rayven/.config/draws-station/pi_known_hosts"],
-                         ("draws/pi_known_hosts", "rayven", "rayven", 0o644))
+        self.assertEqual(bare["/home/stationb/.config/draws-station/upstream.env"],
+                         ("draws/upstream.env", "stationb", "stationb", 0o644))
+        self.assertEqual(bare["/home/stationb/.config/draws-station/pi_known_hosts"],
+                         ("draws/pi_known_hosts", "stationb", "stationb", 0o644))
         # the held transmit device (Alex, 2026-12-01) is long-running: its unit lists its program, the settings it reads
         # and its unit file
         tp = next(u for u in m["units"] if u["unit"] == "pi:draws-txplay.service")
@@ -484,8 +523,8 @@ class ShippedMaps(unittest.TestCase):
         """Alex, 2026-12-01: "The station Pi should be disciplined by gpsd with PPS, and both stations should take their
         time from it." Each station: chrony installed by --fresh (a package line), its server line a bare file, chrony
         restarted when it changes; on Har, the Pi's allow file a bare file there, the Pi's chrony restarted the same way."""
-        for n, home in (("gangleri.map", "/home/mint"), ("har.map", "/home/rayven")):
-            m = ds.parse_map(read(os.path.join(STATIONS, n)), home, n)
+        for n, home in (("gangleri.map", "/home/stationa"), ("har.map", "/home/stationb")):
+            m = ds.parse_map(ds.load_map(os.path.join(STATIONS, n), CONFIG), home, n)
             with self.subTest(map=n):
                 self.assertEqual(m["packages"], ["chrony"])
                 bare = {e["run"]: e for e in m["entries"] if e["kind"] == "bare"}
@@ -493,7 +532,7 @@ class ShippedMaps(unittest.TestCase):
                 self.assertEqual((e["src"], e["owner"], e["group"], e["mode"]), ("chrony/timesync.conf", "root", "root", 0o644))
                 u = next(u for u in m["units"] if u["unit"] == "chrony.service")
                 self.assertEqual((u["scope"], u["files"]), ("system", ["/etc/chrony/conf.d/greybeard-timesync.conf"]))
-        m = ds.parse_map(read(os.path.join(STATIONS, "har.map")), "/home/rayven", "har.map")
+        m = ds.parse_map(ds.load_map(os.path.join(STATIONS, "har.map"), CONFIG), "/home/stationb", "har.map")
         e = next(e for e in m["entries"] if e["run"] == "pi:/etc/chrony/conf.d/station-lan.conf")
         self.assertEqual((e["kind"], e["src"], e["owner"], e["mode"]), ("bare", "pi/chrony-allow.conf", "root", 0o644))
         u = next(u for u in m["units"] if u["unit"] == "pi:chrony.service")
@@ -502,7 +541,7 @@ class ShippedMaps(unittest.TestCase):
     def test_gangleri_lands_its_lan_conf(self):
         """Gangleri's fixed LAN address (Alex, 2026-12-03: "USE THE LAN") is a bare file: station-setup reads it at
         /etc/greybeard-ale/lan.conf. Written only by --fresh, recorded by name, never read or hashed by a deploy."""
-        m = ds.parse_map(read(os.path.join(STATIONS, "gangleri.map")), "/home/mint", "gangleri.map")
+        m = ds.parse_map(ds.load_map(os.path.join(STATIONS, "gangleri.map"), CONFIG), "/home/stationa", "gangleri.map")
         e = [e for e in m["entries"] if e["run"] == "/etc/greybeard-ale/lan.conf"]
         self.assertEqual([(e["kind"], e["src"], e["owner"], e["group"], e["mode"]) for e in e],
                          [("bare", "network/lan.conf", "root", "root", 0o644)])
@@ -511,36 +550,36 @@ class ShippedMaps(unittest.TestCase):
 
     def test_no_map_holds_an_address(self):
         for n in ("gangleri.map", "har.map"):
-            text = read(os.path.join(STATIONS, n))
+            text = ds.load_map(os.path.join(STATIONS, n), CONFIG)
             with self.subTest(map=n):
                 self.assertNotRegex(text, r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b")
                 self.assertNotRegex(text, r"[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+")
 
     def test_gangleri_installs_the_round_trip_start_route(self):
         """The kiosk's Run test (core #8): a path unit, enabled, on /run/gale-roundtrip/start; a
-        tmpfiles entry for /run/gale-roundtrip, the core's user (mint), 0770; the service removes the
+        tmpfiles entry for /run/gale-roundtrip, the core's user (stationa), 0770; the service removes the
         trigger first, and a missing one never fails the run."""
-        m = ds.parse_map(read(os.path.join(STATIONS, "gangleri.map")), "/home/mint", "gangleri.map")
+        m = ds.parse_map(ds.load_map(os.path.join(STATIONS, "gangleri.map"), CONFIG), "/home/stationa", "gangleri.map")
         copies = {e["run"]: e for e in m["entries"] if e["kind"] == "copy"}
         for run, src in (("/etc/systemd/system/gale-roundtrip-start.path", "deploy/units/gale-roundtrip-start.path"),
                          ("/etc/tmpfiles.d/gale-roundtrip.conf", "deploy/units/gale-roundtrip.tmpfiles")):
             e = copies[run]
             self.assertEqual((e["src"], e["owner"], e["group"], e["mode"]), (src, "root", "root", 0o644))
         self.assertIn(("system", "gale-roundtrip-start.path"), [(e["scope"], e["unit"]) for e in m["enabled"]])
-        self.assertIn(("/run/gale-roundtrip", "mint", "mint", 0o770),
+        self.assertIn(("/run/gale-roundtrip", "stationa", "stationa", 0o770),
                       [(p["run"], p["owner"], p["group"], p["mode"]) for p in m["present"]])
         path = read(os.path.join(REPO, "deploy", "units", "gale-roundtrip-start.path"))
         self.assertRegex(path, r"(?m)^PathExists=/run/gale-roundtrip/start$")
         self.assertRegex(path, r"(?m)^Unit=gale-roundtrip\.service$")
         self.assertRegex(path, r"(?m)^\[Install\]\nWantedBy=paths\.target$")
-        tmp = [ln for ln in read(os.path.join(REPO, "deploy", "units", "gale-roundtrip.tmpfiles")).splitlines()
+        tmp = [ln for ln in ds.render(read(os.path.join(REPO, "deploy", "units", "gale-roundtrip.tmpfiles")), CONFIG).splitlines()
                if ln and not ln.startswith("#")]
-        self.assertEqual([ln.split() for ln in tmp], [["d", "/run/gale-roundtrip", "0770", "mint", "mint", "-"]])
+        self.assertEqual([ln.split() for ln in tmp], [["d", "/run/gale-roundtrip", "0770", "stationa", "stationa", "-"]])
         svc = read(os.path.join(REPO, "deploy", "units", "gale-roundtrip.service"))
         self.assertRegex(svc, r"(?m)^ExecStartPre=-/bin/rm -f /run/gale-roundtrip/start\nExecStart=")
         self.assertNotRegex(svc, r"(?m)^\[Install\]")  # the service itself is still never enabled
         self.assertNotIn("ExecStartPre", read(os.path.join(REPO, "deploy", "units", "gale-roundtrip-preflight.service")))
-        har = ds.parse_map(read(os.path.join(STATIONS, "har.map")), "/home/rayven", "har.map")
+        har = ds.parse_map(ds.load_map(os.path.join(STATIONS, "har.map"), CONFIG), "/home/stationb", "har.map")
         self.assertEqual([e["unit"] for e in har["enabled"]],
                          ["run-greybeard-tx.mount", "gale-appa-tx.service", "greybeard-health.timer"],
                          "no round trip start route (the RAM outbox's mount, issue #98, the transmitter and the "
@@ -550,15 +589,17 @@ class ShippedMaps(unittest.TestCase):
         """#39: the runner, the deploy check its preflight runs, and the Playwright round trip t3 runs
         (its config and every tracked file of e2e-roundtrip/) are checkout-run files; both round-trip
         units are job lines over what each runs."""
-        m = ds.parse_map(read(os.path.join(STATIONS, "gangleri.map")), "/home/mint", "gangleri.map")
-        co = "/home/mint/greybeard-ale"
+        m = ds.parse_map(ds.load_map(os.path.join(STATIONS, "gangleri.map"), CONFIG), "/home/stationa", "gangleri.map")
+        co = "/home/stationa/greybeard-ale"
         rt = subprocess.run(["git", "-C", REPO, "ls-files", "apps/gale-web/e2e-roundtrip"], capture_output=True,
                             text=True, check=True).stdout.split()
         self.assertTrue(rt)
-        # agent_walk.py imports ale_leg.py, standing_leg.py, rlsu_leg.py and emcon_leg.py inside its functions, and
+        # agent_walk.py imports ale_leg.py, standing_leg.py, rlsu_leg.py, emcon_leg.py, power_primitive.py and frontend_leg.py inside its functions, and
         # ale_leg.py imports fresh_station.py (#107)
-        both = ["tools/agent_walk.py", "tools/ale_leg.py", "tools/fresh_station.py", "tools/standing_leg.py",
-                "tools/rlsu_leg.py", "tools/emcon_leg.py", "scripts/deploy_station.sh", "tools/deploy_station.py"]
+        both = ["tools/agent_walk.py", "tools/harness_preflight.py", "tools/station_read.py", "tools/t1_inputs.py",
+                "tools/ale_leg.py", "tools/fresh_station.py", "tools/standing_leg.py",
+                "tools/rlsu_leg.py", "tools/emcon_leg.py", "tools/power_primitive.py", "tools/frontend_leg.py",
+                "tools/link_quality.py", "tools/mode_table.py", "tools/test_slot.py", "scripts/deploy_station.sh", "tools/deploy_station.py"]
         sheets = subprocess.run(["git", "-C", REPO, "ls-files", "apps/gale-web/sheets", "apps/gale-web/lang"],
                                 capture_output=True, text=True, check=True).stdout.split()
         self.assertTrue(sheets)
@@ -580,7 +621,7 @@ class ShippedMaps(unittest.TestCase):
         home = "/home/u"
         checkout = f"{home}/greybeard-ale"
         unit_dir = f"{home}/.config/systemd/user"
-        manifest = ds.parse_map(read(os.path.join(STATIONS, "har.map")), home, "har.map")
+        manifest = ds.parse_map(ds.load_map(os.path.join(STATIONS, "har.map"), CONFIG), home, "har.map")
         entries = {entry["run"]: entry["kind"] for entry in manifest["entries"]}
         script = f"{checkout}/scripts/ale_catchup_station.sh"
         service = f"{unit_dir}/ale-catchup.service"
@@ -601,9 +642,11 @@ class ShippedMaps(unittest.TestCase):
         """ROADMAP stage 4: each station builds ale-link (src/ale_link.cpp) and copies it beside the decoder's
         binaries; --fresh sets gale-rx.conf's ale-link to that copy (docs/station-controller.md, "ALE link
         control"), and gale-rx, which runs it as its child, is restarted when it changes."""
-        for n, home, run in (("gangleri.map", "/home/mint", "/home/mint/.local/lib/greybeard-ale/rx-sched/bin/ale-link"),
-                             ("har.map", "/home/rayven", "/home/rayven/greybeard-ale/build/rx-bin/ale-link")):
-            m = ds.parse_map(read(os.path.join(STATIONS, n)), home, n)
+        for station in ("gangleri", "har"):
+            n = station + ".map"
+            home = f"/home/{CONFIG[station + '_user']}"
+            run = f"{home}/{CONFIG[station + '_bin']}/ale-link"
+            m = ds.parse_map(ds.load_map(os.path.join(STATIONS, n), CONFIG), home, n)
             with self.subTest(map=n):
                 mk = [x for x in m["makes"] if x["repo"] == "greybeard-ale" and x["recipe"] == "cmake" and x["args"][:2] == [".", "build"]]
                 self.assertEqual(len(mk), 1)
@@ -614,10 +657,12 @@ class ShippedMaps(unittest.TestCase):
                 # Har's radio is the 857Draws unit: its orders ride one held-open ssh connection
                 # (docs/station-controller.md, "A radio head")
                 # Har's radio head writes its bursts for draws-send in the RAM outbox (issue #98)
-                # and, on the dev station, keeps no hourly key cap (Alex, 2026-12-07)
-                more = [(conf, "draws-ssh-hold", "yes"), (conf, "key-per-hour", "off"),
+                # and, on the dev station, keeps no hourly or per-key cap (Alex, 2026-12-07)
+                more = [(conf, "draws-ssh-hold", "yes"), (conf, "key-per-hour", "off"), (conf, "max-key-s", "off"),
                         (conf, "unit-spool", "/run/greybeard/tx/unit-tx")] if n == "har.map" else []
-                lag = [(conf, "defer-lag-s", "30"), (conf, "scanner-lag-file", "%t/ale-scan.lag.json")]
+                lag = [(conf, "defer-lag-s", "30"), (conf, "scanner-lag-file", "%t/ale-scan.lag.json"),
+                       (conf, "recorded-decode-worker", "no"),
+                       (conf, "recorded-decode-services", "example")]
                 node = run[:-len("ale-link")] + "s5066-node"  # the 5066 node beside it, on the radio (step 3)
                 arq = [(conf, "s5066-node", node), (conf, "s5066-air", "radio"),
                        (conf, "appa-tx-spool", "/run/greybeard/tx/appa-tx/spool.wav")]
@@ -630,9 +675,9 @@ class ShippedMaps(unittest.TestCase):
         """Choice 6, 2026-12-01: a kiosk page never reloads itself, so after a deploy replaced gale-web the kiosk kept
         the build it loaded at its start, and verify and --fresh never saw it. The served gale-web is on the kiosk's
         unit lines: verify names the kiosk to restart, and --fresh restarts it (unit_check)."""
-        for n, home, web in (("gangleri.map", "/home/mint", "/opt/gale/web"),
-                             ("har.map", "/home/rayven", "/home/rayven/greybeard-ale/apps/gale-web/dist")):
-            m = ds.parse_map(read(os.path.join(STATIONS, n)), home, n)
+        for n, home, web in (("gangleri.map", "/home/stationa", "/opt/gale/web"),
+                             ("har.map", "/home/stationb", "/home/stationb/greybeard-ale/apps/gale-web/dist")):
+            m = ds.parse_map(ds.load_map(os.path.join(STATIONS, n), CONFIG), home, n)
             with self.subTest(map=n):
                 self.assertIn(web, {e["run"] for e in m["entries"] if e["kind"] == "tree"})
                 kiosk = next(u for u in m["units"] if u["unit"] == "gale-kiosk.service")
@@ -658,9 +703,9 @@ class ShippedMaps(unittest.TestCase):
 
     def test_har_gives_its_engine_the_modem_set(self):
         """#38: Har copies the modem set it builds into ~/greybeard-ale/bin, as Gangleri does."""
-        for n, home, build in (("har.map", "/home/rayven", "build/rx-modem/bin"),
-                               ("gangleri.map", "/home/mint", "build/m110a-build/bin")):
-            m = ds.parse_map(read(os.path.join(STATIONS, n)), home, n)
+        for n, home, build in (("har.map", "/home/stationb", "build/rx-modem/bin"),
+                               ("gangleri.map", "/home/stationa", "build/m110a-build/bin")):
+            m = ds.parse_map(ds.load_map(os.path.join(STATIONS, n), CONFIG), home, n)
             e = {x["run"]: x for x in m["entries"]}
             for prog in ("m110a_rx", "m110d_rx", "modem_tx_wav"):
                 with self.subTest(map=n, prog=prog):
@@ -670,23 +715,94 @@ class ShippedMaps(unittest.TestCase):
             self.assertEqual((r["kind"], r["src"], r["mode"]),
                              ("copy", "third_party/m110-modem/test/rx/reencode_check.py", 0o644))
 
+    def test_receive_units_preserve_live_settings(self):
+        """Live base units from 2026-12-13, with the #130 changes and Har’s #184 list refresh."""
+        if not os.path.isfile(os.path.join(REPO, ds.CONFIG)):
+            self.skipTest("Live station fixtures are excluded from public exports")
+        config = ds.station_config(REPO)
+        for station in ("gangleri", "har"):
+            with self.subTest(station=station):
+                name = station + ".map"
+                home = "/home/" + config[station + "_user"]
+                m = ds.parse_map(ds.load_map(os.path.join(STATIONS, name), config), home, name)
+                unit = next(e for e in m["entries"] if e["run"] == "/etc/systemd/system/gale-rx.service")
+                rendered = ds.render(read(os.path.join(REPO, unit["src"])), config)
+                fixture = os.path.join(REPO, "station_private", "fixtures", f"gale-rx-{station}.service")
+                expected = set(read(fixture).splitlines())
+                if station == "gangleri":
+                    expected.remove("CPUQuota=50%")
+                else:
+                    expected.add(f"ExecStartPre=/usr/bin/python3 -I {home}/greybeard-ale/tools/channels.py draws-install")
+                expected.add("Environment=GALE_RX_BACKGROUND_UNITS=yes")
+                # systemd expands %% to a literal percent in Environment=.
+                actual = {line.replace("%%", "%") for line in rendered.splitlines() if line}
+                self.assertEqual(expected, actual)
+
+    def test_receive_unit_is_deployed_and_verified_without_a_shared_quota(self):
+        path = "/etc/systemd/system/gale-rx.service"
+        for n, group in (("gangleri", "scu17-audio"), ("har", "audio")):
+            with self.subTest(station=n):
+                home = "/home/" + CONFIG[n + "_user"]
+                m = ds.parse_map(ds.load_map(os.path.join(STATIONS, n + ".map"), CONFIG), home, n + ".map")
+                entries = {e["run"]: e for e in m["entries"]}
+                self.assertEqual(entries[path]["kind"], "copy")
+                rx = next(u for u in m["units"] if u["unit"] == "gale-rx.service")
+                self.assertIn(path, rx["files"])
+                for run, e in entries.items():
+                    if run == path or run.startswith(path + ".d/"):
+                        rendered = ds.render(read(os.path.join(REPO, e["src"])), CONFIG)
+                        self.assertNotIn("CPUQuota=", rendered)
+                        if run == path:
+                            self.assertIn("SupplementaryGroups=" + group, rendered)
+                            self.assertIn(f"ExecStart=/usr/bin/python3 -I {home}/greybeard-ale/tools/gale_rx.py run", rendered)
+                            self.assertIn("Environment=GALE_RX_BACKGROUND_UNITS=yes", rendered)
+                            if n == "gangleri":
+                                self.assertIn("GALE_RX_DECODE_CPU_QUOTA=150%%", rendered)
+
+    def test_station_maps_build_and_wire_payload_transmitters(self):
+        dropin = "/etc/systemd/system/gale-rx.service.d/60-greybeard-payload-tx.conf"
+        for n, home, bin_dir, modem_build in (
+                ("gangleri", "/home/stationa", "fixture/first/bin", "build/m110a-build"),
+                ("har", "/home/stationb", "fixture/second/bin", "build/rx-modem")):
+            with self.subTest(station=n):
+                settings = {**CONFIG, n + "_bin": bin_dir}
+                m = ds.parse_map(ds.load_map(os.path.join(STATIONS, f"{n}.map"), settings), home, f"{n}.map")
+                entries = {e["run"]: e for e in m["entries"]}
+                makes = {mk["args"][1]: mk["args"][2:] for mk in m["makes"]
+                         if mk["repo"] == "greybeard-ale" and mk["recipe"] == "cmake"}
+                config = entries[dropin]
+                self.assertEqual((config["kind"], config["repo"], config["mode"]),
+                                 ("copy", "greybeard-ale", 0o644))
+                env_lines = ds.render(read(os.path.join(REPO, config["src"])), settings).splitlines()
+                for target, build, src, env in (
+                        ("m110d_tx", modem_build, f"{modem_build}/bin/m110d_tx", "GALE_M110D_TX"),
+                        ("appc_tx", "build", "build/appc_tx", "GALE_APPC_TX")):
+                    run = f"{home}/{bin_dir}/{target}"
+                    self.assertIn(target, makes[build])
+                    e = entries[run]
+                    self.assertEqual((e["kind"], e["repo"], e["src"], e["mode"]),
+                                     ("build", "greybeard-ale", src, 0o755))
+                    self.assertIn(f"Environment={env}={run}", env_lines)
+                unit = next(u for u in m["units"] if u["unit"] == "gale-rx.service")
+                self.assertIn(dropin, unit["files"])
+
     def test_each_station_names_its_long_running_units(self):
         """#35: the units verify checks for a file changed after they started."""
         want = {
             "gangleri.map": {"gale-key.service", "gale-key-approver.service", "gale-rx.service",
-                             "gale-live-110a-ft897d.service", "gale-rtp-send-ft897d.service",
+                             "gale-live-110a-ft897d.service", "gale-live-110d-ft897d.service", "gale-rtp-send-ft897d.service",
                              "gale-appa-tx-ft897d.service", "appliance-core.service", "gale-kiosk.service", "gale-kiosk-state.service",
                              "ale-engine.service", "ale-scan.service", "ale-lqa.service", "gps-pps.service",
                              "gale-roundtrip.service", "gale-roundtrip-preflight.service",
                              "gale-roundtrip-start.path", "chrony.service"},
-            "har.map": {"gale-rx.service", "gale-live-110a.service", "gale-appa-tx.service", "draws-rtprecv.service",
+            "har.map": {"gale-rx.service", "gale-live-110a.service", "gale-live-110d.service", "gale-appa-tx.service", "draws-rtprecv.service",
                         "appliance-core.service", "gale-kiosk.service", "gale-kiosk-state.service",
                         "ale-engine.service", "ale-scan.service", "ale-lqa.service", "pi:draws-rtpsend.service",
                         "pi:rigctld-draws.service", "pi:draws-ptt-safe.service", "pi:draws-txplay.service",
                         "chrony.service", "pi:chrony.service", "ale-catchup.service", "ale-catchup.timer"},
         }
         for n, units in want.items():
-            m = ds.parse_map(read(os.path.join(STATIONS, n)), "/home/u", n)
+            m = ds.parse_map(ds.load_map(os.path.join(STATIONS, n), CONFIG), "/home/u", n)
             self.assertEqual({u["unit"] for u in m["units"]}, units, n)
             rx = next(u for u in m["units"] if u["unit"] == "gale-rx.service")
             for mod in ("gale_rx", "services", "sis", "radio_mode"):
@@ -697,11 +813,11 @@ class ShippedMaps(unittest.TestCase):
         """Step 3 of the ARQ order: --fresh names the node and the Appendix A transmitter in gale-rx.conf, copies the
         transmitter's unit and enables it, and both units restart on a change to what they run."""
         conf = "/home/u/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf"
-        for n, unit, node in (("har.map", "gale-appa-tx.service", "/home/u/greybeard-ale/build/rx-bin/s5066-node"),
-                              ("gangleri.map", "gale-appa-tx-ft897d.service",
-                               "/home/u/.local/lib/greybeard-ale/rx-sched/bin/s5066-node")):
+        for station, unit in (("har", "gale-appa-tx.service"), ("gangleri", "gale-appa-tx-ft897d.service")):
+            n = station + ".map"
+            node = f"/home/u/{CONFIG[station + '_bin']}/s5066-node"
             with self.subTest(map=n):
-                m = ds.parse_map(read(os.path.join(STATIONS, n)), "/home/u", n)
+                m = ds.parse_map(ds.load_map(os.path.join(STATIONS, n), CONFIG), "/home/u", n)
                 keys = {k["key"]: k["value"] for k in m["keys"] if k["run"] == conf}
                 self.assertEqual({k: keys.get(k) for k in ("s5066-node", "s5066-air", "appa-tx-spool")},
                                  {"s5066-node": node, "s5066-air": "radio",
@@ -723,7 +839,7 @@ class ShippedMaps(unittest.TestCase):
         for n, appa, dropins in (("har.map", "gale-appa-tx.service", ("gale-rx.service",)),
                                  ("gangleri.map", "gale-appa-tx-ft897d.service", ("gale-rx.service", "gale-key.service"))):
             with self.subTest(map=n):
-                m = ds.parse_map(read(os.path.join(STATIONS, n)), "/home/u", n)
+                m = ds.parse_map(ds.load_map(os.path.join(STATIONS, n), CONFIG), "/home/u", n)
                 keys = {k["key"]: k["value"] for k in m["keys"] if k["run"] == conf}
                 unit = read(os.path.join(REPO, "scripts", "units", appa))
                 self.assertIn(f"--spool {keys['appa-tx-spool']}\n", unit)
@@ -747,7 +863,7 @@ class ShippedMaps(unittest.TestCase):
                       read(os.path.join(REPO, "deploy", "units", et.DROPIN)))
         for st in ("gangleri", "har"):
             with self.subTest(station=st):
-                m = ds.parse_map(read(os.path.join(STATIONS, f"{st}.map")), "/home/u", f"{st}.map")
+                m = ds.parse_map(ds.load_map(os.path.join(STATIONS, f"{st}.map"), CONFIG), "/home/u", f"{st}.map")
                 got = {e["run"]: e for e in m["entries"] if e["run"].endswith("/" + et.DROPIN)}
                 want = {f"/etc/systemd/system/{u}.d/{et.DROPIN}" for u in et.DROPINS[st]["system"]} | \
                        {f"/home/u/.config/systemd/user/{u}.d/{et.DROPIN}" for u in et.DROPINS[st]["user"]}
@@ -767,7 +883,7 @@ class ShippedMaps(unittest.TestCase):
         self.assertLess(drop.index("[Service]"), drop.index("Environment="))
         for st in ("gangleri", "har"):
             with self.subTest(station=st):
-                m = ds.parse_map(read(os.path.join(STATIONS, f"{st}.map")), "/home/u", f"{st}.map")
+                m = ds.parse_map(ds.load_map(os.path.join(STATIONS, f"{st}.map"), CONFIG), "/home/u", f"{st}.map")
                 d = "/home/u/.config/systemd/user/ale-scan.service.d/60-greybeard-scan-lag.conf"
                 e = {x["run"]: x for x in m["entries"]}[d]
                 self.assertEqual((e["kind"], e["src"], e["mode"]), ("copy", "deploy/units/60-greybeard-scan-lag.conf", 0o644))
@@ -783,9 +899,12 @@ class ShippedMaps(unittest.TestCase):
         reencode_check.py, modem_tx_wav and m110a_rx from --check-bin-dir, else beside --modem. Each station's
         map installs all three in that directory, and the unit restarts when content_check.py changes (live-110a
         imports it once). Gangleri's m110_lan runs from build/m110-lan/bin, which holds none of them."""
+        if not os.path.isfile(os.path.join(REPO, ds.CONFIG)):
+            self.skipTest("Live decoder units require station_private/config.json (excluded from public exports)")
+        config = ds.station_config(REPO)
         seen = 0
         for n in self.maps():
-            text = read(os.path.join(STATIONS, n))
+            text = ds.load_map(os.path.join(STATIONS, n), config)
             m0 = ds.parse_map(text, "/home/u", n)
             for e in m0["entries"]:
                 if not (e["kind"] == "copy" and e["src"].startswith("scripts/units/")
@@ -803,6 +922,13 @@ class ShippedMaps(unittest.TestCase):
                     seen += 1
                     for tool in ("reencode_check.py", "modem_tx_wav", "m110a_rx"):
                         self.assertTrue(os.path.join(bin_dir, tool) in running, f"{tool} is not installed in {bin_dir}")
+                    self.assertIn(arg("modem"), running)
+                    env = dict(re.findall(r"^Environment=(\w+)=(\S+)$", unit, re.M))
+                    appc = arg("appc-rx") or env.get("GALE_APPC_RX", f"{home}/{config['gangleri_bin']}/appc_rx")
+                    self.assertIn(appc, running)
+                    decoder = next(x for x in m["entries"] if x["run"] == appc)
+                    self.assertEqual((decoder["kind"], decoder["src"], decoder["mode"]),
+                                     ("build", "build/appc_rx", 0o755))
                     [u] = [u for u in m["units"] if u["unit"] == name]
                     for mod in ("live_110a.py", "content_check.py"):
                         self.assertIn(f"{home}/greybeard-ale/tools/{mod}", u["files"], f"{name} does not restart on {mod}")
@@ -825,7 +951,7 @@ class ShippedMaps(unittest.TestCase):
             return out & local
 
         for n in self.maps():
-            m = ds.parse_map(read(os.path.join(STATIONS, n)), "/home/u", n)
+            m = ds.parse_map(ds.load_map(os.path.join(STATIONS, n), CONFIG), "/home/u", n)
             by_dir = {}
             for e in m["entries"]:
                 if e["repo"] == "greybeard-ale" and e["src"].endswith(".py") and \
@@ -959,6 +1085,100 @@ class FakeStation(unittest.TestCase):
         self.assertNotIn(f"{self.co}/tools/rx.py", text)  # in place and equal to HEAD
 
     # -- deploy
+
+    def test_static_copy_inside_web_tree_survives_a_swap_and_is_verified_once(self):
+        for root in (f"{self.sys}/web", f"{self.co}/dist"):
+            path = f"{root}/references/guide.pdf"
+            mapping = self.map_text
+            if root == f"{self.co}/dist":
+                mapping = mapping.replace(f"tree {self.sys}/web co:dist {ME}:{MYGROUP} 0664", "tree = co:dist")
+            write(self.map_path, mapping +
+                  f"copy {path} co:plans/table.json {ME}:{MYGROUP} 0644\n")
+            self.deployed()
+            self.assertEqual(self.diffs()[1], [])
+            write(f"{self.co}/dist/index.html", root)
+            self.deployed()
+            self.assertEqual(self.diffs()[1], [])
+            write(path, "changed")
+            files = json.loads(read(self.manifest))["files"]
+            self.assertEqual([f["kind"] for f in files if f["running_path"] == path], ["copy"])
+            self.assertTrue(any(path in d for d in self.diffs()[1]))
+
+    def test_draws_deploy_and_controller_restart_install_follow_on_roles(self):
+        import channels
+
+        m = ds.parse_map(self.map_text, self.home)
+        m["present"].append({"run": "pi:/etc/draws-station/channels"})
+        checkouts = ds.open_checkouts(m)
+        loader = os.path.join(self.home, ".local/bin/draws-chanload")
+        write(loader, '#!/bin/sh\ntest "$1" = - && cat > "$HOME/installed"\n', 0o755)
+        installed = os.path.join(self.home, "installed")
+
+        def setup_tables():
+            for kind in ("channels", "services"):
+                path = os.path.join(self.sys, kind, "amateur.json")
+                write(path, read(os.path.join(REPO, "plans", kind, "amateur.json")))
+                os.chmod(os.path.dirname(path), 0o755)
+
+        def install(cmd):
+            self.assertEqual(cmd[1:3], ["-I", os.path.join(self.co, "tools/channels.py")])
+            self.assertEqual(channels.main(cmd[3:], owner_uid=os.getuid()), 0)
+
+        def check_roles():
+            self.assertTrue(os.path.exists(installed), "unit list was never installed")
+            labels = {line.split()[1] for line in read(installed).splitlines() if not line.startswith("#")}
+            rows = channels.load_all(channels.DEFAULT_DIR, owner_uid=os.getuid())["amateur"]
+            service = channels.services.load_all(channels.services.DEFAULT_DIR, owner_uid=os.getuid())["amateur"]
+            calling = service["receive"]["park_channel"]
+            self.assertTrue(calling in labels, "calling")
+            for role in ("voice", "data"):
+                targets = channels.follow_on(rows, service, calling, role, automatic=False)
+                self.assertTrue(targets and all(r["label"] in labels for r in targets), role)
+
+        with mock.patch.dict(os.environ, HOME=self.home), \
+                mock.patch.object(channels, "DEFAULT_DIR", os.path.join(self.sys, "channels")), \
+                mock.patch.object(channels.services, "DEFAULT_DIR", os.path.join(self.sys, "services")):
+            real_run = ds.run_cmd
+
+            def run(cmd, *args, **kwargs):
+                if cmd[-1] == "draws-install":
+                    return install(cmd)
+                return real_run(cmd, *args, **kwargs)
+
+            with mock.patch.object(ds, "run_cmd", run):
+                for dry in (True, False):
+                    self.assertEqual(ds.deploy(m, self.map_text, "fake", self.manifest, checkouts,
+                                               dry, io.StringIO(), after_copy=setup_tables), 0)
+                    if dry:
+                        self.assertFalse(os.path.exists(installed))
+            check_roles()
+            original = read(installed)
+            os.unlink(installed)
+
+            # T2 and --fresh use the same systemd restart. Execute Har's actual pre-start command.
+            unit = read(os.path.join(REPO, "deploy/units/gale-rx-har.service"))
+            def restart(scope, action, name):
+                if action == "reset-failed":
+                    self.assertEqual((scope, name), ("system", "gale-rx.service"))
+                    return
+                self.assertEqual((scope, action, name), ("system", "restart", "gale-rx.service"))
+                for line in unit.splitlines():
+                    if line.startswith("ExecStartPre="):
+                        install(shlex.split(line.split("=", 1)[1].replace("/home/{{har_user}}/greybeard-ale", self.co)))
+
+            sx = mock.Mock()
+            sx.systemctl.side_effect = restart
+            sx.show.return_value = {"ActiveState": "active"}
+            sx.api.return_value = {"keying": {"controller": "answering"}}
+            fs.restart_controller(sx, 0, lambda line: None)
+            check_roles()
+            self.assertTrue(read(installed) == original)
+
+            # A refused table must never result in a partial replacement.
+            write(os.path.join(self.sys, "channels", "bad.json"), "{}")
+            with mock.patch.object(sys, "stderr", io.StringIO()):
+                self.assertNotEqual(channels.draws_install(os.getuid()), 0)
+            self.assertTrue(read(installed) == original)
 
     def test_deploy_then_verify_is_clean(self):
         out = self.deployed()
@@ -1168,14 +1388,39 @@ class FakeStation(unittest.TestCase):
         self.assertEqual(read(f"{self.sys}/web/index.html"), "<html>b</html>\n")
         self.assertEqual(read(f"{self.sys}/lib/bin/m110"), "modem-b\n")
 
+    def test_fresh_stages_build_tree_and_npm_until_checks_pass(self):
+        self.with_make("mkdir -p dist build node_modules && echo web > dist/index.html && "
+                       "echo core > build/core && echo modem > build/m110 && echo dep > node_modules/dep")
+        text = read(self.map_path)
+        m = ds.parse_map(text, self.home)
+        checkouts = ds.open_checkouts(m)
+        out = io.StringIO()
+
+        def before_copy():
+            self.assertEqual(read(f"{self.co}/build/core"), "core-build-1\n")
+            self.assertFalse(os.path.exists(f"{self.co}/node_modules/dep"))
+
+        with ds.fresh_builds(m, checkouts, False) as builds:
+            rc = ds.deploy(m, text, self.map_path, self.manifest, checkouts, False, out,
+                           builds=builds, before_copy=before_copy)
+        self.assertEqual(rc, 0, out.getvalue())
+        self.assertEqual(read(f"{self.co}/node_modules/dep"), "dep\n")
+        self.assertEqual(read(f"{self.co}/build/core"), "core\n")
+        self.assertEqual(read(f"{self.sys}/web/index.html"), "web\n")
+        rc, diffs, out = self.diffs()
+        self.assertEqual((rc, diffs), (0, []), out)
+
     def test_service_table_check_runs_after_build_and_before_copy(self):
         tables = f"{self.sys}/services"
+        table = f"{tables}/amateur.json"
+        write(table, "accepted\n")
         script = ('#!/bin/sh\n'
-                  f'test "$1" = --check-services && test "$2" = {shlex.quote(tables)} || exit 3\n'
-                  'test -d "$2" || exit 7\n')
+                  'test "$1" = --check-services || exit 3\n'
+                  'test "$(cat "$2/amateur.json")" = accepted || exit 7\n')
         self.with_make(f"printf %s {shlex.quote(script)} > build/core && chmod 755 build/core")
         with open(self.map_path, "a") as map_file:
-            map_file.write(f"check-services co:build/core {tables}\n")
+            map_file.write(f"check-services co:build/core {tables}\n"
+                           f"copy {table} co:plans/table.json {ME}:{MYGROUP} 0644\n")
         rc, out = self.run_main("deploy", "--dry-run")
         self.assertEqual(rc, 0, out)
         self.assertIn("WOULD CHECK service tables", out)
@@ -1185,10 +1430,16 @@ class FakeStation(unittest.TestCase):
         self.assertLess(out.index("BUILT co npm ."), out.index("service table check failed"))
         self.assertFalse(os.path.exists(f"{self.sys}/lib/key.py"))
         self.assertFalse(os.path.exists(self.manifest))
-        os.makedirs(tables)
+        self.assertEqual(read(table), "accepted\n")
+
+        write(f"{self.co}/plans/table.json", "accepted\n")
+        sh("git", "add", "plans/table.json", cwd=self.co)
+        sh("git", "commit", "-q", "-m", "accepted table", cwd=self.co)
+        os.remove(table)
         rc, out = self.run_main("deploy")
         self.assertEqual(rc, 0, out)
-        self.assertIn("CHECKED service tables", out)
+        self.assertLess(out.index("CHECKED service tables"), out.index(f"COPIED {table}"))
+        self.assertEqual(read(table), "accepted\n")
         self.assertTrue(os.path.isfile(f"{self.sys}/lib/key.py"))
 
     def test_dry_run_builds_nothing(self):
@@ -1382,7 +1633,7 @@ class FakeStation(unittest.TestCase):
         sys/pi: what ssh to the Pi does, minus the network."""
         pi = f"{self.sys}/pi"
         env = os.path.join(self.tmp, "upstream.env")
-        write(env, env_text if env_text is not None else 'PIH=rayven@pi.invalid\nPIO=""\n')
+        write(env, env_text if env_text is not None else 'PIH=operator@pi.example.invalid\nPIO=""\n')
         own = f"{ME}:{MYGROUP}"
         write(self.map_path, self.map_text + (
             f"remote pi {env} PIH PIO\n"
@@ -1549,11 +1800,11 @@ class FakeStation(unittest.TestCase):
 
     def test_the_remote_login_is_draws_sends(self):
         env = os.path.join(self.tmp, "upstream.env")
-        write(env, 'PIH=rayven@pi.invalid\nPIO="-i $HOME/.ssh/k -o StrictHostKeyChecking=yes"\n')
+        write(env, 'PIH=operator@pi.example.invalid\nPIO="-i $HOME/.ssh/k -o StrictHostKeyChecking=yes"\n')
         r = ds.Remote("pi", env, "PIH", "PIO")
         self.assertEqual(r.login(), ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
                                      "-i", os.path.expanduser("~/.ssh/k"), "-o", "StrictHostKeyChecking=yes",
-                                     "rayven@pi.invalid"])
+                                     "operator@pi.example.invalid"])
 
     # -- enabled units and tmpfiles
 
@@ -1910,8 +2161,19 @@ class FakeStation(unittest.TestCase):
         self.assertEqual(rc, 0, out.getvalue())
 
     def test_wrapper_parses_the_shipped_maps(self):
+        repo = os.path.join(self.tmp, "shipped")
+        for rel in ("scripts/deploy_station.sh", "tools/deploy_station.py",
+                    "deploy/stations/gangleri.map", "deploy/stations/har.map"):
+            target = os.path.join(repo, rel)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            shutil.copy(os.path.join(REPO, rel), target)
+        wrapper = os.path.join(repo, "scripts", "deploy_station.sh")
+        missing = subprocess.run([wrapper, "--parse", "--host", "gangleri"], capture_output=True, text=True)
+        self.assertEqual(missing.returncode, 2)
+        self.assertIn(ds.CONFIG, missing.stderr)
+        write(os.path.join(repo, ds.CONFIG), json.dumps(CONFIG))
         for st in ("gangleri", "har"):
-            r = subprocess.run([os.path.join(REPO, "scripts", "deploy_station.sh"), "--parse", "--host", st],
+            r = subprocess.run([wrapper, "--parse", "--host", st],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertTrue(r.stdout.strip())
@@ -2059,10 +2321,10 @@ class ShippedRuntime(unittest.TestCase):
     """Gangleri's map pins the round trip's node; Har runs no Playwright, so it has none."""
 
     def test_gangleri_supplies_node_and_har_does_not(self):
-        g = ds.parse_map(read(os.path.join(STATIONS, "gangleri.map")), "/home/mint", "gangleri.map")
+        g = ds.parse_map(ds.load_map(os.path.join(STATIONS, "gangleri.map"), CONFIG), "/home/stationa", "gangleri.map")
         rt = [e for e in g["entries"] if e["kind"] == "runtime"]
         self.assertEqual([(e["name"], e["run"], e["repo"], e["src"]) for e in rt],
-                         [("node", "/home/mint/.local/lib/greybeard-ale/runtimes", "greybeard-ale",
+                         [("node", "/home/stationa/.local/lib/greybeard-ale/runtimes", "greybeard-ale",
                            "deploy/runtimes/node-linux-x64.pin")])
         web = [mk for mk in g["makes"] if mk["recipe"] == "npm"]
         self.assertEqual([mk["args"] for mk in web], [["apps/gale-web"]])
@@ -2070,12 +2332,12 @@ class ShippedRuntime(unittest.TestCase):
         self.assertEqual(web[0]["node"]["packages"], ["@playwright/test", "ws"])
         tracked = subprocess.run(["git", "-C", REPO, "ls-files"], capture_output=True, text=True).stdout.split()
         self.assertIn("deploy/runtimes/node-linux-x64.pin", tracked)
-        h = ds.parse_map(read(os.path.join(STATIONS, "har.map")), "/home/rayven", "har.map")
+        h = ds.parse_map(ds.load_map(os.path.join(STATIONS, "har.map"), CONFIG), "/home/stationb", "har.map")
         self.assertEqual([e for e in h["entries"] if e["kind"] == "runtime"], [])
         self.assertFalse(any(mk.get("node") or mk.get("runtime") for mk in h["makes"]))
 
     def test_the_pinned_node_meets_what_t3_runs(self):
-        g = ds.parse_map(read(os.path.join(STATIONS, "gangleri.map")), "/home/mint", "gangleri.map")
+        g = ds.parse_map(ds.load_map(os.path.join(STATIONS, "gangleri.map"), CONFIG), "/home/stationa", "gangleri.map")
         pin = ds.read_pin(read(PIN_SHIPPED))
         lock = json.loads(read(os.path.join(REPO, "apps", "gale-web", "package-lock.json")))
         nd = next(mk["node"] for mk in g["makes"] if mk.get("node"))
@@ -2091,27 +2353,27 @@ class ShippedRuntime(unittest.TestCase):
     def test_a_stop_leaves_t3_time_for_restore(self):
         # T3's RESTORE after SIGTERM can take about 290 s; the preflight (t2) edits nothing
         def stop(name):
-            mt = re.search(r"(?m)^TimeoutStopSec=(\d+)$", read(os.path.join(REPO, "deploy", "units", name)))
+            mt = re.search(r"(?m)^TimeoutStopSec=(\d+)$", ds.render(read(os.path.join(REPO, "deploy", "units", name)), CONFIG))
             return int(mt.group(1)) if mt else None
         self.assertGreaterEqual(stop("gale-roundtrip.service"), 330)
         self.assertIsNone(stop("gale-roundtrip-preflight.service"))
 
     def test_the_helper_runs_from_stdin_as_ssh_verify_sends_it(self):
         # deploy_station.sh --ssh HOST --verify|--parse: `python3 -I -` with the helper on stdin (T2)
-        b64 = base64.b64encode(read(os.path.join(STATIONS, "gangleri.map")).encode()).decode()
+        b64 = base64.b64encode(ds.load_map(os.path.join(STATIONS, "gangleri.map"), CONFIG).encode()).decode()
         with open(os.path.join(REPO, "tools", "deploy_station.py"), "rb") as fh:
-            r = subprocess.run([sys.executable, "-I", "-", "parse", "--map-b64", b64, "--home", "/home/mint"],
+            r = subprocess.run([sys.executable, "-I", "-", "parse", "--map-b64", b64, "--home", "/home/stationa"],
                                stdin=fh, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("runtime\t/home/mint/.local/lib/greybeard-ale/runtimes\tgreybeard-ale:deploy/runtimes/"
+        self.assertIn("runtime\t/home/stationa/.local/lib/greybeard-ale/runtimes\tgreybeard-ale:deploy/runtimes/"
                       "node-linux-x64.pin", r.stdout)
 
     def test_round_trip_units_run_the_pinned_node(self):
         pin = ds.read_pin(read(PIN_SHIPPED))
-        b = f"/home/mint/.local/lib/greybeard-ale/runtimes/{pin['stem']}/bin"
+        b = f"/home/stationa/.local/lib/greybeard-ale/runtimes/{pin['stem']}/bin"
         for name in ("gale-roundtrip.service", "gale-roundtrip-preflight.service"):
             with self.subTest(unit=name):
-                text = read(os.path.join(REPO, "deploy", "units", name))
+                text = ds.render(read(os.path.join(REPO, "deploy", "units", name)), CONFIG)
                 paths = re.findall(r"(?m)^Environment=PATH=(\S+)$", text)
                 self.assertEqual(paths, [f"{b}:{ds.SYSTEMD_PATH}"])
 
@@ -2408,6 +2670,127 @@ class RuntimeStation(unittest.TestCase):
         self.assertIn("refused on saga, nothing was sent", out)
         self.assertEqual(len(calls), 1)               # the probe only: no deploy ran
         self.assertFalse(os.path.exists(os.path.join(self.home, "rt")))
+
+
+class SagaMainGuard(unittest.TestCase):
+    """Issue #230: every station and munin deploy path refuses, before it changes anything, a greybeard-ale commit
+    that is not an ancestor of saga's main, and says so (tools/fresh_station.py saga-main)."""
+
+    @classmethod
+    def setUpClass(cls):
+        base = os.environ.get("TMPDIR") or os.path.join(REPO, ".tmp")
+        os.makedirs(base, exist_ok=True)
+        config = mock.patch.object(ds, "station_config", return_value=CONFIG)
+        config.start()
+        cls.addClassCleanup(config.stop)
+        cls.tmp = tempfile.mkdtemp(prefix="saga-main.", dir=base)
+        cls.addClassCleanup(shutil.rmtree, cls.tmp, True)
+
+        def git(path, *a):
+            r = subprocess.run(["git", "-C", path, "-c", "user.name=t", "-c", "user.email=t@t.invalid", *a],
+                               capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr
+            return r.stdout.strip()
+        cls.work = os.path.join(cls.tmp, "work")
+        cls.saga = os.path.join(cls.tmp, "saga.git")
+        os.makedirs(cls.work)
+        git(cls.work, "init", "-q", "-b", "main")
+        for n in ("a", "b"):
+            open(os.path.join(cls.work, n), "w").write(n)
+            git(cls.work, "add", n)
+            git(cls.work, "commit", "-q", "-m", n)
+        cls.merged = git(cls.work, "rev-parse", "HEAD")
+        git(cls.work, "checkout", "-q", "-b", "branch")
+        open(os.path.join(cls.work, "c"), "w").write("c")
+        git(cls.work, "add", "c")
+        git(cls.work, "commit", "-q", "-m", "c")
+        cls.branch = git(cls.work, "rev-parse", "HEAD")
+        subprocess.run(["git", "clone", "-q", "--bare", cls.work, cls.saga], check=True)
+        git(cls.saga, "update-ref", "refs/heads/main", cls.merged)  # the branch's commit is in saga, not on main
+        # a ssh that records and fails: a deploy that is not refused would reach for it
+        cls.bin = os.path.join(cls.tmp, "bin")
+        os.makedirs(cls.bin)
+        cls.marker = os.path.join(cls.tmp, "ssh-called")
+        with open(os.path.join(cls.bin, "ssh"), "w") as fh:
+            fh.write(f"#!/bin/sh\necho \"$@\" >> {cls.marker}\nexit 1\n")
+        os.chmod(os.path.join(cls.bin, "ssh"), 0o755)
+
+    def env(self):
+        return dict(os.environ, GALE_SAGA_REPO=self.saga, PATH=self.bin + os.pathsep + os.environ["PATH"])
+
+    def guard(self, ref, saga=None):
+        return fs.saga_main_refusal(self.work, ref, saga or self.saga)
+
+    def test_a_commit_on_saga_main_passes(self):
+        self.assertIsNone(self.guard(self.merged))
+
+    def test_a_branch_commit_saga_has_but_main_has_not_refuses(self):
+        self.assertIn("is not on saga main", self.guard(self.branch))
+
+    def test_a_commit_saga_does_not_have_refuses(self):
+        sha = subprocess.run(["git", "-C", self.work, "-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit-tree",
+                              "-m", "x", "HEAD^{tree}", "-p", "HEAD"], capture_output=True, text=True).stdout.strip()
+        self.assertIn("is not on saga main", self.guard(sha))
+
+    def test_unreadable_saga_main_refuses(self):
+        self.assertIn("cannot be read", self.guard(self.merged, os.path.join(self.tmp, "nowhere.git")))
+
+    def test_the_command_exits_2_and_says_so_for_a_commit_not_on_saga_main(self):
+        r = subprocess.run([sys.executable, "-I", os.path.join(REPO, "tools", "fresh_station.py"), "saga-main"],
+                           capture_output=True, text=True, env=self.env())   # this checkout's HEAD is not in the fake saga
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("REFUSED", r.stderr)
+        self.assertIn("is not on saga main", r.stderr)
+        self.assertIn("nothing was changed", r.stderr)
+
+    def test_every_deploy_script_refuses_this_checkout_s_commit_before_reaching_a_host(self):
+        # this checkout's HEAD is not in the fake saga at all
+        scripts = os.path.join(REPO, "scripts")
+        cases = (("deploy_station.sh", "--ssh", "nohost", "--host", "gangleri"),
+                 ("deploy_gangleri.sh", "--host", "nohost"),
+                 ("deploy_engine.sh", "--host", "nohost"),
+                 ("deploy_recorded_decode.sh", "--host", "nohost", "--bin-from", "fixture", "--store", "fixture:radio"))
+        for c in cases:
+            with self.subTest(script=c[0]):
+                if os.path.exists(self.marker):
+                    os.remove(self.marker)
+                r = subprocess.run(["bash", os.path.join(scripts, c[0]), *c[1:]], capture_output=True, text=True,
+                                   env=self.env(), timeout=120)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("is not on saga main", r.stderr)
+                self.assertFalse(os.path.exists(self.marker), "a host was reached")
+
+    def test_fresh_refuses_before_anything_is_sent(self):
+        old = os.environ.get("GALE_SAGA_REPO")
+        os.environ["GALE_SAGA_REPO"] = self.saga
+        try:
+            out = tempfile.mkdtemp(prefix="fresh.", dir=self.tmp)
+            rc, log = fs.run("gangleri", "/nowhere", False, repo=REPO, out_dir=out)
+            with open(log) as fh:
+                txt = fh.read()
+        finally:
+            if old is None:
+                os.environ.pop("GALE_SAGA_REPO")
+            else:
+                os.environ["GALE_SAGA_REPO"] = old
+        self.assertEqual(rc, 2, txt)
+        self.assertIn("is not on saga main", txt)
+        self.assertIn("nothing was sent or changed", txt)
+
+    def test_a_dry_run_changes_nothing_and_is_not_refused_for_it(self):
+        old = os.environ.get("GALE_SAGA_REPO")
+        os.environ["GALE_SAGA_REPO"] = self.saga
+        try:
+            out = tempfile.mkdtemp(prefix="fresh.", dir=self.tmp)
+            rc, log = fs.run("gangleri", "/nowhere", True, repo=REPO, out_dir=out)   # refused later: no bare files
+            with open(log) as fh:
+                txt = fh.read()
+        finally:
+            if old is None:
+                os.environ.pop("GALE_SAGA_REPO")
+            else:
+                os.environ["GALE_SAGA_REPO"] = old
+        self.assertNotIn("is not on saga main", txt)
 
 
 if __name__ == "__main__":

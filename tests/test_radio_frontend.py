@@ -19,8 +19,10 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -278,6 +280,9 @@ class FakeRigctld:
                         break
                     buf += d
                 self.lines.append(buf)
+                if buf in self.answers:
+                    c.sendall(self.answers[buf])
+                    continue
                 m = self.LINE.match(buf)
                 if not m:
                     self.bad.append(buf)
@@ -298,6 +303,8 @@ import os, sys
 if os.environ.get("FAKE_SSH_FAIL"):
     sys.exit(int(os.environ["FAKE_SSH_FAIL"]))
 remote = sys.argv[-1]
+if "send_raw" in remote and "dump_caps" in remote and "ControlMaster=auto" not in sys.argv:
+    sys.exit(1)
 with open(os.environ["FAKE_SSH_LOG"], "a") as f:
     f.write(remote.split(" -c ", 1)[0] + "\n")
 remote = remote.replace("4532", os.environ["FAKE_RIGCTLD_PORT"]).replace("/run/lock/draws-tx.lock", os.environ["FAKE_LOCK"])
@@ -332,6 +339,62 @@ class UnitRead(unittest.TestCase):
             for n in dirs:
                 os.rmdir(os.path.join(root, n))
         os.rmdir(self.d)
+
+    CAPS = b"+\\dump_caps\n"
+    STATUS = b"\\send_raw 1 0x00:0x00:0x00:0x00:0xF7\n"
+    METER = b"\\send_raw 2 0x00:0x00:0x00:0x00:0xBD\n"
+
+    def meter(self, model=b"FT-857D"):
+        fd = os.open(self.d, os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        self.unit.hold = radio_head.Hold(f"/proc/{os.getpid()}/fd/{fd}/m")
+        self.rig.answers.update({self.CAPS: b"Model name: " + model + b"\nRPRT 0\n",
+                                 self.STATUS: b"0xff \n", self.METER: b"0xa7 0x23 \n"})
+        self.unit.check_tx_meter()
+
+    def test_unit_meter(self):
+        self.assertTrue(self.unit.check_tx_meter())
+        self.assertFalse(self.unit.offers_tx_meter)
+        self.meter(b"FT-817")
+        self.assertFalse(self.unit.offers_tx_meter)
+        with self.assertRaises(Refused):
+            self.unit.read_tx_meter()
+        self.meter(b"FT-897D")
+        self.assertTrue(self.unit.offers_tx_meter)
+        self.assertIsNone(self.unit.read_tx_meter()["alc"])
+        self.rig.answers[self.STATUS] = b"0x04 \n"
+        self.assertEqual(self.unit.read_tx_meter(), dict(ptt_tx=True, po=4, hi_swr=False, pwr=10,
+                                                        alc=7, swr=2, mod=3, hex="04 a723",
+                                                        sample_at=unittest.mock.ANY))
+        self.assertEqual(self.rig.lines, [self.CAPS, self.CAPS, self.STATUS, self.STATUS, self.METER])
+        self.assertFalse(os.path.exists(self.lock))
+        self.rig.answers[self.METER] = b"0xa7 \n"
+        with self.assertRaises(radio_head.CatError):
+            self.unit.read_tx_meter()
+
+    def test_meter_frames_use_the_read_only_allow_list(self):
+        self.meter()
+        for op in (0x08, 0xBC, 0xBE):
+            with unittest.mock.patch.object(radio_drivers, "FRAME_READ_TX_STATUS", bytes([0, 0, 0, 0, op])):
+                with self.assertRaises(Refused):
+                    self.unit.read_tx_meter()
+        self.assertEqual(self.rig.lines, [self.CAPS])
+        self.unit.hold = None
+        self.assertFalse(self.unit.offers_tx_meter)
+
+    def test_unit_feedback(self):
+        self.meter()
+        runner = types.SimpleNamespace(cat=self.unit, cat_stopped=False, conf={"terminal": "a"},
+                                       pdir=self.d, log=unittest.mock.Mock(), host={})
+        loop = gale_rx.AlcFeedback(runner)
+        for reply in (b"0xa7 0x23 \n", b"RPRT -1\n"):
+            loop.begin(1, "110a", {"channel": "N1"})
+            self.rig.answers.update({self.STATUS: b"0x04 \n", self.METER: reply})
+            loop.poll(loop.start + 2)
+            self.rig.answers[self.STATUS] = b"0xff \n"
+            loop.finish(1, dict(exit=0, keyed=True, played_end=time.time() + 2, seconds=4, payload_s=4))
+            self.assertEqual(loop.gains["110a"]["N1"], -2)
+        self.assertEqual(loop.why, "TX meter read failed")
 
     def test_reads_through_rigctld_with_bb_only(self):
         got = self.unit.read_eeprom([0x0068, 0x006A, 0x0078, 0x00BC])

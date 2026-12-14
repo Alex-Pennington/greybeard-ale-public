@@ -30,6 +30,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/time.h>
 #include <unistd.h>
 
@@ -76,6 +77,7 @@ struct Config {
     int udp_port = 3002;
     std::string mode_name = "600S";
     std::string mode_file;
+    std::string activity_feed, radio;
     bool local_tx_mode = false;
     Mode mode = Mode::M600_SHORT;
     std::string tx_out;   // file (may hold %d) or "-" for stdout
@@ -474,7 +476,26 @@ public:
         cv.notify_all();
     }
 
+    // 141B Appendix A, A.5.5.3.5.2: data sent or received. Report progress on
+    // gale-rx's live socket under mu, never waiting for a reader or an answer.
+    Clock::time_point next_activity{};
+    void activity(const char* direction) {
+        if (cfg.activity_feed.empty() || Clock::now() < next_activity) return;
+        next_activity = Clock::now() + std::chrono::seconds(1);
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        std::strcpy(addr.sun_path, cfg.activity_feed.c_str());
+        int fd = ::socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        if (fd < 0) return;
+        if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) == 0) {
+            std::string msg = "{\"radio\":\"" + cfg.radio + "\",\"appa_activity\":\"" + direction + "\"}";
+            ::send(fd, msg.data(), msg.size(), MSG_NOSIGNAL);
+        }
+        ::close(fd);
+    }
+
     void enter_started() {
+        if (!txq.empty() || !in_stream.empty()) activity("tx");
         tx = TxSt::STARTED;
         // A.5.1.2.7.1: half-duplex transmitter master aborts a reception in progress
         if (cfg.duplex == Duplex::HALF_TX_MASTER && rx != RxSt::NO_CARRIER) abort_reception();
@@ -546,6 +567,7 @@ public:
         if (first) have_first = true;
         txq.insert(txq.end(), p.begin() + 14, p.begin() + 14 + n);
         cv.notify_all();
+        if (n && tx == TxSt::STARTED) activity("tx");
         if (last) got_last = true;
         if (got_last && tx == TxSt::STARTED) enter_draining();
         tcp_status();  // A.5.1.1.7: unsolicited when the queues change
@@ -851,6 +873,7 @@ public:
                 udp_error &= uint8_t(~(udp::kErrRxUnderrun | udp::kErrRxOverrun));
                 udp_status(true);
             }
+            if (!cur.data.empty()) activity("rx");
             rx = RxSt::RECEIVING;  // the receive interleaver has filled
             if (deliver_idx == 1) cur.first_sent = Clock::now();
             double per = udp_have_dte && !tcp_established ? double(out_set_bytes * 8) / double(cur.rate) : block_s;
@@ -1011,6 +1034,7 @@ public:
                 udp_tx_overrun();
                 return;
             }
+            if (!user.empty() && tx == TxSt::STARTED) activity("tx");
             in_stream.insert(in_stream.end(), user.begin(), user.end());
             in_next_set++;
             if (last) { udp_transfer_end(true); return; }
@@ -1549,6 +1573,7 @@ bool pace_pcm(std::unique_lock<std::mutex>& lk, const Samples& samples,
         }
         lk.lock();
         if (off != 2 * count || M.tx_generation != generation) return false;
+        M.activity("tx");
         deadline += std::chrono::microseconds(count * 1000000 / 48000);
     }
     if (final)
@@ -2596,6 +2621,7 @@ void rx_reader() {
             "  --socket-mode data-only (default), synchronous or async-standard\n"
             "  --async-data-bits 5|6|7|8, --async-stop-bits 1|2, --async-parity none|even|odd\n"
             "               framing options apply only to async-standard\n"
+            "  --activity-feed SOCKET RADIO   report data activity to gale-rx over its live socket\n"
             "  --tx-out     transmit audio: a WAV file per transmission (%%d in the name numbers them)\n"
             "               or - for raw s16le 48 kHz on stdout\n"
             "  --rx-in      receive audio: WAV (16-bit mono 48 kHz) or raw s16le 48 kHz; - is stdin\n"
@@ -2645,6 +2671,13 @@ int main(int argc, char** argv) {
             async_options = true;
         }
         else if (a == "--local-tx-mode") cfg.local_tx_mode = true;
+        else if (a == "--activity-feed") {
+            cfg.activity_feed = val();
+            cfg.radio = val();
+            if (cfg.activity_feed.size() >= sizeof(sockaddr_un::sun_path) || cfg.radio.empty() ||
+                cfg.radio.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") != std::string::npos)
+                usage("expected --activity-feed SOCKET RADIO");
+        }
         else if (a == "--mode-file") cfg.mode_file = val();
         else if (a == "--tx-out") cfg.tx_out = val();
         else if (a == "--tx-format") cfg.tx_format = val();

@@ -59,7 +59,7 @@ class Source(unittest.TestCase):
     def test_an_unknown_source_is_refused(self):
         r = self.run_scan("--plan", self.plan(2000000, 1600), "--source", "airspy")
         self.assertEqual(r.returncode, 2)
-        self.assertIn("--source is rsp2 or rtlsdr", r.stderr)
+        self.assertIn("--source is rsp2, rtlsdr or cat-audio", r.stderr)
 
     def test_the_rsp2_plan_is_refused_for_the_rtlsdr_before_any_device(self):
         r = self.run_scan("--plan", os.path.join(REPO, "plans", "amateur", "hfn"), "--source", "rtlsdr")

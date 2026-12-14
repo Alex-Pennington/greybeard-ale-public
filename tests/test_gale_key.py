@@ -54,6 +54,7 @@ import gale_key  # noqa: E402
 import radio_mode  # noqa: E402
 import services  # noqa: E402
 sys.path.insert(0, HERE)
+from socket_scratch import socket_scratch  # noqa: E402
 from ft897_fake import band_change, band_stack_model, shifted  # noqa: E402
 
 FREQ = 14_234_560  # FT-897D OM p.65 example: 01 42 34 56 = 14.23456 MHz; outside every 97.221(b) segment
@@ -554,10 +555,14 @@ class Fixture(unittest.TestCase):
         with open(self.guard, "w") as f:
             f.write(GUARD)
         self.guard_log = os.path.join(self.d, "guard.jsonl")
-        self.sock = os.path.join(self.d, "k.sock")
-        self.usock = os.path.join(self.d, "u.sock")
-        self.rx_sock = os.path.join(self.d, "rx.sock")  # the fake controller's control socket
-        self.asock = os.path.join(self.d, "approve.sock")  # the root approver's socket
+        short = socket_scratch(os.path.join(self.d, "approve.sock"))
+        if short:
+            self.addCleanup(short.cleanup)
+        socket_dir = short.name if short else self.d
+        self.sock = os.path.join(socket_dir, "k.sock")
+        self.usock = os.path.join(socket_dir, "u.sock")
+        self.rx_sock = os.path.join(socket_dir, "rx.sock")  # the fake controller's control socket
+        self.asock = os.path.join(socket_dir, "approve.sock")  # the root approver's socket
         self.rx_channel = None  # the channel the test keys: the fake controller reports the radio on it
         self.rx_claim = CLAIM  # the claim the fake controller reports
         self.rx_reply = None  # a reply of the test's own in place of that
@@ -1473,6 +1478,84 @@ class PttPortCheck(unittest.TestCase):
                     gale_key.check_ptt_port(os.path.join(dev, "scu17-ptt"))
 
 
+class ByIdPttPort(unittest.TestCase):
+    """A radio table row names its PTT port by /dev/serial/by-id/ path (ptt_port, issue #169); the SCU-17's fixed
+    name stays the default when it names none."""
+
+    def sysfs(self, d, vendor, product, ifnum, tty="ttyUSB57"):
+        sysfs = os.path.join(d, "sys")
+        usb = os.path.join(sysfs, "devices", "usb1", "1-1")
+        intf = os.path.join(usb, "1-1:1.0")
+        ttyd = os.path.join(intf, tty)
+        os.makedirs(ttyd)
+        for path, v in ((os.path.join(usb, "idVendor"), vendor), (os.path.join(usb, "idProduct"), product),
+                        (os.path.join(intf, "bInterfaceNumber"), ifnum)):
+            with open(path, "w") as f:
+                f.write(v + "\n")
+        os.makedirs(os.path.join(sysfs, "class", "tty"))
+        os.symlink(ttyd, os.path.join(sysfs, "class", "tty", tty))
+        os.symlink(ttyd, os.path.join(ttyd, "device"))
+        byid = os.path.join(d, "by-id") + "/"
+        os.makedirs(byid)
+        link = byid + "usb-FTDI_TESTPTT-if00-port0"
+        os.symlink(f"/dev/{tty}", link)
+        return {"GALE_KEY_SYSFS": sysfs, "GALE_KEY_BYID": byid}, link
+
+    def test_a_by_id_link_is_checked_not_refused_by_name(self):
+        with tempfile.TemporaryDirectory(prefix="gkb.") as d:
+            env, link = self.sysfs(d, "0403", "6001", "00")
+            with unittest.mock.patch.dict(os.environ, env), unittest.mock.patch.object(gale_key, "FAKES", True):
+                # every name and sysfs check holds; the fake guard then refuses the real tty target, as for the SCU-17
+                with self.assertRaisesRegex(gale_key.Refused, "test-fakes"):
+                    gale_key.check_ptt_port(link)
+                for bad in (env["GALE_KEY_BYID"], env["GALE_KEY_BYID"] + "x/y", env["GALE_KEY_BYID"] + "missing"):
+                    with self.assertRaisesRegex(gale_key.Refused, "by-id/ link"):
+                        gale_key.check_ptt_port(bad)
+
+    def test_the_scu17_cat_interface_is_refused_by_id(self):
+        with tempfile.TemporaryDirectory(prefix="gkb.") as d:
+            env, link = self.sysfs(d, "10c4", "ea70", "00")
+            with unittest.mock.patch.dict(os.environ, env), unittest.mock.patch.object(gale_key, "FAKES", True):
+                with self.assertRaisesRegex(gale_key.Refused, "interface 00 is its CAT port"):
+                    gale_key.check_ptt_port(link)
+
+    def test_not_a_usb_tty_refused(self):
+        with tempfile.TemporaryDirectory(prefix="gkb.") as d:
+            env, link = self.sysfs(d, "0403", "6001", "00")
+            os.unlink(link)
+            os.symlink("/dev/ttyS0", link)
+            with unittest.mock.patch.dict(os.environ, env), unittest.mock.patch.object(gale_key, "FAKES", True):
+                with self.assertRaisesRegex(gale_key.Refused, "USB serial tty"):
+                    gale_key.check_ptt_port(link)
+
+    def table(self, d, **cols):
+        with open(os.path.join(REPO, "plans", "radios.json")) as f:
+            t = json.load(f)
+        t["radios"][0].update(cols)
+        p = os.path.join(d, "radios.json")
+        with open(p, "w") as f:
+            json.dump(t, f)
+        os.chmod(p, 0o644)
+        return p
+
+    def test_the_row_names_the_port_and_the_scu17_is_the_default(self):
+        port = "/dev/serial/by-id/usb-FTDI_TESTPTT-if00-port0"
+        with tempfile.TemporaryDirectory(prefix="gkb.") as d:
+            self.assertEqual(gale_key.row_ptt_port(self.table(d, ptt_port=port), os.getuid()), port)
+            self.assertIsNone(gale_key.row_ptt_port(self.table(d), os.getuid()))
+            self.assertIsNone(gale_key.row_ptt_port(os.path.join(d, "none.json"), os.getuid()))
+            p = self.table(d, ptt_port=port)
+            self.assertIsNone(gale_key.row_ptt_port(p, os.getuid() + 1), "a table not owned is not read")
+            conf = os.path.join(d, "gale-key.conf")
+            with open(conf, "w") as f:
+                f.write(f"radio-table = {p}\n")
+            with unittest.mock.patch.object(gale_key, "FAKES", True), \
+                    unittest.mock.patch.dict(os.environ, {"GALE_KEY_TEST_ROOT_UID": str(os.getuid())}):
+                self.assertEqual(gale_key.HostConf(conf).ptt_port, port)
+                self.table(d)
+                self.assertEqual(gale_key.HostConf(conf).ptt_port, gale_key.PTT_PORT)
+
+
 class PortHold(InProcess):
     def test_first_open_raises_both_then_clears_and_holds_b0_hupcl(self):
         log = self.ptt_log()
@@ -2207,6 +2290,14 @@ class LeanSis(InProcess):
     def passed_the_gates(self, rep):
         self.assertIn("ALSA card", rep["reason"], rep)  # past every gate: refused only at the fake card
 
+    def test_local_ale_without_outbox_still_needs_live_emcon_off(self):
+        self.s.hc.outbox = None
+        self.core["emcon"] = True
+        self.assertIn("EMCON", self.h(self.order(final=False))["reason"])
+        self.core = None
+        self.assertIn("EMCON", self.h(self.order(final=False))["reason"])
+        self.assertNotIn("key-up", self.events())
+
     def test_a_tokenless_air_order_from_the_controller_passes(self):
         self.passed_the_gates(self.h(self.order()))
         self.passed_the_gates(self.h(self.order(channel="TEST2B")))
@@ -2446,6 +2537,24 @@ class Standing(InProcess):
         self.passed_grant(self.key())  # standing: not spent by a key
         self.assertEqual(self.s.status()["grants"], [{"service": "auto-svc", "mode": "machine"}])
         self.assertIn("grant", self.events())
+
+    def test_rlsu_busy_reply_is_bound_to_its_own_sha256(self):
+        self.grant("ale", "amateur")
+        other = os.path.join(self.d, "continue.wav")
+        write_wav(other, 0.5, hz=1200.0)
+        target = time.time() + 0.92
+        schedule = dict(frame="7", target=target, latest=target + 0.092,
+                        alt=dict(wav=other, wav_sha256=wav_sha(other)))
+        for changed in (False, True):
+            if changed:
+                write_wav(other, 0.5, hz=1500.0)
+            stop = [(None, 0.5, -6, False), gale_key.Refused("alternative passed")]
+            with unittest.mock.patch.object(gale_key, "check_card", return_value="fake"), \
+                    unittest.mock.patch.object(self.s, "audio", side_effect=stop):
+                rep = self.key("ale", service="amateur", channel="TEST1A", rlsu_reply=schedule,
+                               ale_answer={"to": CALL, "peer": "QQ9BBB2"})
+            self.assertFalse(rep["keyed"])
+            self.assertIn("alternative WAV" if changed else "alternative passed", rep["reason"])
 
     def test_an_ale_answer_keys_under_the_ale_grant_in_the_automatic_segments_only(self):
         """The called station's ALE answer (Alex, 2026-11-30, option A): control automatic under the
@@ -3498,6 +3607,34 @@ class Service(Fixture):
         self.assertEqual(list(r["t_ms"])[-1], "controller", r)
         self.assertGreaterEqual(r["t_ms"]["controller"], gale_key.RX_TIMEOUT_S * 1000.0 * 0.9, r)
         self.assertNotIn("watchdog", r["t_ms"])
+
+    def test_t1_payload_gain_at_the_player(self):
+        import numpy as np
+        from rt_stand import AIR_APLAY
+
+        with open(self.aplay, "w") as f:
+            f.write(AIR_APLAY)
+        spool = os.path.join(self.d, "air")
+        os.mkdir(spool)
+        self.enable_air()
+        capture = os.path.join(self.d, "played-sis.wav")
+        self.start(RT_AIR_SPOOL=spool, RT_PLAYED_SIS=capture)
+        self.rx_channel = "TEST1A"
+        self.wav = os.path.join(self.d, "sis-test.wav")
+        write_wav(self.wav, 0.5, amp=16422)  # gale-tx's -6 dBFS
+        order = self.sis_order(gain_db=-4)
+        rep = gale_key.ask(self.sock, order, 60)
+        self.assertEqual(rep["exit"], 0, rep)
+        self.assertEqual(wav_sha(self.wav), order["wav_sha256"])
+        self.assertEqual(wav_sha(capture), wav_sha(os.path.join(spool, os.listdir(spool)[0])))
+        rate, played = gale_key.load_wav(capture)
+        self.assertEqual(rate, 48000)
+        self.assertEqual(rep["payload_s"], 0.5)
+        self.assertAlmostEqual(gale_key.peak_dbfs(played), -10, delta=0.05)
+        original = gale_key.to_out_rate(*gale_key.load_wav(self.wav))
+        np.testing.assert_array_equal(played[:len(original)], np.rint(original * 10 ** (-4 / 20)))
+        for bad in (1, True, "0", -100):
+            self.assertEqual(gale_key.ask(self.sock, self.sis_order(gain_db=bad), 60)["exit"], gale_key.EXIT_REFUSED)
 
     def test_the_keyed_copy_is_written_in_keyed_dir_and_removed(self):
         """Outgoing audio in RAM (issue #98): the 48 kHz copy the player plays is written in keyed-dir (on the stations

@@ -289,9 +289,10 @@ function apiRef(n: ts.Node): boolean {
   return false;
 }
 
-/** A guard over a program: the checker, made on first need, and which files it guards. */
+/** A guard over a program: its shared types and which files it guards. */
 export interface GuardProgram {
   program: ts.Program;
+  types?: { api: ts.Type | null; ctx: ts.Type | null };
   /** Is this file (absolute path) one the guard checks? Only a function declared in one may take api. */
   guarded: (absFile: string) => boolean;
 }
@@ -709,10 +710,10 @@ export function checkSourceFile(g: GuardProgram, sf: ts.SourceFile, file: string
   const out: Violation[] = [];
   const at = (n: ts.Node, what: string) => out.push({ file, line: sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1, what });
   const owner = ownsFile(file, CONTEXT_OWNERS);
-  const apiType = owner ? null : apiTypeOf(g);
+  const apiType = owner ? null : g.types ? g.types.api : apiTypeOf(g);
 
   const ctxOwner = ownsFile(file, FRAME_CTX_OWNERS);
-  const ctxType = ctxOwner ? null : ctxTypeOf(g);
+  const ctxType = ctxOwner ? null : g.types ? g.types.ctx : ctxTypeOf(g);
 
   const visit = (node: ts.Node) => {
     // N1: ask() comes only from the frame context. A call to ask must be the frame's own.
@@ -933,12 +934,14 @@ export function checkSourceFile(g: GuardProgram, sf: ts.SourceFile, file: string
       !(ts.isImportSpecifier(node.parent) && node.parent.propertyName === node)) {
       at(node, `${node.text} declared here: the guard reads it as the global, so no file it checks may bind the name`);
     }
+    // The context and API checks often ask for the same expression type.
+    let nodeType: ts.Type | undefined;
     // N1: the frame context is read by name only (W2 review: ctx['a'+'pi'], Object.values(useFrame()), Reflect.get(ctx, ...)).
     if (!ctxOwner) {
       const isCtx = isUseFrameCall(g, node) || (ctxType !== null && (
         (ts.isIdentifier(node) && !isNameOnly(node) && !inType(node)) || ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) || ts.isCallExpression(node) || ts.isAwaitExpression(node)
       ) && !(ts.isIdentifier(node) && ts.isParameter(node.parent)) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) &&
-        isCtxType(checkerOf(g.program).getTypeAtLocation(node), ctxType));
+        isCtxType(nodeType = checkerOf(g.program).getTypeAtLocation(node), ctxType));
       if (isCtx) {
         const why = ctxUseProblem(g, node);
         if (why) at(node, why);
@@ -985,7 +988,7 @@ export function checkSourceFile(g: GuardProgram, sf: ts.SourceFile, file: string
       ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isConditionalExpression(node) || ts.isBinaryExpression(node) || ts.isAwaitExpression(node)
     ) && !(ts.isIdentifier(node) && ts.isParameter(node.parent))) {
       const isCallee = node.parent && (ts.isCallExpression(node.parent) || ts.isNewExpression(node.parent)) && node.parent.expression === node;
-      if (!isCallee && isApiType(checkerOf(g.program).getTypeAtLocation(node), apiType)) {
+      if (!isCallee && isApiType(nodeType ?? checkerOf(g.program).getTypeAtLocation(node), apiType)) {
         at(node, 'this holds api under a form the check cannot follow: use api.name(...)');
       }
     }
@@ -1122,7 +1125,9 @@ export function guardedPath(abs: string): boolean {
 export function guardProgram(files: readonly string[]): GuardProgram {
   const options = appOptions();
   const program = ts.createProgram({ rootNames: files.map((f) => resolve(f)), options, host: host(options, new Map()) });
-  return { program, guarded: guardedPath };
+  // Bind the shared checker and resolve both exports once, before the first file's test.
+  const g = { program, guarded: guardedPath };
+  return { ...g, types: { api: apiTypeOf(g), ctx: ctxTypeOf(g) } };
 }
 
 /**

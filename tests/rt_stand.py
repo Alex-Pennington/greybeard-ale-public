@@ -51,6 +51,7 @@ sys.path.insert(0, HERE)
 
 import appa_tx  # noqa: E402
 import gale_key  # noqa: E402
+from socket_scratch import socket_scratch  # noqa: E402
 from test_slot import active_rt_units as active_units  # noqa: E402
 from test_gale_key import GUARD as KEY_GUARD  # noqa: E402
 from test_gale_rx import FAKE_ARECORD, GUARD as RX_GUARD, FakeFT897, ask_unix, write  # noqa: E402
@@ -73,7 +74,6 @@ RADIO = "ft897d"           # plans/radios.json's name for the FT-897D
 KEY_PER_HOUR = "off"
 UNIT_PREFIX = "gale-rt-"
 UNIT_MAX_S = 3600          # a unit outlives a killed runner by at most this
-UNIX_PATH_MAX = 107
 
 # The two stations: made-up calls, their ports and their receive streams. A station has a call (--station: the
 # frame's name, its message ids) and an address in each service it works: a service whose table names an identity
@@ -102,12 +102,23 @@ HEAD_RADIO = "draws857"    # plans/radios-har.json's name for the 857Draws unit
 # case's own time (Alex, 2026-12-01: a link ends only on Twa, the end key or the peer's TWAS): the message on the link
 # keeps it up well past 30 s, which the old bound (a release 10 s before hold_s, and hold_s itself) would have cut.
 CLAIM_MAX_S = 30
+# B sends to A. C hears A's multicast just as B does, but has its own
+# decoder, controller, identity, core and inbox. No air sender runs for C.
+RELAY_DEST = {
+    "key": "c", "call": "QQ9CCC3", "services": SERVICES,
+    "identity": {SERVICE: "QQ9CCC3", SECOND: "QQMCC3", THIRD: "QQRCC3"},
+    "api": 4112, "web": 4103, "group": STATIONS[1]["group"], "rtp": STATIONS[1]["rtp"],
+    "modem": 3360, "ale": 4801, "s5066": 4803, "s5066rec": 4804, "chan": 4807, "node": 0x0000103,
+}
 # Every port the stand uses, for the lock's doc and the busy check (RTCP is rtp + 1; m110_lan modem..+2;
 # ale: ale-link's control port, under each station's controller).
-PORTS = sorted({p for s in STATIONS for p in (s["api"], s["web"], s["rtp"], s["rtp"] + 1,
-                                              s["modem"], s["modem"] + 1, s["modem"] + 2, s["ale"],
-                                              s["s5066"], s["s5066rec"], s["chan"])})
-THIRD_NODE = 0x0000103     # a third station's node address, made up: the stand's frames from it get no key
+def station_ports(s):
+    return {s["api"], s["web"], s["rtp"], s["rtp"] + 1, s["modem"], s["modem"] + 1,
+            s["modem"] + 2, s["ale"], s["s5066"], s["s5066rec"], s["chan"]}
+
+
+PORTS = sorted(set().union(*(station_ports(s) for s in STATIONS)))
+THIRD_NODE = RELAY_DEST["node"]  # outside the pair linked in the ARQ case
 # The stand's 5066 node (tools/arq_ctl.py NODE_DEFAULTS, shortened for the stand's air): segments of 64 bytes, so the
 # round trip's message is at least 3 data frames; no idle break of the node's own, as on the stations (link_idle_ms 0:
 # the ALE link owns the physical link's life, issue #90), so the receipt rides the 5066 link the caller's node made.
@@ -151,6 +162,8 @@ try:
         dial = ""
     tmp = os.path.join(spool, ".%d.wav" % n)
     shutil.copyfile(wav, tmp)
+    if "RT_PLAYED_SIS" in os.environ and "-sis-" in os.path.basename(wav):
+        shutil.copyfile(wav, os.environ["RT_PLAYED_SIS"])
     os.replace(tmp, os.path.join(spool, "%d%s.wav" % (n, dial if dial[1:].isdigit() else "")))
 except Exception as e:
     log({"error": repr(e)})
@@ -417,7 +430,7 @@ class Units:
     @defer_interrupts()
     def restart(self, kind):
         r = subprocess.run(["systemctl", "--user", "try-restart", self.name(kind)], capture_output=True, text=True,
-                           timeout=120)
+                           timeout=60)
         if r.returncode != 0:
             raise StandError(f"try-restart {self.name(kind)}: {(r.stderr or r.stdout).strip()}")
 
@@ -456,7 +469,7 @@ class Line:
     """One held connection to a core's line API: a y dialog (standing_prepare, step_prepare, ale_call_prepare) is
     confirmed only on the connection that prepared it (the core's docs/api.md)."""
 
-    def __init__(self, port, timeout=200):
+    def __init__(self, port, timeout=60):
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=timeout)
         self.buf = b""
 
@@ -508,14 +521,18 @@ class Station:
         self.m110_lan = os.path.join(modem_bin, "m110_lan")
         self.ale_link = os.path.join(modem_bin, "ale-link")
         self.s5066_node = os.path.join(modem_bin, "s5066-node")
-        self.ctl_sock, self.key_sock = self.p("run", "control.sock"), self.p("gk", "key.sock")
-        self.live_sock = self.p("run", "live.sock")
+        # Keep the stand's data and programs under its root even when sun_path is too short.
+        self.run_dir, self.key_dir = self.p("run"), self.p("gk")
+        longest = max(spec["services"], key=len)
+        self.socket_dir = socket_scratch(self.p("run", f"sis-{longest}.sock"))
+        if self.socket_dir:
+            self.run_dir = self.key_dir = self.socket_dir.name
+        self.ctl_sock = os.path.join(self.run_dir, "control.sock")
+        self.key_sock = os.path.join(self.key_dir, "key.sock")
+        self.live_sock = os.path.join(self.run_dir, "live.sock")
         # gale-rx's SIS socket for each service the station works (one per transmitting table), beside its control socket
-        self.sis_socks = {sv: self.p("run", f"sis-{sv}.sock") for sv in spec["services"]}
+        self.sis_socks = {sv: os.path.join(self.run_dir, f"sis-{sv}.sock") for sv in spec["services"]}
         self.sis_sock = self.sis_socks[SERVICE]
-        for x in (self.ctl_sock, self.key_sock, self.live_sock, *self.sis_socks.values(), self.p("gk", "unkey.sock")):
-            if len(x) > UNIX_PATH_MAX:
-                raise StandError(f"{x}: too long for a Unix socket; give the stand a shorter directory")
         self.radio = None
         # Both Stage 6 peers use the real gated keyer. The usual radio-head
         # fixture substitutes a draws-send shell program for the hardware walk.
@@ -614,9 +631,9 @@ class Station:
         write(p("gk/gale-key.conf"), "".join(f"{k} = {v}\n" for k, v in {
             "ptt-port": p("gk/ptt.fake"), "ptt-line": "rts", "cat-ptt": "off", "audio-card": "FAKECARD",
             "max-key-s": "30", "key-per-hour": KEY_PER_HOUR, "station-dir": p("st"), "state-dir": p("gk/state"), "socket": self.key_sock,
-            "unkey-socket": p("gk/unkey.sock"), "channel-plan": self.plan, "outbox": p("spool"),
+            "unkey-socket": os.path.join(self.key_dir, "unkey.sock"), "channel-plan": self.plan, "outbox": p("spool"),
             "core-api": f"127.0.0.1:{self.s['api']}", "rx-socket": self.ctl_sock,
-            "controller-unit": self.units.name(self.kind("rx")), "approver-socket": p("gk/approve.sock")}.items()), 0o644)
+            "controller-unit": self.units.name(self.kind("rx")), "approver-socket": os.path.join(self.key_dir, "approve.sock")}.items()), 0o644)
         pathlib.Path(p("gk/ptt.fake")).touch()
         head = {"draws-upstream-env": p("pi/upstream.env"), "draws-send": p("bin/draws-send"),
                 "draws-ssh-hold": "yes", "frontend-set": "no"} if self.head else {"cat-port": self.radio.path, "cat-baud": "4800"}
@@ -638,7 +655,7 @@ class Station:
             "gale-key-socket": self.key_sock, "services-dir": p("etc/services"), "radio-table": p("etc/radios.json"),
             "control-socket": self.ctl_sock, "live-socket": self.live_sock,
             # Inside the stand, never the host's: no scanner here; the channel table of record above.
-            "scanner-socket": p("run/ale-scan.sock"), "channels-dir": p("etc/channels"),
+            "scanner-socket": os.path.join(self.run_dir, "ale-scan.sock"), "channels-dir": p("etc/channels"),
             "core-unit": self.units.name(self.kind("core")), "core-port": str(self.s["api"]),
             # ALE link control (docs/station-controller.md): ale-link under this controller, hearing
             # the station's own receive stream (the far station's air), as live-110a does.
@@ -683,8 +700,8 @@ class Station:
         # The launcher's arguments (tests/test_rehearse_sis.py core_argv), and the web this tree built.
         self.core_argv = [self.core_bin, "--db-dir", p("db"), "--captures", p("caps"), "--outbox", p("db/outbox"),
                           "--api-port", str(self.s["api"]), "--web-port", str(self.s["web"]), "--web-root", self.web_root,
-                          "--link-socket", p("run/scan.sock"), "--link", "controller",
-                          "--controller-socket", self.ctl_sock, "--controller-sis-dir", p("run"),
+                          "--link-socket", os.path.join(self.run_dir, "scan.sock"), "--link", "controller",
+                          "--controller-socket", self.ctl_sock, "--controller-sis-dir", self.run_dir,
                           *([] if self.s.get("first_start") else ["--station", self.call]),
                           "--services-dir", p("etc/services"), "--services-unlocked",
                           "--radio-table", p("etc/radios.json"), "--modem-rx-fallback", p("priv/modem-rx"),
@@ -769,7 +786,7 @@ class Station:
         return "".join(f"\n-- {self.k} {k}.log --\n{tail(os.path.join(self.units.logdir, f'{self.kind(k)}.log'))}"
                        for k in ("rx", "key", "core", "live", "air"))
 
-    def wait(self, cond, what, timeout=90):
+    def wait(self, cond, what, timeout=60):
         end = time.monotonic() + timeout
         last = None
         while time.monotonic() < end:
@@ -851,6 +868,8 @@ class Station:
         if self.radio:
             self.radio.close()
             self.radio = None
+        if self.socket_dir:
+            self.socket_dir.cleanup()
 
 
 def front_end_image():
@@ -866,14 +885,15 @@ def front_end_image():
 
 
 class Stand:
-    """The two stations, brought up in the installer's order, each as the kiosk sets it up."""
+    """The pair and optional relay destination, brought up in the installer's order, each as the kiosk sets it up."""
 
     def __init__(self, core_bin, modem_bin, web_root, root=None, tag=None, out=print, self_copy=False, arq_audio=False, rlsu_modems=None,
-                 aqc=False, lqa=False, groundzero=False):
+                 aqc=False, lqa=False, groundzero=False, relay=False):
         """groundzero: the Ground Zero stand (issue #125): each call is its address in SECOND, whose table has encryption on.
         aqc: the AQC stand (AQC_CALLS, the follow-on net in the tables): B works the service with AQC from its start,
         A without it until Station.set_aqc, so A's first call to B is a baseline 2G call."""
         self.out = out
+        self.check_gain = False
         self.specs = aqc_stations() if aqc else groundzero_stations() if groundzero else STATIONS
         self.arq_audio = arq_audio
         base = os.environ.get("TMPDIR") or os.path.join(REPO, ".t")
@@ -904,21 +924,31 @@ class Stand:
                            aqc=False if aqc else None, encrypt_second=groundzero, lqa=lqa),
                    Station(b, self.root, b if self_copy else a, core_bin, modem_bin, web_root, self.units, arq_audio, rlsu_modems,
                            aqc=True if aqc else None, encrypt_second=groundzero, lqa=lqa)]
+        self.receiver = Station(RELAY_DEST, self.root, a, core_bin, modem_bin, web_root, self.units,
+                                arq_audio=True) if relay else None
         self.noise_file = os.path.join(self.root, AIR_NOISE)
 
     @property
     def calls(self):
         return [x.call for x in self.st]
 
+    def participants(self):
+        return [*self.st, self.receiver] if self.receiver else self.st
+
     def up(self):
         if not systemd_user_ok():
             raise StandError("no user systemd manager answers: the stand gives each program a unit of its own")
         ports = PORTS + ([x.appa_port + offset for x in self.st for offset in range(3)] if self.arq_audio else [])
+        if self.receiver:
+            ports += sorted(station_ports(self.receiver.s) - set(PORTS))
         busy = [p for p in ports if not _port_free(p)]
         if busy:
             raise StandError(f"port(s) {busy} already in use: run t1 under the t1 ports lock, with nothing else on them")
-        for x in self.st:
+        for x in self.participants():
             x.build()
+            if self.check_gain and x is self.st[0]:
+                write(x.p("priv/alc-rt-a.json"), json.dumps({"110a": -4}))
+                x.env["RT_PLAYED_SIS"] = x.p("played-sis.wav")
             r = subprocess.run(x.rx_argv + ["refresh-schedule"], env=dict(os.environ, **x.env), capture_output=True,
                                text=True, timeout=60)
             if r.returncode != 0:
@@ -928,7 +958,7 @@ class Stand:
         if not self.arq_audio:
             self.units.start("s5066-channel", [self.channel, "--a", f"127.0.0.1:{a['chan']}", "--b",
                                                f"127.0.0.1:{b['chan']}", *CHANNEL_ARGS], self.root)
-        for x in self.st:
+        for x in self.participants():
             for prog in x.progs:
                 x.start(prog)
             if x.s.get("first_start"):
@@ -955,13 +985,14 @@ class Stand:
             for prog in x.progs:
                 self.units.restart(x.kind(prog))
                 x.ready(prog)
-            x.seed_markers()
-            if self.arq_audio:
+            if x is not self.receiver:
+                x.seed_markers()
+            if self.arq_audio and x is not self.receiver:
                 x.start("appa")
             x.start("live")
         for x in self.st:
             x.start("air")
-        for x in self.st:
+        for x in self.participants():
             for sv in x.s["services"]:  # each service's send channel (its park) and its SIS socket served to the core
                 x.wait(lambda x=x, sv=sv: x.ctl({"cmd": "status"})["send_channel"].get(sv) == park_channel(sv),
                        f"the {sv} send channel")
@@ -973,7 +1004,7 @@ class Stand:
         for x in self.st:
             x.wait(lambda x=x: (x.ctl({"cmd": "status"}).get("arq") or {}).get("ready")
                    and x.ctl({"cmd": "status"})["arq"]["air"]["ready"], "the 5066 node under the controller, on its air")
-        for x in self.st:
+        for x in self.participants():
             # The far station's air reaches this station's live decoder: multicast loops back on this host.
             x.wait(lambda x=x: x.live_status().get("received", 0) > 0,
                    f"RTP from the air on {x.s['group']}:{x.s['rtp']} (multicast on this host, TTL 0)", timeout=30)
@@ -1002,7 +1033,7 @@ class Stand:
     def close(self):
         """Every unit stopped, the fake radios closed. Never raises; safe to call twice."""
         self.units.stop_all()
-        for x in self.st:
+        for x in self.participants():
             x.close()
 
     def remove(self):

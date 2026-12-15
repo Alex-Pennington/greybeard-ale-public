@@ -5,7 +5,7 @@
 [Unit]
 Description=live 110A decoder on the 857Draws unit's RTP stream (greybeard-ale docs/live-110a.md)
 After=network-online.target gale-rx.service draws-rtprecv.service
-Wants=network-online.target
+Wants=network-online.target gale-live-110d.service
 
 [Service]
 Type=simple
@@ -17,7 +17,7 @@ UMask=0077
 Environment=HOME=/home/rayven
 Environment=GALE_APPC_RX=/home/rayven/greybeard-ale/build/rx-bin/appc_rx
 ExecStartPre=/usr/bin/mkdir -p /home/rayven/greybeard-ale/local/live-110a/draws857
-ExecStart=/usr/bin/python3 -I /home/rayven/greybeard-ale/tools/live_110a.py run \
+ExecStart=/usr/bin/python3 -I /home/rayven/greybeard-ale/tools/live_110a.py run --no-110d \
   --modem /home/rayven/greybeard-ale/build/rx-bin/m110_lan \
   --out-dir /home/rayven/greybeard-ale/local/live-110a/draws857 \
   --iface eno1 --status /run/gale-live-110a/status.json \

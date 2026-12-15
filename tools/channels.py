@@ -10,6 +10,7 @@
   python3 -I tools/channels.py names-plan --out PATH [dir]
                                                        the core's naming file: one chan line per USB
                                                        row, mode 0600 (a written departure, below)
+  python3 -I tools/channels.py draws-install          refresh the unit from installed tables
   python3 -I tools/channels.py draws-list --out PATH|- [--services DIR] [dir]
                                                        the 857Draws unit's authorised channel list,
                                                        for draws-chanload (below), mode 0600 or stdout
@@ -23,9 +24,10 @@ draws-list makes the list draws-setfreq on the 857Draws unit takes a frequency f
 (the core repository's stations/draws-pi, README "The authorised channel list"): one "HZ LABEL
 SERVICE" line for every row that is a USB channel of a service with a table, whose passband
 that service's table allows a data key on (services.key_refusal, gale-key's own check), on a
-10 Hz step (the radio's), with a label with no space. Nothing else is on it, so the Pi refuses
-everything else. Only counts are printed, never a frequency. Put it on the Pi with
-  python3 -I tools/channels.py draws-list --out - | draws-chanload -
+10 Hz step (the radio's). Also include eligible ALE follow-on targets, using their role's
+service policy and wire sideband. All labels must fit one field. The list permits tuning only.
+Only counts are printed, never a frequency. Put it on the Pi with
+  python3 -I tools/channels.py draws-install
 
 One file per service, <service>.json, in the directory given, else $GREYBEARD_CHANNELS_DIR, else
 /etc/greybeard-ale/channels. The files together are one table: label, frequency, mode and service
@@ -37,7 +39,8 @@ values. No service's name is in this code.
   {"version": 1, "service": "S", "channels": [{"label": "L", "dial_hz": N, "mode": "USB"}, ...]}
 
 A row may also carry "use" (what it is for, never a frequency) and "ant_rx"/"ant_tx" (the tuner
-ports, 1 or 2). An ALE follow-on row declares both "ale_net" and "ale_role".
+ports, 1 or 2). Optional booleans "ale_2g" and "ale_3g" allow link establishment (default true).
+An ALE follow-on row declares both "ale_net" and "ale_role".
 """
 import json
 import os
@@ -54,7 +57,7 @@ VERSION = 1
 LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.+-]{0,31}$")
 MODES = ("USB", "LSB", "AM", "FM", "CW")
 ROW_KEYS = ("label", "dial_hz", "mode")
-OPTIONAL_KEYS = ("use", "ant_rx", "ant_tx", "ale_net", "ale_role")
+OPTIONAL_KEYS = ("use", "ant_rx", "ant_tx", "ale_net", "ale_role", "ale_2g", "ale_3g")
 ALE_NET_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
 ALE_ROLES = ("calling", "voice", "data")
 ALE_DIAL_UNIT_HZ = 100  # MIL-STD-188-141B Appendix A Figure A-61
@@ -100,6 +103,9 @@ def _check(obj, stem):
         for k in ("ant_rx", "ant_tx"):
             if k in r and (isinstance(r[k], bool) or r[k] not in (1, 2)):
                 raise Refused("%s (%s): %s must be 1 or 2" % (where, r["label"], k))
+        for flag in ("ale_2g", "ale_3g"):
+            if flag in r and type(r[flag]) is not bool:
+                raise Refused(f"{where}: {flag} must be true or false")
         if "ale_net" in r or "ale_role" in r:
             net, role = r.get("ale_net"), r.get("ale_role")
             if not isinstance(net, str) or not ALE_NET_RE.fullmatch(net) or role not in ALE_ROLES:
@@ -246,10 +252,17 @@ def draws_list(tables, service_tables):
                    "(tools/channels.py draws-list); never edit it on the Pi"], 0
     for s in sorted(tables):
         table = service_tables.get(s)
+        # Manual eligibility covers outgoing targets and includes the stricter automatic
+        # data subset. The controller still checks grants and the incoming wire offer.
+        targets = {target["label"]
+                   for calling in tables[s] if table and calling.get("ale_role") == "calling"
+                   for role in ("data", "voice")
+                   for target in follow_on(tables[s], table, calling["label"], role, automatic=False)}
         for r in tables[s]:
-            if (r["mode"] != "USB" or table is None or r["dial_hz"] % 10
-                    or any(c.isspace() for c in r["label"])
-                    or services.key_refusal(table, r["dial_hz"], data=True) is not None):
+            ordinary = (table is not None and r["mode"] == "USB"
+                        and services.key_refusal(table, r["dial_hz"], data=True) is None)
+            if (r["dial_hz"] % 10 or any(c.isspace() for c in r["label"])
+                    or (not ordinary and r["label"] not in targets)):
                 left += 1
                 continue
             lines.append("%d %s %s" % (r["dial_hz"], r["label"], s))
@@ -276,6 +289,30 @@ def write_private(path, text):
         raise
 
 
+def draws_install(owner_uid=0):
+    """Refresh the Pi only from complete, trusted station tables. Keep loader output private."""
+    import subprocess
+    tables = load_all(DEFAULT_DIR, owner_uid=owner_uid)
+    st = services.load_all(services.DEFAULT_DIR, owner_uid=owner_uid, quiet=True)
+    if refused() or services.refused() or tables.keys() - st.keys():
+        print("refused: incomplete channel or service tables", file=sys.stderr)
+        return 1
+    text, n, _ = draws_list(tables, st)
+    if not n:
+        print("refused: no authorised channels", file=sys.stderr)
+        return 1
+    try:
+        result = subprocess.run([os.path.expanduser("~/.local/bin/draws-chanload"), "-"],
+                                input=text.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                timeout=30)
+        if result.returncode == 0:
+            return 0
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    print("draws-chanload failed to install the authorised channel list", file=sys.stderr)
+    return 1
+
+
 def main(argv=None, owner_uid=0, out=None):
     import argparse
     out = out or sys.stdout
@@ -294,7 +331,10 @@ def main(argv=None, owner_uid=0, out=None):
     p.add_argument("--out", required=True)
     p.add_argument("--services")
     p.add_argument("dir", nargs="?")
+    sub.add_parser("draws-install")
     a = ap.parse_args(argv)
+    if a.command == "draws-install":
+        return draws_install(owner_uid)
     if a.command == "draws-list":
         tables = load_all(a.dir, owner_uid=owner_uid)
         st = services.load_all(a.services, owner_uid=owner_uid, quiet=True)

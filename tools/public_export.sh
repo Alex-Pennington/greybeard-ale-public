@@ -78,7 +78,7 @@ COMMON=$(cd "$REPO" && cd "$(git rev-parse --git-common-dir)" && pwd)
 COMMIT=$(git -C "$REPO" rev-parse --verify --quiet "$REF^{commit}") || die "$REF is not a commit in $REPO"
 
 # ---- 1. the allow-list ----------------------------------------------------------------------
-FORBIDDEN=(sources third_party/melpe .gitmodules)
+FORBIDDEN=(station_private sources third_party/melpe .gitmodules)
 
 forbidden() {
   local entry

@@ -49,7 +49,6 @@ anything was asked, 3 driver error. It asks nothing (ROADMAP 4.1 rule 13), and p
 import argparse
 import datetime
 import os
-import signal
 import subprocess
 import sys
 import time
@@ -494,17 +493,6 @@ class StationScan:
         return test_service.station_op(self.station, op, local=getattr(self.io, "local", False), **extra)
 
 
-def stop_on_signal():
-    """TERM, HUP and INT end the run through its restores: the first raises KeyboardInterrupt (the finally blocks take
-    the test service out), and every later one is ignored, as are they in the restore's own ssh children."""
-    def first(signum, frame):
-        for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-            signal.signal(s, signal.SIG_IGN)
-        raise KeyboardInterrupt(f"signal {signum}")
-    for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-        signal.signal(s, first)
-
-
 def main(argv=None):
     import agent_walk as aw
     import fresh_station
@@ -524,7 +512,6 @@ def main(argv=None):
     utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     base = os.path.join(REPO, "local", "scan-services-leg", utc)
     os.makedirs(base, exist_ok=True)
-    stop_on_signal()
     ios, rc = {}, 3
     title = CLEANUP_TITLE if a.cleanup else STEP_TITLE
     try:
@@ -564,4 +551,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    import leg_stop
+    leg_stop.install()
     sys.exit(main())

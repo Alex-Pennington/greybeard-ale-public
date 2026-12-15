@@ -466,6 +466,11 @@
     "key": "F2",
     "label": "New message"
    },
+   "emcon": {
+    "help": "Turn on radio silence (EMCON) now. Press again and confirm with y to turn it off.",
+    "key": "F11",
+    "label": "EMCON"
+   },
    "guide": {
     "help": "The guide page for this screen.",
     "key": "F1",
@@ -500,11 +505,6 @@
     "help": "Needs action (PENDING).",
     "key": "F4",
     "label": "Needs action"
-   },
-   "resends": {
-    "help": "Parts asked for again (RESENDS).",
-    "key": "F11",
-    "label": "Resends"
    },
    "routes": {
     "help": "Pass traffic on (ROUTING).",
@@ -1987,7 +1987,6 @@
     "key": "d"
    },
    "RESENDS": {
-    "fkey": "F11",
     "key": "e"
    },
    "RX-LOG": {

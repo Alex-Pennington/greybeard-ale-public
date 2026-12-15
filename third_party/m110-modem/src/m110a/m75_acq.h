@@ -33,6 +33,7 @@
 #define M110A_M75_ACQ_H
 
 #include "common/types.h"
+#include "m110a/m75_parallel.h"
 #include "dsp/fir_filter.h"
 #include "m110a/brain_preamble.h"
 #include "m110a/mode_config.h"
@@ -92,12 +93,21 @@ inline std::array<int, 15> frame_symbols(int mi, int countdown) {
 
 }  // namespace detail
 
+// Best coarse candidate for one burst, with acquire()'s tie order (offset,
+// countdown length, end). SlidingAcq can supply it before the fine search.
+struct CoarsePeak {
+    double z = -1e30, hz = 0;
+    int frames = 3;
+    long end = 0;  // decimated
+};
+
 /**
  * Search rf (real passband at sample rate fs, carrier `carrier`) for a 110A preamble that
  * ends a short (3-frame) or long (24-frame) countdown, carrier offset within +/-frange Hz.
  */
 inline Acquisition acquire(const std::vector<float>& rf, float fs, float carrier, float frange,
-                           const AcqTuning& t = AcqTuning()) {
+                           const AcqTuning& t = AcqTuning(), const CoarsePeak* peak = nullptr,
+                           bool parallel = false) {
     Acquisition a;
     const int sps = static_cast<int>(std::lround(fs / 2400.0f));
     if (sps < 2 || std::fabs(sps * 2400.0f - fs) > 1.0f) return a;
@@ -115,10 +125,14 @@ inline Acquisition acquire(const std::vector<float>& rf, float fs, float carrier
     const long half = static_cast<long>(taps.size() / 2);
     std::vector<std::complex<float>> bb(nfull);
     const double w = 2.0 * M_PI * carrier / fs;
-    for (long i = 0; i < nfull; i++) {
-        const double ph = std::fmod(w * i, 2.0 * M_PI);
-        bb[i] = std::complex<float>(static_cast<float>(rf[i] * std::cos(ph)), static_cast<float>(-rf[i] * std::sin(ph)));
-    }
+    auto mix = [&](long begin, long end) {
+        for (long i = begin; i < end; i++) {
+            const double ph = std::fmod(w * i, 2.0 * M_PI);
+            bb[i] = std::complex<float>(static_cast<float>(rf[i] * std::cos(ph)), static_cast<float>(-rf[i] * std::sin(ph)));
+        }
+    };
+    if (parallel) detail::ranges(0, nfull, mix);
+    else mix(0, nfull);
     std::vector<std::complex<float>> y(nd);
     for (long m = 0; m < nd; m++) {
         const long c = m * D;
@@ -136,9 +150,9 @@ inline Acquisition acquire(const std::vector<float>& rf, float fs, float carrier
     std::complex<float> descr[SEG];
     for (int i = 0; i < SEG; i++)
         descr[i] = std::complex<float>(brain::psk8_i[brain::pscramble[i]], -brain::psk8_q[brain::pscramble[i]]);
-    int sign[8][8];
+    float sign[8][8];
     for (int ch = 0; ch < 8; ch++)
-        for (int k = 0; k < 8; k++) sign[ch][k] = brain::psymbol[ch][k] ? -1 : 1;
+        for (int k = 0; k < 8; k++) sign[k][ch] = brain::psymbol[ch][k] ? -1 : 1;
     // channel symbols of each frame before the end: frame k = 1 is the last (countdown 0)
     std::vector<std::array<int, 15>> fr(24);
     for (int k = 1; k <= 24; k++) fr[k - 1] = detail::frame_symbols(0, k - 1);  // D1/D2 unused
@@ -146,146 +160,157 @@ inline Acquisition acquire(const std::vector<float>& rf, float fs, float carrier
     const long span = static_cast<long>(SEG - 1) * sd;
     const long ne = nd - span;  // segment starts with a whole segment inside y
     if (ne <= 0) return a;
-    std::vector<float> E(8 * static_cast<size_t>(ne)), A(ne);
-    std::vector<std::complex<float>> z(nd);
-    auto energies = [&](double f, long from, long to) {
-        // E[ch][m], A[m] = sum over ch, for segment starts m in [from, to), carrier offset f
-        from = std::max(0L, from);
-        to = std::min(ne, to);
-        if (from >= to) return;
-        const double wf = -2.0 * M_PI * f / fsd;
-        for (long n = from; n < std::min(nd, to + span + 1); n++) {
-            const double ph = std::fmod(wf * static_cast<double>(n), 2.0 * M_PI);
-            z[n] = y[n] * std::complex<float>(static_cast<float>(std::cos(ph)), static_cast<float>(std::sin(ph)));
-        }
-        for (long m = from; m < to; m++) {
-            std::complex<float> u[8] = {};
-            for (int i = 0; i < SEG; i++) u[i & 7] += z[m + static_cast<long>(i) * sd] * descr[i];
-            double all = 0.0;
-            float e[8];
-            for (int ch = 0; ch < 8; ch++) {
-                std::complex<float> c(0, 0);
-                for (int k = 0; k < 8; k++) c += sign[ch][k] > 0 ? u[k] : -u[k];
-                e[ch] = std::norm(c);
-                all += e[ch];
+    // Each frequency has private scratch. Reduce in original grid order for ties.
+    std::vector<double> grid;
+    for (double f = -frange; !peak && f <= frange + 1e-9; f += t.coarse_step_hz) grid.push_back(f);
+    std::vector<CoarsePeak> peaks(grid.size());
+    auto search = [&](long begin, long end, bool fine) {
+        std::vector<float> E(8 * static_cast<size_t>(ne));
+        std::vector<std::complex<float>> z(nd);
+        auto energies = [&](double f, long from, long to) {
+            // E[ch][m] for segment starts m in [from, to), carrier offset f
+            from = std::max(0L, from);
+            to = std::min(ne, to);
+            if (from >= to) return;
+            const double wf = -2.0 * M_PI * f / fsd;
+            for (long n = from; n < std::min(nd, to + span + 1); n++) {
+                const double ph = std::fmod(wf * static_cast<double>(n), 2.0 * M_PI);
+                z[n] = y[n] * std::complex<float>(static_cast<float>(std::cos(ph)), static_cast<float>(std::sin(ph)));
             }
-            // each word's share of the segment's energy: scale-free, so a segment in a quiet
-            // stretch counts as much as one in a loud one, and no single segment can count for
-            // more than its 1 - 1/8
-            for (int ch = 0; ch < 8; ch++) E[ch * ne + m] = all > 0.0 ? static_cast<float>(e[ch] / all) : 0.125f;
-            A[m] = 1.0f;
-        }
-    };
-    // Per frame start m: energy of the 10 segments every frame shares (common + last zero)
-    // and the sum over all 8 words at those places
-    std::vector<float> Kc(ne, 0.0f), KcA(ne, 0.0f);
-    auto frame_sums = [&](long from, long to) {
-        for (long m = std::max(0L, from); m < std::min(ne, to); m++) {
-            double k = 0.0, ka = 0.0;
-            for (int seg : {0, 1, 2, 3, 4, 5, 6, 7, 8, 14}) {
-                const long q = m + static_cast<long>(seg) * SEG * sd;
-                if (q >= ne) { k = 0.0; ka = 0.0; break; }
-                k += E[fr[0][seg] * ne + q];
-                ka += A[q];
+            for (long m = from; m < to; m++) {
+                std::complex<float> u[8] = {};
+                for (int i = 0; i < SEG; i++) u[i & 7] += z[m + static_cast<long>(i) * sd] * descr[i];
+                double all = 0.0;
+                float e[8], re[8] = {}, im[8] = {};
+                for (int k = 0; k < 8; k++)
+                    for (int ch = 0; ch < 8; ch++) {
+                        re[ch] += sign[k][ch] * u[k].real();
+                        im[ch] += sign[k][ch] * u[k].imag();
+                    }
+                for (int ch = 0; ch < 8; ch++) {
+                    e[ch] = std::norm(std::complex<float>(re[ch], im[ch]));
+                    all += e[ch];
+                }
+                // each word's share of the segment's energy: scale-free, so a segment in a quiet
+                // stretch counts as much as one in a loud one, and no single segment can count for
+                // more than its 1 - 1/8
+                for (int ch = 0; ch < 8; ch++) E[ch * ne + m] = all > 0.0 ? static_cast<float>(e[ch] / all) : 0.125f;
             }
-            Kc[m] = static_cast<float>(k);
-            KcA[m] = static_cast<float>(ka);
+        };
+        // Per frame start m: energy of the 10 segments every frame shares (common + last zero)
+        std::vector<float> Kc(ne, 0.0f);
+        auto frame_sums = [&](long from, long to) {
+            for (long m = std::max(0L, from); m < std::min(ne, to); m++) {
+                double k = 0.0;
+                for (int seg : {0, 1, 2, 3, 4, 5, 6, 7, 8, 14}) {
+                    const long q = m + static_cast<long>(seg) * SEG * sd;
+                    if (q >= ne) { k = 0.0; break; }
+                    k += E[fr[0][seg] * ne + q];
+                }
+                Kc[m] = static_cast<float>(k);
+            }
+        };
+        // Significance of the preamble ending at T (decimated) with `frames` frames. Frames
+        // that would start before the buffer are left out: the caller may have cut the buffer
+        // inside a long preamble (ModemRX's first_preamble_cut, which at low SNR fires on
+        // whichever frame first crosses its threshold).
+        const long frame_d = static_cast<long>(FRAME) * sd;
+        // Score adjacent end times together, preserving the order of all
+        // contributions to each score. The caller requires segment 14 to fit.
+        auto score = [&](long T, int frames, double* s, int count) {
+            int inside = 0;
+            for (int k = 1; k <= frames; k++) {
+                const long f0 = T - k * frame_d;
+                if (f0 < 0) break;
+                inside++;
+                for (int i = 0; i < count; i++) s[i] += Kc[f0 + i];
+                for (int seg = 11; seg <= 13; seg++) {
+                    const long q = fr[k - 1][seg] * ne + f0 + static_cast<long>(seg) * SEG * sd;
+                    for (int i = 0; i < count; i++) s[i] += E[q + i];
+                }
+            }
+            const int n = inside * 13;
+            for (int i = 0; i < count; i++) s[i] = (s[i] - n / 8.0) / std::sqrt(n * 7.0 / 576.0);
+        };
+
+        const long tmax_start = static_cast<long>(t.max_start_s * fsd);
+        for (long i = begin; i < end; i++) {
+            const double f = grid[i];
+            energies(f, 0, ne);
+            frame_sums(0, ne);
+            for (int frames : {3, 24}) {
+                const long T0 = frames * frame_d;
+                const long limit = std::min(tmax_start + T0 + 1, ne + frame_d - 14L * SEG * sd);
+                for (long T = frame_d; T < limit;) {
+                    double scores[16] = {};
+                    // Never cross a boundary where another frame enters the sum.
+                    const int count = std::min({16L, limit - T, frame_d - T % frame_d});
+                    score(T, frames, scores, count);
+                    for (int j = 0; j < count; j++)
+                        if (scores[j] > peaks[i].z) peaks[i] = {scores[j], f, frames, T + j};
+                    T += count;
+                }
+            }
         }
-    };
-    // Significance of the preamble ending at T (decimated) with `frames` frames. Frames
-    // that would start before the buffer are left out: the caller may have cut the buffer
-    // inside a long preamble (ModemRX's first_preamble_cut, which at low SNR fires on
-    // whichever frame first crosses its threshold).
-    auto score = [&](long T, int frames) -> double {
-        double s = 0.0, wrong = 0.0;
-        int inside = 0;
-        for (int k = 1; k <= frames; k++) {
-            const long f0 = T - static_cast<long>(k) * FRAME * sd;
+        if (!fine) return;
+        CoarsePeak winner;
+        if (peak) winner = *peak;
+        for (const auto& p : peaks) if (p.z > winner.z) winner = p;
+        const auto [best, bestf, bestF, bestT] = winner;
+        // fine carrier offset around the coarse one, at the timing found (and a sample either side)
+        double fbest = bestf, zf = best;
+        long Tf = bestT;
+        const long T0 = bestF * frame_d;
+        for (double f = bestf - t.coarse_step_hz / 2; f <= bestf + t.coarse_step_hz / 2 + 1e-9; f += t.fine_step_hz) {
+            energies(f, std::max(0L, bestT - T0 - 2), bestT + 2);
+            frame_sums(std::max(0L, bestT - T0 - 2), bestT + 2);
+            for (long T = bestT - 1; T <= bestT + 1; T++) {
+                if (T < frame_d || T - frame_d + 14L * SEG * sd >= ne) continue;
+                double z = 0;
+                score(T, bestF, &z, 1);
+                if (z > zf) { zf = z; fbest = f; Tf = T; }
+            }
+        }
+        a.z = zf;
+        a.frames = bestF;
+        a.freq_offset_hz = static_cast<float>(fbest);
+        a.data_start = Tf * D;
+        a.found = zf >= t.min_z;
+
+        // D1 and D2 over the frames found, at the offset found
+        energies(fbest, Tf - bestF * frame_d - 1, Tf + 1);
+        double e1[8] = {}, e2[8] = {};
+        for (int k = 1; k <= bestF; k++) {
+            const long f0 = Tf - static_cast<long>(k) * FRAME * sd;
             if (f0 < 0) break;
-            inside++;
-            s += Kc[f0];
-            wrong += KcA[f0] - Kc[f0];
-            for (int seg = 11; seg <= 13; seg++) {  // the count C1 C2 C3 of this frame
-                const long q = f0 + static_cast<long>(seg) * SEG * sd;
-                if (q >= ne) continue;
-                const float e = E[fr[k - 1][seg] * ne + q];
-                s += e;
-                wrong += A[q] - e;
+            for (int q = 0; q < 8; q++) {
+                e1[q] += E[q * ne + f0 + 9L * SEG * sd];
+                e2[q] += E[q * ne + f0 + 10L * SEG * sd];
             }
         }
-        (void)wrong;
-        // shares of 8 noise-only energies: mean 1/8, variance 7 / (64 x 9)
-        const int n = inside * 13;
-        return n ? (s - n / 8.0) / std::sqrt(n * 7.0 / 576.0) : 0.0;
+        auto top2 = [](const double* e, int& arg, double& b1, double& b2) {
+            arg = 0;
+            for (int q = 1; q < 8; q++) if (e[q] > e[arg]) arg = q;
+            b1 = e[arg];
+            b2 = 0.0;
+            for (int q = 0; q < 8; q++) if (q != arg) b2 = std::max(b2, e[q]);
+        };
+        top2(e1, a.d1_top, a.d1_e, a.d1_e2);
+        top2(e2, a.d2_top, a.d2_e, a.d2_e2);
+        static const int CODES[][2] = {{7, 5}, {5, 5}, {7, 4}, {5, 4}, {6, 7}, {4, 7}, {6, 6}, {4, 6}, {6, 5},
+                                       {4, 5}, {6, 4}, {4, 4}, {7, 6}, {7, 7}, {5, 6}, {5, 7}};
+        double b1 = -1.0, b2 = -1.0;
+        for (const auto& c : CODES) {
+            const double e = e1[c[0]] + e2[c[1]];
+            if (e > b1) { b2 = b1; b1 = e; a.d1 = c[0]; a.d2 = c[1]; }
+            else if (e > b2) b2 = e;
+        }
+        a.pair_ratio = b2 > 0.0 ? b1 / b2 : 0.0;
+        if (a.d1 == 7 && a.d2 == 5) { a.mode = ModeId::M75NS; a.is_75 = true; }
+        if (a.d1 == 5 && a.d2 == 5) { a.mode = ModeId::M75NL; a.is_75 = true; }
     };
-
-    const long tmax_start = static_cast<long>(t.max_start_s * fsd);
-    double best = -1e30;
-    long bestT = 0;
-    int bestF = 3;
-    double bestf = 0.0;
-    const long frame_d = static_cast<long>(FRAME) * sd;
-    for (double f = -frange; f <= frange + 1e-9; f += t.coarse_step_hz) {
-        energies(f, 0, ne);
-        frame_sums(0, ne);
-        for (int frames : {3, 24}) {
-            const long T0 = frames * frame_d;
-            for (long T = frame_d; T - T0 <= tmax_start && T - frame_d + 14L * SEG * sd < ne; T++) {
-                const double z = score(T, frames);
-                if (z > best) { best = z; bestT = T; bestF = frames; bestf = f; }
-            }
-        }
-    }
-    // fine carrier offset around the coarse one, at the timing found (and a sample either side)
-    double fbest = bestf, zf = best;
-    long Tf = bestT;
-    const long T0 = bestF * frame_d;
-    for (double f = bestf - t.coarse_step_hz / 2; f <= bestf + t.coarse_step_hz / 2 + 1e-9; f += t.fine_step_hz) {
-        energies(f, std::max(0L, bestT - T0 - 2), bestT + 2);
-        frame_sums(std::max(0L, bestT - T0 - 2), bestT + 2);
-        for (long T = bestT - 1; T <= bestT + 1; T++) {
-            if (T < frame_d || T - frame_d + 14L * SEG * sd >= ne) continue;
-            const double z = score(T, bestF);
-            if (z > zf) { zf = z; fbest = f; Tf = T; }
-        }
-    }
-    a.z = zf;
-    a.frames = bestF;
-    a.freq_offset_hz = static_cast<float>(fbest);
-    a.data_start = Tf * D;
-    a.found = zf >= t.min_z;
-
-    // D1 and D2 over the frames found, at the offset found
-    energies(fbest, Tf - bestF * frame_d - 1, Tf + 1);
-    double e1[8] = {}, e2[8] = {};
-    for (int k = 1; k <= bestF; k++) {
-        const long f0 = Tf - static_cast<long>(k) * FRAME * sd;
-        if (f0 < 0) break;
-        for (int q = 0; q < 8; q++) {
-            e1[q] += E[q * ne + f0 + 9L * SEG * sd];
-            e2[q] += E[q * ne + f0 + 10L * SEG * sd];
-        }
-    }
-    auto top2 = [](const double* e, int& arg, double& b1, double& b2) {
-        arg = 0;
-        for (int q = 1; q < 8; q++) if (e[q] > e[arg]) arg = q;
-        b1 = e[arg];
-        b2 = 0.0;
-        for (int q = 0; q < 8; q++) if (q != arg) b2 = std::max(b2, e[q]);
-    };
-    top2(e1, a.d1_top, a.d1_e, a.d1_e2);
-    top2(e2, a.d2_top, a.d2_e, a.d2_e2);
-    static const int CODES[][2] = {{7, 5}, {5, 5}, {7, 4}, {5, 4}, {6, 7}, {4, 7}, {6, 6}, {4, 6}, {6, 5},
-                                   {4, 5}, {6, 4}, {4, 4}, {7, 6}, {7, 7}, {5, 6}, {5, 7}};
-    double b1 = -1.0, b2 = -1.0;
-    for (const auto& c : CODES) {
-        const double e = e1[c[0]] + e2[c[1]];
-        if (e > b1) { b2 = b1; b1 = e; a.d1 = c[0]; a.d2 = c[1]; }
-        else if (e > b2) b2 = e;
-    }
-    a.pair_ratio = b2 > 0.0 ? b1 / b2 : 0.0;
-    if (a.d1 == 7 && a.d2 == 5) { a.mode = ModeId::M75NS; a.is_75 = true; }
-    if (a.d1 == 5 && a.d2 == 5) { a.mode = ModeId::M75NL; a.is_75 = true; }
+    if (parallel) detail::ranges(0, grid.size(), [&](long i, long j) { search(i, j, false); });
+    search(0, parallel ? 0 : grid.size(), true);
     return a;
 }
 
@@ -310,18 +335,19 @@ public:
     };
 
     /// hold_s: how far back best() can look. step_hz: the carrier grid (acquire() uses 7.5).
-    SlidingAcq(float fs, float carrier, float frange, double hold_s, double step_hz) {
+    SlidingAcq(float fs, float carrier, float frange, double hold_s, double step_hz, bool burst = false) : burst_(burst) {
         sps_ = static_cast<int>(std::lround(fs / 2400.0f));
         ok_ = sps_ >= 2 && std::fabs(sps_ * 2400.0f - fs) <= 1.0f && step_hz > 0.0;
         if (!ok_) return;
         D_ = sps_ % 2 == 0 ? sps_ / 2 : 1;
         sd_ = sps_ / D_;
         const double fsd = fs / D_;
+        latest_ = static_cast<long>(AcqTuning().max_start_s * fsd);
         taps_ = generate_srrc_taps(0.35f, 6, static_cast<float>(sps_));
         half_ = static_cast<long>(taps_.size() / 2);
         w_ = 2.0 * M_PI * carrier / fs;
         for (double f = -frange; f <= frange + 1e-9; f += step_hz) {
-            fhz_.push_back(static_cast<float>(f));
+            fhz_.push_back(f);
             wf_.push_back(-2.0 * M_PI * f / fsd);
         }
         nf_ = fhz_.size();
@@ -348,6 +374,18 @@ public:
     }
 
     bool ok() const { return ok_; }
+
+    const CoarsePeak& peak() const { return peak_; }
+    bool fine_ready() const { return ny_ >= peak_.end + 2; }
+
+    // The centred FIR at the end of a finite burst sees zeros beyond its
+    // last sample. acquire() has exactly floor(n / D) decimated samples.
+    void finish() {
+        if (!ok_) return;
+        const long pad = half_ - nin_ % D_;
+        std::vector<float> zeros(pad);
+        push(zeros.data(), zeros.size());
+    }
 
     /// The next n input samples
     void push(const float* x, size_t n) {
@@ -450,24 +488,41 @@ private:
                 const long f0 = T - static_cast<long>(k) * framed_;
                 if (f0 < lo) break;
                 const float* r = rec(f0, f);
-                s += r[0] + r[1 + count_[k - 1][0] - 4] + r[5 + count_[k - 1][1] - 4] + r[9 + count_[k - 1][2] - 4];
+                if (burst_) {
+                    // Match score()'s double additions, including the order.
+                    s += r[0];
+                    for (int c = 0; c < 3; c++) s += r[1 + 4 * c + count_[k - 1][c] - 4];
+                } else s += r[0] + r[1 + count_[k - 1][0] - 4] + r[5 + count_[k - 1][1] - 4] + r[9 + count_[k - 1][2] - 4];
                 inside++;
                 if (k == 3) z3 = z_of(s, inside);
             }
             if (inside < 3) z3 = z_of(s, inside);
             const double z24 = z_of(s, inside);
+            if (burst_) {
+                auto consider = [&](double z, int frames) {
+                    if (T - frames * framed_ > latest_) return;
+                    if (z > peak_.z || (z == peak_.z && (fhz_[f] < peak_.hz ||
+                        (fhz_[f] == peak_.hz && frames < peak_.frames))))
+                        peak_ = {z, fhz_[f], frames, T};
+                };
+                consider(z3, 3);
+                consider(z24, 24);
+            }
             if (z3 > b.z) { b.z = z3; b.frames = 3; b.freq_offset_hz = fhz_[f]; }
             if (z24 > b.z) { b.z = z24; b.frames = 24; b.freq_offset_hz = fhz_[f]; }
         }
         best_[static_cast<size_t>(T & bmask_)] = b;
     }
 
+    bool burst_;
+    CoarsePeak peak_;
+    long latest_ = 0;
     bool ok_ = false;
     int sps_ = 0, D_ = 1, sd_ = 1;
     std::vector<float> taps_;
     long half_ = 0;
     double w_ = 0.0;
-    std::vector<float> fhz_;
+    std::vector<double> fhz_;
     std::vector<double> wf_;
     size_t nf_ = 0;
     std::complex<float> descr_[SEG];

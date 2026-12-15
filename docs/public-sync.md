@@ -53,11 +53,11 @@ are local and change nothing anywhere else.
    "identical, no commit" means there is nothing to sync.
 
 4. **Hold, inside the same commit.** In OUT, run `git checkout main -- <held paths>` (for a
-   held path that is new and not on public `main`, run `git rm` on it). Then fold the change
-   into the export commit with `git reset --soft HEAD~1` and
-   `git commit --amend --no-edit`, keeping its committer date. **Never put the hold in a
-   second commit.** The export commit underneath it would still carry the held text, and
-   pushing the branch would publish it. Then check:
+   held path that is new and not on public `main`, run `git rm` on it). Amend the export
+   commit itself. Keep its committer date with
+   `GIT_COMMITTER_DATE="$(git show -s --format=%cI HEAD)" git commit --amend --no-edit`.
+   **Never put the hold in a second commit.** The export commit underneath it would still carry the
+   held text, and pushing the branch would publish it. Then check:
    - `git rev-list --parents -n1 HEAD` shows one parent, which is public `main`.
    - `git diff --name-only main HEAD -- <held paths>` prints nothing.
    - No blob of a held path at REF is in `git rev-list --objects main HEAD`.
@@ -68,9 +68,13 @@ are local and change nothing anywhere else.
    change. Stop and get that change into private first.
 
 6. **Report, then wait.** Tell Alex, in the question dialog: REF, the export commit, the
-   files changed, every held path with the reason for each, and the drift result. Pushing is
-   outward-facing, so push only on his word.
+   files changed, every held path with the reason for each, and the drift result. Keep the
+   held list in that dialog and private issue #150 only. Never put it anywhere public,
+   including the PR body, commit message or branch name. Pushing is outward-facing, so
+   push only on his word.
 
 7. **Publish, on his word.** Push `export/<sha>` to the public repo and open a PR into
-   `main` with that list in its body, as PR #1 was. Record the held paths and Alex's rulings
-   on them in issue #150. A held path stays held at the next sync until Alex rules on it.
+   `main`. Put only REF, the export commit, the file counts and confirmation that the checks
+   passed in the PR body. Omit held paths, reasons and any description of held or private
+   material. Record the held paths and Alex's rulings on them only in private issue #150.
+   A held path stays held at the next sync until Alex rules on it.

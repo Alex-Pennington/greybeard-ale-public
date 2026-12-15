@@ -2427,6 +2427,62 @@ class TestScanRowPlan(Base):
         self.assertEqual(sc.template("checklist.json")["version"], 2)
 
 
+def walk_profile():
+    """A tester station whose radio is on a USB CI-V cable: the radio walk's ports in the profile (issue #169)."""
+    p = full_profile()
+    p["cat"].update(interface="usb-serial", port="/dev/serial/by-id/usb-SECRETCAT-if00-port0")
+    p["ptt"]["port"] = "/dev/serial/by-id/usb-SECRETPTT-if00-port0"
+    p["sound_card"].update(kind="usb-other", device="plughw:CARD=Secret,DEV=0")
+    p["radio"].update(family="icom-civ", data_file="ic746pro.json")
+    p["access"] = {"ssh_host": ALIAS}
+    return p
+
+
+class TestWalkFields(Base):
+    """ptt.port and sound_card.device: optional, private, set like any free-text field; the walk's checklist parts
+    stand in for e2 and e12 on a station whose CAT is a USB cable rather than the SCU-17."""
+
+    def test_optional_private_and_set(self):
+        fields = sc.field_schemas(sc.template("profile.schema.json"))
+        for f in ("ptt.port", "sound_card.device"):
+            self.assertEqual(fields[f]["type"], "string")
+            self.assertIn(f, sc.PRIVATE_TEXT)
+        old = full_profile()
+        del old["ptt"]["port"], old["sound_card"]["device"]  # an instance made before the fields
+        self.assertEqual(sc.check_profile(old), [])
+        self.assertEqual(sc.get_known(old, "ptt.port"), "unknown")
+        self.run("new", LABEL)
+        self.write_profile(old)
+        rc, text = self.run("set", LABEL, "ptt.port", "/dev/serial/by-id/usb-SECRETPTT-if00-port0")
+        self.assertEqual(rc, 0, text)
+        rc, text = self.run("set", LABEL, "sound_card.device", "plughw:CARD=Secret,DEV=0")
+        self.assertEqual((rc, text), (0, f"{LABEL}: sound_card.device recorded"))
+        rc, text = self.run("show", LABEL)
+        self.assertIn("ptt.port: recorded", text)
+        self.assertNotIn("SECRET", text)
+
+    def test_the_walk_parts(self):
+        by = {it["id"]: parts for it, st, parts in sc.plan(walk_profile())}
+        for item, idx in (("radio_identify", 0), ("ptt", 0)):
+            q, s, r = by[item][idx]
+            self.assertEqual((q["choice"], q["script"], s), (None, sc.WALK_SCRIPT, "applies"), (item, r))
+        self.assertEqual(by["ptt"][1][0]["choice"], "e9", "the timing part is unchanged")
+        p = walk_profile()
+        del p["ptt"]["port"]
+        st = {it["id"]: parts for it, _, parts in sc.plan(p)}
+        self.assertEqual((st["ptt"][0][1], st["ptt"][0][2]), ("blocked", ["ptt.port unknown"]))
+        self.assertEqual(st["radio_identify"][0][1], "applies")
+        text = "\n".join(sc.plan_lines(walk_profile()))
+        self.assertIn(f"no kiosk choice; {sc.WALK_SCRIPT}", text)
+        self.assertNotIn("SECRET", text)
+        self.assertNotIn(ALIAS, text)
+
+    def test_the_scu17_station_keeps_e2_and_e12(self):
+        by = {it["id"]: parts for it, st, parts in sc.plan(full_profile())}
+        self.assertEqual(by["radio_identify"][0][0]["choice"], "e2")
+        self.assertEqual(by["ptt"][0][0]["choice"], "e12")
+
+
 class TestRtlPlan(Base):
     def test_rtl_sdr_parts_apply(self):
         p = rtl_profile()

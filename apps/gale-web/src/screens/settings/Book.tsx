@@ -210,8 +210,8 @@ const PICK_COLS = (stored: boolean): Column<PickRow>[] => [
   ...(stored ? [{ head: t('book-ale-pick.lqa-head'), cell: (r: PickRow) => r.stored }] : []),
 ];
 
-/** BOOK r: the question that ends the ALE call placed here that is up; its act keys the TWAS. */
-export function askAleEnd(ask: (s: ConfirmSpec) => void, api: Api, c: AleCall, reload: () => Promise<unknown>): void {
+/** BOOK r: confirm release of the active ALE claim through its owning modem. */
+export function askAleEnd(ask: (s: ConfirmSpec) => void, api: Api, c: Pick<AleCall, 'claim' | 'to'>, reload: () => Promise<unknown>): void {
   ask({
     title: t('book-ale-end.title', { to: c.to }),
     lines: [t('book-ale-end.line')],

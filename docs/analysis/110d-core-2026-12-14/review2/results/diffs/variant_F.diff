@@ -1,0 +1,11 @@
+--- modem/src/m110d/appd_rx.h	2026-12-14 13:29:41.657723142 +0000
++++ modemF/src/m110d/appd_rx.h	2026-12-14 13:38:44.913120751 +0000
+@@ -1310,7 +1310,7 @@
+         // WID 1's 40 ms probe spacing makes rapid loop updates follow path
+         // rotation in a fade instead of the residual carrier. Keep a slower loop.
+         // WID 10 Long also needs the slower loop to hold lock over sustained fading.
+-        const bool slow_frequency_loop = w.waveform == 1 || wid10_long;
++        const bool slow_frequency_loop = w.waveform == 1;  // VARIANT F
+         const double kFrA = slow_frequency_loop ? 0.15 : 0.5;
+         const double kFrB = slow_frequency_loop ? 0.01 : 0.15;
+         double tau = 0, dtau = 0;

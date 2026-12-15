@@ -7,9 +7,12 @@
 No station is reached: FakeStation plays the remote probe's lines (activity polls and samples), the core's
 notice and the kiosk's screen, and each poll advances the fake clock by POLL_S.
 """
+import contextlib
+import io
 import os
 import sys
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
@@ -39,7 +42,14 @@ class FakeStation:
     station = "gangleri"
 
     def __init__(self, script):
+        self.name, self.shown = None, False
         self.script, self.t, self.events = list(script), 0.0, []
+
+    def start(self):
+        return HOLD, CLEAR
+
+    def close(self):
+        pass
 
     def clock(self):
         return self.t
@@ -63,7 +73,6 @@ class FakeStation:
         self.events.append(("stop", self.t))
 
     def on_kiosk(self, fn):
-        self.name, self.shown = None, False
         return fn()
 
 
@@ -82,6 +91,45 @@ class Leg(unittest.TestCase):
         notes = []
         leg.measure(st, HOLD, CLEAR, clock=st.clock, out=notes.append)
         return st, notes
+
+    def run_existing_notice(self, script):
+        st = FakeStation(script)
+        st.name, st.shown = "other", True
+        stdout, stderr = io.StringIO(), io.StringIO()
+        measure = leg.measure
+        with (mock.patch.object(leg.aw, "RT_PAIR", [st.station]), mock.patch.object(leg.aw, "StationIO") as station,
+              mock.patch.object(leg, "StationLink", return_value=st),
+              mock.patch.object(leg, "measure", side_effect=lambda *args: measure(*args, clock=st.clock)),
+              contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr)):
+            station.return_value.api.return_value = {"ok": True, "idle_cpu": {"sampled_at": 1, "process": "other"}}
+            rc = leg.main()
+        self.assertEqual(stderr.getvalue(), "")
+        return st, rc, stdout.getvalue()
+
+    def test_existing_notice_waits_for_clear_rule_before_probe(self):
+        held = low(60, "other")
+        held["activities"] = ["batch_decode"]
+        before = [([low(60, "other")], "other", True), ([held, DECODE], "other", True)]
+        before += [([QUIET, low(60)], None, False)] * 70
+        before += [([QUIET, low(CLEAR)], None, False)]
+        st, rc, output = self.run_existing_notice(before + quiet_for(leg.QUIET_S) + raise_and_clear())
+        self.assertEqual(rc, 0, output)
+        self.assertEqual([event for event, _ in st.events], ["begin", "stop"])
+        self.assertGreaterEqual(st.events[0][1], len(before) * leg.POLL_S)
+        self.assertIn("PASS gangleri: notice cleared", output)
+
+    def test_existing_notice_never_clears_is_not_measured(self):
+        st, rc, output = self.run_existing_notice([([QUIET, low(60, "other")], "other", True)])
+        self.assertEqual(rc, 2, output)
+        self.assertIn("NOT MEASURED gangleri: existing CPU notice", output)
+        self.assertEqual(st.t, leg.QUIET_WAIT_S)
+        self.assertEqual(st.events, [])
+
+    def test_kiosk_still_showing_after_quiet_waits_without_spending_attempts(self):
+        window = [([QUIET, low(CLEAR)], None, True)] * len(quiet_for(leg.QUIET_S))
+        before = window * leg.ATTEMPTS + quiet_for(leg.QUIET_S)[:-1] + [([QUIET, low(CLEAR)], None, False)]
+        st, _ = self.run_leg(before + raise_and_clear())
+        self.assertEqual(st.events[0], ("begin", len(before) * leg.POLL_S))
 
     def test_quiet_window_found_then_raise_and_clear_pass(self):
         st, notes = self.run_leg([([DECODE], None, False)] * 40 + quiet_for(leg.QUIET_S) + raise_and_clear())

@@ -108,7 +108,7 @@ describe('screens and layers (spec section 8)', () => {
     expect(op.sort()).toEqual(['CHAT', 'DUTY', 'MONTHLY', 'MSG-COMPOSE', 'MSG-INBOX', 'MSG-OUTBOX', 'MSG-VIEW', 'NET']);
   });
   it('the Operate F-key bar hides the Station keys; Station shows all twelve', () => {
-    expect(fkeyBar('operate').map((k) => k.fkey)).toEqual(['F1', 'F2', 'F3', 'F5', 'F8', 'F10', 'F12']);
+    expect(fkeyBar('operate').map((k) => k.fkey)).toEqual(['F1', 'F2', 'F3', 'F5', 'F8', 'F10', 'F11', 'F12']);
     expect(fkeyBar('station').map((k) => k.fkey)).toEqual(['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12']);
   });
   it('every label puts plain words first and the MARS term second, in brackets', () => {

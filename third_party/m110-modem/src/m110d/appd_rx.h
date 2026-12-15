@@ -327,6 +327,8 @@ struct RxResult {
     bool eq_used = false;       // WID 1-13 equaliser ran (appd_eq.h)
     std::vector<int> eq_taps;   // its CIR support, symbol delays
     double eq_snr_db = 0;       // channel power over the probe-fit noise variance
+    double input_power = 0;  // verbose stream diagnostics only
+    std::string end_reason;
     // Where the decode stopped, in input samples (for the streaming front end, appd_stream.h).
     // end_by_input: the input ran out inside the signal (more input may decode more blocks);
     // false when the EOM was found or the signal was lost before the end of the input.
@@ -374,7 +376,8 @@ public:
     // A single-symbol lock below single_min also needs the first mini-probe.
     // Returns 1 and t at a valid lock, 2 and t if a strong lock needs more samples,
     // or 0. metric is the best search metric.
-    int detect(const std::vector<double>& audio, int fs, long& t, double& metric, double single_min = 0.7) {
+    int detect(const std::vector<double>& audio, int fs, long& t, double& metric, double single_min = 0.7,
+               RxResult* rejected = nullptr) {
         RxResult r;
         t = -1;
         metric = 0;
@@ -404,6 +407,8 @@ public:
                 t = lk.t;
                 return 1;
             }
+            if (rejected && !weak_single && rt.acq_metric > rejected->acq_metric)
+                *rejected = rt;
             if (lk.c->nfix == 1) single_complete = true;
         }
         RxResult rt;

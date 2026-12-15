@@ -1,0 +1,11 @@
+--- modem/src/m110d/appd_rx.h	2026-12-14 13:29:41.657723142 +0000
++++ modemH/src/m110d/appd_rx.h	2026-12-14 14:02:49.643327967 +0000
+@@ -1267,7 +1267,7 @@
+     void track_probes(int U, int K, const std::vector<cplx>& probe, const std::vector<cplx>& probe_b,
+                       std::vector<ProbeRec>& recs, const WidField& w, int frames_per_block) const {
+         const bool wid10_long = w.waveform == 10 && w.interleaver == 3;
+-        const bool hold_freq_on_fade = (w.waveform >= 1 && w.waveform <= 4) || wid10_long;
++        const bool hold_freq_on_fade = true;  // VARIANT H
+         ProbeRec p0;
+         p0.pos = data_start_sym_;
+         const double Tf = (double)(U + K);  // symbols between probe centres

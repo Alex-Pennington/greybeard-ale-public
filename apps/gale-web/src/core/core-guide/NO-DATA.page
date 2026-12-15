@@ -1,0 +1,19 @@
+PAGE NO-DATA
+TITLE Radio store unavailable
+KIND screen
+SCREENS NO-DATA
+HELP Enter continue  Esc back
+KEY Enter Returns to the previous screen.
+KEY Esc Returns to the previous screen.
+SEE RADIO HEALTH MSG-INBOX
+BEGIN_TEXT
+This screen can open from the start screen when the radio store
+drive is unavailable. Read the reason above the UTC clock.
+
+The radio cannot write recordings, decodes or log entries to the
+drive. Data on the radio screens can differ from the stored data.
+Messages still work.
+
+Press Enter to continue. This closes the notice. It does not
+restore the drive.
+END

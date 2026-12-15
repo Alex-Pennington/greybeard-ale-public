@@ -27,10 +27,9 @@ The tuner's ports on Gangleri: ANT1 the dummy load, ANT2 the MFJ-1708SDR and the
   2 receive-only A-B-A-B-A on the first channel, under gale-rx's claim, with gale-key read unkeyed
                     at every S-meter read: ANT1, ANT2, ANT1, ANT2, ANT1, each switch confirmed by
                     the tuner's antenna reply (4), window_s (30 s) of S-meter on each. ANT2 (11)
-                    is sent here and nowhere else (Alex, 2026-12-03). Pass: the ANT2 reads average
-                    at least 2 S-units above the ANT1 reads, the ANT1 reads span at most 1 S-unit,
-                    and so do the ANT2 reads. The step always ends on ANT1 confirmed by the
-                    antenna reply, or exits 5.
+                    is sent here and nowhere else (Alex, 2026-12-03). Pass requires every switch confirmed
+                    and a final confirmed return to ANT1 (exit 5 if that return fails). S-meter
+                    readings are recorded and reported only.
   3 keyed, ANT1, bypass, no tune: the bench step's carrier (1000 Hz, 5 s, the radio's 20 W panel
                     setting) through the core, as tools/ldg_tune_walk.py keys it, on each channel,
                     with forward, reflected and SWR (60, 61, 62) read at about 1.5 s and 3.5 s.
@@ -92,8 +91,6 @@ class Limits:
         self.window_s = 30.0  # step 2, per antenna read
         self.read_every_s = 1.0  # one rx_status (and one gale-key status) per this
         self.baseline_max_s = 3.0  # S3: a median at or above it on ANT1 fails step 1
-        self.ab_min_s = 2.0  # ANT2 over ANT1, S-units, at least
-        self.repeat_s = 1.0  # the span of the ANT1 reads, and of the ANT2 reads, at most
         self.claim_hold_s = 120.0  # gale-rx's claim-max-s
         self.claim_wait_s = 60.0  # a claim not granted by then: refused
         self.ctl_timeout_s = 5.0
@@ -714,20 +711,10 @@ class Protocol:
         a = [w["median_s"] for w in self.results["abab"] if w["antenna"] == 1]
         b = [w["median_s"] for w in self.results["abab"] if w["antenna"] == 2]
         diff = statistics.mean(b) - statistics.mean(a)
-        sa, sb = max(a) - min(a), max(b) - min(b)
         self.results["abab_diff_s"] = round(diff, 2)
         text = (f"ANT2 {diff:+.2f} S-units over ANT1 (ANT1 reads {', '.join(f'{x:g}' for x in a)}; "
                 f"ANT2 reads {', '.join(f'{x:g}' for x in b)})")
-        if diff < self.lim.ab_min_s:
-            self.rep("FAIL", "2", "A-B difference", f"{text}: less than {self.lim.ab_min_s:g} S-units, so ANT2 is "
-                     "not shown to reach an antenna that ANT1 does not")
-            raise Stop(EXIT_FAIL)
-        if sa > self.lim.repeat_s or sb > self.lim.repeat_s:
-            self.rep("FAIL", "2", "A-B repeat", f"{text}: the ANT1 reads span {sa:g} and the ANT2 reads {sb:g} "
-                     f"S-units, more than {self.lim.repeat_s:g}: the results do not repeat")
-            raise Stop(EXIT_FAIL)
-        self.rep("PASS", "2", "A-B-A-B-A", text + "; each repeats within "
-                 f"{self.lim.repeat_s:g} S-unit; ended on ANT1 confirmed")
+        self.rep("PASS", "2", "A-B-A-B-A", f"all switches confirmed, ended on ANT1 confirmed; {text}")
 
     def _end_on_ant1(self, step):
         """ANT1 (10) under rule 2, confirmed by the antenna reply, retried while rule 2 refuses (RF

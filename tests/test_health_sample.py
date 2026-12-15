@@ -22,6 +22,8 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "tools"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from station_fixture import CONFIG  # noqa: E402
 
 import health_sample as hs  # noqa: E402
 
@@ -413,10 +415,10 @@ class Shipped(unittest.TestCase):
 
     def test_both_maps_install_it(self):
         import deploy_station as ds
-        for station, home, owner in (("har", "/home/rayven", "rayven"), ("gangleri", "/home/mint", "mint")):
+        for station, home, owner in (("har", "/home/operator", CONFIG["har_user"]), ("gangleri", "/home/user", CONFIG["gangleri_user"])):
             with self.subTest(station=station):
-                with open(os.path.join(REPO, "deploy/stations", station + ".map")) as f:
-                    m = ds.parse_map(f.read(), home, station + ".map")
+                path = os.path.join(REPO, "deploy/stations", station + ".map")
+                m = ds.parse_map(ds.load_map(path, CONFIG), home, station + ".map")
                 runs = [e["src"] for e in m["entries"] if e["kind"] == "run"]
                 self.assertIn("tools/health_sample.py", runs)
                 copies = {e["run"]: e for e in m["entries"] if e["kind"] == "copy"}

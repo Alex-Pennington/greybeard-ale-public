@@ -14,9 +14,9 @@ test('starts in Operate on MAIN with the whole frame', async ({ page }) => {
   await expect(page.getByTestId('clock')).toHaveText(/^\d\d:\d\d:\d\dZ$/);
   await expectFrame(page);
   // The Operate F-keys in order, each its key and its label from the sheet's fkeys table.
-  const bar = ['guide', 'compose', 'inbox', 'outbox', 'layer-station', 'main', 'theme'].map((n) => key('fkeys', n)).map((k) => literal(`${k.key} ${k.label}`));
+  const bar = ['guide', 'compose', 'inbox', 'outbox', 'layer-station', 'main', 'emcon', 'theme'].map((n) => key('fkeys', n)).map((k) => literal(`${k.key} ${k.label}`));
   await expect(page.getByTestId('fkey-bar')).toHaveText(new RegExp(bar.join('.*')));
-  for (const f of ['F4', 'F6', 'F7', 'F9', 'F11']) await expect(page.getByTestId(`fkey-${f}`)).toHaveCount(0);
+  for (const f of ['F4', 'F6', 'F7', 'F9']) await expect(page.getByTestId(`fkey-${f}`)).toHaveCount(0);
 });
 
 test('keyboard: Operate letters, Station letters only after F8, Esc and q', async ({ page }) => {
@@ -56,10 +56,12 @@ test('keyboard: F-keys, the guide, themes and text size', async ({ page }) => {
   await page.keyboard.press('F8');
   await page.keyboard.press('F4');
   await expect(page.getByTestId('screen-id')).toHaveText('MSG-PENDING');
-  for (const [f, id] of [['F6', 'MSG-SEARCH'], ['F7', 'MSG-ACTIVITY'], ['F9', 'BBS-ROUTES'], ['F11', 'RESENDS']]) {
+  for (const [f, id] of [['F6', 'MSG-SEARCH'], ['F7', 'MSG-ACTIVITY'], ['F9', 'BBS-ROUTES']]) {
     await page.keyboard.press(f);
     await expect(page.getByTestId('screen-id')).toHaveText(id);
   }
+  await page.keyboard.press('F10');
+  await page.keyboard.press('e');
   await page.keyboard.press('?');
   await expect(page.getByTestId('screen-id')).toHaveText('guide');
   await expectHolds(page.getByTestId('screen-guide'), 'screen-RESENDS');

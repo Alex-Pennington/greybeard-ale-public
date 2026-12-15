@@ -1,5 +1,5 @@
 """tools/agent_walk.py's T2 and T3 on Gangleri and Har, without either station: the on-air refusal
-outside gale-roundtrip.service, the read-only dummy-load check (exit 2), the named read-only preflight
+outside gale-roundtrip.service, the read-only dummy-load check (exit 2), the named preflight
 checks, RESTORE through a failure, SIGINT and SIGTERM, the home step's three keys, the summary writer,
 and what t3 hands the round trip's T3 test (GALE_A_RELAY, GALE_B_RELAY).
 
@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from contextlib import redirect_stderr, redirect_stdout
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -51,6 +52,13 @@ def question_els(question, lines=(), question_id=""):
             + [{"tid": "confirm-question", "id": question_id, "in": "confirm", "text": question},
                {"tid": "confirm-no", "in": "confirm", "text": "N No (default)"}])   # the walker reads it by its testid
 NAMES = {"gangleri": "QQ9GANG", "har": "QQ9HARR"}
+
+
+def setUpModule():
+    config = mock.patch("deploy_station.station_config",
+                        return_value={"store": "gangleri:fixture", "worker_host": "worker.example.invalid"})
+    config.start()
+    unittest.addModuleCleanup(config.stop)
 
 
 class T0CheckList(unittest.TestCase):
@@ -113,20 +121,11 @@ def no_ssh(*a, **kw):
 
 
 class FakeProbe:
-    """tools/link_quality.Probe without a station: marks and windows are set by the test. Nothing set reads as a
-    station that cannot be read, which is never link quality."""
-    sender_keys = {}      # station -> key count after the send (the mark before reads 5)
-    windows = {}          # receiver -> the decoder window
-
-    def __init__(self, run=None):
-        self.calls = 0
-
-    def mark(self, station):
-        used = FakeProbe.sender_keys.get(station)
-        self.calls += 1
-        return {"t": 0, "key_used": 5 if self.calls <= 2 else used, "orders": [], "words": 0}
+    """Sender marks come from the fake Playwright steps. Only the decoder is read after the walk."""
+    windows = {}
 
     def window(self, station, t0, t1):
+        FakeProbe.read = (station, t0, t1)
         return FakeProbe.windows.get(station)
 
 
@@ -135,9 +134,12 @@ class Pair(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR"))
+        early = mock.patch.object(aw, "station_preflight")
+        early.start()
+        self.addCleanup(early.stop)
         self.keep_probe = lq.Probe
         lq.Probe = FakeProbe
-        FakeProbe.sender_keys, FakeProbe.windows = {}, {}
+        FakeProbe.read, FakeProbe.windows = None, {}
         self.t3_steps = None
         self.keep = {k: getattr(aw, k) for k in ("StationIO", "run_check", "under_unit", "learn_or_fail", "kiosk_home",
                                                  "kiosk_pick", "_check", "open_tunnel", "_rt_logdir")}
@@ -280,7 +282,8 @@ class Pair(unittest.TestCase):
         self.assertEqual(s["first_failure"]["reason"], "dummy load not confirmed: har")
         self.assertEqual(s["first_failure"]["phase"], "SETUP")
         self.assertEqual([p["name"] for p in s["phases"]], ["PREFLIGHT", "SETUP", "RESTORE"])
-        self.assertEqual(self.calls[-2:], ["home gangleri", "home har"])
+        self.assertNotIn("home gangleri", self.calls)
+        self.assertNotIn("home har", self.calls)
         self.assertFalse([c for c in self.calls if c.startswith("pick")], "SETUP changed nothing: nothing to put back")
         # Both stations were read, and nothing was asked of either but steps (run_check's dummy).
         self.assertIn("check gangleri dummy", self.calls)
@@ -302,9 +305,6 @@ class Pair(unittest.TestCase):
         ok = row(ok=True, applies=True, granted=["amateur"], services=["amateur"])
         self.assertEqual(self.keep["run_check"](ok, "ale", "")[0], "pass")
         self.assertEqual(ok.reqs, [{"cmd": "steps"}])
-        r, ev = self.keep["run_check"](row(ok=False, applies=True, why="not granted"), "ale", "")
-        self.assertEqual(r, "fail")
-        self.assertTrue(ev[0].startswith("ALE ANSWER not granted on gangleri: not granted"))
         r, ev = self.keep["run_check"](row(ok=False, applies=False, why="not applicable: the 857Draws unit"), "ale", "")
         self.assertEqual(r, "skip", "reported, not red, where the radio keys no ALE")
         self.assertIn("not applicable", ev[0])
@@ -374,9 +374,10 @@ class Pair(unittest.TestCase):
             f"check gangleri book {h} bravo", f"check har book {g} bravo",
             "check gangleri plan", "check har plan", "check gangleri ptt", "check har ptt",
             "check gangleri audio", "check har audio",
-            "check har park bravo", "check gangleri dummy", "check har dummy", "check gangleri ale", "check har ale",
+            "check har park bravo", "check gangleri dummy", "check har dummy",
             "check gangleri timesync", "check har timesync", "check gangleri arqdrop", "check har arqdrop",
             "check gangleri voice-decoders", "check har voice-decoders", "check gangleri frontend", "check har frontend",
+            "check gangleri ale", "check har ale",
             "check gangleri store", "check gangleri recorded", "check gangleri munin-decode"])
         self.assertNotIn("playwright", self.calls)
         self.assertFalse([c for c in self.calls if c.startswith("home")])
@@ -455,10 +456,42 @@ class Pair(unittest.TestCase):
         self.t2()
         self.assertIn("check har park charlie", self.calls)
 
+    def test_t2_refusal_keeps_the_original_finding_and_names_the_remaining_pair(self):
+        station = FakeIO("har")
+        station.ctl_call = mock.Mock(side_effect=[
+            {"ok": True, "written": [{"addr": addr, "what": "IPO"}]} for addr in ("0148", "0110")])
+        station.host = mock.Mock(return_value=(0, ""))
+        check = aw.run_check
+
+        def with_drift(io_, name, arg):
+            if name == "frontend" and io_.station == "har":
+                return self.keep["run_check"](station, name, arg)
+            return check(io_, name, arg)
+
+        lines = []
+        with mock.patch.object(aw, "run_check", with_drift):
+            self.assertEqual(aw.run_t2(summary_dir=self.tmp.name, out=lines.append), 2)
+        self.assertTrue(any(line.startswith("FINDING har") and "0148 IPO" in line for line in lines), lines)
+        self.assertTrue(any("0110 IPO" in line for line in lines), lines)
+        self.assertIn("REFUSED: T2", lines[-1])
+
+    def test_failed_station_state_refuses_before_trip(self):
+        self.fail_check = ("har", "kiosk")
+        for tier in ("t2", "t3"):
+            lines = []
+            rc = getattr(aw, "run_" + tier)(summary_dir=self.tmp.name, out=lines.append)
+            self.assertEqual(rc, 2)
+            self.assertTrue(lines[0].startswith(f"REFUSED: {tier.upper()}: "), lines)
+            self.assertEqual(lines[0], lines[-1])
+            self.assertIn("kiosk", lines[0])
+            self.assertNotIn("playwright", self.calls)
+            self.assertFalse(any(c.startswith("home ") for c in self.calls))
+            self.assertFalse(any(c.startswith("pick ") for c in self.calls))
+
     def test_t2_stops_at_the_first_failed_check(self):
         self.fail_check = ("har", "kiosk")
         rc, s = self.t2()
-        self.assertEqual(rc, 1)
+        self.assertEqual(rc, 2)
         self.assertEqual(self.calls[-1], "check har kiosk")
         self.assertEqual((s["first_failure"]["phase"], s["first_failure"]["step"]), ("PREFLIGHT", "kiosk"))
 
@@ -479,7 +512,7 @@ class Pair(unittest.TestCase):
     def test_a_failed_preflight_in_t3_touches_no_screen_but_restore_runs(self):
         self.fail_check = ("gangleri", "core")
         rc, s = self.t3()
-        self.assertEqual(rc, 1)
+        self.assertEqual(rc, 2)
         self.assertNotIn("check gangleri dummy", self.calls)
         self.assertNotIn("playwright", self.calls)
         self.assertEqual([p["name"] for p in s["phases"]], ["PREFLIGHT", "RESTORE"])
@@ -580,15 +613,33 @@ class Pair(unittest.TestCase):
     REJECTED = {"bursts": [{"burst": 306, "rate": 600, "bytes": 0, "verdict": "missing-verdict", "wall": 1}],
                 "carriers": 1, "gate": {"306": GATE}}
 
-    def receipt_miss(self, leg=1):
+    def test_t3_inbox_timeout_flat_count_new_keyed_send_keeps_reason_and_times(self):
         self.pw_fail = True
-        self.t3_steps = [{"name": "leg 1: A sends to B", "ok": True, "ms": 1000},
-                         {"name": f"leg {leg}: A's outbox shows the receipt", "ok": False, "ms": 60000,
-                          "error": "not within 60000 ms", "captures": []}]
+        self.t3_steps = [
+            {"name": "leg 1: A sends to B", "ok": True, "ms": 2000, "before": {"key_used": 5, "payloads": {}}, "start_ms": 1000},
+            {"name": "leg 1: A's outbox follows the core", "ok": True, "ms": 11000,
+             "after": {"key_used": 5, "payloads": {"123456abcdef": "keyed"}}},
+            {"name": "leg 1: B's inbox shows it", "ok": False, "ms": 60000, "end_ms": 74000,
+             "error": "B: the core has A-1 in: not within 60000 ms"}]
+        FakeProbe.windows = {"har": self.REJECTED}
+        rc, s = self.t3()
+        self.assertEqual(rc, 0)
+        self.assertIn("gangleri to har: T3 leg 1", s["link_quality"][0])
+        with open(os.path.join(self.tmp.name, "last.txt"), encoding="utf-8") as f:
+            log = f.read()
+        for part in ("reason: B: the core has A-1 in: not within 60000 ms", "(2 s)", "(11 s)", "(60 s)", "(73 s)"):
+            self.assertIn(part, log)
+
+    def receipt_miss(self, used=6):
+        self.pw_fail = True
+        self.t3_steps = [
+            {"name": "leg 1: B sends the receipt", "ok": True, "ms": 1000, "before": {"key_used": 5}, "start_ms": 1000},
+            {"name": "leg 1: B's core has the receipt out", "ok": True, "ms": 1000, "after": {"key_used": used}},
+            {"name": "leg 1: A's outbox shows the receipt", "ok": False, "ms": 60000, "end_ms": 63000,
+             "error": "A: the core has the receipt for A-1: not within 60000 ms", "captures": []}]
 
     def test_t3_receipt_rejected_below_the_quality_gate_is_link_quality_and_passes(self):
         self.receipt_miss()
-        FakeProbe.sender_keys = {"har": 6}                 # Har keyed the receipt
         FakeProbe.windows = {"gangleri": self.REJECTED}    # Gangleri's decoder synced and rejected it
         said = []
         rc = aw.run_t3(summary_dir=self.tmp.name, out=said.append)
@@ -604,16 +655,15 @@ class Pair(unittest.TestCase):
             self.assertIn(got, f.read())
 
     def test_t3_a_receipt_miss_where_the_sender_did_not_key_still_fails(self):
-        self.receipt_miss()
-        FakeProbe.sender_keys = {"har": 5}                 # the key count did not move
+        self.receipt_miss(used=5)                 # the key count did not move
         FakeProbe.windows = {"gangleri": self.REJECTED}
         rc, s = self.t3()
         self.assertEqual((rc, s["result"]), (1, "fail"))
         self.assertNotIn("link_quality", s)
+        self.assertIn("no proof har keyed", s["first_failure"]["reason"])
 
     def test_t3_a_receipt_miss_with_a_decode_delivered_still_fails(self):
         self.receipt_miss()
-        FakeProbe.sender_keys = {"har": 6}
         FakeProbe.windows = {"gangleri": {"bursts": [{"burst": 1, "rate": 600, "bytes": 127, "verdict": "accepted", "wall": 1}],
                                           "carriers": 1, "gate": {}}}   # heard, with the wrong bytes: not link quality
         rc, s = self.t3()
@@ -621,26 +671,45 @@ class Pair(unittest.TestCase):
 
     def test_t3_a_receipt_miss_with_the_decoder_unreadable_still_fails(self):
         self.receipt_miss()
-        FakeProbe.sender_keys = {"har": 6}
         rc, s = self.t3()
         self.assertEqual((rc, s["result"]), (1, "fail"))
+
+        self.assertIn("missing decoder evidence from gangleri", s["first_failure"]["reason"])
+
+    def test_t3_carrier_without_burst_still_fails(self):
+        self.receipt_miss()
+        FakeProbe.windows = {"gangleri": {"bursts": [], "carriers": 1}}
+        rc, s = self.t3()
+        self.assertEqual(rc, 1)
+        self.assertIn("gangleri logged no burst", s["first_failure"]["reason"])
+
+    def test_t3_screen_timeout_after_receipt_still_fails(self):
+        self.receipt_miss()
+        self.t3_steps[-1]["error"] = "A: MSG-OUTBOX row A-1 shows the receipt: not within 60000 ms"
+        FakeProbe.windows = {"gangleri": self.REJECTED}
+        self.assertEqual(self.t3()[0], 1)
+        self.assertIsNone(FakeProbe.read)
 
     def test_t3_a_step_that_is_not_an_air_wait_still_fails_with_the_evidence_there(self):
         self.pw_fail = True
         self.t3_steps = [{"name": "leg 1: A sends to B", "ok": False, "ms": 10, "error": "no y", "captures": []}]
-        FakeProbe.sender_keys = {"gangleri": 6, "har": 6}
         FakeProbe.windows = {"gangleri": self.REJECTED, "har": self.REJECTED}
         rc, s = self.t3()
         self.assertEqual((rc, s["result"]), (1, "fail"))
 
-    def test_t3_leg_two_expects_the_first_leg_s_sends_delivered_too(self):
-        self.pw_fail = True
-        self.t3_steps = [{"name": "leg 2: B's inbox shows it", "ok": False, "ms": 60000, "error": "x", "captures": []}]
-        FakeProbe.sender_keys = {"har": 6}                 # leg 2's A is Har; its message is the miss at Gangleri
-        one = {"burst": 1, "rate": 600, "bytes": 127, "verdict": "accepted", "wall": 1}
-        FakeProbe.windows = {"gangleri": {"bursts": [one], "carriers": 1, "gate": {}}}   # leg 1's receipt only
+    def test_t3_leg_two_cannot_borrow_the_first_legs_key_or_decoder_window(self):
+        self.receipt_miss()
+        self.t3_steps[-1:] = [
+            {"name": "leg 2: A sends to B", "ok": True, "ms": 1000, "before": {"key_used": 6}, "start_ms": 80000},
+            {"name": "leg 2: A's outbox follows the core", "ok": True, "ms": 1000, "after": {"key_used": 6}},
+            {"name": "leg 2: B's inbox shows it", "ok": False, "ms": 60000, "end_ms": 142000,
+             "error": "A: the core has B-1 in: not within 60000 ms"}]
+        FakeProbe.windows = {"gangleri": {"bursts": [dict(self.REJECTED["bursts"][0], wall=81)]}}
+        self.assertEqual(self.t3()[0], 1)
+        self.t3_steps[-2]["after"]["key_used"] = 7
         rc, s = self.t3()
         self.assertEqual(rc, 0, s)
+        self.assertEqual(FakeProbe.read, ("gangleri", 80, 142))
         self.assertIn("har to gangleri: T3 leg 2: the message", s["link_quality"][0])
 
     def test_the_grep_names_exactly_the_t3_test(self):
@@ -693,9 +762,9 @@ class Pair(unittest.TestCase):
         # T2's identity check finds it before anything is set up.
         self.names["gangleri"] = "QQ9OTHER"
         rc, s = self.t3()
-        self.assertEqual(rc, 1)
+        self.assertEqual(rc, 2)
         self.assertNotIn("playwright", self.calls)
-        self.assertEqual((s["first_failure"]["phase"], s["first_failure"]["step"]), ("PREFLIGHT", aw.mask(f"identity {NAMES['gangleri']} bravo")))
+        self.assertEqual((s["first_failure"]["phase"], s["first_failure"]["step"]), ("PREFLIGHT", aw.mask(f"identity {len(NAMES['gangleri'])} chars bravo")))
 
     def test_the_address_compared_is_the_one_the_core_sends_from_in_the_run_service(self):
         # Gangleri's shape: its call is not an address of the run's service, whose table names an identity
@@ -719,9 +788,9 @@ class Pair(unittest.TestCase):
         self.names["gangleri"] = "QQ0STA"
         self.identities["gangleri"] = [{"service": "bravo", "file_found": True, "addresses": ["QQ9NOTIT"]}]
         rc, s = self.t3()
-        self.assertEqual(rc, 1)
+        self.assertEqual(rc, 2)
         self.assertNotIn("playwright", self.calls)
-        self.assertEqual(s["first_failure"]["step"], aw.mask(f"identity {NAMES['gangleri']} bravo"))
+        self.assertEqual(s["first_failure"]["step"], aw.mask(f"identity {len(NAMES['gangleri'])} chars bravo"))
 
     def test_setup_s_address_step_reads_the_run_service_s_address(self):
         # SETUP reads it again after SETUP changed the station: the step itself, on a core whose call is not
@@ -738,8 +807,8 @@ class Pair(unittest.TestCase):
     def test_an_identity_file_that_is_not_there_is_no_address(self):
         self.identities["gangleri"] = [{"service": "bravo", "file_found": False, "addresses": []}]
         rc, s = self.t3()
-        self.assertEqual(rc, 1)
-        self.assertEqual(s["first_failure"]["step"], aw.mask(f"identity {NAMES['gangleri']} bravo"))
+        self.assertEqual(rc, 2)
+        self.assertEqual(s["first_failure"]["step"], aw.mask(f"identity {len(NAMES['gangleri'])} chars bravo"))
         self.assertIn("its table names an identity file, and it resolves no address", s["first_failure"]["reason"])
 
 
@@ -1272,6 +1341,12 @@ class OrderToAir(unittest.TestCase):
         for bad in ("1970-01-01T00:00:01Z", "1970-01-01 00:00:01.250", None, 5, "2026-13-01T00:00:00.000Z"):
             self.assertIsNone(aw.utc_seconds(bad), bad)
 
+    def test_copy_end(self):
+        ut = dict(Pair.NEW, copy_end="2026-12-01T01:00:00.400Z", ptt_order="2026-12-01T01:00:00.900Z")
+        _, lines = aw.order_to_air(ut)
+        self.assertIn("draws-send copy's end (Har): +400 ms", lines)
+        self.assertIn("copy end +400 ms, PTT order +900 ms", aw.answer_line(ut))
+
     def test_each_phase_in_ms_from_the_order(self):
         n, lines = aw.order_to_air(Pair.NEW)
         self.assertEqual({k: n[k] for k in ("gate_end", "send_start", "ptt_on", "ptt_off", "send_end", "off_to_end")},
@@ -1535,10 +1610,25 @@ class TimeSync(unittest.TestCase):
 
 
 class Checks(unittest.TestCase):
-    """The named checks, each fixed and read only."""
+    """The named checks on fake stations."""
 
     def io(self, **kw):
         return FakeIO("gangleri", **kw)
+
+    def test_ale_off_walks_steps_once_and_checks_the_result(self):
+        off = {"ok": False, "applies": True, "why": "not granted"}
+        for final, expected in (({"ok": True, "granted": ["bravo"]}, "pass"), (off, "fail")):
+            with self.subTest(expected=expected), mock.patch.object(aw, "on_kiosk", side_effect=lambda io, fn: fn("screen")), \
+                    mock.patch.object(aw, "ale_steps_walk", return_value=("granted", [])) as walk:
+                replies = iter([off, final])
+                station = self.io(api={"steps": lambda req: {"ok": True, "steps": {"ale_answer": next(replies)}}})
+                result, evidence = aw.run_check(station, "ale", "")
+                self.assertEqual(result, expected)
+                walk.assert_called_once_with(station, "screen")
+                self.assertEqual(station.reqs, [{"cmd": "steps"}] * 2)
+                self.assertIn("SETTINGS > STEPS > ALE ANSWER", " ".join(evidence))
+                if expected == "fail":
+                    self.assertIn("not granted", evidence[0])
 
     def test_audio_check_reads_each_radios_card_and_both_levels(self):
         lv = lambda c, p: {"control": c, "percent": p, "muted": False, "balanced": True, "controls": [c], "held": None}  # noqa: E731
@@ -1568,16 +1658,29 @@ class Checks(unittest.TestCase):
                                       "voice-decoders", "")[0], "skip")
         self.assertEqual(aw.run_check(self.io(ctl={"ok": True}), "voice-decoders", "")[0], "fail")
 
-    def test_frontend_check_reads_the_radio_and_fails_on_a_difference(self):
-        """Issue #116: T2 reads the front end through the controller (check: no write) and fails naming the pairs that differ."""
+    def test_frontend_difference_is_a_finding_then_one_restart_and_read(self):
+        first = {"ok": True, "written": [{"addr": "0148", "what": "14M IPO/ATT"}]}
+        for remaining, expected in (([], "pass"), ([{"addr": "0110", "what": "7M IPO"}], "fail")):
+            with self.subTest(expected=expected):
+                station = FakeIO("har")
+                station.ctl_call = mock.Mock(side_effect=[first, dict(first, written=remaining)])
+                station.host = mock.Mock(return_value=(0, ""))
+                result, evidence = aw.run_check(station, "frontend", "")
+                self.assertEqual(result, expected)
+                station.host.assert_called_once_with("restart-controller")
+                self.assertEqual(station.ctl_call.call_args_list, [mock.call({"cmd": "frontend", "check": True})] * 2)
+                finding, = [line for line in evidence if line.startswith("FINDING")]
+                self.assertIn("har", finding)
+                self.assertIn("0148 14M IPO/ATT", finding)
+                if remaining:
+                    self.assertIn("0110 7M IPO", evidence[0])
+
+    def test_frontend_matching_blocked_and_unread_do_not_restart(self):
         ok = {"ok": True, "vfo": "A", "checked": 13, "written": []}
         io_ = self.io()
+        io_.host = mock.Mock(side_effect=AssertionError("unexpected restart"))
         io_._ctl_calls = {"frontend": ok}
         self.assertEqual(aw.run_check(io_, "frontend", "")[0], "pass")
-        io_._ctl_calls = {"frontend": dict(ok, written=[{"addr": "0148", "what": "14M IPO/ATT"}])}
-        res, ev = aw.run_check(io_, "frontend", "")
-        self.assertEqual(res, "fail")
-        self.assertIn("0148 14M IPO/ATT", ev[0])
         io_._ctl_calls = {"frontend": dict(ok, blocked=["WARN 7M IPO (0110): the pair 2008 holds byte 08"])}
         res, ev = aw.run_check(io_, "frontend", "")
         self.assertEqual((res, "WARN 7M IPO" in ev[-1]), ("pass", True))
@@ -1681,7 +1784,7 @@ class Checks(unittest.TestCase):
         self.assertIn("the relay did not let a walk in: the relay refused the walk 4 times", ev[0])
 
     def test_the_host_side_is_a_fixed_table(self):
-        self.assertEqual(set(aw.HOST_SCRIPTS), {"drm", "live110a", "tables", "timesync", "store", "recorded", "munin-decode"})
+        self.assertEqual(set(aw.HOST_SCRIPTS), {"drm", "live110a", "tables", "timesync", "store", "recorded", "munin-decode", "restart-controller"})
         self.assertEqual({n for _s, n, _a in aw.preflight_checks({"GANGLERI_ADDR": "a", "HAR_ADDR": "b"}, "amateur")},
                          {"manifest", "kiosk", "core", "sis", "live110a", "tables", "identity", "book", "plan", "ptt", "audio", "park"})
         self.assertEqual({n for _s, n, _a in aw.preflight_checks({"GANGLERI_ADDR": "a", "HAR_ADDR": "b"}, "amateur", True)}
@@ -1690,6 +1793,13 @@ class Checks(unittest.TestCase):
                          "T2 reads the DUMMY LOAD, ALE ANSWER, the station's time, the 5066 test drop, Gangleri's "
                          "store, the recorded-decode worker and the radio front end; T3 reads the dummy load in SETUP")
         self.assertNotIn("identity", aw.HOST_SCRIPTS, "identity reads the core's API only: no step on the host")
+
+    def test_worker_uses_the_runner_checkout(self):
+        io = aw.StationIO("fixture")
+        io.local = False
+        with mock.patch.object(aw.subprocess, "run") as run:
+            io.munin("munin-decode")
+            self.assertIn("worker.example.invalid", run.call_args.args[0])
 
     def test_manifest_runs_deploy_station_verify(self):
         seen = []
@@ -1723,12 +1833,18 @@ class Identity(unittest.TestCase):
                           "services_list": {"ok": True, "services": [{"service": s, "worked": True, "transmit": True} for s in worked]},
                           "identity_get": {"ok": True, "identities": files}}[r["cmd"]]
 
+    def test_preflight_checks_membership_but_sends_from_the_first_address(self):
+        for addresses, expected in [(["LOCAL", "L"], "pass"), (["L", "LOCAL"], "pass"), (["L"], "fail")]:
+            ask = self.ask("LOCAL", ["alpha"], [{"service": "alpha", "addresses": addresses}])
+            self.assertEqual(aw.identity_check(ask, "alpha", "LOCAL")[0], expected)
+            self.assertTrue(aw.service_address(ask, "alpha")[0] == addresses[0])
+
     def test_a_conforming_station_both_services_with_files(self):
         res, ev = aw.identity_check(self.ask("QQ0STA", ["alpha", "bravo"], [
             {"service": "alpha", "file_found": True, "addresses": ["QQ9ALFA"]},
             {"service": "bravo", "file_found": True, "addresses": ["QQ9BRAV@", "QQ9SPARE"]}]), "bravo", "QQ9BRAV")
         self.assertEqual(res, "pass", ev)
-        self.assertIn(aw.mask("bravo: QQ9BRAV, the first address of its identity file (also QQ9SPARE)"), ev)
+        self.assertIn(aw.mask("bravo: identity address lengths (send first): 7, 8"), ev)
 
     def test_a_named_file_that_is_missing_is_red(self):
         res, ev = aw.identity_check(self.ask("QQ0STA", ["alpha", "bravo"], [
@@ -1742,16 +1858,16 @@ class Identity(unittest.TestCase):
             {"service": "alpha", "file_found": True, "addresses": ["QQ9SAME"]},
             {"service": "bravo", "file_found": True, "addresses": ["QQ9SAME"]}]), "bravo", "QQ9SAME")
         self.assertEqual(res, "fail")
-        self.assertIn(aw.mask("alpha and bravo resolve to one address, QQ9SAME"), ev)
+        self.assertIn(aw.mask("alpha and bravo resolve to one address (7 chars)"), ev)
         # Two services with no file both send from the call: one address, red the same way.
         res, ev = aw.identity_check(self.ask("QQ0STA", ["alpha", "bravo"], []), "bravo", "QQ0STA")
-        self.assertIn(aw.mask("alpha and bravo resolve to one address, QQ0STA"), ev)
+        self.assertIn(aw.mask("alpha and bravo resolve to one address (6 chars)"), ev)
 
     def test_a_service_with_no_file_is_reported_not_red(self):
         res, ev = aw.identity_check(self.ask("QQ0STA", ["alpha", "bravo"], [
             {"service": "alpha", "file_found": True, "addresses": ["QQ9ALFA"]}]), "alpha", "QQ9ALFA")
         self.assertEqual(res, "pass", ev)
-        self.assertIn(aw.mask("bravo: QQ0STA: sends from the station call (table names no identity file)"), ev)
+        self.assertIn(aw.mask("bravo: sends from the station call (6 chars) (table names no identity file)"), ev)
 
     def test_a_file_whose_address_is_the_call_conforms(self):
         # Har's shape: one service, its file's address is also the station's call.
@@ -1763,7 +1879,7 @@ class Identity(unittest.TestCase):
         res, ev = aw.identity_check(self.ask("QQ0STA", ["bravo"], [
             {"service": "bravo", "file_found": True, "addresses": ["QQ9BRAV"]}]), "bravo", "QQ0STA")
         self.assertEqual(res, "fail")
-        self.assertIn(aw.mask("bravo resolves to QQ9BRAV, not QQ0STA, the address the run uses (the other's book holds that one)"), ev)
+        self.assertIn(aw.mask("bravo does not hold the address the run uses (6 chars)"), ev)
         res, ev = aw.identity_check(self.ask("QQ0STA", ["alpha"], []), "bravo", "QQ0STA")
         self.assertIn(aw.mask("bravo, the run's service, is not worked here"), ev)
 

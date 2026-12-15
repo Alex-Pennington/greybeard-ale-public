@@ -33,7 +33,10 @@ open to the station user.
 
 The service owns the PTT port, the interface's second port (on the SCU-17 the Standard COM port,
 USB interface 01), by the fixed name /dev/scu17-ptt that tools/udev/99-greybeard-scu17-ports.rules
-gives it. It opens that port ONCE, when it starts, and holds it open for its whole life:
+gives it. A radio without the SCU-17 names its PTT port in its radio table row instead (ptt_port, a
+/dev/serial/by-id/ link to a USB serial tty, never the SCU-17's interface 00: check_by_id_ptt_port); the
+SCU-17's fixed name stays the default when the row names none. It opens that port ONCE, when it starts,
+and holds it open for its whole life:
 
   - Opening a Linux tty raises DTR and RTS inside open(2). The service clears both as its first
     act, then sets TIOCEXCL, so no later open by anyone but root can reach the driver and raise
@@ -212,6 +215,7 @@ LOG_NAME = "keylog.jsonl"
 SCU17_USB = ("10c4", "ea70")
 PTT_INTERFACE = "01"  # the SCU-17's Standard COM Port: TX control (PTT on RTS or DTR, switch S1001)
 PTT_PORT = "/dev/scu17-ptt"  # interface 01: the fixed name tools/udev/99-greybeard-scu17-ports.rules gives it
+BY_ID = "/dev/serial/by-id/"  # a radio table row's ptt_port is a link here (row_ptt_port)
 PTT_LINES = ("rts", "dtr")
 TIOCM = {"rts": termios.TIOCM_RTS, "dtr": termios.TIOCM_DTR}
 HOST_CONF = "/etc/greybeard-ale/gale-key.conf"
@@ -624,14 +628,60 @@ def dev_dir():
     return (os.environ.get("GALE_KEY_DEV") if FAKES else None) or "/dev"
 
 
+def by_id_dir():
+    return (os.environ.get("GALE_KEY_BYID") if FAKES else None) or BY_ID
+
+
+def check_by_id_ptt_port(path):
+    """("real", path) for a PTT port the radio table's row names (ptt_port): a /dev/serial/by-id/ link to a USB
+    serial tty, as gale-rx checks a row's port (gale_rx.check_other_port), and never the SCU-17's interface 00
+    (its CAT port). Raises Refused otherwise. Nothing is opened."""
+    name = path[len(by_id_dir()):]
+    if not name or "/" in name or not os.path.islink(path):
+        raise Refused(f"PTT port {path}: not a {BY_ID} link")
+    target = os.path.realpath(path)
+    if not re.fullmatch(r"/dev/tty(USB|ACM)[0-9]+", target):
+        raise Refused(f"PTT port {path} does not resolve to a USB serial tty")
+    ident = usb_identity(os.path.basename(target), sysfs_root())
+    if ident is None:
+        raise Refused(f"PTT port {path}: no USB device for {os.path.basename(target)} in sysfs")
+    if ident[:2] == SCU17_USB and ident[2] != PTT_INTERFACE:
+        raise Refused(f"PTT port {path}: sysfs shows the SCU-17's interface {ident[2]}, not its interface "
+                      f"{PTT_INTERFACE} (Standard COM Port): interface 00 is its CAT port")
+    if FAKES:
+        check_fake_target(path)
+    try:
+        st = os.stat(target)
+    except OSError as e:
+        raise Refused(f"PTT port {path}: {e.strerror}")
+    if not stat.S_ISCHR(st.st_mode) or os.major(st.st_rdev) not in SERIAL_MAJORS:
+        raise Refused(f"PTT port {path} is not a serial tty")
+    return "real", path
+
+
+def row_ptt_port(radio_table, owner_uid=None):
+    """The ptt_port the radio table's one transmitting gale-key row names, or None: none named, or the table not
+    read (then the default, the SCU-17's fixed name, stands and is checked as before)."""
+    try:
+        table = radio_mode.owned_json(radio_table, root_uid() if owner_uid is None else owner_uid)
+    except (ValueError, OSError):
+        return None
+    rows = [r for r in (table.get("radios") if isinstance(table, dict) else None) or []
+            if isinstance(r, dict) and r.get("ptt") == "gale-key" and r.get("transmit") is True]
+    port = rows[0].get("ptt_port") if len(rows) == 1 else None
+    return port if isinstance(port, str) and port else None
+
+
 def check_ptt_port(path):
-    """("real", path) for the SCU-17's Standard COM port by its fixed name, or ("fake", path) for a
-    test file under --test-fakes; raises Refused otherwise. Nothing is opened: the name, the link
-    target and sysfs are read."""
+    """("real", path) for the SCU-17's Standard COM port by its fixed name, or for a /dev/serial/by-id/ link the
+    radio table's row names (check_by_id_ptt_port), or ("fake", path) for a test file under --test-fakes; raises
+    Refused otherwise. Nothing is opened: the name, the link target and sysfs are read."""
     if not path:
         raise Refused("no PTT port: give ptt-port in the host file")
     if FAKES and not os.path.realpath(path).startswith("/dev/") and os.path.isfile(path):
         return "fake", path
+    if path.startswith(by_id_dir()):
+        return check_by_id_ptt_port(path)
     if path != os.path.join(dev_dir(), os.path.basename(PTT_PORT)):
         raise Refused(f"PTT port {path}: only the fixed name {PTT_PORT} (tools/udev/99-greybeard-scu17-ports.rules)")
     target = os.path.realpath(path)
@@ -1647,7 +1697,10 @@ class HostConf:
             raise Refused(f"host file {path}: unknown key {extra[0]!r}")
         self.retired = sorted(set(kv) & self.RETIRED)
         g = kv.get
-        self.ptt_port = g("ptt-port", PTT_PORT)
+        # The radio table's transmitting gale-key row may name its PTT port (ptt_port, a by-id link); else the host
+        # file's, else the SCU-17's fixed name.
+        self.radio_table = expand(g("radio-table", radio_mode.RADIO_TABLE))
+        self.ptt_port = row_ptt_port(self.radio_table) or g("ptt-port", PTT_PORT)
         # The installer's record of the PTT line. The kiosk's value in keying.json is the one used;
         # status says when the two differ.
         self.ptt_line = g("ptt-line", "").lower() or None
@@ -1695,8 +1748,7 @@ class HostConf:
         if not UNIT_RE.fullmatch(self.keyer_unit):
             raise Refused(f"host file {path}: keyer-unit is a systemd unit name ending .service")
         # Where the antenna setup the dummy-load confirmation is bound to is read from (docs/gale-tx.md,
-        # "The dummy-load interlock"): the root installer's paths by default.
-        self.radio_table = expand(g("radio-table", radio_mode.RADIO_TABLE))
+        # "The dummy-load interlock"): the root installer's paths by default (radio_table: above, with the PTT port).
         self.channels_dir = expand(g("channels-dir", radio_mode.CHANNELS_DIR))
 
 
@@ -2159,6 +2211,16 @@ class Approver:
 
 # ---- the service --------------------------------------------------------------------------
 
+SHUTDOWN_REASON = "the station is shutting down"
+
+
+def shutting_down():
+    path = "/run/gale-power/shutdown"
+    if FAKES:
+        path = os.environ.get("GALE_KEY_TEST_SHUTDOWN", "")
+    return os.path.exists(path)
+
+
 class Service:
     ORDERS = ("prepare", "key", "grant", "step")  # taken from the station controller only
 
@@ -2425,6 +2487,8 @@ class Service:
             except OSError:
                 out["lines"] = None
         why = [] if self.port else [self.port_why]
+        if shutting_down():
+            why.append(SHUTDOWN_REASON)
         if not self.tables:
             why.append("no service table is loaded: nothing keys")
         if self.controller_cgroup is None:
@@ -2457,6 +2521,8 @@ class Service:
 
     # -- the gates --
     def emcon_check(self):
+        if shutting_down():
+            raise Refused(SHUTDOWN_REASON)
         core = self.core_status()
         if core is None:
             raise Refused("the core does not answer its status: EMCON cannot be checked, so nothing keys")
@@ -2551,6 +2617,8 @@ class Service:
     def recheck(self, p, steps=None):
         """While keyed, and just before PTT on: None, or why to stop. steps: a StepTimes, marked after the keying
         file's read (recheck_keying), the core's status (recheck_core) and the ID call's read (recheck_call)."""
+        if shutting_down():
+            return SHUTDOWN_REASON
         mark = steps.mark if steps is not None else (lambda name: None)
         try:
             k = Keying(self.hc)
@@ -2940,6 +3008,11 @@ class Service:
         if peak is not None and peak > MAX_PEAK_DBFS + PEAK_TOLERANCE_DB:
             raise Refused(f"the audio peaks at {peak:.2f} dBFS, over the {MAX_PEAK_DBFS:g} dBFS cap; refused, not "
                           "scaled (gale-tx writes -6 dBFS)")
+        if "gain_db" in p:
+            p["payload_s"] = x.size / OUT_RATE  # before any station ID
+            if p["gain_db"]:
+                x = np.rint(x * 10 ** (p["gain_db"] / 20)).astype(np.int16)
+                peak = peak_dbfs(x)
         id_audio = None
         sid = p["station_id"]
         if sid is not None and p["call"] is not None:
@@ -2990,12 +3063,13 @@ class Service:
             self.made_wav = self.made_alt = None
 
     def ale_answer_check(self, req, standing, table):
-        """The ale grant covers one key only (Alex, 2026-11-30): the answer to an individual 2G ALE
+        """The ale grant covers the answer and termination of the resulting individual 2G ALE
         call whose TO address is this station's own address in the service (141B Appendix A,
         A.5.5.3.3). An order under it carries ale_answer {to, peer} from the station controller: to
         must be the service's own address (its identity file, as the ID call is read), peer an
-        individual address other than it. Never a call, an acknowledgment, a TWAS or a message,
-        and never an answer to a net, group or AllCall call. Raises Refused."""
+        individual address other than it. The controller checks termination against its called link.
+        It excludes calls, acknowledgments, messages and replies to net, group or AllCall calls.
+        Raises Refused."""
         a = req.get("ale_answer")
         if standing != "ale":
             if a is not None:
@@ -3127,6 +3201,11 @@ class Service:
             steps.mark("checks")  # the order's sha256, its binding, the outbox burst
             device = check_card(self.hc.audio_card)
             steps.mark("card")
+            if "gain_db" in req:
+                gain = req["gain_db"]
+                if p["kind"] != "air" or data is None or type(gain) is not int or not -12 <= gain <= 0:
+                    raise Refused("payload gain must be a whole number from -12 to 0 dB")
+                p["gain_db"] = gain
             wav48, seconds, peak, id_sent = self.audio(p, data, now)
             steps.mark("wav_write")  # the 48 kHz audio, with the ID when due, written for the player
             fields["id_sent"] = id_sent
@@ -3199,6 +3278,8 @@ class Service:
         # the station controller measures the PTT lead from them (docs/test-procedure.md, "The PTT lead").
         played = {"played_end": round(o.played_start + seconds, 3)} \
             if code == EXIT_OK and isinstance(o.played_start, float) else {}
+        if played and "payload_s" in p:
+            played["payload_s"] = p["payload_s"]
         if played and isinstance(getattr(o, "start_up", None), float):
             played["start_up_s"] = round(o.start_up, 4)
         if played and isinstance(getattr(o, "ptt_on", None), float):
@@ -3383,6 +3464,8 @@ class Service:
                    "kiosk comes from the controller too)")
             self.log.write("order-refused", cmd=cmd, reason=why)
             return {"ok": False, "exit": EXIT_REFUSED, "reason": why, "keyed": False}
+        if cmd in self.ORDERS and shutting_down():
+            return {"ok": False, "exit": EXIT_REFUSED, "reason": SHUTDOWN_REASON, "keyed": False}
         if cmd == "grant":
             return self.grant(req)
         if cmd == "revoke":
@@ -3528,6 +3611,8 @@ class Service:
                     rep = {"ok": True, "exit": EXIT_OK, "service": "gale-key", "keyed": True}
                 elif req.get("cmd") == "key_room":
                     rep = {"ok": True, "cap": self.key_room(time.time())}
+                elif req.get("cmd") in self.ORDERS and shutting_down():
+                    rep = {"ok": False, "exit": EXIT_REFUSED, "reason": SHUTDOWN_REASON}
                 else:
                     rep = {"ok": False, "exit": EXIT_REFUSED, "reason": "busy: keyed"}
             else:

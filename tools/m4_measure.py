@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """M4 (docs/terminal-plan.md section 7): measure a terminal PC. scripts/m4_measure.sh drives it.
 
-  m4_measure.py prepare --bundle DIR --build BUILD --modem-bin MBIN [--tx-bin TXBIN] --t5 T5DIR
+  m4_measure.py prepare --bundle DIR --build BUILD --wwv-live PATH --wwv-commit SHA --modem-bin MBIN [--tx-bin TXBIN] --t5 T5DIR
                         [--shape 6,5,5,5 | --plan FILE]
   m4_measure.py run     --bundle DIR --out DIR [--secs 30] [--modems-only [--modems 110a,110d]]
   m4_measure.py finish  --report DIR/m4-report.json [--noise-off OFF.cs16 --noise-on ON.cs16 --noise-dial-hz HZ]
@@ -10,7 +10,7 @@
   m4_measure.py pc      [--out DIR] [--ppm-secs 600] [--max-ppm N] [--gps-status FILE] [--private DIR]
 
 prepare (on the build host; needs numpy and scipy) fills a bundle that run needs and nothing
-else: the four programs, a scan plan, a short ALE I/Q segment, a 110A test signal as cf32 I/Q
+else: the five programs, a scan plan, a short ALE I/Q segment, a 110A test signal as cf32 I/Q
 and one T5 110D recording; and for --modems-only, m110_lan, live_110a.py, rtp_send.py and the live
 stream's cycle (prepare_live). run (on the machine measured; Python standard library only) reads
 the host's facts and runs the whole chain at once for --secs seconds:
@@ -20,10 +20,9 @@ the host's facts and runs the whole chain at once for --secs seconds:
   110A    m110a_rx over the 110A test signal, back to back at the signal's own pace (one
           signal-second decoded per wall-second at most), as a continuous 110A stream would be;
   110D    m110d_rx over the T5 recording, paced the same way;
-  WWV     not run: a marked hook (wwv_hook below). phoenix-wwv is not on munin and its licence
-          is unchecked (Alex's choice, 2026-11-23).
+  WWV     an initial synthetic block through phoenix-wwv's wwv_live, counted in ale-scan.
 
-CPU is each program's own rusage (user + system, all threads) over the run. The chain's share
+CPU is each program's rusage (user + system, all threads) over the run. The chain's share
 is the sum of CPU-seconds over (wall-seconds x logical CPUs). M4's pass line is 50 % or less,
 and the replay must keep the radio's pace. The machine's other load over the same window is
 read from /proc/stat and reported as the run's conditions; it is not in the chain's share. So is
@@ -68,9 +67,11 @@ import math
 import os
 import random
 import re
+import shlex
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -278,11 +279,31 @@ def plan_shape(text):
 
 # ---------------------------------------------------------------- prepare (build host)
 
+WWV_SECONDS = 3
+WWV_SHIFT = 100_000  # ale-scan tunes below the band and passes this offset to wwv_live
+
+
+def wwv_band(centers):
+    for band in (5_000_000, 10_000_000, 15_000_000, 20_000_000, 25_000_000, 2_500_000):
+        if band - WWV_SHIFT not in centers:
+            return band
+    raise SystemExit("m4_measure: no separate WWV tuning available in plan")
+
+
+def wwv_plan(text):
+    """Replace even an auto schedule with one short, fixed-band replay block."""
+    band = wwv_band(plan_shape(text)[4])
+    lines = [line for line in text.splitlines() if line.split()[:1] != ["wwv"]]
+    lines.append(f"wwv {band} 60 {WWV_SECONDS / 60}")
+    return "\n".join(lines) + "\n"
+
+
 def prepare(a):
     b = Path(a.bundle)
     (b / "bin").mkdir(parents=True, exist_ok=True)
     (b / "data").mkdir(exist_ok=True)
-    for name, src in (("ale-scan", Path(a.build) / "ale-scan"), ("ale-engine", Path(a.build) / "ale-engine"),
+    for name, src in (("wwv_live", a.wwv_live),
+                      ("ale-scan", Path(a.build) / "ale-scan"), ("ale-engine", Path(a.build) / "ale-engine"),
                       ("m110a_rx", Path(a.modem_bin) / "m110a_rx"), ("m110d_rx", Path(a.modem_bin) / "m110d_rx")):
         shutil.copy2(src, b / "bin" / name)
     for name in ("m4_measure.py", "iq_floor.py"):
@@ -296,6 +317,7 @@ def prepare(a):
         shape = [int(x) for x in a.shape.split(",")]
         text, dials = synthetic_plan(shape)
         source = "synthetic, live shape" if shape == LIVE_SHAPE else "synthetic"
+    text = wwv_plan(text)
     (b / "data" / "scan.plan").write_text(text)
     rate, _, _, shape, centers = plan_shape(text)
 
@@ -338,7 +360,7 @@ def prepare(a):
             "a110": {"file": cf.name, "rate": A110_RATE, "offset_hz": A110_OFFSET,
                      "secs": wav_secs(wav) if wav.exists() else None, "mode": "1200H"},
             "d110": {"file": "m110d.wav", "source": "T5 " + T5_PICK, "secs": wav_secs(b / "data" / "m110d.wav")},
-            "modem_commit": a.modem_commit, "repo_commit": a.repo_commit}
+            "wwv_commit": a.wwv_commit, "modem_commit": a.modem_commit, "repo_commit": a.repo_commit}
     meta["live"] = prepare_live(b, Path(a.tx_bin or a.modem_bin), Path(a.modem_bin), Path(a.t5))
     (b / "bundle.json").write_text(json.dumps(meta, indent=1))
     print(f"prepare: bundle in {b}: plan {source}, {sum(shape)} channels in {len(shape)} windows")
@@ -490,7 +512,10 @@ def cpu_jiffies():
 
 
 def wait_rusage(p):
-    """Wait for Popen p; (exit code, user+system CPU seconds of it and its threads)."""
+    """Linux wait4 includes threads and reaped descendants (ale-scan pclose waits
+    for wwv_live). This is the per-child contribution to RUSAGE_CHILDREN.
+    A process-wide delta here would also count concurrent Pacer children.
+    """
     _, status, ru = os.wait4(p.pid, 0)
     p.returncode = os.waitstatus_to_exitcode(status)
     return p.returncode, ru.ru_utime + ru.ru_stime
@@ -536,14 +561,32 @@ class Pacer(threading.Thread):
                 "slower_than_signal": self.late, "exits": sorted(set(self.exits)), "decoded": self.decoded}
 
 
-def wwv_hook(a):
-    """WWV HOOK. Not wired: phoenix-wwv is not on munin and its licence is unchecked (Alex's
-    choice, 2026-11-23). To wire it: add a "wwv" line to the bundle's plan, a replay file for the
-    WWV band's tuning, and pass ale-scan --wwv-live PATH; its CPU then shows in ale-scan's and
-    wwv_live's rusage (wwv_live is a child of ale-scan: count RUSAGE_CHILDREN). Until then the
-    row is SKIP and the chain's share leaves WWV out."""
-    return {"status": "SKIP", "why": "phoenix-wwv not on munin, licence unchecked (Alex's choice)",
-            "plan_estimate_units": "0.38 (docs/terminal-plan.md section 3, Inference; not added)"}
+def wwv_hook(live, out, rate, centers):
+    """Replay a synthetic AM carrier for CPU load. No clock lock is expected."""
+    if not os.access(live, os.X_OK):
+        raise SystemExit("m4_measure: missing executable wwv_live, rebuild the bundle")
+    # ReplaySource shares the ALE timeline. The first block starts at sample zero.
+    # Repeat one 10 ms period, with a spare period for the last scanner read.
+    replay = out / "wwv.cs16"
+    period = bytearray()
+    for i in range(rate // 100):
+        t = 2 * math.pi * i / rate
+        amp = 400 + 100 * math.cos(100 * t)
+        period.extend(struct.pack("<hh", round(amp * math.cos(WWV_SHIFT * t)),
+                                  round(amp * math.sin(WWV_SHIFT * t))))
+    with replay.open("xb") as f:
+        for _ in range(WWV_SECONDS * 100 + 1):
+            f.write(period)
+    # ale-scan uses popen. Quote the executable and keep its log paths relative to cwd.
+    return ["--wwv-live", shlex.quote(str(live)), "--wwv-dir", "wwv", "--wwv-args", "-p 0",
+            "--wwv-first-mins", "0", "--replay", f"{wwv_band(centers) - WWV_SHIFT}={replay}"]
+
+
+def wwv_result(log, scan_rc):
+    exits = re.findall(r"WWV block done .*exit (-?\d+)\)", log)
+    if scan_rc or not exits or any(int(rc) for rc in exits):
+        return {"status": "FAIL", "why": "WWV replay did not complete cleanly (see ale-scan.log)"}
+    return {"status": "PASS", "why": "synthetic replay completed, wwv_live CPU included in ale-scan"}
 
 
 def ensure_replay(segment, secs, rate, cache):
@@ -682,29 +725,36 @@ def free_port():
         return s.getsockname()[1]
 
 
+def invalid_window(wall, scan_rc):
+    # The run line displays tenths of a second. Never score a window shown as 0.0.
+    if scan_rc or wall < 0.05:
+        print(f"REFUSED: ale-scan exit {scan_rc} after {wall:.3f} s (see ale-scan.log)", file=sys.stderr)
+        return True
+    return False
+
+
 def run(a):
-    if a.wwv_live:
-        print("m4_measure: the WWV hook is not wired (see wwv_hook); run without --wwv-live", file=sys.stderr)
-        return 2
     b = Path(a.bundle).resolve()
     meta = json.loads((b / "bundle.json").read_text())
     out = Path(a.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     rate, bw, dwell, shape, centers = plan_shape((b / "data" / "scan.plan").read_text())
     replay, replay_s = ensure_replay(b / "data" / "ale_segment.cs16", a.secs, rate, a.cache or b / "data")
+    live = Path(a.wwv_live).resolve() if a.wwv_live else b / "bin" / "wwv_live"
+    wwv_args = wwv_hook(live, out, rate, centers)
     facts = host_facts()
     ncpu = facts["nproc"]
 
     port = free_port()
-    words = open(out / "words.jsonl", "wb")
-    eng = subprocess.Popen([str(b / "bin" / "ale-engine"), "--listen", f"127.0.0.1:{port}"],
-                           stdout=words, stderr=open(out / "ale-engine.log", "wb"))
+    with (out / "words.jsonl").open("wb") as words, (out / "ale-engine.log").open("wb") as engine_log:
+        eng = subprocess.Popen([str(b / "bin" / "ale-engine"), "--listen", f"127.0.0.1:{port}"],
+                               stdout=words, stderr=engine_log)
     time.sleep(1.0)
     # Every window replays the same file: the chain's cost does not depend on what is tuned.
     scan_cmd = [str(b / "bin" / "ale-scan"), "--plan", str(b / "data" / "scan.plan"), "--engine", f"127.0.0.1:{port}",
-                "--replay-realtime"]
+                "--replay-realtime", *wwv_args]
     for c in sorted(set(centers)):
-        scan_cmd += ["--replay", f"{c}={replay}"]
+        scan_cmd += ["--replay", f"{c}={replay.resolve()}"]
 
     a110 = meta["a110"]
     p110a = Pacer("110A", [str(b / "bin" / "m110a_rx"), "--format", "cf32", "--rate", str(a110["rate"]),
@@ -717,8 +767,9 @@ def run(a):
     thermal.start()
     busy0, tot0 = cpu_jiffies()
     t0 = time.monotonic()
-    scan = subprocess.Popen(scan_cmd, stdout=open(out / "ale-scan.words.jsonl", "wb"),
-                            stderr=open(out / "ale-scan.log", "wb"))
+    scan_cmd += ["--t0", str(time.time())]
+    with (out / "ale-scan.words.jsonl").open("wb") as scan_words, (out / "ale-scan.log").open("wb") as scan_log:
+        scan = subprocess.Popen(scan_cmd, cwd=out, stdout=scan_words, stderr=scan_log)
     if not a.no_modems:
         p110a.start()
         p110d.start()
@@ -734,17 +785,20 @@ def run(a):
             p.join()
     eng.send_signal(signal.SIGTERM)
     eng_rc, eng_cpu = wait_rusage(eng)
-    words.close()
+    (out / "wwv.cs16").unlink()
 
     wall = t1 - t0
-    nwords = sum(1 for _ in open(out / "words.jsonl", "rb"))
+    if invalid_window(wall, scan_rc):
+        return 2
+    with (out / "words.jsonl").open("rb") as words:
+        nwords = sum(1 for _ in words)
     rows = {
         "ale_scan": {"cpu_s": round(scan_cpu, 2), "cores": round(scan_cpu / wall, 3), "exit": scan_rc},
         "ale_engine": {"cpu_s": round(eng_cpu, 2), "cores": round(eng_cpu / wall, 3), "exit": eng_rc,
                        "words": nwords, "offsets": FULL_OFFSETS},
         "m110a_rx": p110a.row() if not a.no_modems else {"status": "SKIP"},
         "m110d_rx": p110d.row() if not a.no_modems else {"status": "SKIP"},
-        "wwv": wwv_hook(a),
+        "wwv": wwv_result((out / "ale-scan.log").read_text(errors="replace"), scan_rc),
     }
     cores = rows["ale_scan"]["cores"] + rows["ale_engine"]["cores"]
     for k in ("m110a_rx", "m110d_rx"):
@@ -762,7 +816,7 @@ def run(a):
                 "pace_ratio": round(wall / replay_s, 3)},
         "rows": rows,
         "chain": {"cores": round(cores, 3), "pct_of_machine": round(100 * cores / ncpu, 1),
-                  "pass_pct": PASS_PCT, "includes_wwv": False},
+                  "pass_pct": PASS_PCT, "includes_wwv": rows["wwv"]["status"] == "PASS"},
         "conditions": {"machine_busy_cores": round(machine_cores, 2),
                        "other_load_cores": round(max(machine_cores - cores, 0.0), 2),
                        "loadavg_before": facts["loadavg_before"],
@@ -1742,9 +1796,10 @@ def summarise(rep):
         if "runs" in r and r.get("decoded", 1) < r["runs"]:
             dead.append(f"{label} ({r.get('decoded')} of {r['runs']} decoded)")
     lines.append(f"  decodes    {'all parts decoded' if not dead else 'FAILED: ' + ', '.join(dead)}")
-    cpu_ok = ch["pct_of_machine"] <= ch["pass_pct"] and run_["kept_pace"] and not dead
+    wwv_label = "included" if ch.get("includes_wwv") else "not included"
+    cpu_ok = rows["wwv"]["status"] != "FAIL" and ch["pct_of_machine"] <= ch["pass_pct"] and run_["kept_pace"] and not dead
     lines.append(f"  CPU        chain {ch['cores']:.2f} cores = {ch['pct_of_machine']} % of the machine "
-                 f"(pass <= {ch['pass_pct']:g} %, WWV not included): {'PASS' if cpu_ok else 'FAIL'}")
+                 f"(pass <= {ch['pass_pct']:g} %, WWV {wwv_label}): {'PASS' if cpu_ok else 'FAIL'}")
     n = rep.get("noise", {"status": "NOT MEASURED"})
     if n["status"] in ("PASS", "FAIL"):
         lines.append(f"  noise      off {n['off']['dbfs_per_hz']} on {n['on']['dbfs_per_hz']} dBFS/Hz, rise "
@@ -1772,6 +1827,8 @@ def finish(a):
         path.with_suffix(".txt").write_text(text)
         sys.stdout.write(text)
         return 1 if overall == "FAIL" else 0
+    if invalid_window(rep["run"]["wall_s"], rep["rows"]["ale_scan"].get("exit", 0)):
+        return 2
     try:
         rep["noise"] = noise_step(a)
     except (OSError, ValueError, RuntimeError) as e:
@@ -1794,6 +1851,8 @@ def main(argv=None):
     p = sub.add_parser("prepare")
     p.add_argument("--bundle", required=True)
     p.add_argument("--build", required=True)
+    p.add_argument("--wwv-live", required=True)
+    p.add_argument("--wwv-commit", required=True)
     p.add_argument("--modem-bin", required=True)
     p.add_argument("--tx-bin", help="where m110a_tx is, run here (default --modem-bin); --arch aarch64 builds it native")
     p.add_argument("--t5", required=True)
@@ -1814,7 +1873,7 @@ def main(argv=None):
                    help="the live receive modems on one radio's stream, no ALE (run_modems); --secs is rounded up "
                         "to whole cycles")
     r.add_argument("--modems", default="110a,110d", help="with --modems-only: 110a, 110d or both (default)")
-    r.add_argument("--wwv-live", help="WWV HOOK: not wired (see wwv_hook)")
+    r.add_argument("--wwv-live", help="override the bundled wwv_live executable")
     f = sub.add_parser("finish")
     f.add_argument("--report", required=True)
     f.add_argument("--noise-off")

@@ -141,6 +141,9 @@ class Script(unittest.TestCase):
         self.assertIn("librtlsdr.so.0 => ", r.stdout)
         self.assertNotIn("not found", r.stdout)
         self.assertIn("build_pi_scan: ok:", r.stdout)
+        if os.path.isfile(os.path.join(BUILT, "ale-rx")):  # the receive-only walk's decoder, checked the same way
+            self.assertIn("ale-rx: readelf -h: Machine: AArch64", r.stdout)
+            self.assertIn("ale-rx is AArch64 and its libraries resolve", r.stdout)
 
 
 if __name__ == "__main__":

@@ -53,6 +53,24 @@ describe('the ALE address an entry is called at', () => {
     expect(aleAddress({ ...PEER, call: 'STA-B' })).toEqual({ why: addressWhy(PEER.name, 'STA-B') });
   });
 
+  it('ends the current RLSU claim even without a placed call in history', async () => {
+    const linked = [{ claim: 'current', role: 'called', generation: '3g', to: 'X'.repeat(3) }];
+    const r = rig();
+    const released: string[] = [];
+    r.api.ale_call_release = async (claim) => {
+      released.push(claim);
+      return { ok: true, released: true };
+    };
+    const current = liveCall(aleView({ ok: true, linked }))!;
+    askAleEnd(r.ask, r.api, current, async () => undefined);
+    await r.asked();
+    expect(released).toEqual([]);
+    await r.c.yes(r.c.open!);
+    expect(released).toEqual(['current']);
+    const calls = [{ claim: 'waiting', state: 'waiting' }];
+    expect(liveCall(aleView({ ok: true, linked, calls }))?.claim).toBe('current');
+  });
+
   it("the y's result and the panel's lines, in words", () => {
     expect(aleResult('STAB1', { ok: false, error: 'EMCON is on: no ALE call is placed until it is off; nothing sent' }).text)
       .toBe(sheetText('ale.not-placed', { to: 'STAB1', why: 'EMCON is on: no ALE call is placed until it is off; nothing sent' }));

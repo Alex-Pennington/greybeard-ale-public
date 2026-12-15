@@ -1,0 +1,21 @@
+PAGE DUTY
+TITLE Duty and station log
+KIND screen
+SCREENS DUTY
+HELP o on duty  f off duty  a add entry  g read again  Esc back
+KEY o Opens the box to start a shift.
+KEY f Opens the box to end the current shift.
+KEY a Opens a new log entry.
+KEY Ctrl+Enter Asks you to confirm the change.
+KEY g Reads the duty status and the log again.
+SEE NET MONTHLY CONFIRM
+BEGIN_TEXT
+Check who is on duty and when the shift started. Read the last
+turnover note if there is one. The log shows times in UTC.
+
+If no one is on duty, press o and enter the operator name. At the
+end of the shift, press f to leave a note for the next operator.
+
+To add a log entry, press a. Select the type of entry. Type
+the text. Press Ctrl+Enter to review it. Esc closes the box.
+END

@@ -3,6 +3,7 @@
 # Pictures of one station's kiosk screens, for the public site: PNGs and captions.txt in OUTDIR.
 #
 #   tools/kiosk_screenshots.sh STATION OUTDIR
+#   GALE_SHOT_URL=http://127.0.0.1:PORT/?stub=1 tools/kiosk_screenshots.sh --tutorial - OUTDIR
 #
 # STATION is the ssh name agent_walk uses. Run it from saga when nothing else holds that station's kiosk relay
 # (a relay serves one walk at a time), and from a checkout with `npm ci` done in apps/gale-web. It forwards the
@@ -12,6 +13,11 @@
 #
 # For the stub instead of a station (off the air):  GALE_SHOT_URL=http://127.0.0.1:PORT/?stub=1 tools/kiosk_screenshots.sh - OUTDIR
 set -euo pipefail
+if [[ ${1:-} == --tutorial ]]; then
+  shift
+  [[ ${1:-} == - && -z ${GALE_SHOT_RELAY:-} && -n ${GALE_SHOT_URL:-} ]] || { echo "tutorial pictures require - and GALE_SHOT_URL for the stub" >&2; exit 2; }
+  export GALE_TUTORIAL_SHOTS=1
+fi
 [ $# -eq 2 ] || { echo "usage: $0 STATION OUTDIR" >&2; exit 2; }
 station=$1
 out=$(mkdir -p "$2" && cd "$2" && pwd)

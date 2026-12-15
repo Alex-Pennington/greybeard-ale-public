@@ -29,7 +29,7 @@ PAIR = ("gangleri", "har")
 STEP_TITLE = "the front end step"
 CHECKOUT = "~/greybeard-ale"
 CONTROL_SOCKET = "/run/gale-rx/control.sock"
-ASK_TIMEOUT_S = 90.0   # gale-rx reads up to 15 pairs and writes at most as many, at 4800 baud; a unit goes over ssh
+ASK_TIMEOUT_S = 60.0   # gale-rx reads up to 15 pairs and writes at most as many, at 4800 baud; a unit goes over ssh
 
 
 class DriverError(Exception):
@@ -69,9 +69,9 @@ def on_station(station, check=False, run=subprocess.run):
     argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", station,
             f"cd {CHECKOUT} && python3 -I tools/frontend_leg.py station" + (" --check" if check else "")]
     try:
-        p = run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=ASK_TIMEOUT_S + 60)
+        p = run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=ASK_TIMEOUT_S)
     except subprocess.TimeoutExpired:
-        raise DriverError(f"{station}: the station side did not answer within {ASK_TIMEOUT_S + 60:.0f} s") from None
+        raise DriverError(f"{station}: the station side did not answer within {ASK_TIMEOUT_S:.0f} s") from None
     try:
         return json.loads((p.stdout or "").strip().splitlines()[-1])
     except (IndexError, ValueError):
@@ -133,4 +133,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    import leg_stop
+    leg_stop.install()
     sys.exit(main())

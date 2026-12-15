@@ -1,0 +1,18 @@
+PAGE MONTHLY
+TITLE Monthly report
+KIND screen
+SCREENS MONTHLY
+HELP Enter read month  g read again  Esc back
+KEY Enter Reads the report from the month field.
+KEY g Reads the report for the month in the field.
+KEY Esc Goes back.
+SEE DUTY MSG-REPORTS
+BEGIN_TEXT
+Leave the month field empty for the current month. To read a
+different month, type the year and month in the form YYYY-MM.
+Use four digits for the year and two for the month.
+
+Press Enter in the field. Read the report below it. If the screen
+shows an input error, check the digits and the dash. Press Enter
+again after you correct the month.
+END

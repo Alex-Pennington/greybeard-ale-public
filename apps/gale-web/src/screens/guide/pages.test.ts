@@ -31,6 +31,18 @@ describe('the core\'s own guide pages (src/core/core-guide, a copy of the core\'
     const listed = (g.handle({ cmd: 'guide_list' }, ctx).pages as { id: string }[]).map((p) => p.id).filter((id) => !/^(FORM|TYPE)-/.test(id));
     expect(listed).toEqual(core);
   });
+  it('resolves the stage 8 pages and their related links', () => {
+    const g = new StubGuide();
+    for (const screen of ['CHAT', 'CISA-FOG', 'CONFIRM', 'DUTY', 'FIRST-RUN', 'FKEYS', 'FORM-EDIT', 'FORMS',
+      'GUIDE', 'HELP', 'MONTHLY', 'MSG-LIST', 'NET', 'NO-DATA', 'RX-LOG']) {
+      const id = screen === 'FORM-EDIT' ? 'GW-FORM-EDIT' : screen;
+      const r = g.handle({ cmd: 'guide_help', screen }, ctx);
+      expect(r.found, screen).toBe(true);
+      const page = r.page as { id: string; see: string[] };
+      expect(page.id, screen).toBe(id);
+      for (const link of page.see) expect(g.handle({ cmd: 'guide_get', id: link }, ctx).found, link).toBe(true);
+    }
+  });
   it('SETTINGS, DETAILS and KEYS have a page of their own (UI review Phase 7)', () => {
     const g = new StubGuide();
     for (const screen of ['SETTINGS', 'DETAILS', 'KEYS']) {
@@ -41,7 +53,7 @@ describe('the core\'s own guide pages (src/core/core-guide, a copy of the core\'
   });
   it('a screen the core has no page for: found false, and the core\'s MAIN page', () => {
     const g = new StubGuide();
-    for (const screen of ['RX-LOG', 'NO-DATA']) {
+    for (const screen of ['UNKNOWN-SCREEN']) {
       const r = g.handle({ cmd: 'guide_help', screen }, ctx);
       expect(r.found, screen).toBe(false);
       expect(r.asked, screen).toBe(screen);

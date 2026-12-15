@@ -5,6 +5,7 @@ run never holds up air time). Use 'status' to show the holder and queue."""
 import argparse
 import contextlib
 import ctypes
+from datetime import datetime
 import fcntl
 import json
 import os
@@ -13,6 +14,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 PRIORITY = {'choice6': 1, 'gate': 2, 'worker': 3}
@@ -67,11 +69,12 @@ def supervise(parent, fds, command):
     child = None
     stopping = False
     t1 = len(command) >= 4 and Path(command[2]).name == 'agent_walk.py' and command[3] == 't1'
+    menu = any(Path(arg).name == 'test-menu.sh' for arg in command[:2])
 
     def stop_child():
-        if t1:
-            # Let agent_walk finish its systemd transaction and run Stand.close().
-            # Signal only the leader so systemd-run and systemctl can finish.
+        if t1 or menu:
+            # Only the leader. Let agent_walk finish its systemd transaction
+            # and Stand.close(), or the menu unkey, reap legs and verify PTT.
             signal.alarm(150)  # longest stand transaction is a 120 s try-restart
             with contextlib.suppress(ProcessLookupError):
                 os.kill(child.pid, signal.SIGTERM)
@@ -86,10 +89,11 @@ def supervise(parent, fds, command):
         if child is not None:
             stop_child()
 
-    if t1:
+    if t1 or menu:
         signal.signal(signal.SIGALRM, lambda *_: kill_group(child.pid))
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGHUP, stop)
     # If the parent died before the handlers were installed, there is no
     # command to clean up yet.
     if os.getppid() != parent:
@@ -109,7 +113,7 @@ def supervise(parent, fds, command):
                 rc = child.returncode = os.waitstatus_to_exitcode(status)
                 break
     finally:
-        if t1:
+        if t1 or menu:
             signal.alarm(0)
         kill_group(child.pid)
         reap_descendants()
@@ -219,6 +223,20 @@ def station_path():
     return Path(os.environ.get('GALE_STATION_LOCK') or Path.home() / 't9-station.lock')
 
 
+def lock_available(path, *, queue=False):
+    """Check access without creating a ticket or waiting for a current holder."""
+    parent = path.parent
+    if queue:
+        directory = path.with_suffix('.queue')
+        if directory.exists() and (not directory.is_dir() or not os.access(directory, os.R_OK | os.W_OK | os.X_OK)):
+            return False
+        while not parent.exists() and parent != parent.parent:
+            parent = parent.parent
+    if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
+        return False
+    return not path.exists() or (path.is_file() and os.access(path, os.W_OK | (os.R_OK if queue else 0)))
+
+
 def try_lock(fd):
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -227,13 +245,26 @@ def try_lock(fd):
         return False
 
 
+def wait_lock(fd, label, out=print):
+    """Wait on a lock without losing progress in a redirected walk or unit log."""
+    start = next_report = time.monotonic()
+    while not try_lock(fd):
+        now = time.monotonic()
+        if now >= next_report:
+            out(f'waiting for {label} ({now - start:.0f}s elapsed)')
+            if out is print:
+                sys.stdout.flush()
+            next_report = now + 60
+        time.sleep(0.1)
+
+
 @contextlib.contextmanager
-def locked_queue(path):
+def locked_queue(path, out=print):
     queue = path.with_suffix('.queue')
     queue.mkdir(parents=True, exist_ok=True)
     fd = os.open(queue, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        wait_lock(fd, f"test slot queue lock {queue}", out)
         yield queue
     finally:
         os.close(fd)
@@ -290,14 +321,12 @@ def acquire_station(label, out=print):
         return
     path = station_path()
     with path.open('a') as lock:
-        if not try_lock(lock.fileno()):
-            out(f'{label} waiting for the station lock {path}')
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        wait_lock(lock.fileno(), f'the station lock {path} ({label})', out)
         yield lock.fileno()
 
 
 @contextlib.contextmanager
-def acquire(kind, label, out=print):
+def acquire(kind, label, out=print, *, check_interrupt=None):
     inherited = inherited_slot()
     if inherited is not None:
         yield inherited
@@ -306,17 +335,20 @@ def acquire(kind, label, out=print):
     path = slot_path()
     waiting = describe(kind, label)
     with contextlib.ExitStack() as cleanup:
-        with locked_queue(path) as queue:
+        with locked_queue(path, out) as queue:
             slot = cleanup.enter_context(path.open('a+'))
             ticket = queue / f'{PRIORITY[kind]}-{time.monotonic_ns():020d}-{os.getpid()}.ticket'
             entry = cleanup.enter_context(ticket.open('x'))
-            fcntl.flock(entry.fileno(), fcntl.LOCK_EX)
+            wait_lock(entry.fileno(), 'test slot ticket lock', out)
             entry.write(waiting)
             entry.flush()
 
         previous = None
+        start = next_report = time.monotonic()
         while True:
-            with locked_queue(path) as queue:
+            if check_interrupt is not None:
+                check_interrupt()
+            with locked_queue(path, out) as queue:
                 head = waiters(queue)[0]
                 if head == ticket:
                     if try_lock(slot.fileno()):
@@ -329,8 +361,10 @@ def acquire(kind, label, out=print):
                     blocker = f'holder {holder(slot)}'
                 else:
                     blocker = f'queued {head.read_text()}'
-            if blocker != previous:
-                out(f'{label} waiting for test slot: {blocker}')
+            now = time.monotonic()
+            if blocker != previous or now >= next_report:
+                out(f'{label} waiting for test slot: {blocker} ({now - start:.0f}s elapsed)')
+                next_report = now + 60
                 previous = blocker
             time.sleep(0.1)
         yield slot.fileno()
@@ -365,10 +399,107 @@ def clean_commit(repo):
     return None if dirty else head
 
 
+def tier_pass(doc, tier):
+    """Extract a whole tier from a walk or combined harness summary."""
+    if not isinstance(doc, dict):
+        return None
+    if 'targets' in doc:
+        rows = doc['targets']
+        if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+            return None
+        matches = [r for r in rows if r.get('target') == tier]
+        if len(matches) != 1 or matches[0].get('result') != 'PASS':
+            return None
+        if tier == 't1' and any(r.get('target') == 't1:station-tables' and r.get('result') != 'PASS'
+                                for r in rows):
+            return None
+        row = matches[0]
+    else:
+        if doc.get('tier') != tier.upper() or doc.get('result') != 'pass':
+            return None
+        row = {}
+    if any(doc.get(k) or row.get(k) for k in ('skip_station_tables', 'partial', 'only')):
+        return None
+    doc = {**doc, **row}
+    commit, run, ended = (doc.get(k) for k in ('tested_commit', 'run_id', 'ended'))
+    if not all(isinstance(x, str) and x for x in (commit, run, ended)):
+        return None
+    if not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', commit):
+        return None
+    try:
+        stamp = datetime.fromisoformat(ended).timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+    return stamp, {'tested_commit': commit, 'run_id': run, 'ended': ended}
+
+
+def pass_dir(tier):
+    state = os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state'
+    return Path(state) / 'greybeard-ale/passes' / tier.upper()
+
+
+def commit_tree(repo, commit):
+    try:
+        return subprocess.check_output(['git', 'rev-parse', '--verify', commit + '^{tree}'],
+                                       cwd=repo, text=True, stderr=subprocess.DEVNULL).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def publish_pass(repo, tier, doc):
+    """Call after verifying the same clean commit at both ends of the run."""
+    result = tier_pass(doc, tier)
+    if not result:
+        return
+    _, source = result
+    tree = commit_tree(repo, source['tested_commit'])
+    if not tree:
+        return
+    record = dict(source, tested_tree=tree, tier=tier.upper(), checkout=str(repo), result='pass')
+    directory = pass_dir(tier)
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        tmp = tempfile.NamedTemporaryFile(dir=directory, mode='w', delete=False)
+        try:
+            with tmp:
+                json.dump(record, tmp)
+            os.replace(tmp.name, directory / (tree + '.json'))
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+    except OSError as exc:
+        print(f'warning: could not share {tier} pass: {exc}', file=sys.stderr)
+
+
+def shared_pass(tier, tree):
+    if not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', tree):
+        return None
+    try:
+        doc = json.loads((pass_dir(tier) / (tree + '.json')).read_text())
+    except (OSError, ValueError):
+        return None
+    result = tier_pass(doc, tier)
+    if not result or 'targets' in doc or doc.get('tested_tree') != tree:
+        return None
+    if not isinstance(doc.get('checkout'), str) or not doc['checkout']:
+        return None
+    stamp, source = result
+    return stamp, dict(source, tested_tree=tree, checkout=doc['checkout'])
+
+
+def tree_reuse_note(commit, stamp, source):
+    age = max(0, int(time.time() - stamp))
+    return (f"reused gate pass from {source['tested_commit']} ({source['run_id']}) on tree {source['tested_tree']} "
+            f"in checkout {source['checkout']}, run {source['run_id']}, age {age}s (HEAD {commit})")
+
+
 def reusable_result(repo, tier, gate_dir):
     commit = clean_commit(repo)
     if not commit:
         return None
+    tree = commit_tree(repo, commit)
+    shared = shared_pass(tier.lower(), tree) if tree else None
+    if shared:
+        return f"{tier} PASS {tree_reuse_note(commit, *shared)}"
     roots = [Path(repo) / 'local/test-results']
     if gate_dir:
         roots.append(Path(gate_dir))
@@ -384,7 +515,7 @@ def reusable_result(repo, tier, gate_dir):
     if matches:
         path, result = max(matches, key=lambda item: (str(item[1].get('ended') or ''),
                                                        item[1].get('result') != 'pass'))
-        if result.get('result') == 'pass':
+        if result.get('result') == 'pass' and not any(result.get(k) for k in ('partial', 'only', 'skip_station_tables')):
             return f'{tier} reused {path} (run {result.get("run_id")}, commit {commit})'
     return None
 

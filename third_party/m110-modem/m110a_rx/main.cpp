@@ -66,6 +66,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <numeric>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -423,7 +424,11 @@ private:
         if (a1 - a0 < static_cast<long>(0.8 * FS)) return false;
         std::vector<float> rf(audio_.begin() + (a0 - audio_base_), audio_.begin() + (a1 - audio_base_));
         const RxConfig rc;
-        const m75::Acquisition a = m75::acquire(rf, static_cast<float>(FS), rc.carrier_freq, rc.coarse_search_range);
+        // Confirm the countdown through the same interference suppression as the
+        // decoder. Strong speech can mask the mode digits in the raw window.
+        std::vector<float> clean;
+        const bool hit = m75::excise(rf, FS, rc.carrier_freq, clean);
+        const m75::Acquisition a = m75::acquire(hit ? clean : rf, FS, rc.carrier_freq, rc.coarse_search_range);
         if (!a.found) return false;
         if (other && !a.is_75 && m75::clear_d(a)) *other = a0 + a.data_start;
         if (m75_forced_) {
@@ -549,7 +554,15 @@ private:
         const long k0 = (m.preamble_end * DECIM - a_first + BLOCK - 1) / BLOCK + 1;
         const long kmax = std::min<long>(static_cast<long>(m.pw.size()),
                                          (limit - a_first) / BLOCK);
-        const long k = find_step(m.pw, k0, kmax);
+        long k = find_step(m.pw, k0, kmax);
+        // A pause in a loud interferer can look like unkeying. At 75 bps
+        // require the hold to fall below even the quietest earlier block.
+        while (m.m75 && k >= 0) {
+            const double floor = *std::min_element(m.pw.begin(), m.pw.begin() + k);
+            const double after = std::accumulate(m.pw.begin() + k, m.pw.begin() + k + STEP_HOLD, 0.0);
+            if (STEP_RATIO * after <= floor * STEP_HOLD) break;
+            k = find_step(m.pw, k + 1, kmax);
+        }
         m.end_at_step = k >= 0;
         if (k >= 0) m.end_audio = a_first + k * BLOCK + END_PAD;
         else if (next || audio_end_ >= limit) m.end_audio = limit;

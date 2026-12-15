@@ -41,7 +41,7 @@ RESTART_UNITS = ("gale-rx.service", "appliance-core.service")   # the readers th
 # through the product (the controller restarts the scanner, tools/scan_driver.py). After the removal it is restarted,
 # so that it runs with the station's own services again.
 SCANNER_UNITS = ("ale-scan.service",)
-RESTART_S = 180            # the core and the controller back after a restart, and the kiosk home
+RESTART_S = 60            # the core and the controller back after a restart, and the kiosk home
 TAKE_LABEL_PREFIX = "Q"    # a taken row's label in the test service's channel table: Q is never issued
 
 
@@ -126,7 +126,7 @@ def say(**k):
     print(json.dumps(k)); sys.exit(0)
 def run(argv, **kw):
     try:
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=kw.pop("timeout", 120), **kw)
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=kw.pop("timeout", 60), **kw)
     except (OSError, subprocess.TimeoutExpired) as e:
         return 1, type(e).__name__
     return r.returncode, (r.stderr or r.stdout).strip()[-300:]
@@ -285,7 +285,7 @@ if op == "install":
         say(ok=False, touched=False, why="no service on has a scan plan to take the receiver lines from")
     try:
         with open(plans[0][1], encoding="utf-8") as f:
-            head = [ln.strip() for ln in f if ln.split()[:1] in (["rate"], ["bw_khz"], ["dwell"], ["scan_rate"])]
+            head = [ln.strip() for ln in f if ln.split()[:1] in (["rate"], ["bw_khz"], ["dwell"], ["scan_rate"], ["receiver"])]
         read = [merge_plan.read_plan(p, s) for s, p in plans]
     except (OSError, merge_plan.PlanError) as e:
         say(ok=False, touched=False, why=f"the scan plans of the services on cannot be read: {e}")
@@ -518,8 +518,12 @@ def station_op(station, op, local=False, **extra):
     argv = ["python3", "-I", "-"]
     if not local:
         argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", station] + argv
+    # The operation can restart services twice, including rollback.
+    process_seconds = 480
+    if op == "probe":
+        process_seconds = 6
     try:
-        p = subprocess.run(argv, input=script, capture_output=True, text=True, timeout=2 * RESTART_S + 120)
+        p = subprocess.run(argv, input=script, capture_output=True, text=True, timeout=process_seconds)
     except subprocess.TimeoutExpired:
-        return {"ok": False, "why": f"no answer within {2 * RESTART_S + 120} s"}
+        return {"ok": False, "why": f"station operation did not finish within {process_seconds} s"}
     return answer(p)

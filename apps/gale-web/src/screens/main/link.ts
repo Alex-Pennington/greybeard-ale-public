@@ -109,16 +109,16 @@ export function newestCall(v: AleView): LastCall | null {
 /**
  * The Call panel's lines under the layout that keeps the link on the strip (PLAN.md, Phase 5, MAIN B): each call placed
  * here still calling or waiting, and, with none calling, "Last call: <peer> (<role>) on <channel> (<service>) at <time>:
- * <why>" or "Last call: none". The link itself is on the status strip only, from the same ale_calls.
+ * <why>" or "Last call: none". Live rows use linked.to, the
+ * controller's mapped station label, even when the call used a different service address.
  */
 export function callRows(v: AleView): LinkRow[] {
   if (!v.ok) return [{ text: t('main-last-call.why', { why: v.why }), tone: 'none', testid: 'main-last-call' }];
-  const rows = linkRows({ ...v, linked: [], answers: [], calls: v.calls.filter((c) => c.state === 'calling' || c.state === 'waiting') })
-    .filter((r) => r.testid === 'main-ale-calling');
-  if (rows.length) return rows;
+  const rows = linkRows(v).filter((r) => r.tone === 'up' || r.tone === 'calling');
+  if (rows.some((r) => r.tone === 'calling')) return rows;
   const last = newestCall(v);
   if (last) {
-    return [{
+    return [...rows, {
       text: t('main-last-call', {
         peer: last.peer, role: roleWords(last.role), where: where(last.channel, last.service),
         at: last.at ? t('main-ale-end.at', { time: clockText(last.at) }) : '', why: last.why ? t('main-ale-why', { why: last.why }) : '',
@@ -126,5 +126,6 @@ export function callRows(v: AleView): LinkRow[] {
       tone: 'ended', testid: 'main-last-call',
     }];
   }
+  if (rows.length) return rows;
   return [{ text: v.none ? t('main-last-call.no-control', { why: v.none }) : t('main-last-call.none'), tone: 'none', testid: 'main-last-call' }];
 }

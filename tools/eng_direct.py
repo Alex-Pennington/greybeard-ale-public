@@ -260,8 +260,7 @@ def open_cat(conf, row):
     if is_unit(row):
         raise Refused("the radio is the 857Draws unit: its CAT is rigctld on the unit")
     try:
-        port = conf["cat-port"] or gale_rx.find_cat_port(gale_rx.check_serial(conf["scu17-serial"]))
-        return gale_rx.open_cat_port(conf, port, conf["scu17-serial"], row["spec"])
+        return gale_rx.open_row_cat(conf, row, conf["scu17-serial"])  # the row's cat_port, else the SCU-17's
     except (gale_rx.Refused, radio_drivers.Refused) as e:
         raise Refused(f"the CAT port: {e}")
     except (OSError, radio_drivers.CatError) as e:

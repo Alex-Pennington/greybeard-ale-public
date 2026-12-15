@@ -189,7 +189,7 @@ PLAN = {
         ("system", "gale-roundtrip-start.path"), ("user", "ale-world.path"),
         *(("system", u) for u in KIOSK),
         ("user", "ale-scan.service"), ("user", "ale-engine.service"), ("user", "ale-lqa.service"),
-        ("system", "gale-live-110a-ft897d.service"), ("system", "gale-appa-tx-ft897d.service"),
+        ("system", "gale-live-110a-ft897d.service"), ("system", "gale-live-110d-ft897d.service"), ("system", "gale-appa-tx-ft897d.service"),
         ("system", "gale-rtp-send-ft897d.service"),
         ("system", "appliance-core.service"), ("system", "gale-rx.service"),
         ("system", "gale-key-approver.service"), ("system", "gale-key.service"),
@@ -197,7 +197,7 @@ PLAN = {
     "har": (
         *(("system", u) for u in KIOSK),
         ("user", "ale-scan.service"), ("user", "ale-engine.service"), ("user", "ale-lqa.service"),
-        ("system", "gale-live-110a.service"), ("system", "gale-appa-tx.service"),
+        ("system", "gale-live-110a.service"), ("system", "gale-live-110d.service"), ("system", "gale-appa-tx.service"),
         ("system", "appliance-core.service"), ("system", "gale-rx.service"),
     ),
 }
@@ -207,14 +207,14 @@ DROPINS = {
     "gangleri": {
         "system": ("gale-kiosk.service", "gale-kiosk-state.service", "gale-kiosk-fallback.service",
                    "appliance-core.service", "gale-rx.service", "gale-key.service", "gale-key-approver.service",
-                   "gale-live-110a-ft897d.service", "gale-appa-tx-ft897d.service", "gale-rtp-send-ft897d.service",
+                   "gale-live-110a-ft897d.service", "gale-live-110d-ft897d.service", "gale-appa-tx-ft897d.service", "gale-rtp-send-ft897d.service",
                    "gale-roundtrip.service", "gale-roundtrip-preflight.service", "gale-roundtrip-start.path"),
         "user": ("ale-scan.service", "ale-engine.service", "ale-lqa.service", "ale-catchup.service",
                  "ale-health.service", "greybeard-health.service"),
     },
     "har": {
         "system": ("gale-kiosk.service", "gale-kiosk-state.service", "gale-kiosk-fallback.service",
-                   "appliance-core.service", "gale-rx.service", "gale-live-110a.service", "gale-appa-tx.service"),
+                   "appliance-core.service", "gale-rx.service", "gale-live-110a.service", "gale-live-110d.service", "gale-appa-tx.service"),
         "user": ("ale-scan.service", "ale-engine.service", "ale-lqa.service", "ale-health.service",
                  "greybeard-health.service"),
     },

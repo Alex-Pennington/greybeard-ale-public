@@ -10,25 +10,19 @@
 // so an interferer that is strong in a few frequency bins can be cut out there at a small
 // cost to the wanted signal. Design:
 //
-//  - Short-time Fourier transform: Hann analysis window of about 160 ms (a power of two,
-//    8192 points at 48 kHz, 5.9 Hz bins), hop half a window, overlap-add synthesis without
-//    a second window (a periodic Hann at 50% overlap sums to 1, so untouched frames come
-//    back as they went in). The length was chosen on test/m75/ber.cpp's interferers at
-//    +10 dB SNR (docs/m110a-75bps.md): 40 ms left a speech-like signal at -25 dB at BER
-//    about 1e-1, 80 and 320 ms about 2e-3, 160 ms none in 21600 bits; tones, the swept CW
-//    (150 Hz/s moves 24 Hz in a window) and the co-channel case were clean at every length.
-//  - Floor: per frame, the median bin power over carrier +/- 1000 Hz (the flat part of the
+//  - Weighted overlap-add with periodic Hann analysis and synthesis. At 48 kHz
+//    a 4096-point transform follows changes in speech over 85 ms. Quarter-window
+//    hops give four overlapping squared Hann windows summing to 3/2. Tapering
+//    the inverse transform limits leakage from frame edges.
+//  - Floor: median bin power over carrier +/- 1000 Hz (the flat part of the
 //    RRC spectrum) pooled over the frames 32 either side, divided by ln 2 (the median of an
-//    exponential is ln 2 times its mean). Pooled over about 5.5 s it is not moved by
-//    interference in fewer than half the bins, and a voice's phrases (1-3 s) do not lift it
-//    much (speech-like at -25 dB, seeds 1-24: 8 frames either side BER 2.3e-3, 16 2.3e-4,
-//    32 1.3e-4, with keep 0.5 below 8.1e-5).
+//    exponential is ln 2 times its mean). At 48 kHz this covers about 1.4 s.
 //  - Detection: a frame is hit when any bin within carrier +/- 1650 Hz (the signal's band)
 //    holds more than `detect_db` (20 dB) over its floor. Noise and the 75 bps signal give
 //    exponential bin powers: exceeding 100 times the mean has probability e^-100, so a
 //    signal with no narrowband interference is never touched, and the receiver sees the
 //    input itself, sample for sample.
-//  - Weighting: in a hit frame and the frames either side, each in-band bin above `keep`
+//  - Weighting: in a hit frame and the frames either side, each in-band bin with local power above `keep`
 //    (0.5) times the floor is scaled in amplitude by keep x floor / power. That is about the
 //    weight a combiner gives a bin whose interference outweighs the signal (weight in
 //    proportion to S / (S + I) on amplitude): a tone 50 dB up is left at -50 dB, a bin a
@@ -39,6 +33,7 @@
 #ifndef M110A_M75_EXCISE_H
 #define M110A_M75_EXCISE_H
 
+#include "m110a/m75_parallel.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -54,7 +49,7 @@ struct ExciseTuning {
     double band_hz = 1650.0;     // excision band: carrier +/- this
     double floor_band_hz = 1000.0;  // floor estimated over carrier +/- this
     int floor_frames = 32;       // floor pooled over this many frames either side
-    double window_s = 0.16;      // analysis window, rounded up to a power of two
+    double window_s = 0.08;      // analysis window, rounded up to a power of two
 };
 
 /// The excision constants ModemRX's 75 bps path uses. A test tool may change them; ModemRX
@@ -99,16 +94,30 @@ inline void fft_inplace(std::vector<std::complex<float>>& a, bool inverse) {
 
 }  // namespace detail
 
+// Complete spectra, floors and overlap-add frames have different lookahead.
+struct ExciseState {
+    std::vector<float> pw;
+    std::vector<double> fl;
+    std::vector<char> hit;
+    long spectra = 0, floors = 0, summed = 0;
+    long nhit = 0, cut = 0, inb = 0;
+    size_t ready = 0;
+};
+
 /**
  * Excise narrowband interference from rf (real passband, sample rate fs, 75 bps carrier at
  * `carrier`). Returns true and fills `out` when any frame was hit; returns false and leaves
  * `out` untouched when nothing was found (the caller then uses rf as it is).
  */
 inline bool excise(const std::vector<float>& rf, float fs, float carrier, std::vector<float>& out,
-                   ExciseStats* stats = nullptr, const ExciseTuning& t = default_excise_tuning()) {
+                   ExciseStats* stats = nullptr, const ExciseTuning& t = default_excise_tuning(),
+                   ExciseState* stream = nullptr, bool eof = true) {
+    ExciseState local;
+    auto& state = stream ? *stream : local;
     size_t N = 1;
     while (N < static_cast<size_t>(t.window_s * fs)) N <<= 1;
-    const size_t H = N / 2;
+    const size_t H = N / 4;
+    if (!H) return false;
     if (rf.size() < N) return false;
     const double df = fs / static_cast<double>(N);
     const long k_lo = std::max(1L, static_cast<long>(std::floor((carrier - t.band_hz) / df)));
@@ -120,13 +129,14 @@ inline bool excise(const std::vector<float>& rf, float fs, float carrier, std::v
 
     std::vector<float> win(N);
     for (size_t i = 0; i < N; i++) win[i] = static_cast<float>(0.5 - 0.5 * std::cos(2.0 * M_PI * i / N));  // periodic Hann
-    // frames start at -H so every sample is covered by two frames
-    const long nf = static_cast<long>((rf.size() + H) / H) + 1;
-    std::vector<std::complex<float>> spec(static_cast<size_t>(nf) * nb);
-    std::vector<float> pw(static_cast<size_t>(nf) * nb);
+    // Frames start at -3H so the first sample also has full coverage.
+    const long nf = static_cast<long>(rf.size() / H) + (eof ? 4 : 0);
+    if (!eof && nf == state.spectra) return state.nhit > 0;
+    auto& pw = state.pw;
+    pw.resize(static_cast<size_t>(nf) * nb);
     std::vector<std::complex<float>> buf(N);
     auto frame = [&](long f) {
-        const long s0 = f * static_cast<long>(H) - static_cast<long>(H);
+        const long s0 = (f - 3) * static_cast<long>(H);
         for (size_t i = 0; i < N; i++) {
             const long s = s0 + static_cast<long>(i);
             buf[i] = (s >= 0 && s < static_cast<long>(rf.size())) ? std::complex<float>(rf[s] * win[i], 0.0f)
@@ -134,18 +144,20 @@ inline bool excise(const std::vector<float>& rf, float fs, float carrier, std::v
         }
         detail::fft_inplace(buf, false);
     };
-    for (long f = 0; f < nf; f++) {
+    for (long f = state.spectra; f < nf; f++) {
         frame(f);
         for (long k = 0; k < nb; k++) {
-            spec[f * nb + k] = buf[k_lo + k];
             pw[f * nb + k] = std::norm(buf[k_lo + k]);
         }
     }
     // floor per frame: pooled median over the floor band, frames f +/- floor_frames
-    std::vector<double> fl(nf);
+    state.spectra = nf;
+    const long floors = eof ? nf : std::max(0L, nf - t.floor_frames);
+    auto& fl = state.fl;
+    fl.resize(floors);
     std::vector<float> pool;
     const long fb0 = f_lo - k_lo, fb1 = f_hi - k_lo;
-    for (long f = 0; f < nf; f++) {
+    for (long f = state.floors; f < floors; f++) {
         pool.clear();
         for (long g = std::max(0L, f - t.floor_frames); g <= std::min(nf - 1, f + t.floor_frames); g++)
             for (long k = fb0; k <= fb1; k++) pool.push_back(pw[g * nb + k]);
@@ -153,27 +165,48 @@ inline bool excise(const std::vector<float>& rf, float fs, float carrier, std::v
         fl[f] = pool[pool.size() / 2] / std::log(2.0);
     }
     const double det = std::pow(10.0, t.detect_db / 10.0);
-    std::vector<char> hit(nf, 0);
-    long nhit = 0;
-    for (long f = 0; f < nf; f++) {
+    auto& hit = state.hit;
+    hit.resize(floors);
+    long& nhit = state.nhit;
+    for (long f = state.floors; f < floors; f++) {
         if (fl[f] <= 0.0) continue;
+        // A broadband burst can raise even the pooled median and mask
+        // further hits. After detecting interference, limit the rise to twice the recent
+        // RMS (four times the power). A clean onset still uses its own floor.
+        if (t.floor_frames > 0 && f >= 2 * t.floor_frames && nhit > 0) {
+            pool.assign(fl.begin() + f - 2 * t.floor_frames, fl.begin() + f);
+            auto mid = pool.begin() + t.floor_frames;
+            std::nth_element(pool.begin(), mid, pool.end());
+            if (*mid > 0) fl[f] = std::min(fl[f], 4.0 * *mid);
+        }
         for (long k = 0; k < nb && !hit[f]; k++)
             if (pw[f * nb + k] > det * fl[f]) hit[f] = 1;
         nhit += hit[f];
     }
     if (stats) { stats->frames = nf; stats->hit_frames = nhit; stats->cut_share = 0.0; }
-    if (nhit == 0) return false;
+    state.floors = floors;
+    if (nhit == 0 && eof) return false;
 
     // weight the bins of hit frames and their neighbours; resynthesise every frame
-    out.assign(rf.size(), 0.0f);
-    long cut = 0, inb = 0;
-    for (long f = 0; f < nf; f++) {
+    // Even a late hit selects the resynthesised audio from the beginning.
+    const long summed = eof ? nf : std::max(0L, floors - 1);
+    if (!stream) out.clear();
+    out.resize(eof ? rf.size() : summed * H, 0.0f);
+    long& cut = state.cut;
+    long& inb = state.inb;
+    for (long f = state.summed; f < summed; f++) {
         const bool w = hit[f] || (f > 0 && hit[f - 1]) || (f + 1 < nf && hit[f + 1]);
         frame(f);
         if (w) {
             const double th = t.keep * fl[f];
             for (long k = 0; k < nb; k++) {
-                const double p = pw[f * nb + k];
+                // Average over the Hann main lobe (first nulls at +/-2 bins).
+                // A single low periodogram sample inside a band of speech
+                // is poor evidence of a gap in the interference.
+                const long lo = std::max(0L, k - 2), hi = std::min(nb - 1, k + 2);
+                double p = 0;
+                for (long j = lo; j <= hi; ++j) p += pw[f * nb + j];
+                p /= hi - lo + 1;
                 inb++;
                 if (p > th && p > 0.0) {
                     const float g = static_cast<float>(th / p);
@@ -184,15 +217,101 @@ inline bool excise(const std::vector<float>& rf, float fs, float carrier, std::v
             }
         }
         detail::fft_inplace(buf, true);
-        const long s0 = f * static_cast<long>(H) - static_cast<long>(H);
+        const long s0 = (f - 3) * static_cast<long>(H);
         for (size_t i = 0; i < N; i++) {
             const long s = s0 + static_cast<long>(i);
-            if (s >= 0 && s < static_cast<long>(out.size())) out[s] += buf[i].real();
+            if (s >= 0 && s < static_cast<long>(out.size())) out[s] += buf[i].real() * win[i] * (2.0f / 3.0f);
         }
     }
+    state.summed = summed;
+    state.ready = eof ? rf.size() : std::max(0L, summed - 3) * H;
     if (stats) stats->cut_share = inb ? static_cast<double>(cut) / inb : 0.0;
-    return true;
+    return nhit > 0;
 }
+
+// The global band mask couples even the first sample to the last. Stream the
+// bit reversal and first butterflies as their second operands arrive. Crossing
+// a power of two changes the pairing, so restart at the new half-length.
+struct CmStream {
+    using C = std::complex<float>;
+    std::vector<C> z, roots;
+    size_t fed = 0;
+
+    void push(const std::vector<float>& rf, bool pad = false) {
+        size_t n = 2;
+        while (n < rf.size()) n *= 2;
+        if (n != z.size()) {
+            z.resize(n);
+            fed = n / 2;
+
+            // Same double recurrence and float conversion as fft_inplace.
+            for (size_t h = std::max<size_t>(1, roots.size()); h < n; h *= 2) {
+                roots.resize(h * 2);
+                const double ang = -M_PI / h;
+                const std::complex<double> wl(std::cos(ang), std::sin(ang));
+                std::complex<double> w(1, 0);
+                for (size_t j = 0; j < h; j++, w *= wl) roots[h + j] = C(w);
+            }
+        }
+        // Low input bits become high output bits. Each stride therefore
+        // owns complete subtransforms even when EOF supplies a long zero pad.
+        const size_t stride = pad && n >= 8192 ? 8 : 1;
+        const size_t end = pad ? n : rf.size();
+        auto pairs = [&](long begin, long stop) {
+            for (long lane = begin; lane < stop; lane++) {
+                size_t reversed = 0;
+                for (size_t i = fed + lane, bit = 1; bit < n / 2; bit *= 2)
+                    reversed = 2 * reversed + !!(i & bit);
+                reversed *= 2;
+                for (size_t i = fed + lane; i < end; i += stride) {
+                    const C u(rf[i - n / 2], 0);
+                    const C v = C(i < rf.size() ? rf[i] : 0, 0) * roots[1];
+                    z[reversed] = u + v;
+                    z[reversed + 1] = u - v;
+                    for (size_t h = 2; h < 1024 && (reversed & h); h *= 2)
+                        stage(h, reversed + 2 - 2 * h, 0, h, false);
+                    size_t bit = n / (2 * stride);
+                    while (reversed & bit) { reversed ^= bit; bit /= 2; }
+                    reversed ^= bit;
+                }
+            }
+        };
+        if (stride > 1) detail::ranges(0, stride, pairs);
+        else pairs(0, 1);
+        fed = end;
+    }
+
+    void stage(size_t h, size_t base, size_t from, size_t to, bool inverse) {
+        for (size_t j = from; j < to; j++) {
+            const C u = z[base + j], w = roots[h + j];
+            const C v = z[base + j + h] * (inverse ? std::conj(w) : w);
+            z[base + j] = u + v;
+            z[base + j + h] = u - v;
+        }
+    }
+
+    void transform(bool inverse) {
+        const size_t n = z.size();
+        if (inverse) {
+            const size_t block = std::min<size_t>(1024, n);
+            detail::ranges(0, n / block, [&](size_t begin, size_t end) {
+                for (size_t b = begin; b < end; b++)
+                    for (size_t h = 1; h < block; h *= 2)
+                        for (size_t i = 0; i < block; i += 2 * h)
+                            stage(h, b * block + i, 0, h, true);
+            });
+        }
+        for (size_t h = 1024; h < n; h *= 2) {
+            detail::ranges(0, n / 2, [&](size_t begin, size_t end) {
+                while (begin < end) {
+                    const size_t j = begin % h, count = std::min(h - j, end - begin);
+                    stage(h, 2 * (begin - j), j, j + count, inverse);
+                    begin += count;
+                }
+            });
+        }
+    }
+};
 
 struct CmTuning {
     double band_hz = 1650.0;   // the analytic signal is kept to carrier +/- this
@@ -215,20 +334,42 @@ struct CmTuning {
  * leaves `out` untouched when fewer than min_share of the windows are.
  */
 inline bool cm_cancel(const std::vector<float>& rf, float fs, float carrier, std::vector<float>& out,
-                      double* share = nullptr, const CmTuning& t = CmTuning()) {
+                      double* share = nullptr, const CmTuning& t = CmTuning(), CmStream* stream = nullptr) {
     const size_t n = rf.size();
     if (n < static_cast<size_t>(2 * t.window_s * fs)) return false;
     size_t N = 1;
     while (N < n) N <<= 1;
-    std::vector<std::complex<float>> z(N, std::complex<float>(0.0f, 0.0f));
-    for (size_t i = 0; i < n; i++) z[i] = rf[i];
-    detail::fft_inplace(z, false);
-    const double df = fs / static_cast<double>(N);
-    for (size_t k = 0; k < N; k++) {
-        const double f = k < N / 2 ? k * df : -1.0;
-        z[k] *= (f >= carrier - t.band_hz && f <= carrier + t.band_hz) ? 2.0f : 0.0f;
+    std::vector<std::complex<float>> z(N);
+    if (stream) {
+        stream->push(rf, true);
+        stream->transform(false);
+    } else {
+        for (size_t i = 0; i < n; i++) z[i] = rf[i];
+        detail::fft_inplace(z, false);
     }
-    detail::fft_inplace(z, true);
+    const double df = fs / static_cast<double>(N);
+    auto mask = [&](size_t begin, size_t end) {
+        size_t j = 0;
+        for (size_t bit = 1; bit < N; bit *= 2) j = 2 * j + !!(begin & bit);
+        for (size_t k = begin; k < end; k++) {
+            const double f = k < N / 2 ? k * df : -1.0;
+            const float gain = (f >= carrier - t.band_hz && f <= carrier + t.band_hz) ? 2.0f : 0.0f;
+            if (stream) {
+                z[j] = stream->z[k] * gain;
+                size_t bit = N / 2;
+                while (j & bit) { j ^= bit; bit /= 2; }
+                j ^= bit;
+            } else z[k] *= gain;
+        }
+    };
+    if (stream) detail::ranges(0, N, mask);
+    else mask(0, N);
+    if (stream) {
+        z.swap(stream->z);
+        stream->transform(true);
+        z.swap(stream->z);
+        for (auto& v : z) v /= static_cast<float>(N);
+    } else detail::fft_inplace(z, true);
     z.resize(n);
     std::vector<float> env(n);
     for (size_t i = 0; i < n; i++) env[i] = std::abs(z[i]);

@@ -6,8 +6,7 @@ channel table"), and the scan set's check of the scan plans against it (tools/sc
   python3 -I tests/test_channels.py
 
 Each test copies its tables into a fresh directory under $TMPDIR, owned by this uid, which the
-loader is told to trust in place of root. Every dial here is made up, except the public HFN
-channels of plans/channels/amateur.json.
+loader is told to trust in place of root. The shipped amateur table is tested separately.
 """
 import io
 import json
@@ -130,6 +129,16 @@ class Loader(unittest.TestCase):
                 self.assertEqual(loaded, {})
                 self.assertIn("ALE follow-on", why)
 
+    def test_optional_ale_generation_flags_are_independent_booleans(self):
+        for flag in ("ale_2g", "ale_3g"):
+            self.put(SVC + ".json", self.table([dict(ROWS[0], **{flag: False}), ROWS[1]]))
+            rows, why = self.refused(SVC + ".json")
+            self.assertIsNone(why)
+            self.assertIs(rows[SVC][0][flag], False)
+            self.assertNotIn(flag, rows[SVC][1])
+            self.put(SVC + ".json", self.table([dict(ROWS[0], **{flag: 1})]))
+            self.assertIn(flag, self.refused(SVC + ".json")[1])
+
     def test_use_and_ports_are_optional(self):
         """The core's label entry (use) and the tuner's ports (ant_rx, ant_tx) ride on the row of
         record (docs/station-controller.md, "The channel table")."""
@@ -185,12 +194,55 @@ class Loader(unittest.TestCase):
     def test_the_amateur_master_is_the_hfn_plans(self):
         with open(os.path.join(REPO, "plans", "channels", "amateur.json")) as f:
             master = json.load(f)
-        self.assertEqual(master, channels.from_plan(os.path.join(REPO, "plans", "amateur", "hfn"), "amateur"))
-        self.put("amateur.json", master)
-        t, why = self.refused("amateur.json")
+        scan = channels.from_plan(os.path.join(REPO, "plans", "amateur", "hfn"), "amateur")
+        scan_rows = [{k: v for k, v in row.items() if k not in ("ale_net", "ale_role")}
+                     for row in master["channels"] if row.get("ale_role") not in ("voice", "data")]
+        self.assertEqual(dict(master, channels=scan_rows), scan)
+
+    def test_shipped_amateur_follow_on_rows_load_and_match(self):
+        name = "amateur.json"
+        shutil.copyfile(os.path.join(REPO, "plans", "channels", name), os.path.join(self.d, name))
+        os.chmod(os.path.join(self.d, name), 0o644)
+        tables, why = self.refused(name)
         self.assertIsNone(why)
-        self.assertEqual(len(t["amateur"]), 9)
-        self.assertEqual({r["mode"] for r in t["amateur"]}, {"USB"})
+        rows = tables["amateur"]
+        with open(os.path.join(REPO, "plans", "services", name), encoding="utf-8") as f:
+            service = json.load(f)
+        calling = service["receive"]["park_channel"]
+        for role, automatic in (("data", True), ("voice", False)):
+            with self.subTest(role=role):
+                candidates = channels.follow_on(rows, service, calling, role, automatic=False)
+                self.assertEqual(len(candidates), 1)
+                row = candidates[0]
+                self.assertEqual(row["mode"], "USB")
+                units = row["dial_hz"] // channels.ALE_DIAL_UNIT_HZ
+                wire = (units, units, row["mode"], row["mode"])
+                self.assertEqual(channels.follow_on(rows, service, calling, role, automatic=automatic, wire=wire),
+                                 candidates)
+
+    def test_draws_list_covers_follow_on_outside_the_calling_scan(self):
+        with open(os.path.join(REPO, "plans", "channels", "amateur.json")) as f:
+            rows = channels._check(json.load(f), "amateur")
+        with open(os.path.join(REPO, "plans", "services", "amateur.json")) as f:
+            service = json.load(f)
+        scan = channels.from_plan(os.path.join(REPO, "plans", "amateur", "hfn"), "amateur")
+        scanned = {r["dial_hz"] for r in scan["channels"]}
+        text, _, _ = channels.draws_list({"amateur": rows}, {"amateur": service})
+        allowed = {int(line.split()[0]) for line in text.splitlines() if not line.startswith("#")}
+        for role in ("data", "voice"):
+            with self.subTest(role=role):
+                targets = channels.follow_on(rows, service, service["receive"]["park_channel"],
+                                             role, automatic=False)
+                self.assertTrue(targets)
+                for row in targets:
+                    self.assertTrue(row["dial_hz"] not in scanned)
+                    self.assertTrue(row["dial_hz"] in allowed)
+
+        # A voice marking alone cannot authorise a dial outside the data segments.
+        voice = next(r for r in rows if r.get("ale_role") == "voice")
+        voice["ale_net"] = "unrelated"
+        text, _, _ = channels.draws_list({"amateur": rows}, {"amateur": service})
+        self.assertFalse(any(line.startswith(str(voice["dial_hz"]) + " ") for line in text.splitlines()))
 
     def test_cli_prints_no_frequency(self):
         self.put(SVC + ".json", self.table())
@@ -226,7 +278,7 @@ class Loader(unittest.TestCase):
 
     def test_draws_list_is_what_the_service_tables_let_key(self):
         """The 857Draws unit's authorised list: USB rows of a service with a table, inside that
-        service's data segments (services.key_refusal), on a 10 Hz step, no space in the label.
+        service's data segments, plus eligible follow-on targets, on a 10 Hz step, no spaces.
         The public amateur table and channels, plus made-up rows that must be left out."""
         sdir = tempfile.mkdtemp(prefix="services.", dir=os.environ.get("TMPDIR"))
         self.addCleanup(shutil.rmtree, sdir, True)
@@ -235,7 +287,8 @@ class Loader(unittest.TestCase):
         os.chmod(os.path.join(sdir, "amateur.json"), 0o644)
         with open(os.path.join(REPO, "plans", "channels", "amateur.json")) as f:
             am = json.load(f)
-        good = [r for r in am["channels"] if r["mode"] == "USB"]
+        # The shipped voice target is outside the service's data segments.
+        good = am["channels"]
         extra = [{"label": "OUTSIDE", "dial_hz": 2_000_000, "mode": "USB"},
                  {"label": "ODDSTEP", "dial_hz": good[0]["dial_hz"] + 5, "mode": "USB"},
                  {"label": "LOWER", "dial_hz": good[0]["dial_hz"], "mode": "LSB"},
@@ -250,7 +303,7 @@ class Loader(unittest.TestCase):
         self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
         with open(path) as f:
             lines = [ln.split() for ln in f if not ln.startswith("#")]
-        self.assertEqual(lines, [[str(r["dial_hz"]), r["label"], "amateur"] for r in good])
+        self.assertTrue(lines == [[str(r["dial_hz"]), r["label"], "amateur"] for r in good])
         self.assertGreater(len(lines), 0)
         self.assertIn("left out", out.getvalue())
         # To stdout for draws-chanload -, with the counts on stderr.

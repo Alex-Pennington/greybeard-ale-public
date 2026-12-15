@@ -1,0 +1,356 @@
+diff -ru base/src/m110d/appd_rx.h eqx/src/m110d/appd_rx.h
+--- base/src/m110d/appd_rx.h	2026-12-14 11:27:32.716029689 +0000
++++ eqx/src/m110d/appd_rx.h	2026-12-14 11:59:31.017391548 +0000
+@@ -28,6 +28,7 @@
+ 
+ #include <algorithm>
+ #include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <fstream>
+ #include <future>
+@@ -343,6 +344,38 @@
+ 
+ namespace m110d {
+ 
++// ---- EQX analysis knobs (experiment build only; every knob unset = baseline receiver) ----
++struct EqxKnobs {
++    bool genie_dec = false;          // EQX_GENIE_DEC=1: true symbols in the DFE feedback
++    bool genie_ch = false;           // EQX_GENIE_CH=1: data-aided CIR from true symbols
++    int glo = -8, ghi = 24;          // EQX_GENIE_SUP=lo:hi dense support for the genie CIR
++    bool sup_force = false;          // EQX_SUP=lo:hi dense probe-estimated support
++    int slo = 0, shi = 0;
++    double thr = 1.0;                // EQX_THR: multiplier on both support thresholds
++    double lam = 1.0;                // EQX_LAM: multiplier on lambda
++    double phase = 0.0;              // EQX_PHASE: sampling offset added to every probe tau, samples
++    int soft = 0;                    // EQX_SOFT: 0 baseline, 1 predicted variance only, 2 uniform
++    int havg = 0;                    // EQX_HAVG=n: average probe CIRs over +-n probes (rotation aligned)
++    bool nopass2 = false;            // EQX_NOPASS2=1: no data-aided second pass
++    EqxKnobs() {
++        auto ge = [](const char* k) { const char* v = std::getenv(k); return v && *v ? v : nullptr; };
++        if (auto v = ge("EQX_GENIE_DEC")) genie_dec = std::atoi(v) != 0;
++        if (auto v = ge("EQX_GENIE_CH")) genie_ch = std::atoi(v) != 0;
++        if (auto v = ge("EQX_GENIE_SUP")) std::sscanf(v, "%d:%d", &glo, &ghi);
++        if (auto v = ge("EQX_SUP")) { sup_force = std::sscanf(v, "%d:%d", &slo, &shi) == 2; }
++        if (auto v = ge("EQX_THR")) thr = std::atof(v);
++        if (auto v = ge("EQX_LAM")) lam = std::atof(v);
++        if (auto v = ge("EQX_PHASE")) phase = std::atof(v);
++        if (auto v = ge("EQX_SOFT")) soft = std::atoi(v);
++        if (auto v = ge("EQX_HAVG")) havg = std::atoi(v);
++        if (auto v = ge("EQX_NOPASS2")) nopass2 = std::atoi(v) != 0;
++    }
++};
++inline const EqxKnobs& eqx() { static EqxKnobs k; return k; }
++// True on-air data symbols per data frame (filled by main from EQX_GENIE_PAY), for genie runs
++// and for measuring the equaliser output SNR.
++inline std::vector<std::vector<cplx>>& eqx_genie_frames() { static std::vector<std::vector<cplx>> v; return v; }
++
+ class AppDRx {
+ public:
+     explicit AppDRx(RxOptions o) : opt_(o) {}
+@@ -1132,6 +1165,8 @@
+         // Pass 1: frequency and timing tracking on the mini-probes; every probe is recorded.
+         std::vector<ProbeRec> recs;
+         track_probes(U, K, probe, probe_b, recs, w, ip->frames);
++        if (eqx().phase != 0)
++            for (ProbeRec& p : recs) p.tau += eqx().phase;
+         if (opt_.verbose) {
+             std::fprintf(stderr, "probes tracked: %zu, one-tap quality:", recs.size());
+             for (const ProbeRec& p : recs) std::fprintf(stderr, " %.2f", p.q);
+@@ -1154,6 +1189,42 @@
+         const int nframes = (int)recs.size() - 1;
+         r.end_sym = recs.back().pos + K;
+ 
++        // EQX: genie CIR (data-aided least squares with the true symbols, per frame, then
++        // rotation-aligned and averaged over the burst), and output-SNR accumulators.
++        eqx_err_ = eqx_sig_ = 0; eqx_nsym_ = eqx_serr_ = 0; eqx_nfr_ = 0;
++        eqx_gh_.clear();
++        EqState eqg;
++        const EqState* eqp = &eqs;
++        const int nfg = std::min(nframes, (int)eqx_genie_frames().size());
++        if (use_eq && eqx().genie_ch && nfg > 0) {
++            eqg = eqs;
++            eqg.taps.clear();
++            for (int d = eqx().glo; d <= eqx().ghi; d++) eqg.taps.push_back(d);
++            std::vector<std::vector<cplx>> G(nfg);
++            double s2 = 0; int s2n = 0;
++            for (int f = 0; f < nfg; f++) {
++                double res = 0; int nobs = 0;
++                G[f] = genie_fit(*wp, K, f, recs, eqs, eqg.taps, res, nobs);
++                if (nobs > (int)eqg.taps.size()) { s2 += res / (nobs - (int)eqg.taps.size()); s2n++; }
++            }
++            std::vector<cplx> avg(eqg.taps.size(), 0.0);
++            std::vector<cplx> ph(nframes, 1.0);
++            for (int f = 0; f < nfg; f++) {
++                cplx c = 0;
++                for (size_t t = 0; t < avg.size(); t++) c += G[f][t] * std::conj(G[0][t]);
++                ph[f] = std::abs(c) > 0 ? c / std::abs(c) : cplx(1.0);
++                for (size_t t = 0; t < avg.size(); t++) avg[t] += G[f][t] * std::conj(ph[f]) / (double)nfg;
++            }
++            for (int f = nfg; f < nframes; f++) ph[f] = ph[nfg - 1];
++            eqx_gh_.resize(nframes);
++            for (int f = 0; f < nframes; f++) {
++                eqx_gh_[f].resize(avg.size());
++                for (size_t t = 0; t < avg.size(); t++) eqx_gh_[f][t] = avg[t] * ph[f];
++            }
++            if (s2n) eqg.lambda = s2 / s2n / eqs.es;
++            eqp = &eqg;
++        }
++
+         int code_rev = opt_.code_reversed;
+         const bool score_retry = opt_.eq && w.waveform == 10 && w.interleaver == 1;
+         double agree_sum = 0, weighted_sum = 0;
+@@ -1169,7 +1240,7 @@
+             std::vector<cplx> zf;
+             std::vector<double> wf;
+             if (use_eq) {
+-                equalise_frame(*wp, K, frame, recs, eqs, forward_dfe, zf, wf);
++                equalise_frame(*wp, K, frame, recs, *eqp, forward_dfe, zf, wf);
+             } else {
+                 // one complex gain per probe: magnitude and the rotation-removed gain linearly,
+                 // phase ramp on top
+@@ -1240,8 +1311,15 @@
+             r.bytes.push_back((uint8_t)b);
+         }
+         if (r.blocks_decoded == 0) r.payload_skip_reason = "no complete interleaver block";
++        if (!eqx_genie_frames().empty())
++            std::fprintf(stderr, "eqx_out snr_db=%.2f ser=%.5f frames=%d nframes_avail=%d lambda=%.3e taps=%d..%d genie_ch=%d\n",
++                         eqx_err_ > 0 ? 10 * std::log10(eqx_sig_ / eqx_err_) : 99.0,
++                         eqx_nsym_ ? (double)eqx_serr_ / eqx_nsym_ : -1.0, eqx_nfr_, nframes, eqp->lambda,
++                         eqp->taps.empty() ? 0 : eqp->taps.front(), eqp->taps.empty() ? 0 : eqp->taps.back(),
++                         eqx_gh_.empty() ? 0 : 1);
+     }
+ 
++
+     // One mini-probe as tracked in pass 1.
+     struct ProbeRec {
+         long pos = 0;      // symbol offset (from t0_) of the probe's first symbol
+@@ -1498,7 +1576,7 @@
+         const double Pmax = Pc[kmax];
+         std::vector<int> sig;
+         for (int k = 0; k < L; k++)
+-            if (k == kmax || Pc[k] > std::max(4 * floor0, 1e-5 * Pmax)) sig.push_back(k);
++            if (k == kmax || Pc[k] > std::max(4 * floor0 * eqx().thr, 1e-5 * Pmax)) sig.push_back(k);
+         // Unwrap: cut the circle in one of the gaps between significant delays, and place the
+         // resulting arc at any offset that overlaps +-(K-L). Inside the periodic part of the
+         // probe a delay d and d +- L fit alike, and a hypothesis that scores on fewer, more
+@@ -1603,7 +1681,7 @@
+         if (v_range < sigma2) sigma2 = v_range;
+         std::vector<int> taps;
+         {
+-            const double thr = std::max(2.5 * sigma2 / L, 1e-5 * Pmax);
++            const double thr = std::max(2.5 * sigma2 / L * eqx().thr, 1e-5 * Pmax);
+             for (int d : range) {
+                 int k = ((d % L) + L) % L;
+                 if (Pc[k] > thr || k == kmax) taps.push_back(d);
+@@ -1632,6 +1710,14 @@
+             taps = best_taps;
+             v = support_residual(taps, K, L, probe, probe_b, sub, fa, fb);
+         }
++        if (eqx().sup_force) {  // EQX: dense probe-estimated support
++            std::vector<int> ft;
++            for (int d = eqx().slo; d <= eqx().shi; d++) ft.push_back(d);
++            ProbeFit ga, gb;
++            const double vf = support_residual(ft, K, L, probe, probe_b, sub, ga, gb);
++            if (vf < 1e300) { taps = ft; fa = ga; fb = gb; v = vf; }
++            else std::fprintf(stderr, "eqx: forced support %d:%d not estimable from the probe\n", eqx().slo, eqx().shi);
++        }
+         eq.taps = taps;
+         eq.fit_a = fa;
+         eq.fit_b = fb;
+@@ -1717,6 +1803,20 @@
+             std::fprintf(stderr, "  -> %d probes (cutoff %.3f)\n", eq.nprobes, fit_end);
+         }
+         if (eq.nprobes < 2) return false;
++        if (eqx().havg > 0) {  // EQX: rotation-aligned average of probe CIRs over +-havg probes
++            std::vector<double> phi(M, 0.0);
++            for (int j = 1; j < M; j++) phi[j] = phi[j - 1] + eq.th[j];
++            std::vector<std::vector<cplx>> h2 = eq.h; (void)h2;
++            h2.assign(M, std::vector<cplx>(taps.size(), 0.0));
++            for (int j = 0; j < eq.nprobes; j++) {
++                int n = 0;
++                for (int i = std::max(0, j - eqx().havg); i <= std::min(eq.nprobes - 1, j + eqx().havg); i++, n++)
++                    for (size_t t = 0; t < taps.size(); t++) h2[j][t] += eq.h[i][t] * std::polar(1.0, -(phi[i] - phi[j]));
++                for (auto& x : h2[j]) x /= (double)n;
++            }
++            for (int j = eq.nprobes; j < M; j++) h2[j] = eq.h[j];
++            eq.h = h2;
++        }
+         double ph = 0;
+         for (int j = 0; j < eq.nprobes; j++)
+             for (const cplx& t : eq.h[j]) ph += std::norm(t);
+@@ -1744,6 +1844,56 @@
+         return true;
+     }
+ 
++    // EQX genie: least-squares CIR on `taps` for data frame `frame`, from the received symbols
++    // (rotation ramp removed as equalise_frame does) and the true data and probe symbols.
++    std::vector<cplx> genie_fit(const WaveformParams& wp, int K, int frame, const std::vector<ProbeRec>& recs,
++                                const EqState& eq, const std::vector<int>& taps, double& res, int& nobs) const {
++        const int U = wp.U, T = (int)taps.size(), dlo = taps.front(), dhi = taps.back();
++        const ProbeRec& pa = recs[frame];
++        const ProbeRec& pb = recs[frame + 1];
++        const double th = eq.th[frame + 1];
++        const double Tf = (double)(U + K), c_prev = -0.5 * (K + 1);
++        const long pos = pa.pos + K;
++        const std::vector<cplx> seq_a = mini_probe(K, pa.b), seq_b = mini_probe(K, pb.b);
++        const auto& gf = eqx_genie_frames();
++        // true symbol at data-relative index i: previous frame / probe A / data / probe B / next frame
++        auto xs = [&](int i) -> cplx {
++            if (i >= 0 && i < U) return (size_t)frame < gf.size() ? gf[(size_t)frame][(size_t)i] : cplx(0);
++            if (i < 0 && i >= -K) return seq_a[(size_t)(K + i)];
++            if (i >= U && i < U + K) return seq_b[(size_t)(i - U)];
++            if (i < -K) { int j = U + K + i; return frame > 0 && j >= 0 ? gf[(size_t)frame - 1][(size_t)j] : cplx(0); }
++            int j = i - U - K;
++            return (size_t)frame + 1 < gf.size() && j < U ? gf[(size_t)frame + 1][(size_t)j] : cplx(0);
++        };
++        std::vector<cplx> G((size_t)T * T, 0.0), b(T, 0.0);
++        std::vector<cplx> rows, obs;
++        const int N = U + dhi - dlo;
++        for (int m = 0; m < N; m++) {
++            const int n = m + dlo;
++            const double a = ((double)n - c_prev) / Tf;
++            cplx y = sample((double)(pos + n), pa.tau + (pb.tau - pa.tau) * a) * std::polar(1.0, -th * a);
++            obs.push_back(y);
++            for (int t = 0; t < T; t++) rows.push_back(xs(n - taps[t]));
++            for (int p = 0; p < T; p++) {
++                b[p] += std::conj(rows[(size_t)m * T + p]) * y;
++                for (int q = 0; q < T; q++) G[(size_t)p * T + q] += std::conj(rows[(size_t)m * T + p]) * rows[(size_t)m * T + q];
++            }
++        }
++        nobs = N;
++        if (!solve_dense(G, b, T)) { res = 0; nobs = 0; return std::vector<cplx>(T, 0.0); }
++        res = 0;
++        for (int m = 0; m < N; m++) {
++            cplx e = obs[(size_t)m];
++            for (int t = 0; t < T; t++) e -= b[t] * rows[(size_t)m * T + t];
++            res += std::norm(e);
++        }
++        return b;
++    }
++    mutable double eqx_err_ = 0, eqx_sig_ = 0;
++    mutable long eqx_nsym_ = 0, eqx_serr_ = 0;
++    mutable int eqx_nfr_ = 0;
++    std::vector<std::vector<cplx>> eqx_gh_;
++
+     // Equalise data frame `frame` (between probes frame and frame+1): equalised symbols zf at
+     // unit gain, and per-symbol reliability wf (inverse error variance).
+     void equalise_frame(const WaveformParams& wp, int K, int frame, const std::vector<ProbeRec>& recs,
+@@ -1780,6 +1930,10 @@
+         std::vector<cplx> hn((size_t)N * T);
+         for (int m = 0; m < N; m++) {
+             const double a = ((double)(m + dlo) - c_prev) / Tf;
++            if (!eqx_gh_.empty() && (size_t)frame < eqx_gh_.size()) {
++                for (int t = 0; t < T; t++) hn[(size_t)m * T + t] = eqx_gh_[(size_t)frame][(size_t)t];
++                continue;
++            }
+             for (int t = 0; t < T; t++) hn[(size_t)m * T + t] = ha[t] * (1 - a) + hb[t] * rot_b * a;
+         }
+         auto hrow = [&](int n, int t) { return hn[(size_t)(n - dlo) * T + t]; };
+@@ -1827,16 +1981,23 @@
+             }
+             return qpts[(size_t)bk];
+         };
++        const auto& gfr = eqx_genie_frames();
++        const bool have_truth = (size_t)frame < gfr.size();
++        auto decide_fb = [&](int i, cplx z) -> cplx {
++            if (eqx().genie_dec && have_truth) return gfr[(size_t)frame][(size_t)i];
++            return decide(i, z);
++        };
++        const double lam_eff = eq.lambda * eqx().lam;
+         auto equalise = [&](std::vector<cplx>& z, std::vector<double>& variance) {
+             if (!forward_dfe)
+-                return mmse_dfe_block(U, taps, rv, hrow, eq.lambda, decide, z, variance);
++                return mmse_dfe_block(U, taps, rv, hrow, lam_eff, decide_fb, z, variance);
+             // Reverse x and r together: n becomes U-1-n and every tap changes sign.
+             std::vector<int> reversed_taps;
+             for (auto it = taps.rbegin(); it != taps.rend(); ++it) reversed_taps.push_back(-*it);
+             std::vector<cplx> reversed_rx(rv.rbegin(), rv.rend());
+             auto reversed_row = [&](int n, int t) { return hrow(U - 1 - n, T - 1 - t); };
+-            auto reversed_decide = [&](int i, cplx value) { return decide(U - 1 - i, value); };
+-            if (!mmse_dfe_block(U, reversed_taps, reversed_rx, reversed_row, eq.lambda, reversed_decide, z, variance))
++            auto reversed_decide = [&](int i, cplx value) { return decide_fb(U - 1 - i, value); };
++            if (!mmse_dfe_block(U, reversed_taps, reversed_rx, reversed_row, lam_eff, reversed_decide, z, variance))
+                 return false;
+             std::reverse(z.begin(), z.end());
+             std::reverse(variance.begin(), variance.end());
+@@ -1859,7 +2020,7 @@
+         // The pass with the lower decision error is kept. On a channel that changes within a
+         // frame (ITU Poor, 1 Hz) linear interpolation between probes 120 ms apart left one
+         // frame 12 dB worse than predicted (measured, WID 7).
+-        if (opt_.eq_passes > 1) {
++        if (opt_.eq_passes > 1 && eqx_gh_.empty() && !eqx().nopass2) {
+             std::vector<cplx> xd(U);
+             for (int i = 0; i < U; i++) xd[i] = decide(i, zf[i]);
+             auto xfull = [&](int i) { return (i >= 0 && i < U) ? xd[(size_t)i] : known(i); };
+@@ -1902,7 +2063,17 @@
+         std::vector<double> e2(U), vp(U);
+         for (int i = 0; i < U; i++) {
+             e2[i] = std::norm(zf[i] - decide(i, zf[i]));
+-            vp[i] = var[i] * eq.lambda * eq.es;  // var is in units of the regularised noise
++            vp[i] = var[i] * lam_eff * eq.es;  // var is in units of the regularised noise
++        }
++        if (have_truth) {
++            for (int i = 0; i < U; i++) {
++                const cplx tx = gfr[(size_t)frame][(size_t)i];
++                eqx_err_ += std::norm(zf[i] - tx);
++                eqx_sig_ += std::norm(tx);
++                eqx_nsym_++;
++                if (std::norm(decide(i, zf[i]) - tx) > 1e-9) eqx_serr_++;
++            }
++            eqx_nfr_++;
+         }
+         const int Wn = 16;
+         wf.resize(U);
+@@ -1915,6 +2086,12 @@
+                 const double n = hi - lo + 1;
+                 const double excess = std::max(0.0, (se - sv) / n);
+                 wf[i] = 1.0 / (vp[i] + excess);
++                if (eqx().soft == 1) wf[i] = 1.0 / vp[i];
++            }
++            if (eqx().soft == 2) {
++                double m = 0;
++                for (int i = 0; i < U; i++) m += vp[i] / U;
++                for (int i = 0; i < U; i++) wf[i] = 1.0 / m;
+             }
+         }
+         if (opt_.verbose) {
+diff -ru base/m110d_rx/main.cpp eqx/m110d_rx/main.cpp
+--- base/m110d_rx/main.cpp	2026-12-14 11:27:32.710029651 +0000
++++ eqx/m110d_rx/main.cpp	2026-12-14 11:36:08.825415489 +0000
+@@ -23,6 +23,9 @@
+ // transmission is one such block, opened by message=N and closed by an empty line; acq_time_s is
+ // then the time in the feed, and stream_end_s where the decoded signal ended.
+ #include "m110d/appd_rx.h"
++#include "m110d/appd_tx.h"
++#include <fstream>
++#include <iterator>
+ #include "m110d/appd_input.h"
+ #include "m110d/appd_stream.h"
+ 
+@@ -107,7 +110,25 @@
+ 
+ static int run_stream(const RxOptions& opt, double max_message_s);
+ 
++static void eqx_load_genie() {
++    const char* pay = std::getenv("EQX_GENIE_PAY");
++    if (!pay || !*pay) return;
++    std::ifstream f(pay, std::ios::binary);
++    std::vector<uint8_t> msg((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
++    m110d::TxConfig c;
++    c.wid = std::atoi(std::getenv("EQX_GENIE_WID") ? std::getenv("EQX_GENIE_WID") : "7");
++    c.interleaver = m110d::interleaver_from_name(std::getenv("EQX_GENIE_IL") ? std::getenv("EQX_GENIE_IL") : "us");
++    const std::vector<m110d::cplx> s = m110d::tx_symbols(c, msg);
++    const size_t pre = m110d::tx_preamble(c).size();
++    const m110d::WaveformParams& wp = *m110d::waveform_params(c.wid);
++    auto& g = m110d::eqx_genie_frames();
++    for (size_t at = pre + wp.K; at + wp.U <= s.size(); at += wp.U + wp.K)
++        g.emplace_back(s.begin() + (long)at, s.begin() + (long)at + wp.U);
++    std::fprintf(stderr, "eqx genie: %zu frames of %d symbols (preamble %zu)\n", g.size(), wp.U, pre);
++}
++
+ int main(int argc, char** argv) {
++    eqx_load_genie();
+     RxOptions opt;
+     std::string path;
+     bool stream = false;

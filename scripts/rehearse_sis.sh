@@ -20,6 +20,7 @@
 #   --sqlite-include DIR    where sqlite3.h is, for a host with no SQLite development package
 #   --sqlite-library FILE   the SQLite library to link, with --sqlite-include
 #   --report FILE           also write the evidence lines to FILE
+#   --build-only            build and exit without running tests (honours individual binary overrides)
 #   --no-build              run with what the last build left
 #
 # Everything built goes under GALE_REHEARSE_BUILD (default ~/.cache/greybeard-ale/rehearse), one
@@ -34,7 +35,7 @@ REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 BUILD=${GALE_REHEARSE_BUILD:-$HOME/.cache/greybeard-ale/rehearse}
 CORE_REPO= CORE_REF=9f65a97
 MODEM=
-MODEM_COMMIT= SQLITE_INC= SQLITE_LIB= REPORT= NO_BUILD=
+MODEM_COMMIT= SQLITE_INC= SQLITE_LIB= REPORT= NO_BUILD= BUILD_ONLY=
 
 say() { printf '%s\n' "$*"; }
 die() { printf '%s\n' "$*" >&2; exit 2; }
@@ -48,29 +49,21 @@ while [ $# -gt 0 ]; do
     --sqlite-include) need "$@"; SQLITE_INC=$2; shift 2 ;;
     --sqlite-library) need "$@"; SQLITE_LIB=$2; shift 2 ;;
     --report) need "$@"; REPORT=$2; shift 2 ;;
+    --build-only) BUILD_ONLY=1; shift ;;
     --no-build) NO_BUILD=1; shift ;;
-    -h|--help) sed -n '3,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '3,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1 (try --help)" ;;
   esac
 done
 [ -z "$SQLITE_INC" ] || [ -n "$SQLITE_LIB" ] || die "--sqlite-include needs --sqlite-library"
 [ -z "$SQLITE_LIB" ] || [ -n "$SQLITE_INC" ] || die "--sqlite-library needs --sqlite-include"
+[ -z "$BUILD_ONLY" ] || [ -z "$NO_BUILD" ] || die "--build-only conflicts with --no-build"
 mkdir -p "$BUILD"
 
-if [ -z "$NO_BUILD" ]; then
+build_core() {
   [ -n "$CORE_REPO" ] || die "--core-repo DIR is needed: the repository that holds src/appliance-core"
   CORE_SHA=$(git -C "$CORE_REPO" rev-parse --verify --quiet "$CORE_REF^{commit}") \
     || die "$CORE_REF is not a commit in $CORE_REPO"
-  [ -z "$MODEM_COMMIT" ] || say "--modem-commit is unused: the modem is third_party/m110-modem"
-  if [ -z "$MODEM" ]; then
-    # The modem is this repo's: its tree at HEAD, by git archive. Its id is the git tree hash.
-    MODEM_SHA=$(git -C "$REPO" rev-parse --verify --quiet HEAD:third_party/m110-modem) \
-      || die "no third_party/m110-modem at HEAD in $REPO (--modem-repo DIR)"
-  else
-    [ -f "$MODEM/CMakeLists.txt" ] || die "no modem tree at $MODEM (--modem-repo)"
-    MODEM_SHA=tree-$(printf %s "$(cd "$MODEM" && pwd)" | cksum | cut -d' ' -f1)
-  fi
-
   # The core: its tree at the commit, by git archive, built out of tree.
   CS=$BUILD/core-src/${CORE_SHA:0:12} CB=$BUILD/core-build/${CORE_SHA:0:12}
   if [ ! -f "$CS/src/appliance-core/CMakeLists.txt" ]; then
@@ -84,6 +77,18 @@ if [ -z "$NO_BUILD" ]; then
     && cmake --build "$CB" --target appliance-core -j"${GALE_JOBS:-2}" >> "$BUILD/core-build.log" 2>&1 \
     || { say "the core did not build: $BUILD/core-build.log"; exit 1; }
   install -m 755 "$CB/appliance-core" "$BUILD/appliance-core"
+}
+
+build_modem() {
+  [ -z "$MODEM_COMMIT" ] || say "--modem-commit is unused: the modem is third_party/m110-modem"
+  if [ -z "$MODEM" ]; then
+    # The modem is this repo's: its tree at HEAD, by git archive. Its id is the git tree hash.
+    MODEM_SHA=$(git -C "$REPO" rev-parse --verify --quiet HEAD:third_party/m110-modem) \
+      || die "no third_party/m110-modem at HEAD in $REPO (--modem-repo DIR)"
+  else
+    [ -f "$MODEM/CMakeLists.txt" ] || die "no modem tree at $MODEM (--modem-repo)"
+    MODEM_SHA=tree-$(printf %s "$(cd "$MODEM" && pwd)" | cksum | cut -d' ' -f1)
+  fi
 
   # gale-tx's 110A backend, as scripts/install_rx_sched.sh builds it: this tree's source against
   # the modem's library at the one modem commit.
@@ -104,6 +109,12 @@ if [ -z "$NO_BUILD" ]; then
          "$MB/libm110a_modem.a" -lpthread -o "$BUILD/m110a_tx_file.new" >> "$BUILD/modem-build.log" 2>&1 \
     || { say "m110a_tx_file did not build: $BUILD/modem-build.log"; exit 1; }
   mv -f "$BUILD/m110a_tx_file.new" "$BUILD/m110a_tx_file"
+}
+
+if [ -z "$NO_BUILD" ]; then
+  if [ -z "$BUILD_ONLY" ] || [ -z "${GALE_REHEARSE_CORE:-}" ]; then build_core; fi
+  if [ -z "$BUILD_ONLY" ] || [ -z "${GALE_M110A_TX_FILE:-}" ]; then build_modem; fi
+  [ -z "$BUILD_ONLY" ] || exit 0
   say "core ${CORE_SHA:0:12}, modem ${MODEM_SHA:0:12}, this tree $(git -C "$REPO" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
 fi
 

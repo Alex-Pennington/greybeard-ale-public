@@ -1,0 +1,19 @@
+PAGE FIRST-RUN
+TITLE First start
+KIND screen
+SCREENS FIRST-RUN
+HELP Enter check setup  F1 guide
+KEY Enter Starts the check from the field.
+KEY Ctrl+Enter Starts the same check.
+SEE START GW-STATION CONFIRM
+BEGIN_TEXT
+This screen opens when the station has no call. Enter the station
+call. Press Enter. Correct any problems that the form shows.
+
+Read the call in the question. You cannot change it here after you
+set it. If it is wrong, press Esc and correct it. If it is correct,
+press y on the keyboard.
+
+The station makes its keys and card. When the station starts,
+check the call and fingerprint on the Station screen.
+END

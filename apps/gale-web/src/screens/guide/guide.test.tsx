@@ -55,11 +55,9 @@ describe('? on every screen: the core\'s page for that screen id', () => {
     expect(text()).not.toContain(title);
   });
   it('a screen with no page of its own: the core\'s MAIN page, and the screen says so', async () => {
-    // The core has no RX-LOG page (its guide/ folder; DETAILS and SETTINGS have one since UI review Phase 7).
-    setup({ screen: 'RX-LOG' });
-    key('?');
+    setup({ screen: 'guide', guideFor: 'UNKNOWN-SCREEN' });
     await waitFor(() => expect(shown()).toBe('MAIN'));
-    expect(screen.getByTestId('guide-not-found').textContent).toBe(expectedSheetText('guide-not-found.screen', { core: 'RX-LOG', page: 'MAIN' }));
+    expect(screen.getByTestId('guide-not-found').textContent).toBe(expectedSheetText('guide-not-found.screen', { core: 'UNKNOWN-SCREEN', page: 'MAIN' }));
   });
   it('Esc goes back to the screen the guide came from', async () => {
     setup({ screen: 'MSG-OUTBOX' });

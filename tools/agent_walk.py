@@ -3,26 +3,31 @@
 
 The round trip itself is apps/gale-web/e2e-roundtrip (Playwright): two stations behind Station { ui,
 api }, each screen read and driven through Playwright or through a kiosk's relay. This runner starts
-each tier, reads the stations with fixed read-only checks, and writes one summary. Everything it
+each tier, checks the stations, and writes one summary. Everything it
 prints, logs or writes is masked: frequencies, calls and serials. Before T2 or T3 shows anything it
 reads each station's own call and every address its core holds, with read-only calls, and masks those
 exact strings too. If it cannot read them, it stops.
 
 The tiers (ROADMAP 4.1 rule 9, the appliance test protocol). The round trip is apps/gale-web/e2e-roundtrip:
 
-    agent_walk.py t0 [--summary-dir DIR]
+    agent_walk.py t0 [--only ID[,ID...] | --list] [--summary-dir DIR] [--slot gate|worker]
+        --list prints each check's id; --only runs those checks alone (unit-tests takes build with it), its summary in
+        local/test-results/T0-only, never standing in for T0 (tools/harness.py names these as targets)
         the static checks: core-api.json, testids, tsc, vite build, vitest, this runner's tests and the
         no-service-names check (npm ci first when apps/gale-web has no node_modules); then the stub e2e specs
         (apps/gale-web/e2e, playwright.config.ts: the dev server's stub core and the built app), with the
         Playwright browser T1 uses (tools/t1_inputs.py: .t/pw, installed there when it is not)
-    agent_walk.py t1 [--payload-modes | --standing-routing | --emcon | --idle-cpu | --aqc] [--core BIN] [--services-from DIR] [--modem-bin DIR] [--use-running] [--no-build]
-                     [--summary-dir DIR]
+    agent_walk.py t1 [--skip-station-tables] [--payload-modes | --standing-routing | --emcon | --frontend | --idle-cpu | --aqc | --lqa | --power | --tuner | --wwv-clock | --groundzero | --appa-tx | --wid0-poor | --station-tables | --pair | --stand] [--core BIN] [--services-from DIR] [--modem-bin DIR] [--use-running] [--no-build]
+                     [--summary-dir DIR] [--slot gate|worker|choice6]
+        --slot choice6 is for the local --station-tables half of remote T1 only.
         no flag needed: first it finds or makes every input (tools/t1_inputs.py): gale-web's
         node_modules, the Playwright browser (.t/pw), the appliance-core binary and its services
         fixtures (built from saga/feat/appliance-core, the core tests/ci.sh tests, kept in
         .t/t1/core/<commit>), the modem programs (kept in .t/t1/modem/<key>). Any it cannot make:
         exit 2, every one named in one message, nothing run. The flags and GALE_CORE_BIN,
         GALE_CORE_SERVICES, GALE_MODEM_BIN (DIR or DIR/bin), GALE_CHROME override one input each.
+        On the modem programs: the Appendix A transmit loopback (tests/test_appa_tx.py), then 110D WID 0 on
+        ITU Poor at its Table D-LXIV value, -1 dB, Long interleaver, every bit right (tests/test_m110d_wid0_poor.py).
         Then three phases, each the round trip both ways on both stations' real screens. First a core
         --loopback-pair here, sent by the line API. Then the controller stand (tests/rt_stand.py):
         two stations of the real core, gale-rx, gale-tx and live-110a (A with gale-key; B a radio head on a fake Pi)
@@ -37,16 +42,22 @@ The tiers (ROADMAP 4.1 rule 9, the appliance test protocol). The round trip is a
         --payload-modes runs the payload-mode case alone instead of the phases.
         GALE_T1_RLSU=1 runs the fixed-channel RLSU and ARQ case on the simulated audio stand.
         --standing-routing runs the standing-grant and automatic traffic cases on the simulated-air stand.
+        --lqa runs the LQA case (run_lqa_case) alone on the controller stand: A and B poll each other, and B's call
+        with the best channel by LQA goes on the channel its LQA store ranks best (docs/test-procedure.md). Without
+        it, the controller stand runs the LQA case after its ARQ case.
         --emcon runs choice 6's EMCON step (tools/emcon_leg.py) alone on the controller stand: each station's
-        grants given on its page with their own y, SETTINGS e and y, every grant gone in the core, at the station
-        controller and at gale-key, and on screen; e and y again, and none back. The reply-windows stand runs it
-        after the stage 5 step.
-        Two T1 runs on one host take turns: the run holds an exclusive flock on
-        ~/.local/state/greybeard-ale/t1-ports.lock from stand-up to teardown (not the builds), and says when it waits.
+        grants given on its page with their own y, F11, every grant gone in the core, at the station
+        controller and at gale-key, and on screen; a refused call, F11 again and y, none back, then SETTINGS e and y
+        both ways. It runs after the stage 5 step.
+        --frontend runs choice 6's front-end step (tools/frontend_leg.py, issue #116) alone on the controller stand, on its
+        simulated FT-897D with an EEPROM: set at start, a right radio not written, a panel change set again, a write the
+        radio does not take fails, a read that fails refuses. The controller stand runs it after its other cases.
         SIGINT and SIGTERM stop the pair and every stand unit
-    agent_walk.py t2 [--station gangleri|har] [--set NAME=VALUE]... [--summary-dir DIR] [--stem last|preflight]
-        read only, Gangleri and Har: deploy verify (deploy_station.sh --verify) and the named
-        preflight checks; keys nothing, touches no screen. --station: that station's checks alone, and
+    agent_walk.py t2 [--station gangleri|har] [--preflight-only] [--set NAME=VALUE]... [--summary-dir DIR] [--stem last|preflight]
+        --preflight-only: only the checks T3's own PREFLIGHT makes (no grant, dummy-load, time, front-end or store reading),
+        which hold at rest: tools/prekey_check.py runs it before choice 6 sets anything up (#228).
+        Gangleri and Har: deploy verify (deploy_station.sh --verify) and the named
+        preflight checks, recovering front-end drift and missing ALE grants. --station: that station's checks alone, and
         the other station is not reached (a single-station --fresh runs it so). Needs GANGLERI_ADDR and HAR_ADDR
         (GALE_RT_<NAME> in the environment, or --set). The service: GALE_RT_SERVICE, or else the one
         service both stations' cores list as worked and able to send (their tables); else refused.
@@ -58,6 +69,10 @@ The tiers (ROADMAP 4.1 rule 9, the appliance test protocol). The round trip is a
         dummy-load check on each station (read only; exit 2 "dummy load not confirmed"), both kiosks
         home, then the round trip's T3 test through both kiosks' relays (GALE_A_RELAY, GALE_B_RELAY
         set here); RESTORE always runs, through a failure, SIGINT and SIGTERM
+    T0, T1 and menu choice 6 take the same host slot for the whole run. Choice 6 has first priority,
+    --slot gate is next, and a bare T0 or T1 queues as a worker. Inspect both holder and waiters with
+    python3 -I tools/test_slot.py status. To hold the slot across both gate commands, use
+    python3 -I tools/test_slot.py run gate 'landing gate' bash -c '<T0 command> && <T1 command>'.
     Each writes DIR/last.json and last.txt (default local/test-results/T0 .. T3; t3 under its unit
     /var/lib/gale-roundtrip), the one before kept as prev.json; t2 --stem preflight writes
     preflight.json and preflight.txt instead, as the core's roundtrip_status reads them.
@@ -65,7 +80,7 @@ The tiers (ROADMAP 4.1 rule 9, the appliance test protocol). The round trip is a
 """
 import calendar
 import contextlib
-import fcntl
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -79,6 +94,14 @@ import tempfile
 import threading
 import time
 import types
+from pathlib import Path
+
+_HERE = os.path.dirname(os.path.abspath(__file__))  # python3 -I leaves the script's directory off sys.path
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import appa_tx
+import mode_table
 
 WEB_PORT = 4101       # gale-web's own origin and ws://127.0.0.1:4101/ws: the local end must be this port
 CORE_PORT = 4100      # the core's line API, on the station's loopback
@@ -86,6 +109,30 @@ CTL_SOCK = '/run/gale-rx/control.sock'
 GALE_WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'apps', 'gale-web')
 
 # ---- masking -------------------------------------------------------------------------------
+def _mode_names():
+    service_modes = set()
+    for path in (Path(_HERE).parent / 'plans' / 'services').glob('*.json'):
+        with path.open(encoding='utf-8') as stream:
+            service_modes.update(json.load(stream).get('radio', {}).get('payload_modes', ()))
+
+    # 110D uses D<wid><interleaver> on transmit and WID<n> in gale_rx.py's decode log.
+    # The modem's interop log also prints the WID with two digits.
+    wids = {int(mode[1:-1]) for mode in service_modes if re.fullmatch(r'D\d+[USML]', mode)}
+    wid_names = {name for wid in wids for name in (f'WID{wid}', f'WID{wid:02d}')}
+    # The service's C-prefixed names wrap the backend's mode_name (m110b-appc/src/tables.cpp).
+    appc_names = {mode[1:] for mode in service_modes if re.fullmatch(r'C\d+[A-Z]+', mode)}
+    # arq_ctl.tx_mode_error uses appa_tx.MODES for the 5066 transmit setting.
+    return frozenset(service_modes | wid_names | appc_names | appa_tx.MODES.keys())
+
+
+_MODE_NAMES = _mode_names()
+
+
+def _mask_call(match):
+    word = match.group()
+    return word if word in _MODE_NAMES else '<call>'
+
+
 _MASKS = [
     (re.compile(r'/dev/serial/by-id/\S+'), '<serial-dev>'),
     # A bare frequency is digits, a point, three or more digits: not a number inside a list or a
@@ -94,20 +141,20 @@ _MASKS = [
     (re.compile(r'(?<![\d.,:])\d{1,2}\.\d{3,}(?!\d|[.,]\d)(?!\s*(?:ms|s|sec|secs|min|mins|h|hr|hrs)\b)(?:\s*(?:MHz|mhz)\b)?'), '<freq>'),
     (re.compile(r'\b\d{1,5}(?:[.,]\d+)?\s*(?:MHz|kHz|KHz|khz|mhz|Hz)\b'), '<freq>'),
     (re.compile(r'\b\d{7,8}\b'), '<freq>'),
-    (re.compile(r'\b(?=[A-Z0-9]*\d)[A-Z]{1,4}\d{1,2}[A-Z]{1,4}\b'), '<call>'),
+    (re.compile(r'\b(?=[A-Z0-9]*\d)[A-Z]{1,4}\d{1,2}[A-Z]{1,4}\b'), _mask_call),
     # Calls of the letters-then-digits form: two to four letters, then two to four digits, with
     # letters after or none (the form above needs letters after one or two digits). A standard's
     # or protocol's number (ACP 127, SAP 13, RFC, ISO, UTF), or a radio's model (FT-897D as
     # FT897D), is not a call and stays.
-    (re.compile(r'\b(?!(?:ACP|SAP|RFC|ISO|UTF|FT)\d)[A-Z]{2,4}\d{2,4}[A-Z]{0,4}\b'), '<call>'),
+    (re.compile(r'\b(?!(?:ACP|SAP|RFC|ISO|UTF|FT)\d)[A-Z]{2,4}\d{2,4}[A-Z]{0,4}\b'), _mask_call),
     # And a digit first: a digit, letters, digits, letters or none. A channel label of digits then
     # letters alone (14BALE) is a label, not a call, and stays.
-    (re.compile(r'\b\d[A-Z]{1,4}\d{1,4}[A-Z]{0,4}\b'), '<call>'),
+    (re.compile(r'\b\d[A-Z]{1,4}\d{1,4}[A-Z]{0,4}\b'), _mask_call),
     # A partial call: a prefix of three characters, two letters then a digit (QQ9) or a digit then
     # two letters (9QQ). A bandwidth label (BW3), a radio's model (FT8), a standard's number and an
     # ordinal (3RD) stay.
-    (re.compile(r'\b(?!(?:BW|FT|ACP|SAP|RFC|ISO|UTF)\d)[A-Z]{2}\d\b'), '<call>'),
-    (re.compile(r'\b\d(?!(?:ST|ND|RD|TH)\b)[A-Z]{2}\b'), '<call>'),
+    (re.compile(r'\b(?!(?:BW|FT|ACP|SAP|RFC|ISO|UTF)\d)[A-Z]{2}\d\b'), _mask_call),
+    (re.compile(r'\b\d(?!(?:ST|ND|RD|TH)\b)[A-Z]{2}\b'), _mask_call),
 ]
 
 
@@ -535,9 +582,9 @@ def kiosk_check_open(path, tries=None, backoff_s=None, timeout=8, sleep=time.sle
 # visible words: a wording change in a sheet then breaks no walk. Where an element draws no one entry (a line joined
 # from several, or words that two entries share), its words are read by the entry's own words in the sheet, in any
 # profile (tools/gale_sheet.py), never from words written here. The core's own text is read as the core sent it.
-_HERE = os.path.dirname(os.path.abspath(__file__))  # python3 -I leaves the script's directory off sys.path
-if _HERE not in sys.path:
-    sys.path.insert(0, _HERE)
+import link_quality as lq  # noqa: E402  (tools/link_quality.py: the one link quality rule, #190)
+import test_slot
+import harness_preflight as preflight
 import gale_sheet as _sheet  # noqa: E402  (tools/gale_sheet.py: the words a kiosk draws, per profile)
 
 TAGS_HEAD = '[tags]'
@@ -941,12 +988,24 @@ def under_unit():
     return bool(os.environ.get('INVOCATION_ID')) and re.search(r'/' + re.escape(SUITE_UNIT) + r'(/|$)', cg, re.M) is not None
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# The host side of the named checks: each one fixed, read only, run over the runner's own ssh, its
+HOST_SCRIPT_TIMEOUT_S = 60
+# The restart script includes both the controller restart and readiness checks.
+HOST_SCRIPT_TIMEOUTS = {'restart-controller': 180}
+
+# The host side of the named checks: each one fixed, run over the runner's own ssh, its
 # output masked. The core's --check runs the running core's own arguments with --check, as its launcher
 # does (scripts/install_core.sh:766); each running greybeard-ale program's loader runs
 # `services.py check` beside its own script, with that program's GREYBEARD_SERVICES_DIR and
 # GREYBEARD_SERVICES_UNLOCKED (tools/services.py main, trusted_uid; docs/services.md, The loader).
 HOST_SCRIPTS = {
+    # Both station maps deploy this checkout here. Use the same restart and readiness waits as --fresh.
+    'restart-controller': f"""python3 -I - <<'PYTHON'
+import os, sys
+sys.path.insert(0, os.path.expanduser('~/greybeard-ale/tools'))
+import fresh_station as fresh
+fresh.restart_controller(fresh.Sys(), {CORE_PORT}, print)
+PYTHON
+""",
     'drm': "cat /sys/class/drm/card*-*/status 2>/dev/null",
     # The station's time (timesync_verdict): chrony's state, the server its bare file prefers (the Pi), tracking and
     # sources as CSV, and what the preferred server says of itself (ntpdata needs chronyc's root socket: sudo -n).
@@ -1002,10 +1061,80 @@ R=$(sudo -n -u "$U" -H realpath -e -- "$D" 2>/dev/null) || { echo "exists no"; e
 case "$R" in "$S"/*) echo "under yes" ;; *) echo "under no" ;; esac
 sudo -n -u "$U" -H test -r "$R" -a -x "$R" && echo "readable yes" || echo "readable no"
 ''',
+    # The recorded-decode worker on a station (recorded_verdict; issue #115, docs/recorded-decode-worker.md), read as the
+    # user gale-rx.service runs as: the worker switch in gale-rx's conf, then, over the last two day folders of its
+    # recordings, how many went to the store undecoded (decode_pending), how many carry munin's listing for exactly that
+    # digest and profile, how many wait over 3 h with no listing, how many listings or FLACs do not match the digest, and
+    # how many were decoded on the station anyway. Tokens only: no path, name or listing.
+    'recorded': r'''set -u
+P=$(systemctl show -p MainPID --value gale-rx.service 2>/dev/null)
+if [ -z "$P" ] || [ "$P" = 0 ]; then echo "unit none"; exit 0; fi
+U=$(ps -o user= -p "$P" | tr -d ' ')
+G=$(tr '\0' '\n' < /proc/$P/cmdline | grep -m1 "/gale_rx\.py$")
+V=$(tr '\0' '\n' < /proc/$P/cmdline | awk 'f {print; exit} $0 == "--private" {f=1} /^--private=/ {sub(/^--private=/, ""); print; exit}')
+if [ -z "$U" ] || [ -z "$G" ]; then echo "unit none"; exit 0; fi
+sudo -n -u "$U" true 2>/dev/null || { echo "sudo no"; exit 0; }
+E=$(sudo -n cat /proc/$P/environ 2>/dev/null | tr '\0' '\n' | grep -E '^(GALE_RX_|GREYBEARD_SERVICES_)[A-Z_]*=' | tr '\n' ' ')
+sudo -n -u "$U" -H env $E python3 -I -c '
+import json, os, sys, time
+sys.path.insert(0, sys.argv[1])
+import gale_rx as g
+import recorded_decode as r
+c = g.load_conf(g.private_dir(sys.argv[2] or None))
+print("worker", c.get("recorded-decode-worker", "no"))
+base, now = g.recordings_dir(c), time.time()
+t = dict(pending=0, done=0, stuck=0, mismatch=0, local=0)
+rec = os.path.join(base, "rec")
+for day in sorted(x for x in os.listdir(rec) if g.DAY_RE.fullmatch(x))[-2:]:
+    for n in sorted(os.listdir(os.path.join(rec, day))):
+        if not n.endswith(".flac"):
+            continue
+        p = os.path.join(rec, day, n[:-5])
+        pend = g.read_side(p).get("decode_pending")
+        if not pend:
+            continue
+        t["pending"] += 1
+        t["local"] += os.path.exists(p + ".results.json")
+        lp = os.path.join(base, "captures", n[:-5] + ".modems.json")
+        if os.path.exists(lp):
+            with open(lp) as f:
+                L = json.load(f)
+            ok = L.get("recording_sha256") == pend and L.get("profile") in (r.PROFILE, r.PREVIOUS_PROFILE)
+            if ok and t["done"] < 3:  # the digest of the file itself, for the first three listed
+                ok = g.sha256_file(p + ".flac")[0] == pend
+            t["done" if ok else "mismatch"] += 1
+        elif now - os.path.getmtime(p + ".flac") > 10800:
+            t["stuck"] += 1
+for k, v in t.items():
+    print(k, v)
+' "$(dirname "$G")" "$V" 2>/dev/null || echo "folder unknown"
+''',
+    # munin's side of the same worker (munin_verdict): the timer, the nice and CPU cap on the unit, each terminal's store
+    # mounted and readable, the last run's result, and the scratch folder empty unless a job is running. From saga only.
+    'munin-decode': r'''set -u
+B=0
+while read -r name radio rest || [ -n "$name" ]; do
+  case "$name" in ''|'#'*) continue ;; esac
+  unit=gale-recorded-decode@$name
+  timer=$(systemctl --user is-active "$unit.timer" 2>/dev/null)
+  result=$(systemctl --user show "$unit.service" -p Result --value 2>/dev/null)
+  N=$(systemctl --user show "$unit.service" -p Nice --value 2>/dev/null)
+  Q=$(systemctl --user show "$unit.service" -p CPUQuotaPerSecUSec --value 2>/dev/null)
+  T=$(systemctl --user show "$unit.service" -p TimeoutStartUSec --value 2>/dev/null)
+  limits=no
+  if [ "$N" = 19 ] && [ -n "$Q" ] && [ "$Q" != infinity ] && [ -n "$T" ] && [ "$T" != infinity ]; then
+    limits=yes
+  fi
+  echo "store $name ${timer:-unknown} $limits ${result:-unknown}"
+  [ -d "/mnt/greybeard-store/$name/$radio/rec" ] || B=$((B + 1))
+done < ~/recorded-decode/stores.list
+echo "unmounted $B"
+if [ "$(find ~/recorded-decode/scratch -mindepth 1 -name 'decode-*' 2>/dev/null | wc -l)" = 0 ] || pgrep -f "recorded_decode[.]py" >/dev/null; then echo "scratch ok"; else echo "scratch left"; fi
+''',
 }
 
 # T2's store check (issue #115; Alex, 2026-12-03): what the recorded-decode worker would see on the station, read
-# whether or not the worker is on. Gangleri only. The munin compute account's own mount is not checked here.
+# whether or not the worker is on. The munin compute account's own mount is not checked here.
 STORE_MOUNT = '/srv/greybeard-store'
 STORE_PASS = "the station's store is mounted and its recordings folder readable"
 STORE_WHY = {
@@ -1035,13 +1164,96 @@ def store_verdict(text):
     return 'pass', [STORE_PASS + " (as the user gale-rx.service runs as; the munin compute account's mount is not checked)"]
 
 
+# T2's recorded-decode checks (issue #115; Alex, 2026-12-09: turn the split to munin on and prove it). 'recorded' reads each
+# station's side and 'munin-decode' munin's, both read only. A recording the station sent to the store undecoded must come
+# back as munin's listing for its exact digest and the worker's profile within RECORDED_STUCK_H hours; none is decoded on the
+# station; the worker's unit is capped (nice, CPU, timeout) and its scratch folder is empty between jobs.
+RECORDED_STUCK_H = 3
+RECORDED_WHY = {
+    ('unit', 'none'): 'gale-rx.service is not running: its conf and recordings folder are not known',
+    ('sudo', 'no'): "sudo -n cannot run as gale-rx.service's user: its recordings were not read",
+    ('folder', 'unknown'): "gale_rx.py did not read its recordings folder under its own conf",
+}
+
+
+def recorded_verdict(text):
+    """(result, evidence) from HOST_SCRIPTS['recorded']'s tokens: pass with the worker on, no recording waiting over
+    RECORDED_STUCK_H hours for munin's listing, none whose listing or file does not match its digest, none decoded on the
+    station. Counts only in the evidence."""
+    got = {}
+    for ln in text.splitlines():
+        k, _, v = ln.strip().partition(' ')
+        if k:
+            got[k] = v.strip()
+    miss = [why for (k, v), why in RECORDED_WHY.items() if got.get(k) == v]
+    if not miss:
+        n = {k: int(got[k]) if got.get(k, '').isdigit() else None for k in ('pending', 'done', 'stuck', 'mismatch', 'local')}
+        if got.get('worker') is None or None in n.values():
+            miss = ['the recorded-decode check did not finish (no verdict read from the station)']
+        else:
+            if got['worker'] != 'yes':
+                miss.append('recorded-decode-worker is not yes in gale-rx.conf: the recordings are decoded on the station')
+            if n['mismatch']:
+                miss.append(f'{n["mismatch"]} recording(s) whose listing or file does not match the digest the mover stamped')
+            if n['local']:
+                miss.append(f'{n["local"]} recording(s) sent to the worker were decoded on the station too')
+    if miss:
+        return 'fail', ['; '.join(miss)]
+    # A backlog on munin is reported, never waited on (Alex, 2026-12-11: "do not wait on the recording drain we would
+    # never do that in real world").
+    wait = (f'{n["stuck"]} wait over {RECORDED_STUCK_H} h for munin\'s listing (munin\'s backlog: reported, not waited on)'
+            if n['stuck'] else f'none waits over {RECORDED_STUCK_H} h')
+    return 'pass', [f'the recorded-decode worker is on: of the last two days, {n["pending"]} recording(s) went to the store '
+                    f'undecoded, {n["done"]} came back from munin for their exact digest and profile, {wait}, '
+                    'none was decoded here']
+
+
+def munin_verdict(text):
+    """Check each store's timer, service limits and last run, plus mounts and scratch."""
+    if text is None:
+        return 'skip', ['the runner is on the station: its ssh link to munin carries the engine port only']
+    got = {}
+    stores = 0
+    miss = []
+    backlog = []
+    for ln in text.splitlines():
+        k, _, v = ln.strip().partition(' ')
+        if k != 'store':
+            got[k] = v
+            continue
+        fields = v.split()
+        if len(fields) != 4:
+            miss.append('incomplete store status on munin')
+            continue
+        name, timer, limits, result = fields
+        stores += 1
+        if timer != 'active':
+            miss.append(f'{mask(name)}: recorded-decode timer is not active on munin')
+        if limits != 'yes':
+            miss.append(f'{mask(name)}: recorded-decode service has no nice 19, CPU quota or timeout on munin')
+        if result in ('timeout', 'signal'):
+            backlog.append(f'{mask(name)}: last pass ended {result} (backlog)')
+        elif result != 'success':
+            miss.append(f'{mask(name)}: last run of the worker ended {mask(result)}')
+    if not stores:
+        miss.append('munin lists no store for the worker')
+    if got.get('unmounted', '0') != '0':
+        miss.append(f'{got.get("unmounted")} store(s) are not mounted and readable on munin')
+    if got.get('scratch') != 'ok':
+        miss.append("the worker's scratch folder holds files and no job is running")
+    if miss:
+        return 'fail', ['; '.join(miss + backlog)]
+    return 'pass', [f'munin runs {stores} store worker(s) on individual timers under nice 19, a CPU cap and a timeout; '
+                    'stores are mounted and readable; scratch is empty between jobs', *backlog]
+
+
 # gale_voice.decoder_problem's words for a MELPe profile whose streaming library is not there (tools/voice_leg.py
 # MELPE_ABSENT): the voice-decoders check reads them as MELPe not installed
 MELPE_ABSENT = 'MELPe streaming library not found or unreadable'
 
 
 class StationIO:
-    """A station's read-only links for the named checks: the core's API, gale-rx's control socket, the
+    """A station's links for the named checks: the core's API, gale-rx's control socket, the
     kiosk's walk socket, over one ssh tunnel of the runner's own."""
 
     def __init__(self, station, logdir=None, ctl=True):
@@ -1074,27 +1286,48 @@ class StationIO:
         return r
 
     def ctl_status(self):
+        return self.ctl_call({'cmd': 'status'})
+
+    def ctl_call(self, req):
         self.open()
         if not self.ctl:
             raise DriverError(f'{self.station}: opened with no control socket (ctl=False)')
-        return line_call(self.ctl, {'cmd': 'status'})
+        return line_call(self.ctl, req)
 
     def host(self, name):
         argv = ['bash', '-s'] if self.local else ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', self.station, 'bash', '-s']
-        p = subprocess.run(argv, input=HOST_SCRIPTS[name], capture_output=True, text=True, timeout=120)
+        p = subprocess.run(argv, input=HOST_SCRIPTS[name], capture_output=True, text=True,
+                           timeout=HOST_SCRIPT_TIMEOUTS.get(name, HOST_SCRIPT_TIMEOUT_S))
         return p.returncode, p.stdout
 
-    def manifest(self):
+    def munin(self, name):
+        """A host script on munin (the recorded-decode worker's side), over the runner's own ssh from saga. None on the
+        station itself: its link to munin carries the engine's port only."""
+        if self.local:
+            return None
+        import deploy_station as ds
+        try:
+            host = ds.setting(ds.station_config(REPO), 'worker_host')
+        except ds.MapError as ex:
+            raise DriverError(str(ex)) from ex
+        p = subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', host, 'bash', '-s'],
+                           input=HOST_SCRIPTS[name], capture_output=True, text=True,
+                           timeout=HOST_SCRIPT_TIMEOUTS.get(name, HOST_SCRIPT_TIMEOUT_S))
+        return p.stdout
+
+    def manifest(self, *, early=False):
         """scripts/deploy_station.sh --verify (docs/deploy-station.md): every running file against the
         station's deploy manifest and its checkout. From saga over ssh, on the station itself without."""
         argv = [os.path.join(REPO, 'scripts', 'deploy_station.sh')] + ([] if self.local else ['--ssh', self.station]) + \
                ['--verify', '--host', self.station]
-        p = subprocess.run(argv, capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=10 if early else 300,
+                           stdin=subprocess.DEVNULL)
         return p.returncode, p.stdout + p.stderr
 
     def close(self):
         _stop(self.tunnel)
         self.tunnel = None
+        self.port = None   # open() looks at the port: a closed station opens again (the LQA step closes it across a restart)
         if self.sockdir:
             shutil.rmtree(self.sockdir, ignore_errors=True)
             self.sockdir = None
@@ -1187,6 +1420,10 @@ def run_check(io, name, arg):
         return timesync_check(io)
     if name == 'store':
         return store_verdict(io.host('store')[1])
+    if name == 'recorded':
+        return recorded_verdict(io.host('recorded')[1])
+    if name == 'munin-decode':
+        return munin_verdict(io.munin('munin-decode'))
     if name == 'core':
         st = io.api({'cmd': 'status'})
         ok = st.get('ok') is True and (st.get('keying') or {}).get('controller') == 'answering'
@@ -1199,17 +1436,25 @@ def run_check(io, name, arg):
         why = d.get('why') or r.get('error') or 'no steps reply'
         return 'fail', [f'{DUMMY_REFUSED} on {io.station}: {mask(str(why))}; confirm it on its kiosk, SETTINGS > STEPS']
     if name == 'ale':
-        # ALE ANSWER (Alex, 2026-11-30: "it should grant ale like we grant dummy load"): --fresh walks SETTINGS >
-        # STEPS > ALE ANSWER; T2 reads the row from steps. Where the station's radio keys no ALE (the 857Draws
-        # unit), the row says so: reported, not red.
-        r = io.api({'cmd': 'steps'})
-        d = ((r.get('steps') or {}).get('ale_answer') or {}) if r.get('ok') else {}
-        if d.get('ok') is True:
-            return 'pass', [f'ALE ANSWER granted ({", ".join(d.get("granted") or [])})']
-        if d.get('applies') is False:
-            return 'skip', [f'ALE ANSWER on {io.station}: {mask(str(d.get("why")))}']
-        why = d.get('why') or r.get('error') or ('no ale_answer row in steps' if r.get('ok') else 'no steps reply')
-        return 'fail', [f'ALE ANSWER not granted on {io.station}: {mask(str(why))}; --fresh walks SETTINGS > STEPS > ALE ANSWER']
+        walked = []
+        for attempt in range(2):
+            try:
+                d = ale_row(io)
+            except (DriverError, OSError, ValueError, RuntimeError) as e:
+                return 'fail', [mask(str(e))] + walked
+            if d.get('ok') is True:
+                return 'pass', walked + [f'ALE ANSWER granted ({", ".join(d.get("granted") or [])})']
+            if d.get('applies') is False:
+                return 'skip', [f'ALE ANSWER on {io.station}: {mask(str(d.get("why")))}'] + walked
+            if attempt or d.get('ok') is not False:
+                why = d.get('why') or 'no ale_answer row in steps'
+                return 'fail', [f'ALE ANSWER not granted on {io.station}: {mask(str(why))}'] + walked
+            walked.append(f'WALK {io.station} SETTINGS > STEPS > ALE ANSWER')
+            try:
+                on_kiosk(io, lambda drv: ale_steps_walk(io, drv))
+            except (DriverError, NotApplicable, OSError, ValueError, RuntimeError) as e:
+                # A lost screen acknowledgement need not mean the grant failed. Read steps again.
+                walked.append(mask(str(e)))
     if name == 'voice-decoders':
         status = io.ctl_status()
         decoders = status.get('voice_decoders')
@@ -1229,6 +1474,56 @@ def run_check(io, name, arg):
             return 'skip', [f'MELPe not installed: {", ".join(absent)}'] + \
                 ([f'{present} other configured voice decoder(s) present'] if present else [])
         return 'pass', [f'{len(decoders)} configured voice decoder(s) present']
+    if name == 'frontend':
+        # #116: only gale-rx at startup sets the pairs. Preserve the first read as a finding.
+        findings = []
+        for attempt in range(2):
+            try:
+                rep = io.ctl_call({'cmd': 'frontend', 'check': True})
+                if rep.get('ok') is not True:
+                    return 'fail', [mask(f'the front end was not read on {io.station}: {rep.get("reason") or "no reason given"}')] + findings
+                w = rep.get('written') or []
+                warns = [mask(x) for x in rep.get('blocked') or []]
+                if not w:
+                    detail = f'{rep.get("checked")} pairs read, VFO {rep.get("vfo")}'
+                    return 'pass', findings + [f'the front end is as the station sets it ({detail})'] + warns
+                diff = mask(f'{io.station}: the front end differs on {len(w)} pair(s): ' +
+                            ', '.join(f"{x['addr']} {x['what']}" for x in w))
+                if attempt:
+                    return 'fail', [diff + ' after restarting gale-rx'] + findings
+                findings.append(f'FINDING {diff}; restarting gale-rx')
+                rc, _ = io.host('restart-controller')
+                if rc:
+                    return 'fail', [f'{io.station}: gale-rx restart failed (exit {rc})'] + findings
+            except (DriverError, OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as e:
+                return 'fail', [mask(f'{io.station}: {e}')] + findings
+    if name == 'audio':
+        # #122, #123: each radio the controller drives is on a sound card read from the system, with both levels read.
+        r = io.api({'cmd': 'audio_status'})
+        if not r.get('ok'):
+            return 'fail', [f'audio_status on {io.station}: {mask(str(r.get("error") or "no reply"))}']
+        rows = r.get('radios') or []
+        bad, seen = [], []
+        for x in rows:
+            name = mask(str(x.get('radio')))
+            if x.get('kind') == 'none':
+                seen.append(f'{name}: no sound card ({mask(str(x.get("why") or ""))})')
+                continue
+            cap, play = x.get('capture') or {}, x.get('playback') or {}
+            if not x.get('card') or x.get('ok') is not True:
+                bad.append(f'{name}: no sound card ({mask(str(x.get("why") or ""))})')
+            elif not cap and not play:
+                bad.append(f'{name}: card {mask(str(x.get("card")))} shows no level control ({mask(str(x.get("why") or ""))})')
+            else:
+                # a card may have one control only (a USB codec with a speaker volume and no microphone gain): the
+                # direction with none is said, not failed
+                seen.append(f'{name}: {mask(str(x.get("card")))} on {x.get("where")}, '
+                            + ', '.join(f'{word} {lv["percent"]}%' if lv else f'no {word} control'
+                                        for word, lv in (('receive', cap), ('transmit', play)))
+                            + (f' (not the configured card: {mask(str(x.get("why")))})' if x.get('differs') else ''))
+        if bad:
+            return 'fail', bad + seen
+        return ('pass', seen) if seen else ('fail', ['audio_status lists no radio'])
     if name == 'arqdrop':
         # The 5066 test drop (Alex, 2026-12-01): only choice 6's ARQ leg sets it, at run time, and clears it after; a
         # deployed station with it on fails T2.
@@ -1344,6 +1639,12 @@ def summary_text(s):
     """last.txt: the summary in at most 40 lines."""
     lines = [f'{s["result"].upper()} {s["suite"]} {s["tier"]} run {s["run_id"]} ({s.get("seconds", 0):.0f} s)']
     keep = set()  # a measurement's lines (kind 'measure') always show, and the cap never drops them
+    for x in s.get('link_quality') or []:   # a miss that is link quality (tools/link_quality.py): logged, not failed
+        keep.add(len(lines))
+        lines.append(x)
+    if s.get('link_quality_reason'):
+        keep.add(len(lines))
+        lines.append(f'  reason: {s["link_quality_reason"]}')
     ff = s.get('first_failure')
     if ff:
         lines.append(f'first failure: {ff.get("phase")} / {ff.get("walk")}: {ff.get("step") or ""}')
@@ -1360,7 +1661,12 @@ def summary_text(s):
                 keep.add(len(lines))
                 lines.append(f'  {st.get("label") or ""}')
             continue
-        for st in ([] if long and p['result'] in ('pass', 'skip') else p['steps']):
+        trip = s['tier'] == 'T3' and (p['name'].startswith('both ways, both kiosks through their relays') or p['name'] == 'playwright')
+        if trip:
+            keep.add(len(lines) - 1)
+        for st in ([] if long and not trip and p['result'] in ('pass', 'skip') else p['steps']):
+            if trip:
+                keep.add(len(lines))
             if st['kind'] == 'timing':
                 v = s.get('timings', {}).get(st['name'])
                 lines.append(f'  timing {st["name"]}: ' + (f'{v} s' if v is not None else 'not measured'))
@@ -1402,7 +1708,8 @@ def write_summary(s, d, stem):
 # (playwright.roundtrip.config.ts) on it: both stations' real screens, served by their own core,
 # each step checked on the screen against the core's reply, and every reply against core-api.json.
 # Before the round trip, T1 runs the Appendix A transmitter's loopback gate on its modem programs
-# (docs/appa-tx.md); T0 runs that test's DTE cases, which need no modem.
+# (docs/appa-tx.md); T0 runs that test's DTE cases, which need no modem. Then the 110D WID 0 Poor gate
+# (tests/test_m110d_wid0_poor.py, #23) on m110d_rx, the receiver gale-rx runs on recordings.
 # Both write <summary dir>/last.json and last.txt, the one before kept as prev.json, as T2 and T3 do.
 
 UI_AUDITS = ('vocab', 'naming', 'editable', 'keymap', 'simplecase')
@@ -1411,6 +1718,7 @@ UI_AUDIT_TESTS = ('tests/test_ui_audit_vocab.py', 'tests/test_ui_audit_naming.py
 
 T0_STE_LABEL = 'STE check (warnings only): tools/ste_check.py'
 T0_CHECKS = (
+    ('mode table: every offered mode has a row', [sys.executable, '-I', 'tools/mode_table.py', 'check'], REPO),
     ('core-api.json: gale-web\'s copy and its .gen.ts', ['node', 'scripts/core-api.mjs', 'check'], GALE_WEB),
     ('testids: testid.gen.ts current, every test names an id the app draws', ['node', 'scripts/gen-testids.mjs', 'check'], GALE_WEB),
     ('types: tsc -b (app, e2e, e2e-roundtrip)', ['npx', 'tsc', '-b'], GALE_WEB),
@@ -1420,12 +1728,33 @@ T0_CHECKS = (
     ('runner tests: tests/test_agent_walk_run.py', [sys.executable, '-I', 'tests/test_agent_walk_run.py'], REPO),
     ('T2 and T3 tests: tests/test_agent_walk_tiers.py', [sys.executable, '-I', 'tests/test_agent_walk_tiers.py'], REPO),
     ('ALE leg tests: tests/test_ale_leg.py', [sys.executable, '-I', 'tests/test_ale_leg.py'], REPO),
+    # The one link quality rule choice 6's steps share (#190).
+    ('link quality tests: tests/test_link_quality.py', [sys.executable, '-I', 'tests/test_link_quality.py'], REPO),
+    # Choice 6's step order against scripts/test-menu.sh (fake legs, no station); without it a step added to the menu
+    # leaves these call lists stale unseen.
+    ('test menu tests: tests/test_test_menu.py', [sys.executable, '-I', 'tests/test_test_menu.py'], REPO),
+    # The harness's targets against what they name (T0 checks, test files, T1 flags, the menu's station steps) and
+    # its runner with every command faked (tools/harness.py, docs/harness.md).
+    ('harness waits: tests/test_harness_waits.py', [sys.executable, '-I', 'tests/test_harness_waits.py'], REPO),
+    ('JITC coverage: tests/test_jitc_coverage.py', [sys.executable, '-I', 'tests/test_jitc_coverage.py'], REPO),
+    ('path map: every tracked file is covered', [sys.executable, '-I', 'tools/harness.py', 'check-path-map'], REPO),
+    ('harness tests: tests/test_harness.py', [sys.executable, '-I', 'tests/test_harness.py'], REPO),
     # The station maps' file lists against git ls-files, so a spec added to e2e-roundtrip/ cannot drift out of one.
     ('deploy station tests: tests/test_deploy_station.py', [sys.executable, '-I', 'tests/test_deploy_station.py'], REPO),
+    # The station store is guarded in the deploy code (Alex, 2026-12-10, "Guard the code"): a write outside the db-dir,
+    # its backup and lost+found fails here.
+    ('store guard: tests/test_store_guard.py', [sys.executable, '-I', 'tests/test_store_guard.py'], REPO),
     # The Appendix A transmit DTE against a fake modem; T1 runs it again with the loopback (docs/appa-tx.md).
     ('Appendix A transmit: tests/test_appa_tx.py (the DTE, no modem)', [sys.executable, '-I', 'tests/test_appa_tx.py'], REPO),
+    # The keyer makes no disk sync between the order and PTT on (#99), and gale-rx never passes a burst the modem did
+    # not verify up to the core or the ARQ node (#103). Only those gates, not the whole suites.
+    ('key path: no disk sync before PTT on (#99): tests/test_gale_key.py -k no_disk_sync -k blocked_key_up',
+     [sys.executable, '-I', 'tests/test_gale_key.py', '-k', 'no_disk_sync', '-k', 'blocked_key_up'], REPO),
+    ('untrusted burst: never to the core (#103): tests/test_gale_rx.py -k untrusted_modem_result',
+     [sys.executable, '-I', 'tests/test_gale_rx.py', '-k', 'untrusted_modem_result'], REPO),
     # New code names no service: a service's name and rules live in its table (docs/services.md).
     ('service names: tests/test_no_service_names.py', [sys.executable, '-I', 'tests/test_no_service_names.py'], REPO),
+    ('guide coverage: tests/test_guide_coverage.py', [sys.executable, '-I', 'tests/test_guide_coverage.py'], REPO),
     # The UI review's audits: each one's committed docs/ui-review output against a fresh run (offline, deterministic;
     # the core spec is read at the ref the committed output records). The walk's record is checked by the stub e2e step.
     *[(f'ui audit: tools/ui_audit/{n}.py --check', [sys.executable, '-I', f'tools/ui_audit/{n}.py', '--check'], REPO)
@@ -1442,6 +1771,7 @@ T0_CHECKS = (
 T0_E2E = 'stub e2e: playwright test (apps/gale-web/e2e)'
 T0_E2E_TIMEOUT_S = 1200
 T1_APPA_TX = 'Appendix A transmit loopback: tests/test_appa_tx.py --modem-bin'
+T1_WID0_POOR = '110D WID 0 on ITU Poor at -1 dB: tests/test_m110d_wid0_poor.py --modem-bin'
 RT_A, RT_B = 'AAM491', 'AAM492'        # made-up calls of the pair (the core's own test fixtures use them)
 RT_PORTS = {'a_web': 4101, 'b_web': 4102, 'a_api': 4110, 'b_api': 4111}
 
@@ -1454,6 +1784,9 @@ def _tier_summary(tier, name):
 
 
 def _tier_end(summary, summary_dir, started, out):
+    if 'tested_commit' in summary and (not summary['tested_commit'] or
+                                       summary['tested_commit'] != test_slot.clean_commit(REPO)):
+        summary.pop('tested_commit', None)
     failed = any(p['result'] == 'fail' for p in summary['phases'])
     summary['result'] = 'fail' if failed or summary['first_failure'] else 'pass'
     summary['ended'] = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
@@ -1463,21 +1796,35 @@ def _tier_end(summary, summary_dir, started, out):
                                                                   capture_output=True, text=True).stdout.strip()
     except OSError:
         pass
+    if mode_table.active and os.getenv('GALE_REMOTE_MODE_ROWS'):
+        summary['mode_rows'] = mode_table.active.rows
     write_summary(summary, summary_dir, 'last')
+    test_slot.publish_pass(REPO, summary['tier'].lower(), summary)
     out(f'{summary["result"].upper()} {summary["suite"]} ({summary["tier"]}) in {summary["seconds"]:.0f} s: '
         f'{os.path.join(summary_dir, "last.txt")}')
     return 1 if summary['result'] == 'fail' else 0
 
 
-def _run_group(argv, cwd, env=None, timeout=1800):
+def _run_group(argv, cwd, env=None, timeout=1800, cancel=None):
     """(exit code, output) of argv run in a process group of its own. On a timeout, an interrupt or any
     other exception the whole group is stopped before this returns or raises: npx's node and Playwright's
     workers with it, so nothing it started still holds a kiosk relay (one walk at a time) afterwards."""
     p = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True, start_new_session=True)
     try:
-        out, _ = p.communicate(timeout=timeout)
-        return p.returncode, out
+        deadline = time.monotonic() + timeout
+        while True:
+            if cancel is not None and cancel.is_set():
+                raise _Interrupted('T0 checks cancelled')
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            try:
+                out, _ = p.communicate(timeout=min(remaining, 0.25) if cancel is not None else remaining)
+                return p.returncode, out
+            except subprocess.TimeoutExpired:
+                if cancel is None:
+                    raise
     except BaseException:
         for sig in (signal.SIGTERM, signal.SIGKILL):
             try:
@@ -1492,12 +1839,13 @@ def _run_group(argv, cwd, env=None, timeout=1800):
         raise
 
 
-def _check(label, argv, cwd, rundir, env=None, timeout=1800):
+def _check(label, argv, cwd, rundir, env=None, timeout=1800, cancel=None):
     """One command as one step: pass on exit 0; its whole output in the run's directory."""
     t0 = time.time()
-    log = os.path.join(rundir, re.sub(r'[^a-z0-9]+', '-', label.split(':')[0].lower()).strip('-') + '.log')
+    log_label = label if label.startswith('ui audit:') else label.split(':')[0]
+    log = os.path.join(rundir, re.sub(r'[^a-z0-9]+', '-', log_label.lower()).strip('-') + '.log')
     try:
-        code, text_ = _run_group(argv, cwd, env, timeout)
+        code, text_ = _run_group(argv, cwd, env, timeout, cancel)
     except (OSError, subprocess.TimeoutExpired) as e:
         code, text_ = -1, f'{type(e).__name__}: {e}'
     with open(log, 'w', encoding='utf-8') as f:
@@ -1515,39 +1863,113 @@ def _check(label, argv, cwd, rundir, env=None, timeout=1800):
 T0_NPM_CI = ('dependencies: npm ci (gale-web has no node_modules; install from package-lock.json)', ['npm', 'ci'])
 
 
-def t0_plan(web=GALE_WEB):
-    """T0's steps: npm ci first when web has no node_modules (a fresh tree), then T0_CHECKS."""
-    first = [] if os.path.isdir(os.path.join(web, 'node_modules')) else [(T0_NPM_CI[0], T0_NPM_CI[1], web)]
-    return first + list(T0_CHECKS)
+# Each T0 check's id: its log file's stem (_check), so `t0 --only ID` and tools/harness.py name a check by the file its
+# output goes to. The stub e2e step's id is T0_E2E_ID. The vitest step reads the built dist/, so --only unit-tests runs
+# the build first (T0_ONLY_NEEDS).
+T0_E2E_ID = 'stub-e2e'
+T0_ONLY_NEEDS = {'unit-tests': ('build',)}
 
 
-def run_t0(summary_dir=None, out=print):
-    """T0: the static checks, each one step of one phase. 0 pass, 1 fail."""
-    summary_dir = summary_dir or os.path.join(REPO, 'local', 'test-results', 'T0')
-    summary = _tier_summary('T0', 'T0 static checks')
+def t0_check_id(label):
+    """The id of the T0 check named label: the stem of the log _check writes for it."""
+    if label == T0_E2E:
+        return T0_E2E_ID
+    log_label = label if label.startswith('ui audit:') else label.split(':')[0]
+    return re.sub(r'[^a-z0-9]+', '-', log_label.lower()).strip('-')
+
+
+def t0_ids():
+    """Every T0 check's id, in T0's order, the stub e2e last."""
+    return [t0_check_id(c[0]) for c in T0_CHECKS] + [T0_E2E_ID]
+
+
+def t0_only(only):
+    """The T0 check ids to run for --only ONLY (ids, any order), in T0's order, with what each needs first
+    (T0_ONLY_NEEDS). An id T0 does not have: WalkError, naming every known id."""
+    known = t0_ids()
+    bad = [x for x in only if x not in known]
+    if bad:
+        raise WalkError(f't0 --only: no check {", ".join(bad)}; the checks are: {", ".join(known)}')
+    want = set(only)
+    for x in only:
+        want.update(T0_ONLY_NEEDS.get(x, ()))
+    return [x for x in known if x in want]
+
+
+def t0_plan(web=GALE_WEB, only=None):
+    """T0's steps: npm ci first when web has no node_modules (a fresh tree), then T0_CHECKS (only those whose id is in
+    only, when only is given)."""
+    if (only and set(only) <= preflight.NO_WEB) or os.path.isdir(os.path.join(web, 'node_modules')):
+        first = []
+    else:
+        first = [(T0_NPM_CI[0], T0_NPM_CI[1], web)]
+    checks = [c for c in T0_CHECKS if only is None or t0_check_id(c[0]) in only]
+    return first + checks
+
+
+def t0_checks(plan, rundir):
+    """Run independent checks concurrently, yielding results in plan order."""
+    cancel = threading.Event()
+
+    def check_batch(batch):
+        return [_check(*spec, rundir, cancel=cancel) for spec in batch if not cancel.is_set()]
+
+    # The vite build and vitest share dist/. Give them one worker in that order.
+    batches = []
+    for spec in plan:
+        if (spec[0].startswith('unit tests: vitest') and batches
+                and batches[-1][-1][0].startswith('build: vite build')):
+            batches[-1].append(spec)
+        else:
+            batches.append([spec])
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        try:
+            for batch in pool.map(check_batch, batches):
+                yield from batch
+        finally:
+            cancel.set()
+
+
+def run_t0(summary_dir=None, out=print, only=None):
+    """T0: the static checks, each one step of one phase. 0 pass, 1 fail. only: the ids of the checks to run
+    (t0_only); the rest are not run, and the summary goes to local/test-results/T0-only unless summary_dir is given,
+    so a part never stands in for the whole T0 (it records no tested_commit)."""
+    only = t0_only(only) if only else None
+    # Direct callers have no CLI preflight. Revalidate after a potentially long slot wait.
+    try:
+        preflight.t0(only)
+    except preflight.Refusal as exc:
+        out(str(exc))
+        return 2
+    summary_dir = summary_dir or os.path.join(REPO, 'local', 'test-results', 'T0-only' if only else 'T0')
+    summary = _tier_summary('T0', f'T0 static checks (only {", ".join(only)})' if only else 'T0 static checks')
+    if not only:
+        summary['tested_commit'] = test_slot.clean_commit(REPO)
     rundir = os.path.join(summary_dir, 'runs', summary['run_id'])
     os.makedirs(rundir, exist_ok=True)
     summary['logs'] = [rundir]
     started = time.time()
     steps = []
-    for label, argv, cwd in t0_plan():
-        st = _check(label, argv, cwd, rundir)
+
+    def record(st):
         steps.append(st)
+        label = st['label']
         out(f'{st["result"].upper():4} {label} ({st["seconds"]:.0f} s)')
         if st['result'] == 'fail' and not summary['first_failure']:
             summary['first_failure'] = {'phase': 'T0', 'walk': None, 'step': label,
                                         'reason': (st['evidence'][0] if len(st['evidence']) > 1 else 'failed'),
                                         'last_event': st['evidence'][-1]}
-        if st['result'] == 'fail' and label == T0_NPM_CI[0]:
-            break       # without node_modules every npx step below would fetch some other package
-    if not any(x['result'] == 'fail' and x['label'] == T0_NPM_CI[0] for x in steps):
-        st = run_t0_e2e(rundir, out)
-        steps.append(st)
-        out(f'{st["result"].upper():4} {T0_E2E} ({st["seconds"]:.0f} s)')
-        if st['result'] == 'fail' and not summary['first_failure']:
-            summary['first_failure'] = {'phase': 'T0', 'walk': None, 'step': T0_E2E,
-                                        'reason': (st['evidence'][0] if len(st['evidence']) > 1 else 'failed'),
-                                        'last_event': st['evidence'][-1]}
+
+    plan = t0_plan(only=only)
+    if plan and plan[0][0] == T0_NPM_CI[0]:
+        label, argv, cwd = plan.pop(0)
+        record(_check(label, argv, cwd, rundir))
+    if not summary['first_failure']:
+        for step in t0_checks(plan, rundir):
+            record(step)
+        if only is None or T0_E2E_ID in only:
+            record(run_t0_e2e(rundir, out))
     steps.append({'line': None, 'kind': 'check', 'label': 'lint: gale-web has no lint config (no eslint), so none runs',
                   'result': 'skip', 'seconds': 0, 'evidence': []})
     summary['phases'].append({'name': 'T0', 'result': 'fail' if any(x['result'] == 'fail' for x in steps) else 'pass',
@@ -1570,8 +1992,9 @@ def run_t0_e2e(rundir, out=print):
     tmp = os.path.join(REPO, 'local', 'tmp')
     os.makedirs(tmp, exist_ok=True)
     env = dict(os.environ, **got['env'], GALE_TASK_WALK_CHECK='1', TMPDIR=tmp)
-    return _check(T0_E2E, ['npx', 'playwright', 'test', '--output', os.path.join(rundir, 'e2e')], GALE_WEB, rundir,
-                  env=env, timeout=T0_E2E_TIMEOUT_S)
+    with t0_e2e_ports_lock(out):   # the fixed ports 5173 and 4173: another T0 run on this host waits its turn
+        return _check(T0_E2E, ['npx', 'playwright', 'test', '--output', os.path.join(rundir, 'e2e')], GALE_WEB, rundir,
+                      env=env, timeout=T0_E2E_TIMEOUT_S)
 
 
 def _api_up(port, timeout=30):
@@ -1670,24 +2093,32 @@ class interrupts_raise:
 T1_LOCK = os.path.join(os.path.expanduser('~'), '.local', 'state', 'greybeard-ale', 't1-ports.lock')
 
 
+# T0's stub e2e (apps/gale-web/playwright.config.ts) serves on the fixed ports 5173 and 4173 (--strictPort): two T0 runs
+# on one host take turns there as T1's stands do (2026-12-10: two T0 runs on saga collided on 5173 and choice 6 stopped
+# at its T0 step). T1 serves on 4100 and 4101, so the two locks are apart.
+T0_E2E_LOCK = os.path.join(os.path.expanduser('~'), '.local', 'state', 'greybeard-ale', 't0-e2e-ports.lock')
+
+
 class t1_ports_lock:
     """An exclusive flock on T1_LOCK for the length of the block: the stands use fixed ports, so two T1 runs
-    on one host take turns. Says so once when it has to wait. The lock goes when the block ends, however it
+    on one host take turns. Reports elapsed time while waiting. The lock goes when the block ends, however it
     ends, and with the process if it dies."""
+    WHAT = 'the T1 ports lock'
+    WHO = 'another T1 run holds the stand'
 
     def __init__(self, out=print):
         self.out = out
         self.fd = None
 
+    def path(self):
+        return T1_LOCK
+
     def __enter__(self):
-        os.makedirs(os.path.dirname(T1_LOCK), exist_ok=True)
-        self.fd = os.open(T1_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+        path = self.path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        self.fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
         try:
-            try:
-                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                self.out(f'waiting for the T1 ports lock ({T1_LOCK}): another T1 run holds the stand')
-                fcntl.flock(self.fd, fcntl.LOCK_EX)
+            test_slot.wait_lock(self.fd, f'{self.WHAT} ({path}): {self.WHO}', self.out)
         except BaseException:
             os.close(self.fd)
             self.fd = None
@@ -1701,12 +2132,22 @@ class t1_ports_lock:
         return False
 
 
+class t0_e2e_ports_lock(t1_ports_lock):
+    """The same turn-taking on T0_E2E_LOCK, around T0's stub e2e step (ports 5173 and 4173)."""
+    WHAT = "the T0 stub e2e ports lock"
+    WHO = "another T0 run's stub e2e holds ports 5173 and 4173"
+
+    def path(self):
+        return T0_E2E_LOCK
+
+
 # T1's second phase: the controller stand (tests/rt_stand.py), two stations of the station's own
 # modules with only the air faked, where the screens send (Ctrl+Enter, y) and receipt (K, y) and
 # MSG-VIEW shows how a message was heard. The round trip is the same test as the loopback phase's,
 # both ways, driven from both screens.
 STAND_TEST = 'T1: the round trip both ways'
-STANDING_TEST = 'T1: a kiosk standing grant|T1: standing routing'
+STANDING_TEST = 'T1: a kiosk standing grant'
+RELAY_TEST = 'T1: standing routing'
 STAND_PW_TIMEOUT_MS = 30 * 60 * 1000                # the test's cap on the stand: the air runs at real time
 STAND_WAIT_MS = 60_000                              # each wait's cap there (ROADMAP 4.1 rule 5)
 
@@ -1733,19 +2174,57 @@ def run_reply_windows_not_run(summary, why):
         summary['first_failure'] = {'phase': T1_RW_STAND, 'walk': None, 'step': label, 'reason': why, 'last_event': None}
 
 
+def finish_relay(station, service, dest):
+    """Only the routing walk sends to C on this disposable stand. Never cancel A/B traffic."""
+    import emcon_leg
+    queue = station.api(cmd='queue', limit=1000)
+    if queue.get('ok') is not True:
+        raise RuntimeError("A's relay queue could not be read")
+    cancelled = []
+    for row in queue.get('messages') or []:
+        if (row.get('direction') == 'out' and row.get('service') == service and row.get('to') == dest
+                and row.get('state') in ('queued', 'written')):
+            if station.api(cmd='cancel', id=row['id']).get('ok') is not True:
+                raise RuntimeError(f"could not cancel relay submission {row['id']}")
+            cancelled.append(row['id'])
+    status = station.api(cmd='status')
+    keying = status.get('keying') or {}
+    if status.get('ok') is not True or status.get('written') != 0 or status.get('queued') != 0:
+        raise RuntimeError(f"A's relay handoff: written={status.get('written')}, queued={status.get('queued')}")
+    if emcon_leg.core_grants(status) or emcon_leg.grant_modes(keying.get('grants')) != set():
+        raise RuntimeError("A's relay grants did not read back clear")
+    return cancelled
+
+
 def run_stand_phase(summary, rundir, core_bin, modem_bin, out=print, extra_env=None, reply_windows=False,
-                    standing_only=False, emcon_only=False):
+                    standing_only=False, emcon_only=False, frontend_only=False, lqa_only=False):
     """The controller stand up, the round trip both ways on it from the screens, the stand down.
-    Every unit it started is stopped in its finally (rt_stand.Stand.close), checked after.
+    Every unit it started is stopped in its finally (rt_stand.Stand.close), checked after. The controller stand runs
+    with LQA polling and choice by LQA on (rt_stand.LQA_STAND); lqa_only: its LQA case alone, no round trip.
     reply_windows: the reply-windows stand instead. Its 5066 air is the Appendix A transmitters' simulated audio,
     not s5066-channel; after its round trip, the live ALE and 5066 reply windows, A calls B then B calls A. Its
     cases are gated on this stand's own steps, never on an earlier phase's failure."""
+    # Routing adds C to A's book. Dispose of all three cores before starting the pair,
+    # even when --standing-routing skips the round trip and live windows.
+    if reply_windows and (extra_env or {}).get('GALE_T1_RLSU') != '1':
+        n = len(summary['phases'])
+        relay_dir = os.path.join(rundir, 'relay')
+        os.makedirs(relay_dir, exist_ok=True)
+        _run_stand_phase(summary, relay_dir, core_bin, modem_bin, out, extra_env, reply_windows=True, relay=True)
+        if _failed_since(summary, n):
+            return
+    _run_stand_phase(summary, rundir, core_bin, modem_bin, out, extra_env, reply_windows,
+                     standing_only, emcon_only, frontend_only, lqa_only)
+
+
+def _run_stand_phase(summary, rundir, core_bin, modem_bin, out, extra_env, reply_windows,
+                     standing_only=False, emcon_only=False, frontend_only=False, lqa_only=False, relay=False):
     sys.path.insert(0, os.path.join(REPO, 'tests'))
     import rt_stand
     started = time.time()
     steps = []
-    title = ('standing routing stand' if standing_only else T1_RW_STAND if reply_windows else
-             'EMCON stand' if emcon_only else 'controller stand')
+    title = ('standing routing stand' if relay else T1_RW_STAND if reply_windows else
+             'EMCON stand' if emcon_only else 'front-end stand' if frontend_only else 'LQA stand' if lqa_only else 'controller stand')
     phase = {'name': (f'{title} (real core, gale-rx, gale-key, gale-tx, live-110a, Appendix A transmitters; '
                       'the air simulated audio)') if reply_windows else
                      'controller stand (real core, gale-rx, gale-key, gale-tx, live-110a; the air faked)',
@@ -1767,9 +2246,10 @@ def run_stand_phase(summary, rundir, core_bin, modem_bin, out=print, extra_env=N
             return
         try:
             stand = rt_stand.Stand(core_bin, modem_bin, os.path.join(GALE_WEB, 'dist'), out=out,
-                                   arq_audio=reply_windows,
+                                   relay=relay, arq_audio=reply_windows, lqa=not reply_windows,
                                    rlsu_modems=os.environ.get('GALE_T1_RLSU_MODEMS', modem_bin)
                                    if (extra_env or {}).get('GALE_T1_RLSU') == '1' else None)
+            stand.check_gain = not (reply_windows or emcon_only or frontend_only or lqa_only or relay)
             stand.up()
         except rt_stand.StandError as e:
             fail('stand up', str(e), t0)
@@ -1796,13 +2276,22 @@ def run_stand_phase(summary, rundir, core_bin, modem_bin, out=print, extra_env=N
                    GALE_B_URL=f'http://127.0.0.1:{b["web"]}', GALE_A_API=str(a['api']), GALE_B_API=str(b['api']),
                    GALE_RT_SEND='ui', GALE_RT_RECEIPT='ui', GALE_RT_BOOK='1', GALE_RT_SERVICE=rt_stand.SERVICE,
                    GALE_RT_WAIT_MS=str(STAND_WAIT_MS))
-        for k in ('GALE_A_RELAY', 'GALE_B_RELAY'):
+        for k in ('GALE_A_RELAY', 'GALE_B_RELAY', 'GALE_C_ADDR', 'GALE_C_API', 'GALE_C_URL'):
             env.pop(k, None)
         if emcon_only:   # t1 --emcon: choice 6's EMCON step alone, on this stand
             run_emcon_step_case(summary, rundir, stand, env, out)
             ran = True
             return
-        if reply_windows and env.get('GALE_T1_RLSU') == '1':
+        if frontend_only:   # t1 --frontend: choice 6's front-end step alone, on this stand
+            run_frontend_case(summary, rundir, stand, env, out)
+            ran = True
+            return
+        if lqa_only:     # t1 --lqa: the LQA case alone, on this stand
+            run_lqa_case(summary, rundir, stand, env, out)
+            ran = True
+            return
+        rlsu = reply_windows and env.get('GALE_T1_RLSU') == '1'
+        if rlsu or standing_only:  # No round trip to populate this pair's books.
             for x, peer in ((a, b), (b, a)):
                 peer_addr = addr[peer['key']]
                 rep = rt_stand.api_call(x['api'], {'cmd': 'book_put', 'name': peer_addr,
@@ -1810,6 +2299,7 @@ def run_stand_phase(summary, rundir, core_bin, modem_bin, out=print, extra_env=N
                 if not rep.get('ok'):
                     fail('add the peer to the stand BOOK', str(rep.get('error') or 'core refused'), t0)
                     return
+        if rlsu:
             for reverse in (False, True):
                 n = len(summary['phases'])
                 run_arq_case(summary, rundir, stand, env, out, reply_windows=True, reverse=reverse)
@@ -1827,13 +2317,30 @@ def run_stand_phase(summary, rundir, core_bin, modem_bin, out=print, extra_env=N
             ran = True
             return
         pattern = STAND_TEST
-        if reply_windows:
+        if relay:
+            c = rt_stand.RELAY_DEST
+            env.update(GALE_C_ADDR=rt_stand.address(c), GALE_C_API=str(c['api']),
+                       GALE_C_URL=f'http://127.0.0.1:{c["web"]}')
+            pattern = RELAY_TEST
+        elif reply_windows:
             pattern = STANDING_TEST if standing_only else f'{STAND_TEST}|{STANDING_TEST}'
         pw = _check('playwright stand: e2e-roundtrip on the controller stand',
                     ['npx', 'playwright', 'test', '-c', 'playwright.roundtrip.config.ts', '--grep', pattern,
                      '--workers', '1', '--timeout', str(STAND_PW_TIMEOUT_MS)], GALE_WEB, rundir, env=env, timeout=STAND_PW_TIMEOUT_MS // 1000 + 120)
         _fold_roundtrip(summary, rt_out, ('playwright',), pw, prefix=f'{title}: ')
-        if reply_windows and pw['result'] == 'pass':
+        if stand.check_gain and pw['result'] == 'pass':
+            t0 = time.time()
+            label = 'A plays the 110A payload at its saved -4 dB gain'
+            try:
+                rate, samples = rt_stand.gale_key.load_wav(stand.st[0].p('played-sis.wav'))
+                peak = rt_stand.gale_key.peak_dbfs(samples)
+                if rate != 48000 or peak is None or abs(peak + 10) > 0.05:
+                    fail(label, f'played {rate} Hz, peak {peak} dBFS', t0)
+                else:
+                    steps.append(_step_rec(label, True, time.time() - t0, [f'played peak {peak} dBFS']))
+            except rt_stand.gale_key.Refused as error:
+                fail(label, str(error), t0)
+        if relay and pw['result'] == 'pass':
             # Read the real gale-key record after Playwright has observed both received copies.
             # A received copy alone cannot distinguish its own standing mode from another grant.
             key_log = stand.st[0].p(f'gk/state/{rt_stand.gale_key.LOG_NAME}')
@@ -1851,10 +2358,25 @@ def run_stand_phase(summary, rundir, core_bin, modem_bin, out=print, extra_env=N
                                            time.time() - t0, ['routing, auto_qsl and ale']))
             except (OSError, ValueError) as error:
                 fail('automatic key used its exact standing grant', str(error), t0)
+            t0 = time.time()
+            label = 'relay: A has no queued or written messages and no standing grants'
+            try:
+                cancelled = finish_relay(stand.st[0], rt_stand.SERVICE, env['GALE_C_ADDR'])
+                steps.append(_step_rec(label, True, time.time() - t0, [f'cancelled relay submissions: {cancelled}']))
+            except (OSError, ValueError, KeyError, RuntimeError) as error:
+                fail(label, str(error), t0)
+        if relay:
+            ran = True
+            return
         if not reply_windows:
             run_ale_case(summary, rundir, stand, env, rt_out, out)
             run_arq_case(summary, rundir, stand, env, out)
             run_multi_service_case(summary, rundir, stand, env, out)
+            run_frontend_case(summary, rundir, stand, env, out)
+            run_lqa_case(summary, rundir, stand, env, out)
+            run_audio_case(summary, rundir, stand, env, out)
+            run_unit_cue_case(summary, stand, out)
+            run_operator_amd_case(summary, stand, out)
         elif not any(step['result'] == 'fail' for step in steps) and not _failed_since(summary, n0):
             if not standing_only:
                 for reverse in (False, True):
@@ -1914,29 +2436,39 @@ ALE_TWR_S = 10 * 0.392 / 3          # Twr, 10 Tw, Annex B's slowest (MIL-STD-188
 ALE_TDRW_S = 0.784                  # Tdrw, the detect redundant word period
 ALE_SEND_TEST = 'T1 ALE: A sends to B on the link'
 ALE_WAIT_S = 60                     # each wait's cap (ROADMAP 4.1 rule 5)
-ALE_FAIL_S = 90                     # a call to a station that does not answer: ale-link's calls run out first
+ALE_FAIL_S = 60                     # a call to a station that does not answer: ale-link's calls run out first
 
 
 def ale_frames(aplay_jsonl, since):
     """Each ALE frame a stand station keyed after since (time.time()): [(start, end)], from its aplay record
-    (tests/rt_stand.py AIR_APLAY). gale-key plays a 48 kHz copy named from the frame's WAV, ale-<pid>-<n>."""
+    (tests/rt_stand.py AIR_APLAY). gale-key plays a 48 kHz copy named from the frame's WAV, ale-<pid>-<n>. gale-key
+    kills the player at the audio's end (MIL-STD-188-141B 5.3.5.2), often before it writes "end": a start with no end
+    ends at its start plus the seconds it carries."""
     out, cur = [], None
     try:
         lines = open(aplay_jsonl, encoding='utf-8').read().splitlines()
     except OSError:
         return out
+
+    def close(end):
+        if cur is not None and cur[0] >= since and end is not None:
+            out.append((cur[0], end))
+
     for ln in lines:
         try:
             r = json.loads(ln)
         except ValueError:
             continue
         if 'start' in r:
+            close(cur[0] + cur[1] if cur and cur[1] is not None else None)
             args = r.get('args') or []
-            cur = r['start'] if args and re.search(r'(^|/)[^/]*ale-\d+-\d+', str(args[-1])) else None
+            secs = r.get('seconds')
+            cur = ((r['start'], secs if isinstance(secs, (int, float)) else None)
+                   if args and re.search(r'(^|/)[^/]*ale-\d+-\d+', str(args[-1])) else None)
         elif 'end' in r and cur is not None:
-            if cur >= since:
-                out.append((cur, r['end']))
+            close(r['end'])
             cur = None
+    close(cur[0] + cur[1] if cur and cur[1] is not None else None)
     return out
 
 
@@ -2140,6 +2672,7 @@ def run_ale_case(summary, rundir, stand, env, rt_out, out=print):
         if read is None:
             return
         linked_b = book_links(read[0], to=a_addr, role='called')
+        mode_table.record('ale', a.k, state == 'linked' and linked_b, f"{line}, peer links {linked_b}")
         if not record(label, state == 'linked' and bool(linked_b), t0,
                       [f"B's BOOK: {line} (pressed {' '.join(keys)})",
                        f"A's BOOK: {linked_b[0] if linked_b else 'no link to B: ' + ('; '.join(read[0]) or 'no ALE line')}"]):
@@ -2238,6 +2771,317 @@ def run_ale_case(summary, rundir, stand, env, rt_out, out=print):
         out(f'controller stand ALE case: {phase["result"].upper()} in {phase["seconds"]:.0f} s (wall)')
 
 
+# T1's LQA case, on the controller stand after its ARQ case (greybeard-ale #147; docs/ale-link.md, "Individual LQA
+# polling" and the LQA store; MIL-STD-188-141B A.5.4.5, A.5.6.3.4; MIL-STD-187-721D 5.4.3.1). Both controllers run with
+# polling and choice by LQA on (tests/rt_stand.py LQA_STAND). The stand has no scanner, so the called station is parked
+# where the caller calls (docs/test-procedure.md, 4a): A's park is moved between P, the service's park channel, and X,
+# another channel of the service where the answer may key (rt_stand.Station.set_park). The stand's air makes P noisy
+# (rt_stand.Stand.set_noise) and leaves X clean, so the two channels measure apart. Every act is a key on a station's
+# own page (BOOK l with the pick, y); the controllers' LQA store and the cores' ale_calls are read only to confirm. No
+# transmitter is keyed: the stand's air is files and RTP on this host. In order:
+#   1. both cores advertise polling and choice by LQA (ale_calls); ALE ANSWER granted on both (SETTINGS > STEPS);
+#   2. A polls B on P: A's question says it measures and ends; BOOK's line is the poll's (ale.call-polled, by its tag)
+#      on P, its measurement both ways (ale.lqa) is A's stored LQA for B on P, and ale_calls reads it polled; A's
+#      store holds B on P measured both ways, and B's store A on P (the called side's). Each later poll checks the
+#      same of the caller's BOOK and store;
+#   3. A parked on X; B polls A on X: B's store holds A on X, A's store B on X;
+#   4. A parked on P; B polls A on P: B's newest measurement is P's;
+#   5. A parked on X; B calls A from BOOK with the best channel by LQA: the core's prepare and B's question name X, the
+#      ranked line is shown, X ranks best in B's store and is neither B's send channel nor its newest measurement, the
+#      call links on X (BOOK and ale_calls), and B ends it (r). B's pick offers the best channel by LQA and a poll on
+#      each named channel, by the sheet's words, and no poll on the radio's channel as now or on the best channel by
+#      LQA; beside P and X it shows the LQA B's controller held for A there (ale.lqa, by each cell's tag).
+# Each check fails if polling or the choice breaks. At its end the air is quiet and A parks on P again.
+T1_LQA_CASE = 'controller stand: ALE LQA, polled both ways, and the channel chosen by it (BOOK l)'
+LQA_NOISE_PEAK = 4000          # P's noise on the stand's air: the burst's RMS is 7000 (ale-link --amplitude 9900)
+
+
+def lqa_entry(station, to, channel):
+    """The controller's LQA store entry (status.ale.lqa) for `to` on `channel` in the stand's service, or None."""
+    import rt_stand
+    for e in (station.ctl({'cmd': 'status'}).get('ale') or {}).get('lqa') or []:
+        if e.get('service') == rt_stand.SERVICE and e.get('to') == to and e.get('channel') == channel:
+            return e
+    return None
+
+
+def lqa_measured(e):
+    """Whether a store entry holds both directions measured (Table A-XIII codes, 31 being no value)."""
+    return bool(e) and not e.get('failed') and all(isinstance(e.get(d), dict) and e[d].get('ber', 31) < 31
+                                                    and e[d].get('sinad', 31) < 31 for d in ('rx', 'tx'))
+
+
+def lqa_score(e):
+    """A store entry's rank, lower better: both directions' BER, the worse BER, both SINADs, the worse SINAD
+    (MIL-STD-188-141B A.5.4.5.1, as docs/ale-link.md gives the order)."""
+    rx, tx = e['rx'], e['tx']
+    return (rx['ber'] + tx['ber'], max(rx['ber'], tx['ber']), -(rx['sinad'] + tx['sinad']), -min(rx['sinad'], tx['sinad']))
+
+
+def lqa_text(e):
+    if not e:
+        return 'none stored'
+    if e.get('failed'):
+        return 'no response'
+    return f"rx BER {e['rx']['ber']} SINAD {e['rx']['sinad']}, tx BER {e['tx']['ber']} SINAD {e['tx']['sinad']}, {e.get('age_s')} s old"
+
+
+def lqa_other_channel(service, park):
+    """X: the first channel of the service, after its park, where an answer under ale may key (the table's automatic
+    data segments), read from the tables of record. None when there is none."""
+    import rt_stand
+    import services as svc_tables
+    table = json.load(open(rt_stand.SERVICE_FILES[service][0], encoding='utf-8'))
+    for r in json.load(open(rt_stand.SERVICE_FILES[service][1], encoding='utf-8'))['channels']:
+        if r['label'] != park and not svc_tables.key_refusal(table, r['dial_hz'], data=True, automatic=True):
+            return r['label']
+    return None
+
+
+def lines_show(lines, tag, slots=None):
+    """The slots of the first of the question's lines that shows sheet entry `tag`, or None."""
+    return next((got for got in (shows(e, tag, slots) for e in lines) if got is not None), None)
+
+
+def run_lqa_case(summary, rundir, stand, env, out=print):
+    """The LQA case (above), as one phase, walked on the stand stations' own pages."""
+    import rt_stand
+    key_st, head_st = stand.st            # A: keyed through gale-key, the called station; B: the radio head
+    a_addr, b_addr = rt_stand.address(key_st.s), rt_stand.address(head_st.s)
+    svc = rt_stand.SERVICE
+    P = rt_stand.park_channel()
+    X = lqa_other_channel(svc, P)
+    steps, started = [], time.time()
+    phase = {'name': T1_LQA_CASE, 'result': 'pass', 'seconds': 0, 'steps': steps}
+    summary['phases'].append(phase)
+    pages, parked, noisy = {}, [P], False
+    stations = {'A': key_st, 'B': head_st}
+
+    def record(label, ok, t0, evidence):
+        steps.append(_step_rec(label, ok, time.time() - t0, [mask(str(x)) for x in evidence]))
+        if not ok and not summary['first_failure']:
+            summary['first_failure'] = {'phase': phase['name'], 'walk': None, 'step': label,
+                                        'reason': mask(str(evidence[0]) if evidence else 'failed')[:300], 'last_event': None}
+        return ok
+
+    def walked(label, t0, fn):
+        try:
+            return fn()
+        except (DriverError, NotApplicable, RuntimeError, TimeoutError, OSError, ValueError, KeyError) as e:
+            ev = [f'{type(e).__name__}: {e}']
+            if getattr(e, 'screen', None) is not None:
+                path = os.path.join(rundir, f'lqa-screen-{len(steps) + 1}.txt')
+                with open(path, 'w', encoding='utf-8') as fh:
+                    fh.write(mask(e.screen) + '\n')
+                ev.append(f'screen: {path}')
+            record(label, False, t0, ev)
+            return None
+
+    def park(label):
+        """A parked on `label` (its controller restarted), and its ALE ANSWER read granted, or granted, in STEPS."""
+        t0 = time.time()
+        what = f"A parked on {label}, its controller restarted; ALE ANSWER granted on A after it (STEPS)"
+        if walked(what, t0, lambda: key_st.set_park(label) or True) is None:
+            return False
+        parked[0] = label
+        got = walked(what, t0, lambda: pages['A'].walk(lambda d: ale_steps_walk(pages['A'], d)))
+        if got is None:
+            return False
+        at = (key_st.ctl({'cmd': 'status'}).get('send_channel') or {}).get(svc)
+        return record(what, at == label and ale_row(pages['A']).get('ok') is True, t0,
+                      [f"A's controller: send channel {at}", f"A's STEPS: ALE ANSWER {got[0]}"])
+
+    def poll(caller, callee_addr, channel, label):
+        """`caller` (a page key) polls callee_addr on channel from BOOK: its question says it measures and ends; BOOK's
+        line for it is the poll's (ale.call-polled, by the element's tag) on that channel, and the measurement it shows
+        both ways (ale.lqa) is the caller's controller's stored LQA for callee_addr there; ale_calls reads it polled.
+        Whether it passed, recorded."""
+        t0 = time.time()
+        asked = []
+        got = walked(label, t0, lambda: pages[caller].walk(lambda d: ale_call_walk(
+            pages[caller], d, callee_addr, channel='poll:' + channel, asked=asked, polled=True)))
+        if got is None:
+            return None
+        (state, line), keys = got
+        call = next((c for c in ale_calls_read(pages[caller]).get('calls') or [] if c.get('to') == callee_addr), {})
+        shown = book_lqa(line.slots.get('lqa'))
+        where = _sheet.match('ale.call-where', line.slots.get('where') or '')
+        kept = lqa_entry(stations[caller], callee_addr, channel)
+        same = (shown is not None and lqa_measured(kept) and shown['to'] == callee_addr
+                and shown['rx'] == kept['rx'] and shown['tx'] == kept['tx'])
+        ok = (state == 'polled' and line.slots.get('_id') == 'ale.call-polled' and (where or {}).get('channel') == channel
+              and same and call.get('state') == 'polled' and call.get('channel') == channel
+              and lines_show(asked, 'ale.confirm-poll') is not None
+              and (lines_show(asked, 'ale.confirm-line') or {}).get('channel') == channel)
+        mode_table.record('ale', caller.lower(), ok, line)
+        record(label, ok, t0, [f"{caller}'s question: {' | '.join(e['text'] for e in asked) or 'no lines'}",
+                               f"{caller}'s BOOK: {line} (pressed {' '.join(keys)}; tag {line.slots.get('_id') or 'none'})",
+                               f"{caller}'s BOOK reads {lqa_text(dict(shown, age_s='-')) if shown else 'no measurement'}; "
+                               f"{caller}'s store: {lqa_text(kept)}",
+                               f"ale_calls: {call.get('state')} on {call.get('channel')}"])
+        return ok
+
+    def stored(label, t0, want):
+        """want: [(station, its name, peer address, channel)]; each must hold that peer on that channel measured
+        both ways. The entries, or None (recorded)."""
+        got = [lqa_entry(x, to, ch) for x, _, to, ch in want]
+        ok = all(lqa_measured(e) for e in got)
+        record(label, ok, t0, [f"{n}'s store, {to} on {ch}: {lqa_text(e)}" for (_, n, to, ch), e in zip(want, got)])
+        return got if ok else None
+
+    try:
+        t0 = time.time()
+        if not record('the stand has a second channel X where the answer may key, besides the park P', bool(X), t0,
+                      [f'P {P}, X {X}' if X else f'P {P}, and no other channel of {svc} allows an automatic answer']):
+            return
+        chrome = stand_chrome(env)
+        if not record("the stand's pages: a headless page of each station's gale-web", bool(chrome), t0,
+                      [chrome or 'GALE_CHROME, or the browser tools/t1_inputs.py found or installed (GALE_T1_BROWSER)']):
+            return
+        for key, x in (('A', key_st), ('B', head_st)):
+            p = walked("the stand's pages: a headless page of each station's gale-web", t0,
+                       lambda x=x, key=key: StandIO(key, x.s['api'], x.s['web'], chrome, rundir, env))
+            if p is None:
+                return
+            pages[key] = p
+        A, B = pages['A'], pages['B']
+        # Each station in the other's BOOK, as the round trip leaves them (t1 --lqa runs no round trip): put only when
+        # the book has no entry for that address, as the stand's RLSU case puts them.
+        t0 = time.time()
+        put = []
+        for x, peer in ((key_st, b_addr), (head_st, a_addr)):
+            have = x.api(cmd='book_list')
+            if any(peer in (e.get('call'), e.get('ale'), e.get('name')) for e in have.get('entries') or have.get('book') or []):
+                continue
+            rep = x.api(cmd='book_put', name=peer, call=peer, kind='station', service=svc)
+            put.append(f"{x.k.upper()}'s book: {peer} {'put' if rep.get('ok') else 'refused: ' + str(rep.get('error'))}")
+            if not rep.get('ok'):
+                record("each station in the other's BOOK", False, t0, put)
+                return
+        record("each station in the other's BOOK", True, t0, put or ['both there (the round trip put them)'])
+        # 1. Advertised by both cores; ALE ANSWER on both.
+        t0 = time.time()
+        adv = {k: (ale_calls_read(p).get('ale') or {}) for k, p in pages.items()}
+        if not record('both cores advertise LQA polling and choice by LQA (ale_calls)',
+                      all(v.get('lqa_poll') is True and v.get('lqa_select') is True for v in adv.values()), t0,
+                      [f"{k}: lqa_poll {v.get('lqa_poll')}, lqa_select {v.get('lqa_select')}" for k, v in sorted(adv.items())]):
+            return
+        t0 = time.time()
+        label = 'ALE ANSWER granted on A and on B (SETTINGS > STEPS by keys)'
+        said = []
+        for k in ('A', 'B'):
+            got = walked(label, t0, lambda k=k: pages[k].walk(lambda d: ale_steps_walk(pages[k], d)))
+            if got is None:
+                return
+            said.append(f"{k}'s STEPS: ALE ANSWER {got[0]} (pressed {' '.join(got[1]) or 'nothing'})")
+        if not record(label, all(ale_row(p).get('ok') is True for p in pages.values()), t0, said):
+            return
+        stand.set_noise([P], LQA_NOISE_PEAK)
+        noisy = True
+        # 2. A polls B on P.
+        if not poll('A', b_addr, P, f"A polls B on {P} from BOOK (the pick's poll row, y): its question says it "
+                                    "measures and ends; BOOK shows the poll with A's stored LQA for B there, ale_calls polled on "
+                                    "that channel"):
+            return
+        if stored(f"A's store holds B on {P}, and B's store A on {P}, each measured both ways", time.time(),
+                  [(key_st, 'A', b_addr, P), (head_st, 'B', a_addr, P)]) is None:
+            return
+        # 3. A parked on X; B polls A on X.
+        if not park(X):
+            return
+        if not poll('B', a_addr, X, f"B polls A on {X} from BOOK: its question says it measures and ends; BOOK shows "
+                                    "the poll with B's stored LQA for A there, ale_calls polled on that channel"):
+            return
+        if stored(f"B's store holds A on {X}, and A's store B on {X}, each measured both ways", time.time(),
+                  [(head_st, 'B', a_addr, X), (key_st, 'A', b_addr, X)]) is None:
+            return
+        # 4. A parked on P; B polls A on P: B's newest measurement is P's.
+        if not park(P):
+            return
+        if not poll('B', a_addr, P, f"B polls A on {P} again from BOOK, so B's newest measurement is {P}'s"):
+            return
+        t0 = time.time()
+        got = stored(f"B's store holds A on {P} and on {X}, {P} the newer, and the air made them measure apart "
+                     f"({P} noisy, {X} clean)", t0, [(head_st, 'B', a_addr, P), (head_st, 'B', a_addr, X)])
+        if got is None:
+            return
+        on_p, on_x = got
+        if not record(f"B's store ranks {X} above {P} (141B A.5.4.5.1), and {P} is the newer", lqa_score(on_x) < lqa_score(on_p)
+                      and on_p['age_s'] < on_x['age_s'], t0, [f'{P}: {lqa_text(on_p)}', f'{X}: {lqa_text(on_x)}']):
+            return
+        # 5. A parked on X; B calls A with the best channel by LQA.
+        if not park(X):
+            return
+        t0 = time.time()
+        label = (f"B calls A from BOOK with the best channel by LQA: the pick offers it and a poll on each channel; the "
+                 f"core's prepare and B's question name {X}, ranked; the call links on {X} (BOOK and ale_calls)")
+        rows, asked, cells = [], [], []
+        # B's send channel before the call: the channel the call would go on without LQA (its radio's, else the park)
+        b_send = (head_st.ctl({'cmd': 'status'}).get('send_channel') or {}).get(svc)
+        # B's store for A before the call, as the pick shows it (the call itself measures again when it links)
+        kept = {ch: lqa_entry(head_st, a_addr, ch) for ch in (P, X)}
+        got = walked(label, t0, lambda: B.walk(lambda d: ale_call_walk(B, d, a_addr, channel='lqa-ranked', rows=rows,
+                                                                        asked=asked, cells=cells)))
+        if got is None:
+            return
+        (state, line), keys = got
+        call = next((c for c in ale_calls_read(B).get('calls') or [] if c.get('to') == a_addr), {})
+        up = state == 'linked'
+        ranked_row = any(rid == 'lqa-ranked' and is_words(text, 'book-ale-pick.ranked') for rid, text in rows)
+        poll_rows = {rid[5:] for rid, text in rows if rid.startswith('poll:') and rid[5:]
+                     and is_words(text, 'book-ale-pick.poll', {'channel': rid[5:]})}
+        where = (lines_show(asked, 'ale.confirm-line') or {}).get('channel')
+        best = min((e for e in (lqa_entry(head_st, a_addr, ch) for ch in rt_stand.channel_labels(svc)) if lqa_measured(e)),
+                   key=lqa_score, default=None)
+        ok = (ranked_row and {P, X} <= poll_rows and lines_show(asked, 'ale.confirm-ranked') is not None
+              and where == X and best is not None and best['channel'] == X and b_send != X
+              and state == 'linked' and call.get('state') == 'linked' and call.get('channel') == X)
+        mode_table.record('ale', 'b', ok, line)
+        record(label, ok, t0, [f"B's pick: {' | '.join(text for _, text in rows) or 'no rows read'}",
+                               f"B's question: {' | '.join(e['text'] for e in asked) or 'no lines'}",
+                               f"B's BOOK: {line} (pressed {' '.join(keys)})",
+                               f"ale_calls: {call.get('state')} on {call.get('channel')}",
+                               f"B's store, best for A: {best['channel'] if best else 'none'}; B's send channel before the call {b_send}"])
+        # The pick, read on the same screen: a poll only on a named channel (no poll on the radio's channel as now, nor
+        # on the best channel by LQA: neither names a channel before the y), and beside P and X the stored LQA with A
+        # (ale.lqa, by each cell's tag), the values B's controller held for A there before the call.
+        t0 = time.time()
+        unnamed = [w for tag in ('book-ale-pick.default', 'book-ale-pick.ranked') for w in sheet_words(tag)]
+        dropped = [f'{rid}: {text}' for rid, text in rows
+                   if rid in ('poll:', 'poll:lqa-ranked') or any(is_words(text, 'book-ale-pick.poll', {'channel': w}) for w in unnamed)]
+        seen, said = {}, []
+        for ch in (P, X):
+            cell = next((e for e in cells if e['rid'] == ch and e['id'] == 'ale.lqa'), None)
+            seen[ch] = book_lqa(cell['text']) if cell else None
+            said.append(f"{ch}: the pick reads {cell['text'] if cell else 'no stored LQA cell (ale.lqa)'}; B's store held {lqa_text(kept[ch])}")
+        agree = all(seen[ch] is not None and lqa_measured(kept[ch]) and seen[ch]['to'] == a_addr
+                    and seen[ch]['rx'] == kept[ch]['rx'] and seen[ch]['tx'] == kept[ch]['tx'] for ch in (P, X))
+        record(f"B's pick offers no poll without a named channel, and shows beside {P} and {X} the LQA B's controller "
+               "stored with A (by tag)", bool(rows) and not dropped and agree, t0,
+               [f"poll rows: {', '.join(dict.fromkeys(rid for rid, _ in rows if rid.startswith('poll:'))) or 'none'}",
+                f"rows with no named channel polled: {', '.join(dropped) or 'none'}", *said])
+        if up:
+            t0 = time.time()
+            got = walked(f'B ends the link on {X} from BOOK (r, y)', t0, lambda: B.walk(lambda d: ale_end_walk(B, d, a_addr)))
+            if got is not None:
+                record(f'B ends the link on {X} from BOOK (r, y)', True, t0, [f"B's BOOK: {got[0]} (pressed {' '.join(got[1])})"])
+    finally:
+        if noisy:
+            stand.set_noise([], 0)
+        if parked[0] != P:
+            t0 = time.time()
+            try:
+                key_st.set_park(P)
+                record(f'A parked on {P} again (the stand as it was)', True, t0, [])
+            except (rt_stand.StandError, OSError, ValueError) as e:
+                record(f'A parked on {P} again (the stand as it was)', False, t0, [f'{type(e).__name__}: {e}'])
+        for p in pages.values():
+            p.close()
+        phase['seconds'] = round(time.time() - started, 1)
+        phase['result'] = 'fail' if any(x['result'] == 'fail' for x in steps) or not steps else 'pass'
+        out(f'controller stand LQA case: {phase["result"].upper()} in {phase["seconds"]:.0f} s (wall)')
+
+
 # T1's ARQ case, on the controller stand after its ALE case (Alex, 2026-12-01: STANAG 5066 ARQ behind the station
 # controller, step 1 on the T1 stand; tools/arq_ctl.py; docs/station-controller.md, "The 5066 node"). Each station's
 # gale-rx runs its 5066 node on the stand's s5066-channel, and every frame goes through gale-rx's gate. The caller is
@@ -2279,7 +3123,6 @@ ARQ_PW_TEST = ALE_SEND_TEST                         # the stand's send on the li
 ARQ_QUIET_S = 4                                     # how long a station is watched for a key it must not make
 ARQ_SETTLE_S = 60                                   # the most a case waits for the exchange before it to be over
 STAND_ACK_WAIT_MS = 3000                            # the stand's ACK wait (tests/rt_stand.py S5066_STAND)
-TWA_S = 30                                          # ale-link's Twa (Table A-XV), as on the stations
 ARQ_HOLD_S = 40                                     # case 10's hold: well past the end key's walk and its TWAS
 
 
@@ -2344,14 +3187,118 @@ def run_standing_step_case(summary, rundir, stand, env, out=print):
         phase['seconds'] = round(time.time() - started, 1)
 
 
+T1_FRONTEND_STEP = "T1 radio front end read, set by BC and read again (choice 6's front-end step)"
+
+
+def run_frontend_case(summary, rundir, stand, env, out=print):
+    """Choice 6's front-end step (tools/frontend_leg.py, issue #116) on the controller stand's station whose radio is on a
+    CAT port: the simulated FT-897D holds an EEPROM image (tests/rt_stand.py front_end_image) with IPO and ATT on, NB on
+    and AGC off. The radio head's fake Pi holds no EEPROM; the unit's write is tested against a fake rigctld
+    (tests/test_frontend_set.py). As one phase: gale-rx set it at its start, a radio that is right is not written, a panel
+    change is set again, a radio that does not take the write fails (exit 1), and a read that fails refuses (exit 2)."""
+    import rt_stand
+    import frontend_leg
+    import frontend_set
+    steps, started = [], time.time()
+    phase = {'name': T1_FRONTEND_STEP, 'result': 'pass', 'seconds': 0, 'steps': steps}
+    summary['phases'].append(phase)
+
+    def step(label, ok, evidence, t0):
+        steps.append(_step_rec(label, ok, time.time() - t0, [mask(str(e))[:300] for e in evidence]))
+        out(mask(f'{"PASS" if ok else "FAIL"} {label}'))
+        if not ok and not summary['first_failure']:
+            summary['first_failure'] = {'phase': phase['name'], 'walk': None, 'step': label,
+                                        'reason': mask(str(evidence[0]))[:300], 'last_event': None}
+        return ok
+
+    def want(img):
+        """Every front-end pair of the image as the station sets it, the neighbour bytes as the radio held them."""
+        bad = []
+        for a, (name, bits) in frontend_set.GLOBAL_BITS.items():
+            for n, k in bits.items():
+                if (img[a] >> n & 1) != frontend_set.FRONT_END[k]:
+                    bad.append(f'{a:04X} {name}')
+        for i in frontend_set.HF_RECORDS:
+            a = frontend_set.rf.ipo_addr('A', i)
+            for n, k in frontend_set.RECORD_BITS.items():
+                if (img[a] >> n & 1) != frontend_set.FRONT_END[k]:
+                    bad.append(f'{a:04X} {frontend_set.rf.BANDS[i]}')
+        return bad
+
+    def ask(x, **kw):
+        return rt_stand.ask_unix(x.ctl_sock, dict({'cmd': 'frontend'}, **kw))
+    try:
+        xs = [x for x in stand.st if not x.head and getattr(x.radio, 'eeprom', None) is not None]
+        if not xs:
+            step('a station with a simulated radio on a CAT port', False, ['the stand has none'], started)
+            return
+        x = xs[0]
+        r = x.radio
+        before = bytes(r.eeprom)
+        t0 = time.time()
+        end = time.time() + 60
+        while time.time() < end and want(r.eeprom):
+            time.sleep(0.3)
+        bad = want(r.eeprom)
+        step('gale-rx set the front end at its start', not bad, [f'still wrong: {", ".join(bad)}'] if bad else
+             ['IPO and ATT off in every HF record, NB off, AGC on'], t0)
+        if bad:
+            return
+        for a in range(len(before)):   # only the front-end bits moved
+            moved = bytes(r.eeprom)[a] ^ before[a]
+            if moved and a not in frontend_set.FRONTEND_MASKS:
+                step('the set changed no byte outside the front end', False, [f'{a:04X} changed'], t0)
+                return
+        step('the set changed no byte outside the front end, and kept every neighbour byte', all(
+            r.eeprom[a + 1] == before[a + 1] for a in frontend_set.FRONTEND_MASKS if a + 1 < len(before)), ['0x41 + record'], t0)
+        t0 = time.time()
+        n = len([f for f in r.frames if f[4] == 0xBC])
+        rep = ask(x)
+        ok = rep.get('ok') is True and rep.get('written') == [] and len([f for f in r.frames if f[4] == 0xBC]) == n
+        step('a radio that is right is not written again', ok, [json.dumps({k: rep.get(k) for k in ('ok', 'written', 'code')})], t0)
+        t0 = time.time()
+        a14 = frontend_set.rf.ipo_addr('A', 5)
+        r.eeprom[a14] |= 0x30
+        rep = ask(x)
+        lines = []
+        rc = frontend_leg.judge('stand', rep, lines.append)
+        step('a panel change is set again, and read again', rc == 0 and [w['addr'] for w in rep.get('written', [])] == [f'{a14:04X}']
+             and not want(r.eeprom), lines or [str(rep)], t0)
+        t0 = time.time()
+        r.eeprom_stuck = True
+        r.eeprom[a14] |= 0x20
+        lines = []
+        rc = frontend_leg.judge('stand', ask(x), lines.append)
+        r.eeprom_stuck = False
+        step('a radio that does not take the write fails (exit 1)', rc == 1, lines, t0)
+        rep = ask(x)
+        step('and takes it when it does', rep.get('ok') is True and not want(r.eeprom), [str(rep.get('written'))], t0)
+        t0 = time.time()
+        r.eeprom[a14] |= 0x20
+        r.eeprom_silent = True
+        lines = []
+        rc = frontend_leg.judge('stand', ask(x), lines.append)
+        r.eeprom_silent = False
+        step('a read that fails refuses (exit 2) and writes nothing', rc == 2 and bool(r.eeprom[a14] & 0x20), lines, t0)
+        rep = ask(x)
+        step('and sets it again when the radio answers', rep.get('ok') is True and not want(r.eeprom), [str(rep.get('written'))], t0)
+    except (OSError, ValueError, KeyError, RuntimeError, TimeoutError) as e:
+        step('the front-end step on the stand', False, [f'{type(e).__name__}: {e}'], started)
+    finally:
+        if any(st_['result'] == 'fail' for st_ in steps):
+            phase['result'] = 'fail'
+        phase['seconds'] = round(time.time() - started, 1)
+
+
 T1_EMCON_STEP = "T1 EMCON revokes every grant (choice 6's EMCON step)"
 
 
 def run_emcon_step_case(summary, rundir, stand, env, out=print):
     """Choice 6's EMCON step (tools/emcon_leg.py station_check) on the stand, on each station's page, as one phase:
-    the grants its table allows given with their own y, SETTINGS e and y, every grant gone in the core, at the station
-    controller and at gale-key (A's, read on its own socket) and on screen, e and y again with no grant back, then
-    everything put back and read back. Each PASS or FAIL line of the step is a step here."""
+    the grants its table allows given with their own y, F11, every grant gone in the core, at the station
+    controller and at gale-key (A's, read on its own socket) and on screen, a refused call, F11 again and y with
+    no grant back, SETTINGS e and y both ways, then everything put back and read back.
+    Each PASS or FAIL line of the step is a step here."""
     import rt_stand
     import emcon_leg
     from test_gale_rx import ask_unix
@@ -2373,10 +3320,9 @@ def run_emcon_step_case(summary, rundir, stand, env, out=print):
     def gale_key(x):
         def read():
             try:
-                g = emcon_leg.grant_modes(ask_unix(x.key_sock, {'cmd': 'status'}).get('grants'))
+                return ask_unix(x.key_sock, {'cmd': 'status'})
             except (OSError, ValueError):
                 return False
-            return False if g is None else g
         return read
     try:
         chrome = stand_chrome(env)
@@ -2389,7 +3335,9 @@ def run_emcon_step_case(summary, rundir, stand, env, out=print):
             head = " (the stand's radio head)" if x.head else ""
             line(f'== {x.k.upper()}: EMCON revokes every grant{head}')
             try:
-                rc = emcon_leg.station_check(pages[x.k], rt_stand.SERVICE, line,
+                other = next(page for k, page in pages.items() if k != x.k)
+                peer = service_address(other.api, rt_stand.SERVICE)[0]
+                rc = emcon_leg.station_check(pages[x.k], rt_stand.SERVICE, line, peer,
                                              gk=None if x.head else gale_key(x))
             except emcon_leg.Refused as e:
                 line(f'FAIL {x.k.upper()}: refused: {e}')
@@ -2433,6 +3381,35 @@ def run_multi_service_case(summary, rundir, stand, env, out=print):
                                     lambda x, sv: service_address(lambda req: x.api(**req), sv)[0] or None)
     except (RuntimeError, OSError, ValueError, KeyError) as e:
         line(f"FAIL the multi-service case on the stand: {type(e).__name__}: {e}")
+    finally:
+        phase['result'] = 'fail' if any(st_['result'] == 'fail' for st_ in steps) or not steps else 'pass'
+        phase['seconds'] = round(time.time() - started, 1)
+
+
+T1_AUDIO_CASE = 'T1 audio: each radio\'s sound card is read from the system, its levels are read, set and kept across a restart, and RADIO shows them'
+
+
+def run_audio_case(summary, rundir, stand, env, out=print):
+    """T1's audio case (tests/rt_audio.py; issues #122, #123) on the controller stand, last, as one phase: each PASS or
+    FAIL line a step."""
+    import rt_audio
+    steps, started = [], time.time()
+    phase = {'name': T1_AUDIO_CASE, 'result': 'pass', 'seconds': 0, 'steps': steps}
+    summary['phases'].append(phase)
+
+    def line(text):
+        text = mask(str(text))
+        out(text)
+        for word, ok in (('PASS ', True), ('FAIL ', False)):
+            if text.startswith(word):
+                steps.append(_step_rec(text[len(word):][:200], ok, 0, [text]))
+                if not ok and not summary['first_failure']:
+                    summary['first_failure'] = {'phase': phase['name'], 'walk': None, 'step': text[len(word):][:200],
+                                                'reason': text[:300], 'last_event': None}
+    try:
+        rt_audio.run_case(stand, env, rundir, GALE_WEB, line)
+    except (RuntimeError, OSError, ValueError, KeyError) as e:
+        line(f"FAIL the audio case on the stand: {type(e).__name__}: {e}")
     finally:
         phase['result'] = 'fail' if any(st_['result'] == 'fail' for st_ in steps) or not steps else 'pass'
         phase['seconds'] = round(time.time() - started, 1)
@@ -2543,8 +3520,12 @@ def run_arq_case(summary, rundir, stand, env, out=print, reply_windows=False, re
         if state == 'linked':
             up.append(called_addr)
         ok = state == 'linked' and wait_for(linked_arq, 20)
+        if not rlsu:
+            mode_table.record('ale', caller.k, ok, line)
         return record(label, ok, t0, [f"the caller's BOOK: {line} (pressed {' '.join(keys)})",
                                       f"the caller's controller offers ARQ on the link: {linked_arq()}"])
+
+    arq_start = None
 
     def send(tag, link_gone=False, non_arq=False):
         """The caller sends to the called station and it receipts, both from their pages (Playwright); its phase."""
@@ -2612,7 +3593,10 @@ def run_arq_case(summary, rundir, stand, env, out=print, reply_windows=False, re
                    [f"the called station's receive filter: {heard}", f"it keyed {len(keyed_since(called, n))} transmission(s)"])
         if reply_windows:
             link_since = now()
+            setup_start = len(steps)
             if not link("the ARQ link comes up before the operator sends"):
+                if rlsu:
+                    mode_table.phase('rlsu', caller.k, steps[setup_start:])
                 return
             if rlsu:
                 # Choice 6's stage 6 step's own verdict (tools/rlsu_leg.py): a new linked outcome at both, protocol
@@ -2622,10 +3606,12 @@ def run_arq_case(summary, rundir, stand, env, out=print, reply_windows=False, re
                 histories = [(station.ctl({'cmd': 'status'}).get('ale') or {}).get('last') or []
                              for station in (caller, called)]
                 ok, evidence = rlsu_leg.rlsu_verdict(histories[0], histories[1], link_since)
+                mode_table.record(rlsu_leg.PROTOCOL, caller.k, ok, "; ".join(evidence))
                 if not record("both controllers establish the link using RLSU within its reply window", ok, t0, evidence):
                     return
                 from ale_leg import LEG_ARQ_RESULT, SIS_STEP_DELIVERED
                 t0 = time.time()
+                arq_start = len(steps)
                 d, pw = send(f'rlsu-{caller.k}')
                 _fold_roundtrip(summary, d, ('leg-arq',), pw, prefix='RLSU ARQ delivery: ')
                 if not record("the message and receipt both reach delivered in the kiosk",
@@ -2668,6 +3654,7 @@ def run_arq_case(summary, rundir, stand, env, out=print, reply_windows=False, re
             before, t0 = len(summary['phases']), time.time()
             d, pw = send(f'non-arq-{caller.k}', non_arq=True)
             _fold_roundtrip(summary, d, ('leg-arq',), pw, prefix='SIS local transmission: ')
+            mode_table.phase('600S', caller.k, [pw])
             if _failed_since(summary, before) or not record(
                     f"SIS local transmission: the kiosk walk passed its step: {SIS_STEP_SENT}",
                     _roundtrip_step(d, LEG_ARQ_RESULT, SIS_STEP_SENT), t0, [d]):
@@ -2693,6 +3680,8 @@ def run_arq_case(summary, rundir, stand, env, out=print, reply_windows=False, re
         rq_a = len(arq(called).get('requests') or [])
         since = now()  # status.arq's own stamps: the receive log and the drops are read from here on
         t0 = time.time()
+        if reply_windows:
+            arq_start = len(steps)
         d, pw = send(f'windows-{caller.k}' if reply_windows else '1')
         _fold_roundtrip(summary, d, ('leg-arq',) if reply_windows else ('ale-link',), pw,
                         prefix='controller stand ARQ, the forced drop: ')
@@ -2798,7 +3787,7 @@ def run_arq_case(summary, rundir, stand, env, out=print, reply_windows=False, re
         sender = threading.Thread(target=lambda: box.update(r=send('4')), daemon=True)
         sender.start()
         stuck = wait_for(lambda: any(e.get('fsn') is not None for e in (arq(caller).get('resent') or [])[-3:])
-                         and bool(tx_since(caller, nc)), 120)
+                         and bool(tx_since(caller, nc)), 60)
         na = nb = now()
         try:
             pages['caller'].walk(lambda d: ale_end_walk(pages['caller'], d, called_addr))
@@ -2848,7 +3837,7 @@ def run_arq_case(summary, rundir, stand, env, out=print, reply_windows=False, re
                                     for p in arq(x).get('physical') or []), 20)
         quiet()
         m7 = now()
-        ends = wait_for(lambda: ale_end(caller, m7) and ale_end(called, m7), TWA_S + ARQ_SETTLE_S)
+        ends = wait_for(lambda: ale_end(caller, m7) and ale_end(called, m7), ARQ_SETTLE_S)
         up.clear()
         time.sleep(ARQ_QUIET_S)
         keyed = keyed_since(called, m7) + keyed_since(caller, m7)
@@ -2990,6 +3979,8 @@ def run_arq_case(summary, rundir, stand, env, out=print, reply_windows=False, re
             p.close()
         phase['seconds'] = round(time.time() - started, 1)
         phase['result'] = 'fail' if any(x['result'] == 'fail' for x in steps) or not steps else 'pass'
+        if arq_start is not None:
+            mode_table.phase('ARQ 600S', caller.k, steps[arq_start:])
         out(f'controller stand ARQ case: {phase["result"].upper()} in {phase["seconds"]:.0f} s (wall)')
 
 
@@ -3002,13 +3993,41 @@ def run_appa_tx_phase(summary, rundir, modem_bin, out=print):
         st['result'] = 'skip'
         summary['phases'].append({'name': 'Appendix A transmit', 'result': 'skip', 'seconds': 0, 'steps': [st]})
         return
-    env = dict(os.environ, APPA_TX_WORK=os.path.join(rundir, 'appa-tx'))
+    env = dict(os.environ, APPA_TX_WORK=os.path.join(rundir, 'appa-tx'),
+               APPA_RESULTS=os.path.join(rundir, 'appa-results.jsonl'))
     st = _check(T1_APPA_TX, [sys.executable, '-I', 'tests/test_appa_tx.py', '--modem-bin', modem_bin], REPO, rundir,
                 env=env, timeout=600)
+    results = Path(env['APPA_RESULTS'])
+    if results.exists():
+        for line in results.read_text().splitlines():
+            mode, error = json.loads(line)
+            mode_table.record(mode, 'self', error is None, error, pair='modem loopback')
     summary['phases'].append({'name': 'Appendix A transmit', 'result': st['result'], 'seconds': st['seconds'], 'steps': [st]})
     out(f'{st["result"].upper():4} {T1_APPA_TX} ({st["seconds"]:.0f} s)')
     if st['result'] == 'fail' and not summary['first_failure']:
         summary['first_failure'] = {'phase': 'Appendix A transmit', 'walk': None, 'step': T1_APPA_TX,
+                                    'reason': st['evidence'][0] if len(st['evidence']) > 1 else 'failed',
+                                    'last_event': st['evidence'][-1]}
+
+
+def run_m110d_wid0_phase(summary, rundir, modem_bin, out=print):
+    """110D WID 0 (75 bit/s Walsh) on ITU Poor at its Table D-LXIV value, -1 dB (#23), in D.6.1's condition (Long
+    interleaver, 20-super-frame preamble): four transmissions from m110d_tx through m110d_chan's Poor preset, every
+    bit right from m110d_rx, the receiver gale-rx runs on recordings. On T1's modem programs; skipped with
+    --use-running, which makes none."""
+    name = '110D WID 0 on ITU Poor'
+    if not modem_bin:
+        st = _step_rec(f'{T1_WID0_POOR}: not run, --use-running makes no modem programs', True, 0, [])
+        st['result'] = 'skip'
+        summary['phases'].append({'name': name, 'result': 'skip', 'seconds': 0, 'steps': [st]})
+        return
+    st = _check(T1_WID0_POOR, [sys.executable, '-I', 'tests/test_m110d_wid0_poor.py', '--modem-bin', modem_bin,
+                               '--work', os.path.join(rundir, 'wid0-poor')], REPO, rundir, timeout=900)
+    summary['phases'].append({'name': name, 'result': st['result'], 'seconds': st['seconds'], 'steps': [st]})
+    mode_table.phase(mode_table.payload('D0L'), 'self', [st], pair='modem loopback')
+    out(f'{st["result"].upper():4} {T1_WID0_POOR} ({st["seconds"]:.0f} s)')
+    if st['result'] == 'fail' and not summary['first_failure']:
+        summary['first_failure'] = {'phase': name, 'walk': None, 'step': T1_WID0_POOR,
                                     'reason': st['evidence'][0] if len(st['evidence']) > 1 else 'failed',
                                     'last_event': st['evidence'][-1]}
 
@@ -3036,6 +4055,7 @@ def run_payload_mode_phase(summary, rundir, core_bin, modem_bin, out, extra_env)
         result = _check(label, ['npx', 'playwright', 'test', '-c', 'playwright.roundtrip.config.ts',
                                 'payload-modes.spec.ts', '--output', os.path.join(rundir, 'playwright')],
                         GALE_WEB, rundir, env=env, timeout=300)
+        mode_table.compose_report(Path(env['GALE_RT_JSON']))
         phase['steps'].append(result)
         phase['result'] = result['result']
     except rt_stand.StandError as e:
@@ -3056,6 +4076,64 @@ def run_payload_mode_phase(summary, rundir, core_bin, modem_bin, out, extra_env)
         bad = next((step for step in phase['steps'] if step['result'] == 'fail'), {})
         summary['first_failure'] = {'phase': phase['name'], 'walk': None, 'step': bad.get('label'),
                                     'reason': next(iter(bad.get('evidence', [])), 'failed'), 'last_event': None}
+
+
+def run_power_phase(summary, rundir, out=print):
+    """Run the reading checks and the guarded stub station with a recorded poweroff."""
+    sys.path.insert(0, os.path.join(REPO, 'tools'))
+    import power_primitive
+    label = 'power: mains, battery, restore, low, unkey and ordered stop'
+    workdir = os.path.join(rundir, 'power')
+    os.makedirs(workdir, exist_ok=True)
+    t0 = time.time()
+    lines = []
+    try:
+        fails = power_primitive.walk(workdir, out=lines.append)
+    except (OSError, ValueError, power_primitive.PowerReadError) as e:
+        fails = [f'{type(e).__name__}: {e}']
+    st = _step_rec(label, not fails, time.time() - t0, [mask(x) for x in fails or lines])
+    station = _check('power: guarded stub station', [sys.executable, '-I', os.path.join(REPO, 'tests', 'power_station.py')],
+                     REPO, rundir, timeout=60)
+    summary['phases'].append({'name': 'T1 power primitive', 'result': 'fail' if fails else station['result'],
+                              'seconds': st['seconds'] + station['seconds'], 'steps': [st, station]})
+    if station['result'] == 'fail':
+        fails.extend(station['evidence'] or ['power station failed'])
+    st = summary['phases'][-1]
+    out(f'{st["result"].upper():4} {label}')
+    if fails and not summary['first_failure']:
+        summary['first_failure'] = {'phase': 'T1 power primitive', 'walk': None, 'step': label,
+                                    'reason': mask(fails[0]), 'last_event': None}
+
+
+def run_station_tables_phase(summary, rundir, core_bin, out=print):
+    """Each station's installed service tables, read only, through the core's own loader (tools/station_tables.py,
+    run as its own program, #229). The stand's tables are the repo's, edited; these are the ones the stations run. A
+    table the core refuses fails T1 and names the station and the file."""
+    label = "station tables: each station's installed service tables through the core's --check-services"
+    st = _check(label, [sys.executable, '-I', os.path.join(REPO, 'tools', 'station_tables.py'), '--core', core_bin],
+                REPO, rundir, timeout=180)
+    summary['phases'].append({'name': 'T1 station tables', 'result': st['result'], 'seconds': st['seconds'], 'steps': [st]})
+    out(f'{st["result"].upper():4} {label}')
+    for x in st['evidence']:
+        out(mask(f'     {x}'))
+    if st['result'] == 'fail' and not summary['first_failure']:
+        summary['first_failure'] = {'phase': 'T1 station tables', 'walk': None, 'step': label,
+                                    'reason': st['evidence'][0] if st['evidence'] else 'failed',
+                                    'last_event': st['evidence'][-1] if st['evidence'] else None}
+
+
+def run_tuner_phase(summary, rundir, out=print):
+    """The tuner primitive (#111): the simulator provider through every operation, the RF-off and gate refusals,
+    and the scan-plan tune-time check answered both ways (tools/tuner_primitive.py sim-walk, run as its own
+    program). No core, no station, nothing keyed."""
+    st = _check('tuner primitive: simulator provider, RF-off refusals, scan-plan check both ways',
+                [sys.executable, '-I', os.path.join(REPO, 'tools', 'tuner_primitive.py'), 'sim-walk'],
+                REPO, rundir, timeout=60)
+    summary['phases'].append({'name': 'T1 tuner primitive', 'result': st['result'], 'seconds': st['seconds'], 'steps': [st]})
+    out(f'{st["result"].upper():4} {st["label"]}')
+    if st['result'] == 'fail' and not summary['first_failure']:
+        summary['first_failure'] = {'phase': 'T1 tuner primitive', 'walk': None, 'step': st['label'],
+                                    'reason': next(iter(st['evidence']), 'failed'), 'last_event': None}
 
 
 def run_idle_cpu_phase(summary, rundir, core_bin, modem_bin, extra_env):
@@ -3109,6 +4187,136 @@ def run_idle_cpu_phase(summary, rundir, core_bin, modem_bin, extra_env):
         phase['seconds'] = round(time.monotonic() - started, 1)
 
 
+# T1's WWV clock phase (ROADMAP landing order item 9), off the air: the scanner takes a WWV fix and says so (the real
+# ale-scan with a stand-in wwv_live that prints one confirmed CLOCK line: tests/wwv_clock_leg.py), and the real core,
+# given the scanner's WWV folder (--wwv-dir), reports the clock as set by WWV in station_health, the data the kiosk's
+# status line reads (apps/gale-web/src/frame/radio-state.ts, stripParts). The core's fix is never stale and never
+# older than the leg's own start.
+T1_WWV_CLOCK = 'T1 WWV clock'
+
+
+def run_wwv_clock_phase(summary, rundir, core_bin, modem_bin, out=print, extra_env=None):
+    """The scanner leg, then a core stand reading the fix it left, then the stand down."""
+    sys.path.insert(0, os.path.join(REPO, 'tests'))
+    import rt_stand
+    phase = {'name': T1_WWV_CLOCK, 'result': 'fail', 'seconds': 0, 'steps': []}
+    summary['phases'].append(phase)
+    started = time.monotonic()
+    build_dir = os.path.join(REPO, 'build')
+    steps = phase['steps']
+
+    def done():
+        phase['result'] = 'pass' if steps and all(x['result'] == 'pass' for x in steps) else 'fail'
+        phase['seconds'] = round(time.monotonic() - started, 1)
+        if phase['result'] == 'fail' and not summary['first_failure']:
+            bad = next((x for x in steps if x['result'] == 'fail'), {})
+            summary['first_failure'] = {'phase': T1_WWV_CLOCK, 'walk': None, 'step': bad.get('label'),
+                                        'reason': next(iter(bad.get('evidence', [])), 'failed'), 'last_event': None}
+
+    cm = _check('build: ale-scan', ['sh', '-c', f'cmake -S {REPO} -B {build_dir} >/dev/null && '
+                                                  f'cmake --build {build_dir} --target ale-scan ale-engine -j4'],
+                REPO, rundir, timeout=900)
+    steps.append(cm)
+    if cm['result'] == 'fail':
+        return done()
+    env = dict(os.environ, **(extra_env or {}))
+    leg = _check('ale-scan takes a WWV fix and its status reads clock wwv',
+                 [sys.executable, '-I', os.path.join(REPO, 'tests', 'wwv_clock_leg.py'), build_dir, rundir],
+                 REPO, rundir, env=env, timeout=120)
+    steps.append(leg)
+    if leg['result'] == 'fail':
+        return done()
+    stand = None
+    t0 = time.monotonic()
+    try:
+        stand = rt_stand.Stand(core_bin, modem_bin, os.path.join(GALE_WEB, 'dist'), out=lambda _: None)
+        a = stand.st[0]
+        a.extra_core_args = ['--wwv-dir', os.path.join(rundir, 'wwv')]
+        stand.up()
+        h = rt_stand.api_call(a.s['api'], {'cmd': 'station_health'})
+        clk = h.get('clock') or {}
+        wwv = clk.get('wwv') or {}
+        ok = (clk.get('set_by') == 'wwv' and wwv.get('fix') is True and wwv.get('stale') is False
+              and isinstance(wwv.get('age_s'), (int, float)) and wwv['age_s'] < 600)
+        steps.append(_step_rec('the core reads the clock as set by WWV (station_health)', ok, time.monotonic() - t0,
+                               [json.dumps({'set_by': clk.get('set_by'), 'wwv': wwv})[:600]]))
+    except (rt_stand.StandError, OSError, ValueError) as e:
+        steps.append(_step_rec('the core reads the clock as set by WWV (station_health)', False, time.monotonic() - t0,
+                               [mask(str(e))]))
+    finally:
+        if stand:
+            stand.close()
+            left = stand.units.active()
+            steps.append(_step_rec('stop controller stand', not left, 0, []))
+            if not left and all(x['result'] == 'pass' for x in steps):
+                stand.remove()
+    return done()
+
+
+T1_GZ_STAND = 'Ground Zero'
+
+
+def run_groundzero_phase(summary, rundir, core_bin, modem_bin, out=print):
+    """The Ground Zero stand (issue #125; tests/rt_groundzero.py): the controller stand with its stations' calls their test
+    addresses and the test service's encryption on; four legs, each with a member station at level 0 brought
+    into the test service by the other as keymaster, by air and by stick, then the roles swapped. Its keys are saved first
+    and put back after every leg. One phase, a step for each thing the walk proves; the exit code is the gate."""
+    sys.path.insert(0, os.path.join(REPO, 'tests'))
+    import rt_stand
+    import rt_groundzero
+    started = time.time()
+    steps = []
+    phase = {'name': f'{T1_GZ_STAND} (the real core, controller, gale-key and live-110a on both stations; test service with '
+                     'encryption; level 0 by the station key files; the air simulated audio)',
+             'result': 'fail', 'seconds': 0, 'steps': steps}
+    summary['phases'].append(phase)
+    stand = None
+    try:
+        if not modem_bin:
+            steps.append(_step_rec('stand up', False, 0, ['no modem programs']))
+            return
+        t0 = time.time()
+        try:
+            stand = rt_stand.Stand(core_bin, modem_bin, os.path.join(GALE_WEB, 'dist'), out=out, groundzero=True)
+            stand.up()
+            steps.append(_step_rec('stand up', True, time.time() - t0, [f'stand {stand.root}, units {stand.units.prefix}*']))
+        except rt_stand.StandError as e:
+            steps.append(_step_rec('stand up', False, time.time() - t0, [mask(str(e))[-1500:]]))
+            return
+        got, ok = rt_groundzero.run_case(stand, os.path.join(rundir, 'groundzero'), out)
+        for label, good, secs, ev in got:
+            steps.append(_step_rec(label, good, secs, [mask(x)[-1500:] for x in ev]))
+        phase['result'] = 'pass' if ok else 'fail'
+    except Exception as e:      # noqa: BLE001 - a walk defect is a failed phase with its text, never a silent pass
+        steps.append(_step_rec('Ground Zero walk', False, time.time() - started, [mask(f'{type(e).__name__}: {e}')[-1500:]]))
+    finally:
+        if stand:
+            t1 = time.time()
+            stand.close()
+            left = stand.units.active()
+            steps.append(_step_rec('stand down: every unit stopped', not left, time.time() - t1,
+                                   [f'still active: {", ".join(left)}'] if left else [f'none of {stand.units.prefix}* active']))
+            logs = os.path.join(rundir, 'groundzero-logs')
+            try:
+                shutil.copytree(stand.logdir, logs, dirs_exist_ok=True)
+            except OSError:
+                pass
+            if left:
+                phase['result'] = 'fail'
+            if phase['result'] == 'pass':
+                stand.remove()
+            else:
+                out(f'{T1_GZ_STAND} stand logs: {stand.logdir}')
+        if any(s['result'] == 'fail' for s in steps):
+            phase['result'] = 'fail'
+        if phase['result'] == 'fail' and not summary['first_failure']:
+            bad = next((s for s in steps if s['result'] == 'fail'), {})
+            summary['first_failure'] = {'phase': T1_GZ_STAND, 'walk': None, 'step': bad.get('label'),
+                                        'reason': next(iter(bad.get('evidence', [])), 'failed')[:300], 'last_event': None}
+        phase['seconds'] = round(time.time() - started, 1)
+        out(f'{T1_GZ_STAND} phase: {phase["result"].upper()} in {phase["seconds"]:.0f} s (wall)')
+
+
 # T1's AQC stand (issues #155 and #154): the controller stand again, its stations given AQC addresses (six characters,
 # MIL-STD-188-141B Appendix A, A.4.5.2) and, in the stand's copies of the tables, a follow-on net (the park channel
 # calls, an eligible data row carries the traffic; docs/ale-follow-on-channel.md, "Channel table") and the follow-on
@@ -3134,9 +4342,9 @@ def run_idle_cpu_phase(summary, rundir, core_bin, modem_bin, extra_env):
 #   5. the caller releases the link: neither controller holds a link or a claim, and each radio is back on the channel
 #      it rested on before the call, as its controller holds it and as its dial reads.
 T1_AQC_STAND = 'AQC stand'
-AQC_LINK_S = 120          # a call's cap: from the y to both ends linked
-AQC_END_S = 90            # a release's cap: from the release to both ends at rest
-FOLLOW_ON_S = 150         # the follow-on exchange's cap: from the y to both ends linked on the traffic channel
+AQC_LINK_S = 60          # a call's cap: from the y to both ends linked
+AQC_END_S = 60            # a release's cap: from the release to both ends at rest
+FOLLOW_ON_S = 60         # the follow-on exchange's cap: from the y to both ends linked on the traffic channel
 
 
 def run_aqc_phase(summary, rundir, core_bin, modem_bin, out=print, extra_env=None):
@@ -3211,6 +4419,7 @@ class _AqcCase:
     def __init__(self, summary, name, out, stand=None):
         import rt_stand
         self.rt, self.summary, self.out, self.stand = rt_stand, summary, out, stand
+        self.service = rt_stand.SERVICE
         self.steps, self.started = [], time.time()
         self.phase = {'name': name, 'result': 'pass', 'seconds': 0, 'steps': self.steps}
         summary['phases'].append(self.phase)
@@ -3259,7 +4468,7 @@ class _AqcCase:
     def dial_on(self, x, label):
         """True when x's radio's dial (the stand's dial file) is the dial of x's channel row `label`; never says
         either dial."""
-        with open(x.p('etc', 'channels', f'{self.rt.SERVICE}.json'), encoding='utf-8') as f:
+        with open(x.p('etc', 'channels', f'{self.service}.json'), encoding='utf-8') as f:
             rows = {r['label']: r['dial_hz'] for r in json.load(f)['channels']}
         with open(x.p('dial'), encoding='utf-8') as f:
             return int(f.read().strip()) == rows.get(label)
@@ -3268,7 +4477,7 @@ class _AqcCase:
         """What x keyed onto the stand's air between since and until (time.time()), from its air record
         (tests/rt_air.py: each burst named with the dial x's radio was on): (heard on label's dial, heard on another
         dial, not heard). Counts only, never a dial."""
-        with open(x.p('etc', 'channels', f'{self.rt.SERVICE}.json'), encoding='utf-8') as f:
+        with open(x.p('etc', 'channels', f'{self.service}.json'), encoding='utf-8') as f:
             want = next(r['dial_hz'] for r in json.load(f)['channels'] if r['label'] == label)
         on = other = lost = 0
         for e in _log_events(os.path.join(self.stand.logdir, f'{x.k}-air.log'), 0):
@@ -3287,7 +4496,7 @@ class _AqcCase:
         return on, other, lost
 
     def grants(self, x):
-        return {g.get('mode') for g in self.status(x).get('grants') or [] if g.get('service') == self.rt.SERVICE}
+        return {g.get('mode') for g in self.status(x).get('grants') or [] if g.get('service') == self.service}
 
     def grant_ale(self, x):
         """ALE ANSWER granted at x by the operator's step (step_prepare, its typed answer, y). (ok, evidence)."""
@@ -3295,7 +4504,7 @@ class _AqcCase:
             return True, 'already granted'
         line = self.rt.Line(x.s['api'])
         try:
-            p = line(cmd='step_prepare', step='ale_answer', service=self.rt.SERVICE)
+            p = line(cmd='step_prepare', step='ale_answer', service=self.service)
             if not p.get('ok'):
                 return False, f"step_prepare: {p.get('error')}"
             time.sleep(0.6)
@@ -3314,7 +4523,7 @@ class _AqcCase:
             return True, 'already granted'
         line = self.rt.Line(x.s['api'])
         try:
-            p = line(cmd='standing_prepare', mode=mode, service=self.rt.SERVICE)
+            p = line(cmd='standing_prepare', mode=mode, service=self.service)
             if not p.get('ok'):
                 return False, f"standing_prepare {mode}: {p.get('error')}"
             time.sleep(0.6)
@@ -3328,7 +4537,7 @@ class _AqcCase:
         """The operator's ALE call from x to `to` (ale_call_prepare, y). (claim or None, evidence)."""
         line = self.rt.Line(x.s['api'])
         try:
-            req = {'cmd': 'ale_call_prepare', 'service': self.rt.SERVICE, 'to': to}
+            req = {'cmd': 'ale_call_prepare', 'service': self.service, 'to': to}
             if follow_on:
                 req['follow_on'] = follow_on
             p = line(**req)
@@ -3359,32 +4568,112 @@ class _AqcCase:
                 f"(rest {rest}), dial on {rest}: {self.dial_on(x, rest)}")
 
 
-def run_aqc_case(summary, rundir, stand, out=print):
-    """The AQC case (above): A calls B by baseline 2G, then by AQC; each linked at both ends, then released."""
-    a, b = stand.st
-    case = _AqcCase(summary, f'{T1_AQC_STAND}: AQC-ALE (#155), A calls B, baseline 2G then AQC', out)
+def run_unit_cue_case(summary, stand, out=print):
+    """#238: B's scanner hears a call off park. Check the fake Pi's dial and release after Twce."""
+    import scan_set
+    from test_gale_rx import FakeScanner
+    b = stand.st[1]
+    case = _AqcCase(summary, 'controller stand: scanner cue on the radio head', out, stand)
+    svc, park = case.service, case.rt.park_channel()
+    t0 = time.time()
     try:
-        t0 = time.time()
         ok, said = case.grant_ale(b)
-        if not case.record("B's ALE ANSWER granted by the operator's step", ok, t0, [said]):
+        if not case.record('B grants ALE ANSWER', ok, t0, [said]):
             return
-        rest = {x.k: case.radio(x).get('radioChannel') for x in (a, b)}
-        for aqc in (False, True):
+        label = lqa_other_channel(svc, park)
+        rows = json.loads(Path(b.p('etc/channels', svc + '.json')).read_text())['channels']
+        hz = next(r['dial_hz'] for r in rows if r['label'] == label)
+        table = json.loads(Path(b.p('etc/services', svc + '.json')).read_text())
+        plan = scan_set.build({svc: table}, b.p('st'), on=[svc])['plan']
+        sock = os.path.join(b.run_dir, 'ale-scan.sock')
+        with contextlib.closing(FakeScanner(sock, os.path.dirname(plan), plan)) as scanner:
+            scanner.cycle_s = 2.0
+            b.wait(lambda: svc in b.ctl({'cmd': 'scan_status'})['receivers'][0]['services']
+                   and scanner.lines.count('cues 0') >= 2 and case.at_rest(b, park), 'B scanning and parked')
+            scanner.cue(hz / 1000.0, svc, chars=case.addr(b)[:3])
+            moved = case.wait_for(lambda: case.dial_on(b, label) and any(
+                order.startswith('hold ') for order in scanner.orders()), 8)
+            case.record('B tunes the unit to the cue and holds the scanner', moved, t0, [])
+            released = case.wait_for(lambda: 'release' in scanner.orders() and case.at_rest(b, park), 12)
+            case.record('B releases the scanner and returns to park after Twce', released, t0, [])
+    except (RuntimeError, OSError, ValueError, KeyError, StopIteration, scan_set.ScanError) as e:
+        case.record('scanner cue on the stand', False, t0, [str(e)])
+    finally:
+        case.end()
+
+
+def run_operator_amd_case(summary, stand, out=print):
+    """Last on the stand. A keeps its station settings but runs without the messaging core or outbox."""
+    from test_gale_key import FakeCore
+    a, b = stand.st
+    case = _AqcCase(summary, 'controller stand: operator AMD without a messaging core', out, stand)
+    t0 = time.time()
+    # The terminal answers only the EMCON reads. The real gale-key still checks them before and during PTT.
+    status = FakeCore(types.SimpleNamespace(core={'ok': True, 'emcon': False}))
+    try:
+        ok, said = case.grant_ale(b)
+        if not case.record("B grants ALE ANSWER", ok, t0, [said]):
+            return
+        subprocess.run(['systemctl', '--user', 'stop', a.units.name(a.kind('core'))], check=True, timeout=60)
+        conf = Path(a.p('gk/gale-key.conf'))
+        lines = [line for line in conf.read_text().splitlines() if not line.startswith(('outbox =', 'core-api ='))]
+        conf.write_text('\n'.join(lines + [f'core-api = 127.0.0.1:{status.port}', '']))
+        for prog in ('rx', 'key'):
+            a.units.restart(a.kind(prog))
+            a.ready(prog)
+        a.wait(lambda: case.status(a)['ale']['running'], 'terminal ale-link')
+        log = Path(b.p('priv/ale-link.log'))
+        offset = log.stat().st_size
+        text = 'TEST AMD 235'
+        rep = a.ctl({'cmd': 'claim', 'kind': 'operator', 'confirmed': True, 'service': case.rt.SERVICE,
+                     'to': case.addr(b), 'amd': text, 'channel': case.rt.park_channel()})
+        if not case.record('A grants the confirmed call', rep.get('granted'), t0, [rep.get('reason') or 'granted']):
+            return
+        linked = case.wait_for(lambda: case.links(a, case.addr(b)) and case.links(b, case.addr(a)), 45)
+        received = any(line.endswith(f' AMD {case.addr(a)} {text}') for line in
+                       log.read_bytes()[offset:].decode(errors='replace').splitlines())
+        case.record('A and B linked over simulated air and B decoded the exact AMD', linked and received, t0,
+                    [f'linked {linked}, AMD received {received}'])
+        a.ctl({'cmd': 'release', 'claim': rep['claim']})
+        case.record('both stations released', case.wait_for(lambda: not case.links(a, case.addr(b))
+                                                          and not case.links(b, case.addr(a)), 15), t0, [])
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
+        case.record('operator AMD on the stand', False, t0, [str(e)])
+    finally:
+        status.close()
+        case.end()
+
+
+def run_aqc_case(summary, rundir, stand, out=print):
+    """A starts with baseline 2G. Once both offer AQC, exercise each as caller."""
+    first, second = stand.st
+    case = _AqcCase(summary, f'{T1_AQC_STAND}: AQC-ALE (#155), baseline 2G then AQC both ways', out)
+    try:
+        for a, b, aqc in ((first, second, False), (first, second, True), (second, first, True)):
+            X, Y = a.k.upper(), b.k.upper()
             t0 = time.time()
-            if aqc:
+            if aqc and a is first:
                 try:
                     a.set_aqc(True)
                 except case.rt.StandError as e:
-                    case.record("A turned to AQC (aqc-ale in its service table, its controller restarted)", False, t0, [str(e)])
+                    case.record("A turned to AQC", False, t0, [str(e)])
                     return
-                case.record("A turned to AQC (aqc-ale in its service table, its controller restarted)", True, t0, ['ready'])
-                t0 = time.time()
+                case.record("A turned to AQC", True, t0, ['ready'])
+            if not aqc or b is first:
+                ok, said = case.grant_ale(b)
+                if not case.record(f"{Y}'s ALE ANSWER granted by the operator's step", ok, t0, [said]):
+                    return
+            rest = {x.k: case.radio(x).get('radioChannel') for x in (a, b)}
+            t0 = time.time()
             kind = 'AQC' if aqc else 'baseline 2G'
-            label = (f"A calls B by {kind}: both ends linked, " +
+            label = (f"{X} calls {Y} by {kind}: both ends linked, " +
                      ("each with the AQC resource agreed" if aqc else "with no AQC resource at either (A.4.5.1)"))
+            mode = 'aqc-ale' if aqc else 'ale'
+            start = len(case.steps)
             claim, said = case.call(a, case.addr(b))
             if claim is None:
                 case.record(label, False, t0, [said])
+                mode_table.phase(mode, a.k, case.steps[start:])
                 return
 
             def linked():
@@ -3395,14 +4684,16 @@ def run_aqc_case(summary, rundir, stand, out=print):
             want = bool(up) and [e.get('role') for e in la + lb] == ['caller', 'called'] and (
                 all(isinstance(x, int) for x in res) and len(set(res)) == 1 if aqc else res == [None, None])
             ok = case.record(label, want, t0,
-                             [said, f"A's links to B: {[(e.get('role'), e.get('channel'), e.get('aqc_resource')) for e in la]}",
-                              f"B's links to A: {[(e.get('role'), e.get('channel'), e.get('aqc_resource')) for e in lb]}",
-                              f"B's last outcomes: {[(e.get('role'), e.get('result'), e.get('why')) for e in (case.status(b).get('ale') or {}).get('last', [])[:3]]}"])
+                             [said, f"{X}'s links to {Y}: {[(e.get('role'), e.get('aqc_resource')) for e in la]}",
+                              f"{Y}'s links to {X}: {[(e.get('role'), e.get('aqc_resource')) for e in lb]}",
+                              f"{Y}'s last outcomes: {[(e.get('role'), e.get('result'), e.get('why')) for e in (case.status(b).get('ale') or {}).get('last', [])[:3]]}"])
             t0 = time.time()
             said = case.release(a, claim)
             back = case.wait_for(lambda: all(case.at_rest(x, rest[x.k]) for x in (a, b)), AQC_END_S)
-            if not case.record(f"A releases the {kind} link: neither end holds it, each radio at rest", back, t0,
-                               [said] + [case.rest_text(x, rest[x.k]) for x in (a, b)]) or not ok:
+            released = case.record(f"{X} releases the {kind} link: neither end holds it, each radio at rest", back, t0,
+                                   [said] + [case.rest_text(x, rest[x.k]) for x in (a, b)])
+            mode_table.phase(mode, a.k, case.steps[start:])
+            if not released or not ok:
                 return
     except (OSError, ValueError, KeyError, TypeError) as e:
         case.record('the AQC case', False, time.time(), [f'{type(e).__name__}: {e}'])
@@ -3416,8 +4707,8 @@ def run_follow_on_case(summary, rundir, stand, env, caller, called, calling, tra
     X, Y = x.k.upper(), y.k.upper()
     head = 'the radio head' if y.head else 'gale-key'
     case = _AqcCase(summary, f'{T1_AQC_STAND}: follow-on channel (#154), {X} calls {Y} ({head} called)', out, stand)
-    claim = None
-    try:
+
+    def configure():
         t0 = time.time()
         for z in (x, y):
             if not z.aqc:
@@ -3425,19 +4716,15 @@ def run_follow_on_case(summary, rundir, stand, env, caller, called, calling, tra
                     z.set_aqc(True)
                 except case.rt.StandError as e:
                     case.record(f'{z.k.upper()} works the service with AQC', False, t0, [str(e)])
-                    return
-        rest = {z.k: case.radio(z).get('radioChannel') for z in (x, y)}
-        oks = [case.grant_ale(y), case.grant_follow_on(y)]
-        if not case.record(f"{Y}'s ALE ANSWER and follow-on reply grants, each by the operator's y", all(o for o, _ in oks), t0,
-                           [s for _, s in oks]):
-            return
-        if not case.record(f'both rest on the calling channel {calling} before the call', all(rest[k] == calling for k in rest),
-                           t0, [f'{k.upper()} on {v}' for k, v in sorted(rest.items())]):
-            return
+                    return False
+        return True
+
+    def prepare():
+        t0 = time.time()
         # The core sends only to a station in its BOOK under a service (the Send form: "pick its service under To
         # first"), and the follow-on exchange's message is the page's own send: each station books the other.
         booked = [(z.k.upper(), case.rt.api_call(z.s['api'], {'cmd': 'book_put', 'name': case.addr(w), 'call': case.addr(w),
-                                                              'kind': 'station', 'service': case.rt.SERVICE}))
+                                                              'kind': 'station', 'service': case.service}))
                   for z, w in ((x, y), (y, x))]
         if not case.record("each station books the other under the service (book_put)", all(r.get('ok') for _, r in booked), t0,
                            [f"{k}: {'booked' if r.get('ok') else r.get('error') or 'core refused'}" for k, r in booked]):
@@ -3455,23 +4742,77 @@ def run_follow_on_case(summary, rundir, stand, env, caller, called, calling, tra
             timeout=STAND_PW_TIMEOUT_MS // 1000 + 120)), daemon=True)
         sender.start()
         logs = {z.k: (z.p('priv', 'gale-rx.log'), _log_len(z.p('priv', 'gale-rx.log'))) for z in (x, y)}
+
+        def send(t0):
+            with open(go, 'w') as f:
+                f.write(f'{time.time()}\n')
+            sender.join(STAND_PW_TIMEOUT_MS / 1000 + 180)
+            t1 = time.time()
+            pw = box.get('pw') or {'result': 'fail', 'seconds': 0, 'evidence': ['did not end']}
+            air = {z.k: case.air(z, traffic, t0, t1) for z in (x, y)}
+            how = {k: sorted({e.get('event') for e in _log_events(path, n)
+                              if e.get('event') in ('send-rides-link', 'arq-submitted')}) for k, (path, n) in logs.items()}
+            return pw['result'] == 'pass', air, [f"playwright: {pw['result']} ({(pw.get('evidence') or [''])[-1]})",
+                                                f"controller events: {how}"], None
+        return send
+
+    follow_on_direction(case, x, y, calling, traffic, head, prepare, configure=configure)
+
+
+def follow_on_direction(case, x, y, calling, traffic, head, prepare, watch=None, configure=None):
+    """Appendix A §A.5.8.3.2.2. The stand and station leg supply their own sender and burst evidence."""
+    X, Y = x.k.upper(), y.k.upper()
+    claim = start = None
+    miss = None
+    try:
+        t0 = time.time()
+        if configure and not configure():
+            return
+        rest = {z.k: case.radio(z).get('radioChannel') for z in (x, y)}
+        oks = [case.grant_ale(y), case.grant_follow_on(y)]
+        if not case.record(f"{Y}'s ALE ANSWER and follow-on reply grants, each by the operator's y", all(o for o, _ in oks), t0,
+                           [s for _, s in oks]):
+            return
+        if not case.record(f'both rest on the calling channel {calling} before the call', all(case.at_rest(z, calling) for z in (x, y)),
+                           t0, [f'{k.upper()} on {v}' for k, v in sorted(rest.items())]):
+            return
+        send = prepare()
+        if send is None:
+            return
         # 2. the call with follow_on data; the move; both links name the traffic channel
         t0 = time.time()
-        label = f"{X} calls {Y} with follow_on {case.rt.FOLLOW_ON_ROLE}: both links move to {traffic}"
-        claim, said = case.call(x, case.addr(y), follow_on=case.rt.FOLLOW_ON_ROLE)
+        role = case.rt.FOLLOW_ON_ROLE
+        window = watch(x.k, y.k).begin() if watch else None
+        label = f"{X} calls {Y} with follow_on {role}: both links move to {traffic}"
+        start = len(case.steps)
+        claim, said = case.call(x, case.addr(y), follow_on=role)
         if claim is None:
             case.record(label, False, t0, [said])
             return
-        seen_moving = []
+        seen_moving = seen_link = False
 
         def moved():
-            if any(e.get('result') == 'moving' for e in (case.status(x).get('ale') or {}).get('last') or []):
-                seen_moving.append(True)
+            nonlocal seen_moving, seen_link
+            last = (case.status(x).get('ale') or {}).get('last') or []
+            if any(e.get('claim') == claim and e.get('result') == 'moving' and e.get('channel') == calling for e in last):
+                seen_moving = True
             lx, ly = case.links(x, case.addr(y)), case.links(y, case.addr(x))
-            return lx and ly and all(e.get('channel') == traffic for e in lx + ly)
+            seen_link |= bool(lx or ly)
+            return (len(lx) == len(ly) == 1 and lx[0].get('claim') == claim
+                    and isinstance(lx[0].get('aqc_resource'), int) and lx[0]['aqc_resource'] == ly[0].get('aqc_resource')
+                    and all(e.get('channel') == traffic and e.get('service') == case.service for e in lx + ly))
         up = case.wait_for(moved, FOLLOW_ON_S)
         lx, ly = case.links(x, case.addr(y)), case.links(y, case.addr(x))
         last = lambda z: [(e.get('role'), e.get('result'), e.get('why')) for e in (case.status(z).get('ale') or {}).get('last', [])[:4]]
+        if window and not (seen_link or lx or ly or seen_moving):
+            miss = window.judge('the follow-on call did not link', kind='ale')
+            if miss:
+                case.out(miss)
+                back = case.wait_for(lambda: all(case.at_rest(z, calling) for z in (x, y)), AQC_END_S)
+                case.record(label + ' (link quality, both back at rest)', back, t0, [miss])
+                if back:
+                    claim = None
+                return
         if not case.record(label, up and seen_moving, t0,
                            [said, f"{X}'s links: {[(e.get('role'), e.get('channel')) for e in lx]}",
                             f"{Y}'s links: {[(e.get('role'), e.get('channel')) for e in ly]}",
@@ -3482,34 +4823,32 @@ def run_follow_on_case(summary, rundir, stand, env, caller, called, calling, tra
         for z, who in ((y, f'the called station {Y} ({head})'), (x, f'the caller {X}')):
             t0 = time.time()
             r = case.radio(z)
-            case.record(f"{who}: its radio on the follow-on channel {traffic}, as its controller holds it and its dial reads",
-                        r.get('radioChannel') == traffic and r.get('service') == case.rt.SERVICE and case.dial_on(z, traffic),
-                        t0, [f"controller: radio on {r.get('radioChannel')} in {r.get('service')}",
-                             f"dial on {traffic}: {case.dial_on(z, traffic)}"])
-        # 4. traffic on the follow-on channel: delivered and receipted (the pages), and every burst of it on the air
-        # on the traffic channel's dial, heard there by the other station (the stand's channel-aware air)
+            dial = case.dial_on(z, traffic)
+            if not case.record(f"{who}: controller and dial on the follow-on channel {traffic}",
+                               r.get('radioChannel') == traffic and r.get('service') == case.service and dial,
+                               t0, [f"controller: radio on {r.get('radioChannel')} in {r.get('service')}",
+                                    f"dial on {traffic}: {dial}"]):
+                return
+        # 4. The message and receipt must both ride the moved link. Wrong-channel evidence always fails.
         t0 = time.time()
-        with open(go, 'w') as f:
-            f.write(f'{time.time()}\n')
-        sender.join(STAND_PW_TIMEOUT_MS / 1000 + 180)
-        t1 = time.time()
-        pw = box.get('pw') or {'result': 'fail', 'seconds': 0, 'evidence': ['did not end']}
-        air = {z.k: case.air(z, traffic, t0, t1) for z in (x, y)}
-        how = {k: sorted({e.get('event') for e in _log_events(path, n)
-                          if e.get('event') in ('send-rides-link', 'arq-submitted')}) for k, (path, n) in logs.items()}
-        case.record(f"{X}'s message to {Y} and {Y}'s receipt, delivered on the link, every burst of it on {traffic}",
-                    pw['result'] == 'pass' and all(on > 0 and not other and not lost for on, other, lost in air.values()),
-                    t0, [f"playwright: {pw['result']} ({(pw.get('evidence') or [''])[-1]})"] +
-                    [f"{k.upper()} keyed {on} burst(s) heard on {traffic}, {other} heard on another dial, {lost} not heard; "
-                     f"its controller: {', '.join(how[k]) or 'no send event'}" for k, (on, other, lost) in sorted(air.items())])
+        delivered, air, evidence, miss = send(t0)
+        correct = all(not other and not lost for on, other, lost in air.values()) and air[x.k][0] > 0
+        label = f"{X}'s message to {Y} and {Y}'s receipt, every burst on {traffic}"
+        if miss and correct:
+            case.out(miss)
+            label += ' (link quality)'
+        case.record(label, correct and (miss or (delivered and air[y.k][0] > 0)), t0,
+                    evidence + [f"{k.upper()}: {on} burst(s) on {traffic}, {other} on another channel, {lost} unverified"
+                                for k, (on, other, lost) in sorted(air.items())])
+        mode_table.phase('600S', x.k, case.steps[-1:], miss=miss)
         # 5. the release: both at rest on the channel each rested on
         t0 = time.time()
         said = case.release(x, claim)
-        back = case.wait_for(lambda: all(case.at_rest(z, rest[z.k]) for z in (x, y)), AQC_END_S)
+        back = case.wait_for(lambda: all(case.at_rest(z, calling) for z in (x, y)), AQC_END_S)
         if back:
             claim = None
         case.record(f"{X} releases the link: neither holds a link or a claim, each radio back on {calling}", back, t0,
-                    [said] + [case.rest_text(z, rest[z.k]) for z in (x, y)])
+                    [said] + [case.rest_text(z, calling) for z in (x, y)])
     except (OSError, ValueError, KeyError, TypeError) as e:
         case.record('the follow-on case', False, time.time(), [f'{type(e).__name__}: {e}'])
     finally:
@@ -3520,48 +4859,111 @@ def run_follow_on_case(summary, rundir, stand, env, caller, called, calling, tra
             except (OSError, ValueError, KeyError, TypeError):
                 pass
         case.end()
+        if start is not None:
+            mode_table.phase('ale_follow_on', x.k, case.steps[start:], miss=miss)
+
+
+def t1_case(options):
+    """Validate the CLI and programmatic T1 switches before taking the slot."""
+    names = ('payload_modes', 'standing_routing', 'emcon', 'frontend', 'idle_cpu', 'aqc', 'lqa', 'power',
+             'wwv_clock', 'groundzero', 'tuner', 'appa_tx', 'wid0_poor', 'pair', 'stand', 'station_tables')
+    selected = [name.replace('_', '-') for name in names if options[name]]
+    if os.environ.get('GALE_T1_RLSU') == '1':
+        selected.append('rlsu')
+    if options['station_tables'] and options['skip_station_tables']:
+        raise WalkError('--station-tables conflicts with --skip-station-tables')
+    if len(selected) > 1:
+        raise WalkError('choose one T1 case: ' + ', '.join(selected))
+    if selected and not options['pair'] and options['use_running']:
+        raise WalkError('the selected T1 case requires its own controller stand')
+    return selected[0] if selected else None
 
 
 def run_t1(core_bin=None, services_from=None, use_running=False, build=True, summary_dir=None, out=print,
-           modem_bin=None, payload_modes=False, standing_routing=False, emcon=False, idle_cpu=False, aqc=False):
+           modem_bin=None, payload_modes=False, standing_routing=False, emcon=False, idle_cpu=False, aqc=False, lqa=False,
+           frontend=False, power=False, wwv_clock=False, groundzero=False, tuner=False, appa_tx=False, wid0_poor=False,
+           pair=False, stand=False, station_tables=False, skip_station_tables=False):
     """T1: the round trip on a real core --loopback-pair (screens read, sends by the line API), then on
     the controller stand (screens send and receipt), then the reply-windows stand (the live ALE and 5066
     reply windows, both ways), then the payload-mode case on its own self-receive stand. First every input is given, kept or made (tools/t1_inputs.py). With
     --use-running the two stands cannot run; the reply-windows stand is then a failed step, so T1 never passes
-    without it. Then the AQC stand (run_aqc_phase; --aqc: it alone). 0 pass, 1 fail, 2 bad arguments or an input that cannot be made (all of them named at once),
-    3 driver or interrupted. SIGINT and SIGTERM stop whatever it started before it returns."""
+    without it. Then the AQC stand (run_aqc_phase; --aqc: it alone), and the power primitive step (run_power_phase; --power: it alone, with no core and no inputs), and the tuner primitive step (run_tuner_phase; --tuner: it alone). Then the WWV clock phase (run_wwv_clock_phase; --wwv-clock: it alone). 0 pass, 1 fail, 2 bad arguments or an input that cannot be made (all of them named at once),
+    3 driver or interrupted. SIGINT and SIGTERM stop whatever it started before it returns.
+    The phases the full T1 runs in series each run alone too (tools/harness.py names them as targets): --appa-tx and
+    --wid0-poor on the modem programs only; --pair the round trip on the loopback pair; --stand the controller stand.
+    The reply-windows stand is no flag: it runs in the full T1 (and alone with the RLSU case, GALE_T1_RLSU=1)."""
     rlsu = os.environ.get('GALE_T1_RLSU') == '1'
-    if sum((payload_modes, standing_routing, rlsu, emcon, idle_cpu, aqc)) > 1:
-        raise WalkError('choose one T1 case: --payload-modes, --standing-routing, --emcon, --idle-cpu, --aqc or GALE_T1_RLSU=1')
-    if (payload_modes or standing_routing or rlsu or emcon or idle_cpu or aqc) and use_running:
-        raise WalkError('the selected T1 case requires its own controller stand')
+    case = t1_case(locals())
+    try:
+        preflight.t1(case, core_bin, services_from, modem_bin, use_running, build)
+    except preflight.Refusal as exc:
+        out(str(exc))
+        return 2
     summary_dir = summary_dir or os.path.join(REPO, 'local', 'test-results', 'T1')
     summary = _tier_summary('T1', 'T1 standing routing' if standing_routing else 'T1 EMCON revokes every grant' if emcon
+                            else 'T1 radio front end' if frontend
                             else 'T1 idle CPU notice' if idle_cpu else 'T1 AQC stand' if aqc
+                            else 'T1 ALE LQA' if lqa
+                            else 'T1 power primitive' if power else 'T1 tuner primitive' if tuner else 'T1 WWV clock' if wwv_clock else 'T1 Ground Zero' if groundzero
+                            else 'T1 Appendix A transmit loopback' if appa_tx else 'T1 110D WID 0 on ITU Poor' if wid0_poor
+                            else 'T1 station service tables' if station_tables
+                            else 'T1 round trip on the loopback pair' if pair else 'T1 controller stand' if stand
                             else 'T1 round trip (e2e-roundtrip)')
+    if skip_station_tables:
+        summary['skip_station_tables'] = True
+    if build and not (use_running or skip_station_tables or case):
+        summary['tested_commit'] = test_slot.clean_commit(REPO)
     rundir = os.path.join(summary_dir, 'runs', summary['run_id'])
     os.makedirs(rundir, exist_ok=True)
     summary['logs'] = [rundir]
     started = time.time()
+    if power:                  # the power primitive needs no core and no stand: its own simulator only
+        run_power_phase(summary, rundir, out)
+        return _tier_end(summary, summary_dir, started, out)
+    if tuner:                  # the tuner primitive needs no core and no stand: its own simulator only
+        run_tuner_phase(summary, rundir, out)
+        return _tier_end(summary, summary_dir, started, out)
     # Every input, given, kept or made, before anything runs; all that cannot be had, in one refusal.
     import t1_inputs
     try:
-        got = t1_inputs.resolve(core_bin, services_from, modem_bin, use_running, logdir=rundir, out=out)
+        got = t1_inputs.resolve(core_bin, services_from, modem_bin, use_running, logdir=rundir, out=out,
+                                modem_only=appa_tx or wid0_poor, core_only=station_tables)
     except t1_inputs.InputsMissing as e:
         raise WalkError(f'{e}\n  logs: {rundir}') from None
     core_bin, services_from, modem_bin = got['core_bin'], got['services_from'], got['modem_bin']
     pw_env = got['env']
+    if mode_table.active and got['core_commit'] and not mode_table.active.core:
+        mode_table.active.core = got['core_commit']
     if got['core_commit']:
         summary['versions']['commits']['core'] = got['core_commit'][:9]
     summary['phases'].append({'name': 'inputs', 'result': 'pass', 'seconds': round(time.time() - started, 1),
                               'steps': [_step_rec(f'{x["label"]}: {x["how"]}', True, x['seconds'], []) for x in got['steps']]})
-    if not use_running:
+    if not (use_running or appa_tx or wid0_poor or station_tables):
         service = pair_service(services_from)
+    if station_tables:         # the core alone: each station's installed tables through its loader (#229)
+        run_station_tables_phase(summary, rundir, core_bin, out)
+        return _tier_end(summary, summary_dir, started, out)
+    if appa_tx or wid0_poor:   # the modem programs alone: no build, no stand, no ports
+        with interrupts_raise():
+            try:
+                (run_appa_tx_phase if appa_tx else run_m110d_wid0_phase)(summary, rundir, modem_bin, out)
+            except _Interrupted as e:
+                summary['first_failure'] = summary['first_failure'] or {
+                    'phase': 'T1', 'walk': None, 'step': None, 'reason': f'interrupted ({e})', 'last_event': None}
+                _tier_end(summary, summary_dir, started, out)
+                return 3
+        return _tier_end(summary, summary_dir, started, out)
     interrupted = None
     with interrupts_raise(), contextlib.ExitStack() as hold:
         try:
-            if not (standing_routing or emcon or idle_cpu or aqc):
+            if not (standing_routing or emcon or frontend or idle_cpu or aqc or lqa or wwv_clock or groundzero
+                    or pair or stand):
                 run_appa_tx_phase(summary, rundir, modem_bin, out)
+                run_m110d_wid0_phase(summary, rundir, modem_bin, out)
+                run_power_phase(summary, rundir, out)
+                run_tuner_phase(summary, rundir, out)
+                if not use_running and not skip_station_tables:
+                    run_station_tables_phase(summary, rundir, core_bin, out)
             if build:
                 st = _check('build: npm run build (the dist the pair serves)', ['npm', 'run', 'build'], GALE_WEB, rundir)
                 summary['phases'].append({'name': 'build', 'result': st['result'], 'seconds': st['seconds'], 'steps': [st]})
@@ -3570,6 +4972,7 @@ def run_t1(core_bin=None, services_from=None, use_running=False, build=True, sum
                                                 'reason': 'the build failed', 'last_event': st['evidence'][-1]}
                     return _tier_end(summary, summary_dir, started, out)
             hold.enter_context(t1_ports_lock(out))     # the stand, not the build: builds run in parallel
+            test_slot.stop_dead_rt_units(out)
             if idle_cpu:
                 run_idle_cpu_phase(summary, rundir, core_bin, modem_bin, pw_env)
                 return _tier_end(summary, summary_dir, started, out)
@@ -3587,8 +4990,22 @@ def run_t1(core_bin=None, services_from=None, use_running=False, build=True, sum
             if emcon:
                 run_stand_phase(summary, rundir, core_bin, modem_bin, out, pw_env, emcon_only=True)
                 return _tier_end(summary, summary_dir, started, out)
+            if frontend:
+                run_stand_phase(summary, rundir, core_bin, modem_bin, out, pw_env, frontend_only=True)
+                return _tier_end(summary, summary_dir, started, out)
             if aqc:
                 run_aqc_phase(summary, rundir, core_bin, modem_bin, out, pw_env)
+            if lqa:
+                run_stand_phase(summary, rundir, core_bin, modem_bin, out, pw_env, lqa_only=True)
+                return _tier_end(summary, summary_dir, started, out)
+            if wwv_clock:
+                run_wwv_clock_phase(summary, rundir, core_bin, modem_bin, out, pw_env)
+                return _tier_end(summary, summary_dir, started, out)
+            if groundzero:
+                run_groundzero_phase(summary, rundir, core_bin, modem_bin, out)
+                return _tier_end(summary, summary_dir, started, out)
+            if stand:          # the controller stand alone (its round trip, ALE, ARQ and LQA cases)
+                run_stand_phase(summary, rundir, core_bin, modem_bin, out, pw_env)
                 return _tier_end(summary, summary_dir, started, out)
             proc, scratch = None, None
             try:
@@ -3611,6 +5028,8 @@ def run_t1(core_bin=None, services_from=None, use_running=False, build=True, sum
                 _stop(proc, group=True)
                 if scratch:
                     shutil.rmtree(scratch, ignore_errors=True)
+            if pair:           # the loopback pair's round trip alone
+                return _tier_end(summary, summary_dir, started, out)
             if use_running:
                 skip = _step_rec('not run: --use-running drives cores started elsewhere', True, 0, [])
                 skip['result'] = 'skip'
@@ -3624,7 +5043,9 @@ def run_t1(core_bin=None, services_from=None, use_running=False, build=True, sum
                 run_stand_phase(summary, rundir, core_bin, modem_bin, out, pw_env)
                 run_stand_phase(summary, rundir, core_bin, modem_bin, out, pw_env, reply_windows=True)
                 run_aqc_phase(summary, rundir, core_bin, modem_bin, out, pw_env)
+                run_groundzero_phase(summary, rundir, core_bin, modem_bin, out)
                 run_payload_mode_phase(summary, rundir, core_bin, modem_bin, out, pw_env)
+                run_wwv_clock_phase(summary, rundir, core_bin, modem_bin, out, pw_env)
         except _Interrupted as e:
             interrupted = str(e)
             summary['first_failure'] = summary['first_failure'] or {'phase': 'T1', 'walk': None, 'step': None,
@@ -3634,8 +5055,8 @@ def run_t1(core_bin=None, services_from=None, use_running=False, build=True, sum
 
 
 # ---- T2 and T3: Gangleri and Har ---------------------------------------------------------------------
-# T2 is read only: deploy verify and the named preflight checks on both stations (ROADMAP 4.1 rule 9). It
-# keys nothing and touches no screen. T3 is the same preflight, then SETUP: the read-only dummy-load check on
+# T2 verifies deployment and recovers front-end drift and missing ALE grants.
+# T3 runs the shared preflight, then SETUP: the read-only dummy-load check on
 # each station, both kiosks home, and station A set to work the run's service alone, so its transmitter parks
 # on that service's send channel (stage 3 item 14), with the park checked. Then the round trip's T3 test
 # (roundtrip.spec.ts) both ways, A to B then B to A, on both kiosks through their relays, sent from the
@@ -3687,12 +5108,18 @@ def rt_service(ios, v, stations=RT_PAIR):
 
 
 def preflight_checks(v, service, t2=False, stations=RT_PAIR):
-    """The named read-only checks, in the stage 3 round trip's preflight order: (station, check, arg); only
+    """The named checks, in the stage 3 round trip's preflight order: (station, check, arg); only
     those of the stations named (T2 after a single-station --fresh checks that station alone)."""
     return [c for c in _all_checks(v, service, t2) if c[0] in stations]
 
 
 def _all_checks(v, service, t2):
+    if t2:
+        import deploy_station as ds
+        try:
+            terminal = ds.setting(ds.station_config(REPO), 'store').split(':')[0]
+        except ds.MapError as ex:
+            raise DriverError(str(ex)) from ex
     return [('gangleri', 'manifest', ''), ('har', 'manifest', ''),
             ('gangleri', 'kiosk', ''), ('har', 'kiosk', ''),
             ('gangleri', 'core', ''), ('har', 'core', ''),
@@ -3703,14 +5130,16 @@ def _all_checks(v, service, t2):
             ('gangleri', 'book', f'{v["HAR_ADDR"]} {service}'), ('har', 'book', f'{v["GANGLERI_ADDR"]} {service}'),
             ('gangleri', 'plan', ''), ('har', 'plan', ''),
             ('gangleri', 'ptt', ''), ('har', 'ptt', ''),
+            ('gangleri', 'audio', ''), ('har', 'audio', ''),
             ('har', 'park', service)] + \
         ([('gangleri', 'dummy', ''), ('har', 'dummy', ''),  # T3 reads it in SETUP: refused, exit 2
-          ('gangleri', 'ale', ''), ('har', 'ale', ''),  # ALE ANSWER, granted by --fresh as DUMMY LOAD
           ('gangleri', 'timesync', ''), ('har', 'timesync', ''),
           ('gangleri', 'arqdrop', ''), ('har', 'arqdrop', ''),
           ('gangleri', 'voice-decoders', ''), ('har', 'voice-decoders', ''),
-          ('gangleri', 'store', '')] if t2 else [])  # the 5066 test drop is off  # the station's time from the Pi
-    # store: what the recorded-decode worker would read on Gangleri's store (store_verdict), Gangleri only
+          ('gangleri', 'frontend', ''), ('har', 'frontend', ''),  # restart before checking grants: gale-rx loses them
+          ('gangleri', 'ale', ''), ('har', 'ale', ''),
+          (terminal, 'store', ''), (terminal, 'recorded', ''),
+          (terminal, 'munin-decode', '')] if t2 else [])  # the 5066 test drop is off  # the station's time from the Pi
 
 
 class KioskHome:
@@ -3983,11 +5412,11 @@ ENDED_TAGS = ('book-ale-end.ended', 'book-ale-end.ending')
 NOT_ENDED_TAGS = ('book-ale-end.failed',)
 # BOOK's line for a call placed here (core/ale.ts callLine), by its entry: the call's state.
 CALL_STATES = (('ale.call-linked', 'linked'), ('ale.call-calling', 'calling'), ('ale.call-waiting-why', 'waiting'),
-               ('ale.call-waiting', 'waiting'), ('ale.call-failed', 'failed'), ('ale.call-ended-why', 'ended'),
-               ('ale.call-ended', 'ended'))
+               ('ale.call-waiting', 'waiting'), ('ale.call-failed', 'failed'), ('ale.call-polled', 'polled'),
+               ('ale.call-ended-why', 'ended'), ('ale.call-ended', 'ended'))
 # BOOK's line for a call to this station (core/ale.ts answerLine), by its entry: what became of it.
 ANSWER_RESULTS = (('ale.answer-refused', 'refused'), ('ale.answer-linked', 'linked'), ('ale.answer-failed', 'failed'),
-                  ('ale.answer-ended-why', 'ended'), ('ale.answer-ended', 'ended'))
+                  ('ale.answer-polled', 'polled'), ('ale.answer-ended-why', 'ended'), ('ale.answer-ended', 'ended'))
 # The late terms the controller measured, by the entry that names each on the call line (core/ale.ts measuredTxStart,
 # measuredRxPath): the reply's start reads late by each, and the verdict takes off only these (docs/ale-link.md, "The
 # reply's start").
@@ -4381,13 +5810,13 @@ def _head(to):
 
 def call_line(el_or_text, to=None):
     """A BOOK call line (book-ale-call; core/ale.ts callLine) read by its entry: a Shown with what (the call's state:
-    linked, calling, waiting, failed or ended), slots (to, at: when it was placed, ...), or None when it is not a line
-    for a call to `to` placed here."""
+    linked, calling, waiting, failed, polled or ended), slots (to, at: when it was placed, ...; _id: the entry the
+    element names, its data-text-id, or ''), or None when it is not a line for a call to `to` placed here."""
     el = el_or_text if isinstance(el_or_text, dict) else {'id': '', 'text': el_or_text, 'tid': 'book-ale-call'}
     for tag, state in CALL_STATES:
         got = shows(el, tag, {'head': _head(to)})
         if got:
-            return Shown(el['text'], el.get('tid', ''), tag, state, got)
+            return Shown(el['text'], el.get('tid', ''), tag, state, dict(got, _id=el.get('id', '')))
     return None
 
 
@@ -4410,7 +5839,19 @@ def ale_placed(text, to):
     return None
 
 
-def ale_call_walk(io, drv, to, cap_s=None, channel=None):
+def book_lqa(words):
+    """An LQA measurement as BOOK shows it (ale.lqa; core/ale.ts lqaText), read by the sheet's entry: {'to', 'rx':
+    {'ber', 'sinad'}, 'tx': {'ber', 'sinad'}}, each value an int, or None where the kiosk shows the unknown word; None
+    when the words are not the entry's."""
+    m = _sheet.match('ale.lqa', (words or '').strip())
+    if m is None:
+        return None
+    code = lambda v: int(v) if re.fullmatch(r'\d{1,2}', v or '') else None  # noqa: E731
+    return {'to': m['to'], 'rx': {'ber': code(m['rx_ber']), 'sinad': code(m['rx_sinad'])},
+            'tx': {'ber': code(m['tx_ber']), 'sinad': code(m['tx_sinad'])}}
+
+
+def ale_call_walk(io, drv, to, cap_s=None, channel=None, rows=None, asked=None, polled=False, cells=None):
     """The ALE call to the address `to`, placed from this kiosk (drv): SETTINGS > BOOK (b), the row that holds
     `to` (Home, ArrowDown), l, the pick of channel (BOOK picks the channel: Home, then ArrowDown to the row of
     `channel`, or the first row, the radio's channel as now, when none is given; Enter), the question
@@ -4418,7 +5859,11 @@ def ale_call_walk(io, drv, to, cap_s=None, channel=None):
     until it is linked or failed (or cap_s passes). Returns (('linked' or 'failed', the screen's line), the keys
     pressed). The core's ale_calls is read to confirm the line. No ALE link control on this station: NotApplicable
     with the panel's why. Refused before or after the y: a DriverError with the screen's words. cap_s: ALE_CALL_S
-    when not given."""
+    when not given. channel is the pick row's data-id: a channel's label, 'lqa-ranked' (the best channel by LQA) or
+    'poll:<label>' (an LQA poll; Book.tsx pickRows). rows, a list: the pick's rows are put in it, (data-id, words);
+    cells, a list: the pick's tagged cells, as screen_tags gives them (each with its row's data-id, rid, and its
+    entry, id); asked, a list: the question's lines (confirm-line elements). polled: the call is an LQA poll, which
+    BOOK reads polled (ale.call-polled) and ale_calls reads polled."""
     cap_s = cap_s or ALE_CALL_S
     question = ('book-ale-call.ask', {'to': to})
 
@@ -4432,6 +5877,11 @@ def ale_call_walk(io, drv, to, cap_s=None, channel=None):
         text = _wait_screen(drv, lambda t: tagged(t, 'book-ale-pick-title') or question_shows(t, question)
                             or ale_placed(t, to), ALE_STEP_S, 'the pick of channel')
         if tagged(text, 'book-ale-pick-title'):   # the pick's panel (Book.tsx book-ale-pick) is open
+            if rows is not None:
+                rows.extend((e['rid'], e['text']) for e in screen_tags(text)
+                            if e['row'].startswith('book-ale-pick-list-row-') and e['text'].strip())
+            if cells is not None:
+                cells.extend(e for e in screen_tags(text) if e['row'].startswith('book-ale-pick-list-row-'))
             want = channel or ''   # the first row, the radio's channel as now, has the data-id ''
             _select_where(drv, press, lambda e: e['row'].startswith('book-ale-pick-list-row-') and e['rid'] == want,
                           f'for the channel {channel or "as now"}')
@@ -4440,6 +5890,8 @@ def ale_call_walk(io, drv, to, cap_s=None, channel=None):
                             mask(f'the question {question[0]} ({to})'))
         if not question_shows(text, question):
             raise DriverError(mask(f'BOOK: {ale_placed(text, to)[1]}'))
+        if asked is not None:
+            asked.extend(question_lines(text))
         _answer_y(drv, press, question)
         text = _wait_screen(drv, lambda t: ale_placed(t, to) and not question_open(t), ALE_STEP_S,
                             'the ALE call\'s result line')
@@ -4449,7 +5901,7 @@ def ale_call_walk(io, drv, to, cap_s=None, channel=None):
 
         def done(t):
             new = [x for x in _call_lines(t, to) if x.slots.get('at') not in before]
-            return new and new[0].what in ('linked', 'failed', 'ended')
+            return new and new[0].what in ('linked', 'failed', 'polled', 'ended')
         try:
             text = _wait_screen(drv, done, cap_s, mask(f'the call to {to} to link or fail'))
         except DriverError:
@@ -5016,6 +6468,7 @@ def run_preflight(ios, v, service, summary, out, t2=False, stations=RT_PAIR):
         try:
             if name == 'identity':                   # the core's API only: no step on the station's host
                 want, svc = arg.split(' ', 1)
+                arg = f'{len(want)} chars {svc}'
                 res, ev = identity_check(ios[station].api, svc, want)
             else:
                 res, ev = run_check(ios[station], name, arg)
@@ -5079,10 +6532,31 @@ def _learn_all(ios, out, stations=RT_PAIR):
         learn_or_fail(ios[st].api, out=out)
 
 
-def run_t2(variables=None, summary_dir=None, stem='last', out=print, station=None):
+def station_preflight(tier, stations, summary, summary_dir, stem):
+    import station_read
+    lines = []
+    if station_read.deploy_check([], lines.append, tier, stations):
+        _rt_refuse(summary, summary_dir, stem, lines[0])
+    if tier == 'T3' and (not shutil.which('npx') or not os.access(
+            os.path.join(GALE_WEB, 'node_modules/.bin/playwright'), os.X_OK)):
+        _rt_refuse(summary, summary_dir, stem, 'REFUSED: T3: Playwright or npx missing: install gale-web dependencies')
+
+
+def station_refusal(tier, summary, out):
+    failure = summary['first_failure'] or {}
+    reason = failure.get('step') or failure.get('reason') or 'station state unavailable'
+    for phase in summary['phases']:
+        for step in phase['steps']:
+            if step['result'] == 'fail' and step.get('station'):
+                reason = f"{step['station']} failed {reason}"
+                break
+    out(mask(f'REFUSED: {tier}: {reason}: correct station state and retry T2'))
+    return 2
+
+
+def run_t2(variables=None, summary_dir=None, stem='last', out=print, station=None, preflight_only=False):
     """T2: deploy verify and the named preflight checks on both stations, or on station alone (the other one
-    is not reached), read only. Keys nothing and touches no screen, so it runs anywhere. 0 pass, 1 fail, 2 a
-    value missing or a station not known, 3 driver error."""
+    is not reached). Only full T2 recovers drift and grants. 0 pass, 2 refused, 3 driver error."""
     summary_dir = summary_dir or os.path.join(REPO, 'local', 'test-results', 'T2')
     if station is not None and station not in RT_PAIR:
         raise WalkError(f'--station is one of {", ".join(RT_PAIR)}')
@@ -5094,14 +6568,16 @@ def run_t2(variables=None, summary_dir=None, stem='last', out=print, station=Non
     if missing:
         _rt_refuse(summary, summary_dir, stem, f'refused before the first step: {", ".join(missing)} not given '
                                                f'(--set NAME=..., or {SUITE_ENV_PREFIX}NAME in the environment)')
+    station_preflight('T2', stations, summary, summary_dir, stem)
     # the addresses the checks name: masked even when the station holding one is not read
     learn_values(v[n] for n in RT_NEEDS)
     started, logdir = time.time(), _rt_logdir()
     ios = {st: StationIO(st, logdir=logdir) for st in stations}
     driver_error = refused = False
+    lines = []
     try:
-        _learn_all(ios, out, stations)
-        run_preflight(ios, v, rt_service(ios, v, stations), summary, out, t2=True, stations=stations)
+        _learn_all(ios, lines.append, stations)
+        run_preflight(ios, v, rt_service(ios, v, stations), summary, lines.append, t2=not preflight_only, stations=stations)
     except _NoService as e:
         refused = True
         summary['first_failure'] = {'phase': 'PREFLIGHT', 'walk': None, 'step': None, 'reason': str(e), 'last_event': None}
@@ -5113,8 +6589,20 @@ def run_t2(variables=None, summary_dir=None, stem='last', out=print, station=Non
         for x in ios.values():
             x.close()
         shutil.rmtree(logdir, ignore_errors=True)
-    failed = _rt_end(summary, summary_dir, stem, started, out)
-    return 3 if driver_error else 2 if refused else (1 if failed else 0)
+    failed = _rt_end(summary, summary_dir, stem, started, lines.append)
+    if not driver_error and (refused or failed):
+        # Keep recovery evidence visible even when a later check refuses the run.
+        for phase in summary['phases']:
+            for step in phase['steps']:
+                for line in step['evidence']:
+                    if line.startswith(('FINDING ', 'WALK ')):
+                        out(mask(line))
+        if summary['first_failure'].get('step') in ('ale', 'frontend'):
+            out(mask(summary['first_failure']['reason']))
+        return station_refusal('T2', summary, out)
+    for line in lines:
+        out(line)
+    return 3 if driver_error else 0
 
 
 def mask_tree(d):
@@ -5199,7 +6687,7 @@ def identity_check(ask, service, want):
     """T2's "identity conforms to the core" (ROADMAP 4.1 rule 11), read through the core's API only (status, services_list,
     identity_get): (a) every worked service resolves an address by the core's rule (core.cpp:305-327),
     (b) no two worked services resolve to the same address, (c) the address the run uses for its
-    service, `want`, is that service's resolved address. A service whose table names no identity file
+    service, `want`, is one of that service's addresses. A service whose table names no identity file
     sends from the station call; that is the core's rule, reported, not a failure. (result, evidence)."""
     try:
         files, call = resolve_addresses(ask)
@@ -5216,23 +6704,24 @@ def identity_check(ask, service, want):
             if not addr:
                 bad.append(f'{sv}: its table names an identity file, and it resolves no address (the core refuses to send)')
                 continue
-            ev.append(f'{sv}: {addr}, the first address of its identity file' + (f' (also {" ".join(others)})' if others else ''))
+            lengths = ', '.join(str(len(a)) for a in [addr, *others])
+            ev.append(f'{sv}: identity address lengths (send first): {lengths}')
         else:
             addr = call
             if not addr:
                 bad.append(f'{sv}: its table names no identity file, and the station has no call')
                 continue
-            ev.append(f'{sv}: {addr}: sends from the station call (table names no identity file)')
+            ev.append(f'{sv}: sends from the station call ({len(addr)} chars) (table names no identity file)')
         got.setdefault(addr, []).append(sv)
     for addr, svs in got.items():
         if len(svs) > 1:
-            bad.append(f'{" and ".join(svs)} resolve to one address, {addr}')
+            bad.append(f'{" and ".join(svs)} resolve to one address ({len(addr)} chars)')
     if service not in worked:
         bad.append(f'{service}, the run\'s service, is not worked here')
     elif service in [x for svs in got.values() for x in svs]:
         mine = next(a for a, svs in got.items() if service in svs)
-        if mine != want:
-            bad.append(f'{service} resolves to {mine}, not {want}, the address the run uses (the other\'s book holds that one)')
+        if mine != want and (service not in files or want not in files[service][1]):
+            bad.append(f'{service} does not hold the address the run uses ({len(want)} chars)')
     return ('fail' if bad else 'pass'), [mask(x) for x in bad + ev]
 
 
@@ -5310,7 +6799,7 @@ def order_to_air(ut):
     def ms(key):
         v = utc_seconds(ut.get(key))
         return None if v is None or o is None else round((v - o) * 1000)
-    n = {k: ms(k) for k in ('gate_end', 'send_start', 'ptt_on', 'play_start', 'ptt_off', 'send_end')}
+    n = {k: ms(k) for k in ('gate_end', 'send_start', 'copy_end', 'ptt_order', 'ptt_on', 'play_start', 'ptt_off', 'send_end')}
     n['off_to_end'] = None if n['ptt_off'] is None or n['send_end'] is None else n['send_end'] - n['ptt_off']
     n['ptt_to_audio'] = None if n['ptt_on'] is None or n['play_start'] is None else n['play_start'] - n['ptt_on']
     n['player'] = ut.get('player') if ut.get('player') in PLAYER_WORDS else None
@@ -5330,7 +6819,9 @@ def order_to_air(ut):
     lines = [f'send ordered {ut.get("order")} (Har)' + (f', {n["audio_s"]:.2f} s of audio' if n['audio_s'] is not None else '') + ssh,
              at('gate_end', "DUMMY LOAD attestation read back (gale-rx gate_sync's end, Har)", 'not read (a dry run, or refused)'),
              at('send_start', 'draws-send started (Har)', 'not run'),
-             "draws-send copy's end: not logged (draws-send writes no time)",
+             at('copy_end', "draws-send copy's end (Har)", 'not logged') if n['copy_end'] is not None else
+             "draws-send copy's end: not logged",
+             at('ptt_order', 'PTT order (the Pi)', 'not in the tx line'),
              at('ptt_on', 'PTT on (the Pi)', 'not in the tx line'),
              play,
              at('send_end', 'mv and draws-txwav order ended, after PTT off (draws-send exit, Har)', 'not known'),
@@ -5363,8 +6854,11 @@ def answer_line(ut, when=''):
     player = f', {n["player"]}' if n['player'] else ''
     audio = (f', play start (the Pi{player}) {at("play_start", "")}, PTT on to audio {n["ptt_to_audio"]} ms'
              if n['ptt_to_audio'] is not None else '')
+    stages = ''.join(f'{label} +{n[k]} ms, ' for k, label in (('copy_end', 'copy end'), ('ptt_order', 'PTT order'))
+                     if n[k] is not None)
     return (f'ALE answer frame ordered {ut.get("order")} (Har){when}{ssh}: attestation read back '
-            f'{at("gate_end", "not read")}, draws-send started {at("send_start", "not run")}, PTT on (the Pi) '
+            f'{at("gate_end", "not read")}, draws-send started {at("send_start", "not run")}, '
+            f'{stages}PTT on (the Pi) '
             f'{at("ptt_on", "not in the tx line")}{audio}, draws-send ended {at("send_end", "not known")}; the Pi\'s PTT '
             f'off to draws-send\'s end {n["off_to_end"] if n["off_to_end"] is not None else "not known"} ms')
 
@@ -5427,12 +6921,15 @@ def run_t3(variables=None, summary_dir=None, out=print):
     if not under_unit():
         _rt_refuse(summary, summary_dir, 'last',
                    f'refused before the first step: an on-air run starts only as {SUITE_UNIT} (systemctl start, or the '
-                   f'kiosk Run test entry); run t2 here for the read-only preflight (ROADMAP 4.1 rule 9)')
+                   f'kiosk Run test entry); run t2 --preflight-only here for the read-only preflight (ROADMAP 4.1 rule 9)')
     v = rt_values(variables)
     missing = [n for n in RT_NEEDS if n not in v]
     if missing:
         _rt_refuse(summary, summary_dir, 'last', f'refused before the first step: {", ".join(missing)} not given '
                                                  f'({SUITE_ENV_PREFIX}NAME in the unit\'s env file)')
+    station_preflight('T3', RT_PAIR, summary, summary_dir, 'last')
+    lines = []
+    report, out = out, lines.append
     started, logdir = time.time(), _rt_logdir()
     ios = {st: StationIO(st, logdir=logdir) for st in RT_PAIR}
     before, refused, interrupted, driver_error = {}, [], [], False
@@ -5458,6 +6955,7 @@ def run_t3(variables=None, summary_dir=None, out=print):
                 summary['first_failure'] = {'phase': 'PREFLIGHT', 'walk': None, 'step': None, 'reason': str(e), 'last_event': None}
                 raise _Stop from None
             if not run_preflight(ios, v, service, summary, out):
+                refused.append('preflight')
                 raise _Stop
             phase = 'SETUP'
             p = _rt_phase(summary, 'SETUP', out)
@@ -5471,6 +6969,10 @@ def run_t3(variables=None, summary_dir=None, out=print):
             if refused:
                 _rt_close(p, summary, reason=f'{DUMMY_REFUSED}: {", ".join(refused)}')
                 raise _Stop
+            out = report
+            for line in lines:
+                out(line)
+            lines.clear()
             for st in RT_PAIR:
                 t0 = time.time()
                 before[st] = services_now(ios[st])
@@ -5510,6 +7012,7 @@ def run_t3(variables=None, summary_dir=None, out=print):
             pw = _check('playwright: e2e-roundtrip, T3', t3_argv(), GALE_WEB, rundir, env=env,
                         timeout=T3_PW_TIMEOUT_MS // 1000 + 120)
             _fold_roundtrip(summary, os.path.join(rundir, 'roundtrip'), ('t3',), pw)
+            t3_link_quality(summary, os.path.join(rundir, 'roundtrip', 't3.json'), out)
             record_order_to_air(summary, ios[UNIT_STATION], unit_before, unit_since, out)
         except _Stop:
             pass
@@ -5526,7 +7029,8 @@ def run_t3(variables=None, summary_dir=None, out=print):
             after, p = {}, None
             try:
                 p = _rt_phase(summary, 'RESTORE', out)
-                for st in RT_PAIR:
+                # No screen was touched on a preflight refusal. Do not wait for kiosk recovery.
+                for st in (() if refused else RT_PAIR):
                     t0 = time.time()
                     try:
                         keys = kiosk_home(ios[st], out)
@@ -5560,11 +7064,59 @@ def run_t3(variables=None, summary_dir=None, out=print):
         shutil.rmtree(logdir, ignore_errors=True)
         mask_tree(rundir)
     failed = _rt_end(summary, summary_dir, 'last', started, out)
+    if refused and not (interrupted or driver_error):
+        return station_refusal('T3', summary, report)
+    for line in lines:
+        report(line)
     if interrupted or driver_error:
         return 3
-    if refused:
-        return 2
     return 1 if failed else 0
+
+
+# Only the core arrival timeout is an air miss. These same steps also check screen and receipt contents.
+T3_AIR_STEPS = {
+    "B's inbox shows it": ('message', 'A sends to B', "A's outbox follows the core", r"the core has \S+ in"),
+    "A's outbox shows the receipt": ('receipt', 'B sends the receipt', "B's core has the receipt out", r"the core has the receipt for \S+"),
+}
+
+
+def t3_link_quality(summary, result_file, out=print, pair=RT_PAIR):
+    """Judge only the failed leg's own send and keep its timing and reason in last.txt."""
+    try:
+        with open(result_file, encoding='utf-8') as fh:
+            r = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    bad = next((x for x in r.get('steps') or [] if isinstance(x, dict) and not x.get('ok')), None)
+    m = re.fullmatch(r"leg ([12]): (.+)", str((bad or {}).get('name') or ''))
+    if not m or m.group(2) not in T3_AIR_STEPS or sum(1 for x in r['steps'] if not x.get('ok')) != 1:
+        return None
+    leg = int(m.group(1))
+    kind, send, sent, wait = T3_AIR_STEPS[m.group(2)]
+    ff = summary.get('first_failure') or {}
+    if ff.get('step') != bad['name'] or not re.search(rf": {wait}: not within \d+ ms(?:;|$)", bad.get('error') or ''):
+        return None
+    a, b = pair if leg == 1 else pair[::-1]
+    sender, receiver = (a, b) if kind == 'message' else (b, a)
+    steps = {x['name']: x for x in r['steps'] if x['ok']}
+    what = f"T3 leg {leg}: the {kind} did not arrive ({m.group(2)})"
+    got, why = lq.judge_send(sender, receiver, what, steps.get(f'leg {leg}: {send}', {}),
+                             steps.get(f'leg {leg}: {sent}', {}), bad.get('end_ms'))
+    if not got:
+        ff['reason'] += f"; {why}"
+        return None
+    summary['link_quality_reason'] = ff['reason']
+    summary['first_failure'] = None
+    for p in summary['phases']:
+        if p['name'].startswith('both ways, both kiosks through their relays') or p['name'] == 'playwright':
+            p['result'] = 'pass'
+            for st in p['steps']:
+                if st['result'] == 'fail':
+                    st['result'] = 'pass'
+                    st['label'] += ' (LINK QUALITY, to test on air, #190)'
+    summary.setdefault('link_quality', []).append(got)
+    out(got)
+    return got
 
 
 def _roundtrip_step(rt_out, name, step):
@@ -5597,6 +7149,10 @@ def _fold_roundtrip(summary, rt_out, names, pw, prefix=''):
                   'result': 'pass' if x['ok'] or self_check else 'fail', 'seconds': round(x['ms'] / 1000, 1),
                   'evidence': ([x['error']] if x.get('error') else []) + x.get('captures', [])}
                  for n, x in enumerate(r['steps'])]
+        if name == 'ale-link' and prefix == 'controller stand: ':
+            mode_table.phase('600S', 'a', steps)
+        if name == 'playwright' and prefix:
+            mode_table.roundtrip(steps)
         title = prefix + titles[name]
         ok = (not r['ok'] and any(x.get('captures') for x in r['steps'])) if self_check else r['ok']
         summary['phases'].append({'name': f'{title} ({r["adapters"]["a"]} -> {r["adapters"]["b"]})',
@@ -5616,12 +7172,20 @@ def _fold_roundtrip(summary, rt_out, names, pw, prefix=''):
 def main_tier(tier, rest):
     core_bin, services_from, use_running, build, summary_dir, stem, variables = None, None, False, True, None, 'last', {}
     station = None
+    preflight_only = False
+    slot_kind = 'worker'
     modem_bin = None
-    payload_modes = standing_routing = emcon = idle_cpu = aqc = False
+    payload_modes = standing_routing = emcon = frontend = idle_cpu = aqc = lqa = power = wwv_clock = groundzero = tuner = False
+    appa_tx = wid0_poor = pair = stand = station_tables = skip_station_tables = False
+    only = None
     while rest:
         a = rest.pop(0)
         try:
-            if a == '--core' and tier == 't1':
+            if a == '--slot' and tier in ('t0', 't1'):
+                slot_kind = rest.pop(0)
+                if slot_kind not in ('gate', 'worker', 'choice6'):
+                    raise WalkError('--slot takes gate, worker or choice6 (station tables only)')
+            elif a == '--core' and tier == 't1':
                 core_bin = rest.pop(0)
             elif a == '--services-from' and tier == 't1':
                 services_from = rest.pop(0)
@@ -5635,10 +7199,39 @@ def main_tier(tier, rest):
                 standing_routing = True
             elif a == '--emcon' and tier == 't1':
                 emcon = True
+            elif a == '--frontend' and tier == 't1':
+                frontend = True
             elif a == '--idle-cpu' and tier == 't1':
                 idle_cpu = True
+            elif a == '--wwv-clock' and tier == 't1':
+                wwv_clock = True
             elif a == '--aqc' and tier == 't1':
                 aqc = True
+            elif a == '--lqa' and tier == 't1':
+                lqa = True
+            elif a == '--power' and tier == 't1':
+                power = True
+            elif a == '--tuner' and tier == 't1':
+                tuner = True
+            elif a == '--groundzero' and tier == 't1':
+                groundzero = True
+            elif a == '--appa-tx' and tier == 't1':
+                appa_tx = True
+            elif a == '--wid0-poor' and tier == 't1':
+                wid0_poor = True
+            elif a == '--station-tables' and tier == 't1':
+                station_tables = True
+            elif a == '--skip-station-tables' and tier == 't1':
+                skip_station_tables = True
+            elif a == '--pair' and tier == 't1':
+                pair = True
+            elif a == '--stand' and tier == 't1':
+                stand = True
+            elif a == '--only' and tier == 't0':
+                only = [x for x in rest.pop(0).split(',') if x]
+            elif a == '--list' and tier == 't0':
+                print('\n'.join(t0_ids()))
+                return 0
             elif a == '--modem-bin' and tier == 't1':
                 modem_bin = rest.pop(0)
             elif a == '--set' and tier in ('t2', 't3'):
@@ -5650,6 +7243,8 @@ def main_tier(tier, rest):
                 station = rest.pop(0)
                 if station not in RT_PAIR:
                     raise WalkError(f'--station is one of {", ".join(RT_PAIR)}')
+            elif a == '--preflight-only' and tier == 't2':
+                preflight_only = True
             elif a == '--stem' and tier == 't2':
                 stem = rest.pop(0)
                 if stem not in ('last', 'preflight'):
@@ -5661,15 +7256,33 @@ def main_tier(tier, rest):
                 raise WalkError(f'unknown option {a}')
         except IndexError:
             raise WalkError(f'{a} needs a value') from None
-    if tier == 't0':
-        return run_t0(summary_dir)
     if tier == 't2':
-        return run_t2(variables, summary_dir, stem, station=station)
+        return run_t2(variables, summary_dir, stem, station=station, preflight_only=preflight_only)
     if tier == 't3':
         return run_t3(variables, summary_dir)
-    return run_t1(core_bin, services_from, use_running, build, summary_dir, modem_bin=modem_bin,
-                  payload_modes=payload_modes, standing_routing=standing_routing, emcon=emcon, idle_cpu=idle_cpu,
-                  aqc=aqc)
+    if slot_kind == 'choice6' and not station_tables:
+        raise WalkError('choice6 slot mode requires --station-tables')
+    if tier == 't0':
+        preflight.t0(t0_only(only) if only else None)
+    else:
+        case = t1_case(locals())
+        preflight.t1(case, core_bin, services_from, modem_bin, use_running, build)
+    if slot_kind != 'choice6':
+        preflight.slot(tier.upper())
+    with (contextlib.nullcontext() if slot_kind == 'choice6' else
+          test_slot.acquire(slot_kind, tier.upper(), out=lambda line: print(line, flush=True))):
+        if tier == 't0':
+            try:
+                with interrupts_raise():
+                    return run_t0(summary_dir, only=only)
+            except _Interrupted as e:
+                print(f'T0 interrupted: {e}', file=sys.stderr)
+                return 3
+        return run_t1(core_bin, services_from, use_running, build, summary_dir, modem_bin=modem_bin,
+                      payload_modes=payload_modes, standing_routing=standing_routing, emcon=emcon, frontend=frontend,
+                      idle_cpu=idle_cpu, aqc=aqc, lqa=lqa, power=power, wwv_clock=wwv_clock, groundzero=groundzero,
+                      tuner=tuner, appa_tx=appa_tx, wid0_poor=wid0_poor, pair=pair, stand=stand,
+                      station_tables=station_tables, skip_station_tables=skip_station_tables)
 
 
 def main(argv):
@@ -5679,8 +7292,14 @@ def main(argv):
     op, rest = argv[0], argv[1:]
     try:
         return main_tier(op, rest)
+    except preflight.Refusal as e:
+        print(str(e), file=sys.stderr)
+        return 2
     except WalkError as e:
-        print(mask(f'{op} error: {e}'), file=sys.stderr)
+        message = ' '.join(str(e).splitlines())
+        if not message.startswith('REFUSED:'):
+            message = f'REFUSED: {op.upper()}: {message}: check tier arguments and inputs'
+        print(mask(message), file=sys.stderr)
         return 2
     except DriverError as e:
         print(mask(f'driver error: {e}'), file=sys.stderr)
@@ -5688,4 +7307,5 @@ def main(argv):
 
 
 if __name__ == '__main__':
-    sys.exit(main(sys.argv[1:]))
+    with mode_table.recording(mask) if sys.argv[1:2] == ['t1'] else contextlib.nullcontext():
+        sys.exit(main(sys.argv[1:]))

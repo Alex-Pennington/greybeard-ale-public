@@ -1,0 +1,21 @@
+PAGE MSG-LIST
+TITLE Select a message
+KIND topic
+SCREENS MSG-LIST
+HELP Up Down select  Home first  End last
+KEY Up Selects the previous row.
+KEY Down Selects the next row.
+KEY PageUp Moves up one page.
+KEY PageDown Moves down one page.
+KEY Home Selects the first row in the list.
+KEY End Selects the last row in the list.
+KEY u Reverses the last change that offers Undo.
+SEE MSG-INBOX MSG-OUTBOX MSG-PENDING MSG-SEARCH
+BEGIN_TEXT
+Look for the highlighted row in the active list. If you see no
+highlight, press Down to select the first row. Check the row before
+you act on the message.
+
+Where the list offers Undo, press u once to reverse the change.
+The screen tells you if there is nothing to undo.
+END

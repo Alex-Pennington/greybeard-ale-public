@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Audit 4, Simple case: what a new operator meets on the way to eight routine tasks.
 
-Reads the operator UI source (apps/gale-web/src) and nothing else at run time. For each task it
+Reads the operator UI source, screen sheets and cited ROADMAP.md lines. For each task it
 walks a route of screens and keys, kept below as data, and counts for every screen on the route
 what is visible before the operator can act: keys offered, fields, rows and words. It counts how
 many of each the routine case needs, from a "needed" judgement kept as data beside every element,
 with its reason and its standard basis.
 
 Every element names the source it stands on by an anchor: a string that must appear in the named
-file. The script finds the anchor's line at run time, so each file:line in the output is the line
-in the tree it read. An anchor that is no longer in the file is reported as STALE and its element
+file. The script resolves anchors at run time and cites UI source by line number and ROADMAP.md
+by quoted anchor. An anchor that is no longer in the file is reported as STALE and its element
 is counted as it was written here; rerun after a UI change and read the STALE list first.
 
 Words of the frame (title bar, key rail, F-key bar, help line) are computed from
@@ -155,18 +155,19 @@ class Source:
         if n is None:
             self.stale.append({"file": short, "anchor": anchor, "element": who})
             return f"{short}:STALE"
+        if rel in self.cited_only:
+            return f'{short}: "{anchor}"'
         return f"{short}:{n}"
 
     def digest(self) -> str:
-        """A hash of what the audit read: each UI source file whole, and of a cited-only file the lines
-        it cited, with their numbers (a moved citation changes the output anyway)."""
+        """Hash whole UI files and the full text of cited lines independent of their positions."""
         h = hashlib.sha256()
         for rel in sorted(self.read):
             h.update(rel.encode())
             if rel in self.cited_only:
                 ls = self.files[rel]
-                for n in sorted(self.used.get(rel, ())):
-                    h.update(f"\n{n}:{ls[n - 1]}".encode())
+                for line in sorted(ls[n - 1] for n in self.used.get(rel, ())):
+                    h.update(f"\n{line}".encode())
             else:
                 h.update("\n".join(self.files[rel]).encode())
         for prof in sheetmod.profiles(str(self.root)):  # every profile's sheet: one digest for the tree
@@ -755,22 +756,6 @@ def keys_load_box(src: Source) -> list[dict]:
     ]
 
 
-def emcon_question(src: Source) -> list[dict]:
-    A = "screens/settings/acts.ts"
-    return [
-        el(src, A, "'Radio silence OFF (EMCON) (SETTINGS)' : 'Radio silence ON (EMCON) (SETTINGS)'", "question title", "row", 1,
-           "Radio silence ON (EMCON) (SETTINGS)", 1, "names the act", STD["acp167_emcon"], part="question"),
-        el(src, A, "export const emconOnLines = () => [", "question lines", "row", 3,
-           "Radio silence: nothing is sent, acks included, until it is turned off. It holds across a restart. "
-           "Every standing grant is revoked: machine mode, auto-QSL, routing and ALE answers, in the core and at the station controller and gale-key. "
-           "Each grant is given again with its own y after radio silence is off.", 1,
-           "what EMCON does; the first line is what the routine case needs", STD["acp121_ack"], part="question"),
-        el(src, A, "'Turn radio silence (EMCON) OFF?' : 'Turn radio silence (EMCON) ON?'", "question", "row", 1, "Turn radio silence (EMCON) ON?", 1, "the question", STD["none"], part="question"),
-        el(src, "confirm/ConfirmPanel.tsx", "<b>N</b> No (default)", "no button", "key", 1, "N No (default)", False, "the default", STD["none"], part="question"),
-        el(src, "confirm/ConfirmPanel.tsx", "<b>y</b> Yes: keyboard only", "yes button", "key", 1, "y Yes: keyboard only", True, "the answer", STD["none"], part="question"),
-    ]
-
-
 def setting_edit(src: Source) -> list[dict]:
     P = "screens/settings/parts.tsx"
     A = "screens/settings/acts.ts"
@@ -900,16 +885,13 @@ def tasks(src: Source, screens: list[dict]) -> list[dict]:
     })
     out.append({
         "id": "e", "task": "turn radio silence (EMCON) on",
-        "keys": ["F8", "x", "e", "y"],
-        "keys_note": "x on the Operate layer is refused: 'Settings (SETTINGS) is under Station setup: press F8 first' (App.tsx). The strip's EMCON counter shows the state on every screen but opens nothing (parts.tsx: no screen prop).",
+        "keys": ["F11"],
+        "keys_note": "F11 turns on radio silence in either layer. The status strip shows EMCON. To turn it off, press F11 again or use SETTINGS e, then confirm with y.",
         "backed_by": [("emcon {on}", src.cite("core/api.ts", "emcon: (on: boolean) => call('emcon', { on })")),
                       ("status.emcon (strip and SETTINGS line)", src.cite("frame/parts.tsx", 'testid="st-emcon"'))],
         "available": True,
         "steps": [
-            {"screen": "MAIN", "layer": "operate", "press": "F8", "elements": F("MAIN", "operate", {"F8"}) + main_screen(src, "operate", screens, set())},
-            {"screen": "MAIN", "layer": "station", "press": "x", "elements": F("MAIN", "station", {"key:x"}) + main_screen(src, "station", screens, {"key:x"})},
-            {"screen": "SETTINGS", "layer": "station", "press": "e", "elements": F("SETTINGS", "station") + settings_screen(src, {"emcon"})},
-            {"screen": "EMCON question", "layer": "station", "press": "y", "elements": emcon_question(src)},
+            {"screen": "MAIN", "layer": "operate", "press": "F11", "elements": F("MAIN", "operate", {"fkey:F11"}, {"st-emcon"}) + main_screen(src, "operate", screens, set())},
         ],
     })
     out.append({
@@ -1007,13 +989,13 @@ def findings(src: Source) -> list[dict]:
                     S("screens/msg/Inbox.tsx", "say('pick a message first: Up and Down move")],
          "suggestion": "Keep B1. Show one bar item 'Up/Down Pick' on list screens; it adds a hint, not a control, and needs nothing from the core.",
          "standard_basis": STD["none"]},
-        {"rank": 2, "task": "e, f, g, h", "screen": "MAIN (Operate) -> Station setup",
-         "finding": "Four of the eight tasks (radio silence, stations heard beyond MAIN's ten, keys, settings) are only on the Station setup layer. Their letters on Operate MAIN answer 'is under Station setup: press F8 first'. Radio silence's state is on every screen's strip, but the strip item opens nothing.",
+        {"rank": 2, "task": "f, g, h", "screen": "MAIN (Operate) -> Station setup",
+         "finding": "Three of the eight tasks (stations heard beyond MAIN's ten, keys, settings) are only on the Station setup layer. Their letters on Operate MAIN answer 'is under Station setup: press F8 first'. F11 turns on radio silence in either layer.",
          "there_for": "Core spec section 8 keeps Operate to inbox, read, compose, send, outbox and status, and puts everything else behind F8 so a member is not shown it.",
          "source": [S("App.tsx", "is under Station setup: press F8 first"),
                     S("frame/parts.tsx", 'testid="st-emcon"'),
                     S("screens.ts", "{ id: 'SETTINGS'")],
-         "suggestion": "No layout change proposed here (the layer split is the spec's). Candidate for the plan: let the strip's EMCON item open SETTINGS as the other counters open their screens; the core already backs emcon and status.emcon.",
+         "suggestion": "No layout change proposed here (the layer split is the spec's). Keep F11 available in both layers.",
          "standard_basis": STD["acp167_emcon"] + "; " + STD["acp121_ack"] + " (EMCON is an operating condition the operator must be able to set and see; neither says where)"},
         {"rank": 4, "task": "d", "screen": "every screen (status strip) and MAIN (link line)",
          "finding": "'Is the station linked' has two answers from two sources: the strip's 'linked X / no link' from status.link (ale-scan's socket) and MAIN's 'ALE link up / ALE link: none' from ale_calls (the station controller). Inference, not measured: they can disagree, and a new operator has no way to know which one rules.",
@@ -1035,7 +1017,7 @@ def findings(src: Source) -> list[dict]:
          "suggestion": f"Keep the {len(req)} standard rows shown. The other {len(opt)} could fold under one line ('{len(opt)} more, filled in') in a mockup, opened by a key; no core change. Annex I's own note that full plaindress is no longer needed supports showing less of the envelope.",
          "standard_basis": STD["am6_i_genadmin"] + "; " + STD["am6_j_lines"] + "; " + STD["acp127_lines"] + "; " + STD["am6_i_plaindress"] + "; " + STD["spec8"]},
         {"rank": 7, "task": "e, h", "screen": "SETTINGS",
-         "finding": "Turning radio silence on needs one line and one key on a screen that first shows a services table, a settings table with 4 columns, notes, and a read-only table of what the box runs with: about 60 rows before the EMCON line's neighbours are read.",
+         "finding": "F11 turns on radio silence directly. Press F11 again and confirm with y to turn it off. SETTINGS e also works both ways. SETTINGS shows a services table, a settings table with 4 columns, notes, and a read-only table of what the box runs with: about 60 rows before the EMCON line's neighbours are read.",
          "there_for": "SETTINGS is the station's one settings screen, built from settings_list so a new setting needs no gale-web release; the read-only table is gale-term's settings view.",
          "source": [S("screens/parity/Settings.tsx", 'data-testid="settings-emcon">Radio silence (EMCON):'), S("screens/parity/Settings.tsx", "<h2 className={css.panelTitle}>What this box runs with</h2>")],
          "suggestion": "Candidate for a mockup: the EMCON line first on SETTINGS (it is already first after Services). The read-only table belongs with DETAILS or HEALTH; the vocabulary/read-only audits decide.",

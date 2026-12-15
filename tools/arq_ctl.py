@@ -657,6 +657,8 @@ class RadioAir:
         conf = dict(self.m.r.conf)
         entry["mode"] = self.m.tx_mode_setting() or entry.get("node_mode") or "600S"
         conf["appa-tx-burst-mode"] = entry["mode"]
+        if getattr(self.m.r, "alc", None) and self.m.r.unit():
+            conf["unit-gain-db"] = self.m.r.alc.gain("110a", c["ale_channel"])
         threading.Thread(target=self.build, args=(n, data, wav, conf), daemon=True).start()
 
     def build(self, n, data, wav, conf):
@@ -691,7 +693,8 @@ class RadioAir:
                 self.done(n, False, LINK_ENDED_WHY + ": not ordered", cancelled=True)
                 return
         if why is None:
-            b["entry"].update(state="ordered", air_s=round(t.seconds, 3))
+            b["entry"].update(state="ordered", air_s=round(t.seconds, 3), claim=c["claim"],
+                              service=c["service"], channel=c["ale_channel"])
             why = self.m.r.arq_order(n, c, t.wav, t.sha256, t.seconds, b["control"], b["standing"], b["peer"])
             if why is None:
                 b["ordered_until"] = time.monotonic() + t.seconds
@@ -815,8 +818,10 @@ class Manager:
         self.breaks = collections.deque(maxlen=KEEP_TX)     # each end key's BREAK: confirmed, or the TWAS went without
         self.bursts = collections.deque(maxlen=KEEP_RX)     # each burst of D_PDUs heard: its carrier and hand-over
         self.last_done_at = None
+        self.ack_extra_ms = 0
         self.carrier_at = self.burst_carrier = None
         self.up = None           # (peer, claim) of the ALE link up now, as link_watch last saw it
+        self.up_label = None     # station at link-up, even if the service changes before the end
         self.ale_ends = collections.deque(maxlen=KEEP_TX)  # each ALE link's end, as this controller saw it
         self.test_hold = None    # arq_test_hold (the T1 stand, --test-fakes only): seconds, for the next frame
         self.held = None         # the frame the T1 hold keeps off the channel air: {"dpdus","entry","peer","claim","until"}
@@ -914,19 +919,24 @@ class Manager:
         own, peers, why = self.addresses(svc)
         if why:
             return None, why
-        return (svc, own, tuple(sorted(peers.items()))), None
+        return (svc, own, tuple(peers.items())), None
 
     # -- the node
     def start(self, want, mono):
         svc, own, peers = want
         pdir = self.r.pdir
         path = os.path.join(pdir, f"s5066-node-{svc}.conf")
+        clients = self.r.conf.get("s5066-clients", "").split()
+        host = "0.0.0.0" if clients else "127.0.0.1"
         conf = dict(self.node_conf(), link_records=1, address=f"0x{own:07X}",
-                    listen=f"127.0.0.1:{self.port('s5066-port', SIS_PORT)}",
+                    listen=f"{host}:{self.port('s5066-port', SIS_PORT)}",
                     channel=f"127.0.0.1:{self.port('s5066-channel-port', CHANNEL_PORT)}")
         if self.air_setting() != "radio":
             conf["drc_enabled"] = 0
-        lines = [f"{k} = {v}" for k, v in conf.items()] + [f"peer = 0x{a:07X}" for _, a in peers]
+        nodes = dict.fromkeys(a for _, a in peers)
+        lines = [f"{k} = {v}" for k, v in conf.items()] + [f"peer = 0x{a:07X}" for a in nodes]
+        if clients:
+            lines.extend(f"sis_client = {ip}" for ip in ["127.0.0.1", *clients])
         try:
             self.open_srv()
             fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -938,7 +948,7 @@ class Manager:
         except OSError as e:
             self.fail(f"the 5066 node could not start ({type(e).__name__})", mono)
             return
-        self.masks = [f"0x{own:07x}", f"0x{own:x}"] + [f"0x{a:07x}" for _, a in peers] + [f"0x{a:x}" for _, a in peers]
+        self.masks = [f"0x{own:07x}", f"0x{own:x}"] + [f"0x{a:07x}" for a in nodes] + [f"0x{a:x}" for a in nodes]
         threading.Thread(target=self.read_stderr, args=(self.proc,), daemon=True).start()
         self.proc_key = want
         self.started = mono
@@ -1202,9 +1212,12 @@ class Manager:
         got = self.link()
         peer, c = got[0], got[2]
         now_up = (peer, c["claim"]) if peer is not None and c is not None else None
-        if self.up is not None and self.up != now_up:
-            self.ale_ends.append({"at": now_text(), "to": self.up[0], "claim": self.up[1]})
-        self.up = now_up
+        if self.up != now_up:
+            if self.up is not None:
+                self.ale_ends.append({"at": now_text(), "to": self.up_label, "claim": self.up[1],
+                                      "wire": self.up[0]})
+            self.up = now_up
+            self.up_label = self.peer_label(c["service"], peer) if now_up else None
         self.cancel_held(lambda p, cl: now_up is not None and (p, cl) == now_up)
         return got
 
@@ -1271,6 +1284,25 @@ class Manager:
             self.log_refusal(entry, why)
             self.to_node(put_record("D"))
 
+    def peer_label(self, svc, peer):
+        """First self address for this node in the service map (the book call when known)."""
+        if self.proc_key and self.proc_key[0] == svc:
+            peers = dict(self.proc_key[2])
+        elif svc and self.r.local_dir():
+            peers = read_peers(os.path.join(self.r.local_dir(), svc, PEERS_FILE))
+        else:
+            return peer
+        addr = peers.get(peer.upper())
+        return next((p for p, a in peers.items() if a == addr), peer)
+
+    def established(self, svc):
+        """A two-way CAS link on this ALE claim (Annex B B-0005), on either side.
+        Leave readiness and a pending break to submit: never downgrade on refusal."""
+        peer, _, c, _ = self.link()
+        ph = self.phys.get(peer)
+        return bool(c and c["service"] == svc and ph and ph["state"] == "made"
+                    and ph["claim"] == c["claim"] and not ph.get("ended"))
+
     def view_linked(self, entry):
         """status.linked's arq for an entry: true when a message in its service would go with ARQ now. On a link this
         station called, while the node runs; on one it answered, only while the 5066 link the caller's node made is
@@ -1278,8 +1310,9 @@ class Manager:
         never starts a link (Alex, 2026-12-01), and a physical link once made is two-way (STANAG 5066 Annex B, B-0005,
         "a logical link between two nodes that share consistent ARQ state"; the node sends on a made link and calls
         only from idle, src/s5066_cas.h submit)."""
-        peer, _, _, role = self.link()
-        return bool(self.ready() and peer is not None and peer == entry.get("to") and peer not in self.breaking
+        peer, addr, _, role = self.link()
+        return bool(self.ready() and peer is not None and addr == self.node_addr(entry.get("to"))
+                    and peer not in self.breaking
                     and (role == "caller" or self.made.get(peer)))
 
     # -- the physical link's life (issue #90)
@@ -1293,9 +1326,12 @@ class Manager:
         if peer is None:
             return
         # ale.links keys the peer as ale-link names it; the map's keys are upper case
-        lp, _, c, _ = self.link()
-        if lp is not None and lp.upper() == peer:
-            peer = lp
+        lp, linked_addr, c, _ = self.link()
+        # An idle report may arrive after the ALE link disappeared. Finish the
+        # physical link under its original wire address even then.
+        active = next((p for p, ph in self.phys.items()
+                       if ph["state"] != "idle" and self.node_addr(p) == addr), None)
+        peer = active or (lp if linked_addr == addr else peer)
         name = NODE_STATES[st] if st < len(NODE_STATES) else f"state {st}"
         old = self.phys.get(peer)
         if name == "idle":
@@ -1443,6 +1479,7 @@ class Manager:
                  "control": control, "standing": standing, "result": None, "why": ""}
         if self.air is not None and self.air.kind == "radio":
             entry["mode"] = self.tx_mode_setting() or mode or "600S"
+        self.r.log("arq-frame-route", ok=ok, kind=",".join(f["type"] for f in frames), bytes=entry["bytes"])
         if ok and (self.air is None or not self.air.ready()):
             ok, why = False, "no air: s5066-air names none (radio, or channel:127.0.0.1:PORT)" if self.air is None else \
                 self.air.why_not() if self.air.kind == "radio" else "the air is not connected"
@@ -1494,11 +1531,13 @@ class Manager:
             num = isinstance(key_at, (int, float)) and not isinstance(key_at, bool)
             entry["key_at"] = text_of(key_at) if num else text_of(time.time() - float(entry.get("air_s") or 0))
             if entry.get("cancel_asked_at"):
-                entry["link_end_at"] = next((e["at"] for e in reversed(self.ale_ends) if e["to"] == peer),
+                entry["link_end_at"] = next((e["at"] for e in reversed(self.ale_ends) if e["wire"] == peer),
                                             entry.get("cancel_asked_at"))
                 self.r.log("arq-keyed-past-link-end", why=f"key at {entry['key_at']}, link end {entry['link_end_at']}")
             if peer:
-                self.activity(peer, time.monotonic())
+                slow = entry.get("mode") in ("75S", "75L") and any(
+                    f["type"] in ("DATA-ONLY", "DATA-ACK") for f in entry["frames"])
+                self.activity(peer, time.monotonic(), slow)
             entry["done_mono"] = time.monotonic()
             self.key_over(entry)
         else:
@@ -1510,6 +1549,16 @@ class Manager:
         """Our key is over: the turnaround starts from it only when it left an answer owed (ANSWER_OWED, issue #91);
         any other key clears the pairing. The end key's BREAK starts its CONFIRM wait here."""
         types = {f["type"] for f in entry.get("frames") or []}
+        # Mirror Dts::wait_ms for data. The controller sees a lower bound
+        # on hand-over to D (inside the node's interval), excluding jitter.
+        self.ack_extra_ms = 0
+        if types & {"DATA-ONLY", "DATA-ACK"}:
+            pct = self.node_conf()["ack_wait_tx_pct"]
+            if entry.get("mode") in ("75S", "75L"):
+                pct = max(100, pct)
+            if pct > 0:
+                elapsed = int((entry["done_mono"] - entry["mono"]) * 1000)
+                self.ack_extra_ms = entry["ack_extra_ms"] = elapsed * pct // 100
         if types & set(ANSWER_OWED):
             self.last_done, self.last_done_wall, self.last_done_at = time.monotonic(), time.time(), now_text()
         else:
@@ -1586,7 +1635,7 @@ class Manager:
             # owed, and never across a link's end or a new claim (key_over, local_break, link_watch: issue #91)
             self.turnarounds.append({"at": now_text(), "ms": round((carrier_utc - wall) * 1000),
                                      "basis": "carrier", "delivered_ms": round((time.time() - wall) * 1000),
-                                     "key_end_at": self.last_done_at})
+                                     "key_end_at": self.last_done_at, "ack_extra_ms": self.ack_extra_ms})
             self.last_done = self.last_done_wall = self.last_done_at = None
         self.live_timing = {"source": "live-110a", "controller_utc": time.time()}
         self.live_carrier_until = None
@@ -1594,9 +1643,13 @@ class Manager:
             self.on_air("C", b"")
             for raw, _ in got:
                 self.on_air("F", raw)
-            _, addr, _, _ = self.link()
+            peer, addr, _, _ = self.link()
             own = self.proc_key[1] if self.proc_key else None
-            if any(d["src"] == addr and d["dst"] == own for _, d in got):
+            types = {d["type"] for _, d in got if d["src"] == addr and d["dst"] == own}
+            if types:
+                # Even a test-dropped D_PDU was received on this link.
+                if rate == 75 and not types.isdisjoint(DATA_TYPES):
+                    self.activity(peer, time.monotonic(), True)
                 self.burst_quality(rate, quality)
             self.on_air("c", b"")
         finally:
@@ -1629,12 +1682,16 @@ class Manager:
             else:
                 seen[f["fsn"]] = (entry["mono"], entry["at"], entry)
 
-    def activity(self, peer, mono):
-        """Traffic on the link: ale-link's Twa starts over (141B A.5.5.3.5.2); told at most once a second."""
-        if self.r.ale is None or self.r.ale.proc is None or mono - self.activity_at.get(peer, -9.0) < 1.0:
+    def activity(self, peer, mono, slow_data=False):
+        """141B A.5.5.3.4, A.5.5.3.5.2: preset Twa on actual traffic, never on a quiet ACK wait."""
+        if self.r.ale is None or self.r.ale.proc is None:
+            return
+        # The final data event must supersede even a recent carrier or key report.
+        if not slow_data and mono - self.activity_at.get(peer, -9.0) < 1.0:
             return
         self.activity_at[peer] = mono
-        self.r.ale.proc.send(f"ACTIVITY {peer}")
+        preset = f" {self.node_conf()['link_timeout_ms']}" if slow_data else ""
+        self.r.ale.proc.send(f"ACTIVITY {peer}{preset}")
 
     def to_node(self, data):
         if self.node is not None:
@@ -1654,7 +1711,7 @@ class Manager:
             self.burst_carrier, self.carrier_at = self.carrier_at or now_text(), None
             if self.last_done is not None:
                 self.turnarounds.append({"at": now_text(), "ms": round((mono - self.last_done) * 1000),
-                                         "key_end_at": self.last_done_at})
+                                         "key_end_at": self.last_done_at, "ack_extra_ms": self.ack_extra_ms})
                 self.last_done = self.last_done_wall = self.last_done_at = None
             self.to_node(put_record("C"))
         elif t == "c":
@@ -1689,6 +1746,7 @@ class Manager:
             self.drops.append({"at": e["at"], "type": e["type"], "fsn": d["fsn"]})
             self.r.log("arq-test-drop", kind=e["type"], fsn=d["fsn"])
         self.rx.append(e)
+        self.r.log("arq-frame-received", kind=e["type"], bytes=len(raw), ok=e["result"] == "to the node")
         if e["result"] != "to the node":
             return False
         self.heard_from[peer] = mono
@@ -1755,7 +1813,7 @@ class Manager:
         if peer is None:
             return rej, role
         expected = req.get("arq_peer")
-        if expected and expected.upper() != peer.upper():
+        if expected and self.node_addr(expected) != paddr:
             return rej, "no ALE link is up to this message's recipient"
         if peer in self.breaking:
             return rej, "the link is being ended (the end key's PHYSICAL LINK BREAK): no ARQ"
@@ -1823,7 +1881,8 @@ class Manager:
             setup = round((cas["reset_ack"] - cas["request"]) * 1000)
         out = {"running": self.proc is not None, "ready": self.ready(), "why": self.why,
                "service": self.proc_key[0] if self.proc_key else None,
-               "link": {"to": peer, "role": role if peer else None, "why": "" if peer else role,
+               "link": {"to": self.peer_label(c["service"], peer) if peer else None,
+                        "role": role if peer else None, "why": "" if peer else role,
                         "setup_ms": setup, "called_setup": cas.get("accepted") is not None and "request" not in cas},
                "air": None if self.air is None else {"kind": self.air.kind, "ready": self.air.ready()},
                "answer_idle_s": ANSWER_IDLE_S,
@@ -1839,7 +1898,7 @@ class Manager:
                "turnarounds": list(self.turnarounds), "bursts": list(self.bursts),
                "physical": [{"to": p, **{k: v for k, v in ph.items()}} for p, ph in sorted(self.phys.items())],
                "breaking": sorted(self.breaking), "breaks": list(self.breaks),
-               "ale_ends": list(self.ale_ends),
+               "ale_ends": [{k: v for k, v in e.items() if k != "wire"} for e in self.ale_ends],
                "test_hold": {"setting": str(self.test_hold) if self.test_hold else None,
                              "held": self.held is not None},
                "link_ends": [{k: v for k, v in e.items() if k != "mono"} for e in self.link_ends]}

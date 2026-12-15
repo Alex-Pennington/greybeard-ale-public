@@ -14,6 +14,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -22,6 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
 import ale_ctl  # noqa: E402
 import arq_ctl as aq  # noqa: E402
+import gale_rx  # noqa: E402
 import sis  # noqa: E402
 
 BUILD = os.environ.get("S5066_BUILD") or os.path.join(os.path.dirname(HERE), "build")
@@ -59,10 +61,18 @@ class FakeAle:
 class FakeSis:
     def __init__(self):
         self.answers = []
+        self.frames = []
+
+    def client(self, cid):
+        return cid
+
+    def _send(self, cid, data):
+        self.frames.append((cid, data))
+        return True
 
     def answer(self, cid, req, reject=None):
         self.answers.append((cid, req["sha256"], reject))
-        return True
+        return sis.Server.answer(self, cid, req, reject)
 
 
 class FakeRunner:
@@ -207,6 +217,61 @@ class Gate(unittest.TestCase):
         kw.setdefault("src", A_ADDR)
         return aq.encode(t, kw.pop("dst"), kw.pop("src"), **kw)
 
+    def test_second_self_address_labels_main_and_accepts_station_recipient(self):
+        station, short = "TEST123", "AA1"
+        self.r = FakeRunner(self.root, A_ADDR, {station: B_ADDR, short: B_ADDR, "OTHER": C_ADDR})
+        m = aq.Manager(self.r)
+        m.proc_key, why = m.wanted()
+        self.assertIsNone(why)
+        self.r.link_up(short, "caller")
+        self.r.ale.links[short].update(since="", rx=None, tx=None)
+        self.r.ale.r = types.SimpleNamespace(claims={"r1": self.r.claims[0]}, arq=m)
+        m.ready = lambda: True
+        sent = []
+        m.sis[int(self.r.conf["sap-operator"])] = {"conn": types.SimpleNamespace(send=sent.append)}
+        request = dict(req_of(b"test"), arq_peer=station.lower())
+        with self.subTest("ARQ"):
+            self.assertIsNone(m.submit(1, SVC, "operator", request))
+            self.assertEqual(len(sent), 1)
+            self.assertIsNotNone(m.submit(2, SVC, "operator", dict(request, arq_peer="OTHER")))
+            self.assertEqual(len(sent), 1)
+        with self.subTest("MAIN"):
+            entry = ale_ctl.Manager.linked_view(self.r.ale)[0]
+            self.assertTrue(entry["to"] == station)
+            self.assertTrue(m.view_linked(entry))
+        m.on_link_state(B_ADDR, 2)
+        self.assertTrue(short in m.phys)
+        self.assertTrue(m.link()[0] == short)
+        self.r.link_down()
+        m.on_link_state(B_ADDR, 0)
+        self.assertEqual(m.phys[short]["state"], "idle")
+        m.proc_key = None
+        self.assertTrue(m.peer_label(SVC, short) == station)
+        self.assertTrue(m.peer_label("other", short) == short)
+
+    def test_twa_end_uses_station_for_either_self_address(self):
+        station, short = "X" * 6, "Y" * 3
+        self.m.proc_key = (SVC, A_ADDR, ((station, B_ADDR), (short, B_ADDR)))
+        self.r.arq = self.m
+        self.r.ale = ale_ctl.Manager(self.r)
+        self.r.ale.proc = FakeProc()
+        for n, peer in enumerate((station, short), 1):
+            self.r.link_up(peer, "called", kind="automatic", claim=str(n))
+            c = self.r.claims[0]
+            c["to"] = peer
+            self.m.link_watch()
+            ale = self.r.ale
+            ale.claim_for = lambda p: c
+            ale.note = lambda *args: None
+            ale.on_ended("UNLINKED", peer, ale_ctl.TWA_WHY)
+            self.assertEqual(c["ale"], "ending")
+            ends = self.m.view()["ale_ends"]
+            self.assertEqual(len(ends), n)
+            self.assertTrue(ends[-1]["to"] == station)
+            self.assertEqual(ends[-1]["claim"], str(n))
+            self.m.link_watch()
+            self.assertEqual(len(self.m.ale_ends), n)
+
     def test_no_link_means_no_key(self):
         ok, _, _, why, _ = self.m.gate([self.frame(aq.ACK_ONLY)])
         self.assertFalse(ok)
@@ -291,8 +356,8 @@ class Gate(unittest.TestCase):
         self.m.link_watch()
         fr = lambda fsn, start=False: aq.deframe(aq.encode(aq.DATA_ONLY, A_ADDR, B_ADDR, fsn=fsn, start=start,  # noqa
                                                            segment=spdu_data(13, 13) if start else b"seg"))[0]
-        got = [self.m.received(*fr(f, f == 250), time.monotonic()) for f in (250, 251, 252, 253, 252, 252)]
-        self.assertEqual(got, [True, True, False, True, True, True])
+        got = [self.m.received(*fr(f, f == 250), time.monotonic()) for f in (250, 251, 251, 252, 253, 252, 252)]
+        self.assertEqual(got, [True, True, True, False, True, True, True])
         self.assertEqual([d["fsn"] for d in self.m.drops], [252])
         self.r.conf["arq-test-drop"] = "data3x2"
         self.r.claims[0]["claim"] = "C-new"  # a new link: the drop starts over
@@ -353,7 +418,8 @@ class Pair(unittest.TestCase):
             dict(self.TIMERS, **{"s5066-port": str(free_port()), "s5066-channel-port": str(free_port()),
                                  "s5066-air": f"channel:127.0.0.1:{air}"}))
         self.a = mk("har", A_ADDR, {"BB2BBB": B_ADDR}, pa)
-        self.b = mk("gangleri", B_ADDR, {"AA1AAA": A_ADDR}, pb)
+        self.short = "Y" * 3
+        self.b = mk("gangleri", B_ADDR, {"AA1AAA": A_ADDR, self.short: A_ADDR}, pb)
         self.ma, self.mb = aq.Manager(self.a), aq.Manager(self.b)
         self.addCleanup(self.ma.stop_all)
         self.addCleanup(self.mb.stop_all)
@@ -385,6 +451,28 @@ class Pair(unittest.TestCase):
         self.pump(lambda: self.a.sis.answers, 60, "the node's answer")
         return self.a.sis.answers[-1]
 
+    def test_remote_sis(self):
+        # Use a local interface as the remote host, or a second address on an isolated stand.
+        hosts = subprocess.check_output(["hostname", "-I"], text=True).split() if shutil.which("hostname") else []
+        host = next((h for h in hosts if ":" not in h and not h.startswith("127.")), "127.0.0.2")
+        endpoint = host, int(self.a.conf["s5066-port"])
+        with self.assertRaises(ConnectionRefusedError):
+            socket.create_connection(endpoint, timeout=2).close()
+
+        self.ma.stop("restart with remote SIS")
+        self.a.conf["s5066-clients"] = f"192.0.2.42 {host}"
+        self.pump(self.ma.ready, 10, "controller SAPs bound again")
+        with socket.create_connection(endpoint, timeout=2, source_address=("127.0.0.3", 0)) as refused:
+            self.assertEqual(refused.recv(1), b"", "unnamed host closed before bind")
+
+        with socket.create_connection(endpoint, timeout=2, source_address=(host, 0)) as client:
+            st = {"tx_mode": sis.TX_ARQ, "confirm": aq.CONFIRM_CLIENT}
+            client.sendall(sis.bind_request(7, st=st))
+            self.assertEqual(client.recv(len(sis.bind_accepted(7)), socket.MSG_WAITALL), sis.bind_accepted(7))
+            client.sendall(sis.unidata_request(0, 13, B_ADDR, st, 0, b"remote SIS"))
+            self.pump(lambda: self.b.indications, 20, "remote SIS over the caller's ALE link")
+            self.assertEqual(self.b.indications[0][1]["updu"], b"remote SIS")
+
     def test_a_message_delivered_whole_with_a_resend_of_the_dropped_frame(self):
         self.b.conf["arq-test-drop"] = "data3"
         msg = bytes(range(256)) * 3  # 768 bytes: at least 4 data frames of 200
@@ -412,6 +500,45 @@ class Pair(unittest.TestCase):
                 ans = self.send(msg)
                 self.assertIsNone(ans[2], ans)
                 self.assertEqual([p["updu"] for _, p in self.b.indications], [msg])
+
+    def test_rlsu_link_reports_drive_node_confirmation_and_outbox(self):
+        # Exercise the real controller LINKED parser and both real 5066 nodes.
+        station = next(iter(self.b.ale.links))
+        self.b.link_up(self.short, "called", kind="automatic")
+        for runner in (self.a, self.b):
+            peer, link = next(iter(runner.ale.links.items()))
+            c = runner.claims[0]
+            c.update(to=peer, ale="linking", generation="3g")
+            runner.now_text = aq.now_text
+            runner.ale = m = ale_ctl.Manager(runner)
+            m.radio = lambda: ("r1", None)
+            m.claim_for = lambda p, c=c: c if c["to"] == p else None
+            m.proc = FakeProc()
+            m.generation = "3g"
+            m.on_line(f"LINKED {peer} {link['role']} protocol=rlsu reply_ms=920")
+            self.assertEqual(c.get("ale_protocol"), "rlsu")
+        self.assertIsNone(self.send(b"transfer")[2])
+        self.assertEqual(self.a.last[0]["result"], "delivered")
+        self.assertEqual(len(self.b.indications), 1)
+        self.assertFalse(self.ma.pending)
+        self.assertTrue(self.mb.view_linked({"to": station}))
+        self.assertIsNone(self.mb.submit("reply", SVC, "operator", dict(req_of(b"receipt"), arq_peer=station)))
+        self.pump(lambda: self.b.sis.answers, 60, "receipt confirmation")
+        self.assertIsNone(self.b.sis.answers[-1][2])
+        self.assertEqual(self.b.last[0]["result"], "delivered")
+
+    def test_receipt_to_station_over_another_self_address(self):
+        station = next(iter(self.b.ale.links))
+        self.b.link_up(self.short, "called", kind="automatic")
+        self.mb.link_watch()
+        self.assertIsNone(self.send(b"message")[2])
+        self.assertTrue(self.mb.view_linked({"to": station}))
+        receipt = dict(req_of(b"receipt"), arq_peer=station)
+        self.assertIsNone(self.mb.submit("reply", SVC, "operator", receipt))
+        self.pump(lambda: self.b.sis.answers, 60, "receipt answered")
+        self.assertIsNone(self.b.sis.answers[-1][2])
+        self.assertEqual([p["updu"] for _, p in self.a.indications], [b"receipt"])
+        self.assertTrue(self.mb.view(history=False)["link"]["to"] == station)
 
     def test_the_receipt_rides_the_callers_link_with_arq(self):
         """The called station's operator's data (a receipt, SAP 13) goes with ARQ on the link the caller's node made,
@@ -662,6 +789,32 @@ class Radio(unittest.TestCase):
         self.ether.sides = {self.r: self.m}
         self.r.link_up("BB2BBB", "caller")
 
+    def test_appa_activity(self):
+        """#182: direct DTE traffic alone, beyond Twa, then a full Twa of silence."""
+        import gale_rx
+        import json
+        from unittest.mock import patch
+        r = gale_rx.Runner.__new__(gale_rx.Runner)
+        r.ale, r.arq, r.live = self.r.ale, self.m, None
+        r.radios = {"r1": {}}
+        r.claims = {"r1": self.r.claims[0]}
+        r.log = self.r.log
+        self.m.proc_key = None  # no 5066 node
+        sender, receiver = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        with sender, receiver, patch("time.monotonic") as clock:
+            r.live_conns = {receiver.fileno(): receiver}
+            for direction in ("tx", "rx"):
+                self.m.activity_at.clear()
+                r.ale.proc.sent.clear()
+                for now in range(61):
+                    clock.return_value = now
+                    for radio in ("other", "r1", "r1"):
+                        sender.send(json.dumps({"appa_activity": direction, "radio": radio}).encode())
+                        r.serve_live(r.live_conns.keys())
+                        self.assertTrue(json.loads(sender.recv(1024))["ok"])
+                    self.assertEqual(r.ale.proc.sent, ["ACTIVITY BB2BBB"] * (now + 1))
+                    self.assertEqual(self.m.activity_at["BB2BBB"], now)
+
     def loop(self):
         for kind, n, t, why, bs in self.r.queue:
             self.m.air.built(n, t, why, bs)
@@ -706,6 +859,7 @@ class Radio(unittest.TestCase):
         self.assertEqual((self.m.tx[-1]["result"], self.sent), ("sent", [aq.put_record("D")]))
         # its key's PTT lead, on status.arq.tx (docs/test-procedure.md, "The PTT lead")
         tx = self.m.view()["tx"][-1]
+        self.assertEqual((tx["service"], tx["channel"], tx["claim"]), (SVC, "CH1", "C-BB2BBB"))
         self.assertEqual((tx["ptt_on"], tx["audio_start"], tx["lead_ms"], tx["lead_set_ms"], tx["lead_stamp"]),
                          ("1970-01-01T00:16:40.000Z", "1970-01-01T00:16:40.102Z", 102.5, 100, "ptt_up"))
         self.assertTrue(self.r.removed, "its WAV is removed once its key is over")
@@ -781,6 +935,32 @@ class Radio(unittest.TestCase):
             self.m.air.poll(now)
         self.m.heard_burst("r1", raw)
         self.assertEqual(self.m.rx[-1]["result"], "to the node")
+
+    def test_75l_data_drop_twa(self):
+        self.r.conf["arq-test-drop"] = "data3"
+        self.m.link_watch()
+        sent = self.r.ale.proc.sent
+        for fsn in range(3):
+            raw = aq.encode(aq.DATA_ONLY, A_ADDR, B_ADDR, fsn=fsn, start=fsn == 0,
+                            segment=spdu_data(13, 13) if not fsn else b"seg")
+            if fsn == 2:
+                sent.clear()
+                self.m.activity_at.clear()
+                self.m.activity("BB2BBB", time.monotonic())  # carrier just reported
+            self.m.heard_burst("r1", raw, rate=75)
+        self.assertEqual(self.m.drops[-1]["fsn"], 2)
+        rx = sent[-1]
+        sent.clear()
+        self.m.activity_at.clear()
+        self.m.on_transmission([aq.encode(aq.DATA_ONLY, B_ADDR, A_ADDR, fsn=2, segment=b"seg")], mode="75L")
+        self.wait_built()
+        self.m.air.done(self.m.air.n, True, "")
+        for side, line in (("receiver", rx), ("sender", sent[-1])):
+            with self.subTest(side=side):
+                fields = line.split()
+                twa = int(fields[2]) if len(fields) == 3 else ale_ctl.TWA_S * 1000
+                self.assertGreater(twa, 9000 + 6 * 4800, "Twa ended the link before the 75L retry")
+                self.assertEqual(twa, self.m.node_conf()["link_timeout_ms"])
 
     def test_long_key_keeps_only_its_own_claim_active(self):
         self.fake.seconds = 2 * ale_ctl.TWA_S
@@ -1215,6 +1395,117 @@ class RadioPair(unittest.TestCase):
             if until():
                 return
         self.fail(f"not within {seconds} s: {what}; A tx {list(self.ma.tx)[-4:]}; B tx {list(self.mb.tx)[-4:]}")
+
+    def test_operator_receipt_on_made_link_uses_unit_arq(self):
+        self.TIMERS = dict(self.TIMERS, **{"s5066-max-tx-ms": "20000"})
+        self.start_pair(fixed="75L")
+        self.assertTrue(self.mb.set_tx_mode("75L")[0])
+        for r, m in self.ether.sides.items():
+            r.arq = m
+            r.conf["waveform-mode"] = "600S"
+            r.tables = {SVC: {"transmit": True}}
+            r.send_channel = lambda svc: self.fail("operator send reached the plain burst path")
+        self.b.conf["arq-test-drop"] = "data3"
+        submit = gale_rx.Runner.sis_submit
+        self.assertIsNone(submit(self.a, "msg", SVC, "operator", req_of(b"x" * 800)))
+        self.pump(lambda: self.a.sis.answers, 40, "message confirmed")
+        self.assertIsNone(self.a.sis.answers[-1][2])
+        self.assertEqual(self.a.sis.frames, [("msg", sis.unidata_confirm(13, 0, b"x" * 800))])
+        self.assertEqual(len(self.b.indications), 1)
+        self.assertTrue(self.ma.resent)
+        self.pump(lambda: self.ma.tx[-1]["result"] == "sent" and
+                  self.ma.tx[-1]["frames"][0]["type"] == "ACK-ONLY", 10, "delivery confirm ACK")
+        self.assertEqual([f["type"] for f in self.ma.tx[-1]["frames"]], ["ACK-ONLY"] * 2)
+
+        # Use the controller's unit order, grant, digest and go file. The driver hands
+        # the burst to the same simulated ether in place of invoking draws-send.
+        b = self.b
+        b.unit = lambda: True
+        b.ale.proc.address = next(iter(self.a.ale.links))
+        b.ale.frame_refusal = lambda c, wav: None
+        b.ale.key = lambda c, keyed, *args: c.update(keyed=keyed)
+        b.unit_ale_gate = lambda *args, **kw: None
+        b.conf["draws-dry-run"] = "yes"
+        b.lock, b.done = threading.Lock(), []
+        for name in ("arq_order", "unit_arq_gate", "answered_link", "arq_cancel_go", "arq_key_done"):
+            setattr(b, name, getattr(gale_rx.Runner, name).__get__(b))
+        b.cat = object.__new__(gale_rx.radio_head.DrawsUnit)
+        b.cat.hold_refusal = lambda: None
+
+        def send(wav, timeout, **kw):
+            with open(wav, "rb") as f:
+                data = f.read()
+            return types.SimpleNamespace(keyed=os.path.isfile(kw["go"]), code=0, dry=True, why="",
+                                         tx={}, started=None, ended=None, data=data)
+
+        b.cat.send = send
+        receipt = dict(req_of(b"receipt"), tx_mode=sis.TX_NON_ARQ)
+        self.assertIsNone(submit(b, "receipt", SVC, "operator", receipt))
+        self.assertFalse(b.sis.frames)
+        self.assertIn("link-arq", [kw["why_code"] for event, kw in b.events if event == "sis-route"])
+        self.pump(lambda: b.done, 10, "unit order")
+        tag, n, sent, rep, why = b.done.pop()
+        self.assertEqual(tag, "arq-unit")
+        self.assertEqual(self.mb.tx[-1]["control"], "local")
+        self.assertTrue(any(f["kind"] == aq.OPERATOR for f in self.mb.tx[-1]["frames"]))
+        self.assertTrue(self.ma.heard_burst("r1", rep[0].data, time.time(), 75, None))
+        b.arq_key_done(tag, n, sent, rep, why)
+        self.assertFalse(b.sis.frames)  # Keying alone cannot complete this receipt.
+        self.pump(lambda: b.sis.answers, 10, "receipt confirmed")
+        # The core matches a non-ARQ send to LOCAL_SENT carrying its original U_PDU.
+        self.assertEqual(b.sis.frames, [("receipt", sis.local_sent(b"receipt"))])
+        self.assertIsNone(b.sis.answers[-1][2])
+        self.assertEqual([p["updu"] for _, p in self.a.indications], [b"receipt"])
+        self.assertEqual(self.mb.requests[-1]["state"], "delivered")
+        self.assertTrue(any(f["type"] in ("ACK-ONLY", "DATA-ACK") for f in self.ma.tx[-1]["frames"]))
+        self.assertFalse(any(event == "send-accepted" for event, _ in b.events))
+
+        # A plain burst queued before setup cannot slip past the last check on either radio.
+        for r in (self.a, b):
+            refused = []
+            r.ttl_out = lambda *args: False
+            r.finish = lambda s, result, why: refused.append(result)
+            r.after_send = lambda c: None
+            gale_rx.Runner.order(r, {"c": {"kind": "operator", "service": SVC}}, r.claims[0])
+            self.assertEqual(refused, ["refused"])
+
+        # The same SIS choice on the caller's radio, including a node refusal.
+        self.ma.breaking[next(iter(self.a.ale.links))] = {}
+        self.assertIsNotNone(submit(self.a, "again", SVC, "operator", dict(receipt)))
+        self.ma.breaking.clear()
+        self.assertIsNone(submit(self.a, "again", SVC, "operator", dict(receipt)))
+        self.assertEqual(self.ma.pending[-1]["req"]["tx_mode"], sis.TX_NON_ARQ)
+
+    def test_1200s_late_setup_leaves_time_for_data3_resend(self):
+        import ale_leg
+
+        self.TIMERS = dict(self.TIMERS, **{"s5066-max-tx-ms": "20000"})
+        self.start_pair(fixed="1200S")
+        self.assertTrue(self.mb.set_tx_mode("1200S")[0])
+        self.b.conf["arq-test-drop"] = "data3"
+        ios = {name: types.SimpleNamespace(port=0, kiosk="", api=lambda _, n=name: {"station": n})
+               for name in ("har", "gangleri")}
+        leg = ale_leg.LinkSend(ios, "har", "gangleri", {}, self.root, arq=True)
+        leg.arq_mode = "1200S"
+        env = leg.env()
+        inbox_ms = 60000 * int(env["GALE_RT_ARQ_AIR_FACTOR"]) + int(env.get("GALE_RT_ARQ_SETUP_MS", 0))
+
+        msg = b"x" * 900
+        self.assertIsNone(self.ma.submit("cid", SVC, "operator", req_of(msg)))
+        # Replay the walk clock at first data, without sleeping through CAS retries.
+        # Submission 23:06:31, made :07:28, data :07:38, end key :07:41.
+        self.pump(lambda: any(f["fsn"] == 4 for e in self.ma.tx for f in e["frames"]), 15, "first burst")
+        if inbox_ms <= 70000:
+            self.a.claims[0]["to"] = "BB2BBB"
+            self.assertTrue(self.ma.break_first(self.a.claims[0]))
+        self.pump(lambda: self.a.sis.answers, 20, "sender result")
+        self.assertEqual([d["fsn"] for d in self.mb.drops], [2])
+        self.assertIsNone(self.a.sis.answers[-1][2])
+        self.assertIn((2, "03"), [(f["rx_lwe"], f["acks"]) for e in self.mb.tx
+                                  for f in e["frames"] if f["type"] == "ACK-ONLY"])
+        self.assertEqual([e["fsn"] for e in self.ma.resent], [2])
+        self.assertEqual([p["updu"] for _, p in self.b.indications], [msg])
+        self.assertFalse(self.ma.breaking)
 
     def test_fixed_mode_reaches_an_unconfigured_peer_and_suspends_drc(self):
         self.start_pair(drc=True, fixed="600L")

@@ -181,7 +181,7 @@ export interface AleView {
   store: AleLqaStored[];
   calls: AleCall[];
   followOn: FollowOnChoice[];
-  linked: { to: string; role: string; service: string; channel: string; since: string }[];
+  linked: { claim: string; to: string; role: string; service: string; channel: string; since: string }[];
   answers: AleAnswerRow[];
 }
 
@@ -204,7 +204,7 @@ export function aleView(r: CoreReply | null): AleView {
       replyMs: num(c.reply_ms), twrMs: num(c.twr_ms), earlyMs: num(c.reply_early_ms), replyNot: names(c.reply_unmeasured),
       txStartMs: num(c.reply_tx_start_ms), rxPathMs: num(c.reply_rx_path_ms), lqa: lqaOf(c.lqa),
     })),
-    linked: arr(r.linked).map((l) => ({ to: t(l.to), role: t(l.role), service: t(l.service), channel: t(l.channel), since: t(l.since) })),
+    linked: arr(r.linked).map((l) => ({ claim: t(l.claim), to: t(l.to), role: t(l.role), service: t(l.service), channel: t(l.channel), since: t(l.since) })),
     answers: arr(r.answers).map((x) => ({
       from: t(x.from), service: t(x.service), channel: t(x.channel), result: t(x.result), why: t(x.why), at: t(x.at),
       txMs: num(x.answer_tx_ms), orderMs: num(x.answer_order_ms), gateMs: num(x.answer_gate_ms), sendMs: num(x.answer_send_ms),
@@ -338,7 +338,8 @@ export function answerLine(x: AleAnswerRow): string {
   return x.why ? say('ale.answer-ended-why', { from: x.from, why: x.why, tail }) : say('ale.answer-ended', { from: x.from, tail });
 }
 
-/** The call placed here that `r` ends: the newest that is linked or still calling. */
-export function liveCall(v: AleView): AleCall | null {
-  return v.calls.find((c) => c.state === 'linked' || c.state === 'calling' || c.state === 'waiting') ?? null;
+/** Prefer the current controller claim. Older cores only expose claims in call history. */
+export function liveCall(v: AleView): Pick<AleCall, 'claim' | 'to'> | null {
+  return v.linked.find((l) => l.claim) ?? v.calls.find((c) => c.state === 'linked')
+    ?? v.calls.find((c) => c.state === 'calling' || c.state === 'waiting') ?? null;
 }

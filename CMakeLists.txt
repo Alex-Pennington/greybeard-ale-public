@@ -86,6 +86,13 @@ elseif(NOT GALE_REPLAY_ONLY)
   message(STATUS "librtlsdr not found: ale-scan does not drive an RTL-SDR")
 endif()
 
+# ale-scan --source cat-audio's parts alone (issue #172, route (b)): the sideband filter on audio fed as I with
+# Q = 0, and CatAudioSource with a fake CAT helper (tests/cat_audio_test.cpp, run by tests/test_cat_audio.py).
+add_executable(cat_audio_test tests/cat_audio_test.cpp)
+target_include_directories(cat_audio_test PRIVATE src)
+target_compile_options(cat_audio_test PRIVATE -Wall -Wextra)
+target_link_libraries(cat_audio_test PRIVATE Threads::Threads)
+
 # Raw I/Q recorder for the engineering kiosk's leakage captures (src/rsp2_record.cpp). Without the
 # SDRplay API it builds and refuses every capture; its arguments and sidecar are tested off-air
 # (tests/rsp2_record_test.cpp).
@@ -191,6 +198,9 @@ target_link_libraries(appc_tx PRIVATE appc)
 
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(ale_stage1_test tests/ale_stage1_test.cpp)
+  target_link_libraries(ale_stage1_test PRIVATE openale_rx)
+  add_test(NAME ale_stage1 COMMAND ale_stage1_test)
   add_executable(ale_aqc_test tests/ale_aqc_test.cpp)
   target_include_directories(ale_aqc_test PRIVATE src)
   target_compile_options(ale_aqc_test PRIVATE -Wall -Wextra)

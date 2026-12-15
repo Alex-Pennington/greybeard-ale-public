@@ -106,6 +106,9 @@ export interface VoiceCaseResult {
   ok: boolean;
   /** From y on the send question to the far core's playback-ready (voice_audio answers), in ms; null when not reached. */
   ready_ms: number | null;
+  /** Wall clock bounds for this send's decoder evidence, in Unix milliseconds. */
+  sent_ms: number;
+  end_ms: number;
   /** The far core's id for the clip it got: `decoded`, or under message matching the row receivedClip found. */
   received: string | null;
   steps: StepResult[];
@@ -323,7 +326,7 @@ export async function voiceCase(a: Station, b: Station, c: VoiceCase, W: number,
     })
     && await step(VOICE_STEPS[3], () => openClip(b, c, received ?? c.decoded, W))
     && await step(VOICE_STEPS[4], () => play(b, W));
-  return { direction: c.direction, profile: c.profile, ok, ready_ms: ready, received, steps };
+  return { direction: c.direction, profile: c.profile, ok, ready_ms: ready, sent_ms: at, end_ms: Date.now(), received, steps };
 }
 
 /** Every case in order, each from its direction's sender; a failed case does not stop the next. */

@@ -2,6 +2,7 @@
 // (Runtime.evaluate, Input.dispatchKeyEvent, Page.captureScreenshot). Read-only: it opens screens by their
 // keys, takes the picture and goes back to MAIN. It presses no key that sends, grants, keys, changes a
 // setting or answers a question, and it stops at once if a question is open. Run by screenshots.spec.ts.
+import type { Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RelayUI, type Cdp } from './relay';
@@ -32,6 +33,61 @@ export const SHOTS: Shot[] = [
   { file: '09-machine-mode.png', screen: 'BBS-SETUP', key: 'b', layer: 'station', caption: 'Machine mode: whether the station answers by itself, and what other stations may pull from it.' },
   { file: '10-settings.png', screen: 'SETTINGS', key: 'x', layer: 'station', caption: 'Settings: what the operator may change, and what is locked.' },
 ];
+
+// Only a verified dev stub may open messages or restart at SETUP. Never send
+// these sequences through a station relay.
+const LESSON_SHOTS = [
+  ...SHOTS.filter(s => ['MAIN', 'MSG-INBOX', 'MSG-COMPOSE', 'MSG-OUTBOX', 'HEARD', 'SETTINGS'].includes(s.screen)),
+  { file: '11-msg-view.png', screen: 'MSG-VIEW', key: 'F3', layer: 'operate', caption: 'Read a received message.' },
+  { file: '12-keys.png', screen: 'KEYS', key: 'j', layer: 'station', caption: 'Compare the keys held with the keys in use.' },
+  { file: '13-training.png', screen: 'TRAINING', key: 't', layer: 'station', caption: 'Check the practice store before you start.' },
+  { file: '14-first-run.png', screen: 'first-run', key: '', layer: 'operate', caption: 'First start asks for the station call.' },
+  { file: '15-guide.png', screen: 'guide', key: 'F1', layer: 'operate', caption: 'The first seven steps in GUIDE.' },
+  { file: '16-ask.png', screen: 'guide', key: 'F1', layer: 'operate', caption: 'Ask a question about MAIN.' },
+  { file: '17-receipt.png', screen: 'MSG-VIEW', key: 'F5', layer: 'operate', caption: 'Check the station receipt on a sent message.' },
+] satisfies Shot[];
+
+async function prepareLesson(page: Page, ui: StationUI, shot: Shot) {
+  const fresh = shot.screen === 'first-run';
+  await page.goto(new URL('/?stub=1&profile=new&lang=en' + (shot.key === 'F5' ? '&receipts=1' : '') + (fresh ? '&fresh=1' : ''), page.url()).href);
+  await page.getByTestId(fresh ? 'setup-f-call' : 'screen-MAIN').waitFor();
+  if (!await page.evaluate(() => '__galeStub' in window)) throw new Error('Tutorial pictures require the stub');
+  if (fresh) return;
+  await noQuestion(ui);
+  if (shot.key === 'F5') {
+    await page.getByTestId('st-counts').filter({ hasText: /receipted 1/ }).waitFor();
+  }
+  await toLayer(ui, shot.layer);
+  if (shot.screen !== 'MAIN') await ui.key(shot.key);
+  if (shot.screen === 'MSG-VIEW') {
+    await page.getByTestId(shot.key === 'F3' ? 'inbox-row-0' : 'outbox-row-0').waitFor();
+    await ui.key('ArrowDown');
+    await noQuestion(ui);
+    await ui.key('Enter');
+  } else if (shot.screen === 'guide') {
+    await page.getByTestId('guide-topic-screen').waitFor();
+    await ui.key(shot.file === '16-ask.png' ? 'ArrowLeft' : 'ArrowRight');
+    await page.getByTestId(shot.file === '16-ask.png' ? 'guide-ask-input' : 'guide-step-SETUP').waitFor();
+  }
+}
+
+// Mask the stub fixtures in the rendered text, including polls between paints.
+// Each shot gets a fresh document so the observer never affects the next walk.
+async function maskFixtures(page: Page) {
+  await page.evaluate(() => {
+    const mask = () => {
+      const nodes = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+        const before = node.nodeValue ?? '';
+        const after = before.replace(/AAM\d+|TRAIN-NCS|PRAC-[A-Z]+|[sS]can:\d+|CHAT-[A-F0-9]+|PRAC\d+|(?:[A-Z0-9]{4} ){3}[A-Z0-9]{4}/g,
+          value => 'X'.repeat(value.length));
+        if (after !== before) node.nodeValue = after;
+      }
+    };
+    mask();
+    new MutationObserver(mask).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+}
 
 const LAYER_TEXT = { operate: words('layer.operate'), station: words('layer.station') } as const;
 const SETTLE_MS = 1500;
@@ -70,7 +126,7 @@ async function picture(cdp: Cdp): Promise<Buffer> {
 }
 
 /** Take SHOTS from the station behind cdp into dir, with captions.txt; the files written. Leaves MAIN and the layer as found. */
-export async function takeShots(cdp: Cdp, dir: string, shots = SHOTS): Promise<string[]> {
+export async function takeShots(cdp: Cdp, dir: string, stub?: Page): Promise<string[]> {
   const ui = new RelayUI(cdp);
   mkdirSync(dir, { recursive: true });
   await until('the frame', async () => await screenId(ui), 20_000);
@@ -80,21 +136,25 @@ export async function takeShots(cdp: Cdp, dir: string, shots = SHOTS): Promise<s
   const captions: string[] = [];
   try {
     await toMain(ui);
-    for (const s of shots) {
-      await toLayer(ui, s.layer);
-      await toMain(ui);
-      await noQuestion(ui);
-      if (s.screen !== 'MAIN') await ui.key(s.key);
+    for (const s of stub ? LESSON_SHOTS : SHOTS) {
+      if (stub) await prepareLesson(stub, ui, s);
+      else {
+        await toLayer(ui, s.layer);
+        await toMain(ui);
+        await noQuestion(ui);
+        if (s.screen !== 'MAIN') await ui.key(s.key);
+      }
       await until(`screen ${s.screen} after ${s.key}`, async () => (await screenId(ui)) === s.screen, 10_000, () => screenId(ui));
       await pause(SETTLE_MS);
       await noQuestion(ui);
+      if (stub) await maskFixtures(stub);
       writeFileSync(join(dir, s.file), await picture(cdp));
       written.push(join(dir, s.file));
       captions.push(`${s.file}: ${s.caption}`);
     }
   } finally {
     // Back to the start screen and the layer found, whether the run passed or failed. A question open stops this too.
-    if ((await text(ui, 'confirm').catch(() => 'x')) === null) {
+    if (!stub && (await text(ui, 'confirm').catch(() => 'x')) === null) {
       await toMain(ui).catch(() => undefined);
       await toLayer(ui, startLayer).catch(() => undefined);
     }

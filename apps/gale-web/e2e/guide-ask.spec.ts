@@ -78,7 +78,7 @@ test('Ask when the runner is not reachable: the sheet line, no answer, nothing o
   await expect(page.getByTestId('help-marks')).toHaveCount(0);
 });
 
-test('Ask keeps the conversation: an unclear question gets numbered choices, 2 picks one, N starts over', async ({ page }) => {
+test('T11 Ask keeps the conversation: an unclear question gets numbered choices, 2 picks one, N starts over', async ({ page }) => {
   await openStub(page);
   await askFromMain(page, 'how do I change modes');
   const choices = page.getByTestId('guide-ask-choices');
@@ -107,8 +107,22 @@ test('Ask keeps the conversation: an unclear question gets numbered choices, 2 p
   await page.keyboard.press('N');
   await expect(page.getByTestId('guide-ask-turn')).toHaveCount(0);
   await expect(page.getByTestId('guide-ask-input')).toBeFocused();
-  await page.keyboard.type('Fresh?');
+  // Esc inside the question leaves the box. Enter puts the cursor back.
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('guide-ask-input')).not.toBeFocused();
+  await expect(page.getByTestId('guide-topic-ask')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('guide-ask-input')).toBeFocused();
+  await page.keyboard.type('What is on this screen?');
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('guide-ask-answer')).toHaveCount(1);
   expect((await helpCalls(page))[3].thread).toBeUndefined();
+  await expect(page.getByTestId('guide-ask-marks')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('screen-id')).toHaveText('MAIN');
+  await expect(page.getByTestId('help-outline-1')).toHaveAttribute('data-target', 'main-title');
+  await expect(page.getByTestId('help-step-1')).toHaveText('1');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('help-marks')).toHaveCount(0);
+  await expect(page.getByTestId('screen-id')).toHaveText('MAIN');
 });

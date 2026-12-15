@@ -200,6 +200,14 @@ static int run_stream(const RxOptions& opt, double max_message_s) {
         r.acq_time += (double)seg0 / f;
         std::printf("message=%d\n", ++n);
         print_result(r, "-");
+        if (r.input_power > 0) std::printf("input_level_dbfs=%.2f\n", 10 * std::log10(r.input_power));
+        if (!r.end_reason.empty()) std::printf("end_reason=%s\n", r.end_reason.c_str());
+        if (r.acquired && r.wid.checksum_ok) {
+            if (const auto* ip = interleaver_params(r.wid.waveform, r.wid.interleaver)) {
+                std::printf("rate=%d\nbf=%d\n", wid_data_rate(r.wid.waveform), ip->input_bits);
+                std::printf("stream_start_s=%.6f\n", double(seg0 + r.preamble_start_sample) / f);
+            }
+        }
         std::printf("stream_end_s=%.4f\n", ((double)seg0 + std::max(0.0, r.end_sample)) / f);
         if (!note.empty()) std::printf("stream_note=%s\n", note.c_str());
         std::printf("\n");

@@ -150,18 +150,18 @@ class AppaTx:
         self.ids += 1
         return self.session + struct.pack("!Q", self.ids)           # A.5.1.1.5.2: 12 bytes, unique per packet
 
-    def send(self, updu, wav, timeout_s=DEFAULT_TIMEOUT_S, mode=None):
+    def send(self, updu, wav, timeout_s=DEFAULT_TIMEOUT_S, mode=None, gain_db=0):
         """updu's bytes as one transmission; its audio at wav. Returns a Transmission; raises AppaTxError."""
         if not updu:
             raise AppaTxError("nothing to send: the message is empty")
         if not self.lock.acquire(timeout=timeout_s):
             raise AppaTxError("the transmitter is busy with another transmission")
         try:
-            return self._send(bytes(updu), wav, self.clock() + timeout_s, mode)
+            return self._send(bytes(updu), wav, self.clock() + timeout_s, mode, gain_db)
         finally:
             self.lock.release()
 
-    def _send(self, updu, wav, deadline, mode):
+    def _send(self, updu, wav, deadline, mode, gain_db):
         expected = mode or self.mode
         if expected not in MODES:
             raise AppaTxError(f"unsupported transmit mode {expected}")
@@ -259,7 +259,7 @@ class AppaTx:
             raise AppaTxError("the transmitter reported FLUSHED but wrote no audio (its log says why)")
         x = wav_pcm(self.spool)
         if self.peak_dbfs is not None:
-            x = to_peak(x, self.peak_dbfs)
+            x = to_peak(x, self.peak_dbfs + gain_db)
         try:
             write_wav(wav, x)
         except (OSError, wave.Error) as e:
@@ -296,7 +296,8 @@ def build_burst(updu, wav, conf):
         if not key[1]:
             raise AppaTxError("no appa-tx-spool in gale-rx.conf: the transmitter's audio file is not known")
         tx = _TX[key] = AppaTx(endpoint(key[0]), os.path.expanduser(key[1]), key[2])
-    return tx.send(updu, wav, float(conf.get("appa-tx-timeout-s", DEFAULT_TIMEOUT_S)), mode=conf.get("appa-tx-burst-mode"))
+    return tx.send(updu, wav, float(conf.get("appa-tx-timeout-s", DEFAULT_TIMEOUT_S)),
+                   mode=conf.get("appa-tx-burst-mode"), gain_db=conf.get("unit-gain-db", 0))
 
 
 def main(argv=None):
@@ -309,6 +310,7 @@ def main(argv=None):
         s.add_argument("--spool", required=True, help="the transmitter's --tx-out file")
         s.add_argument("--mode", default="600S", choices=sorted(MODES))
         if name == "serve":
+            s.add_argument("--activity-feed", nargs=2, metavar=("SOCKET", "RADIO"))
             s.add_argument("--modem", required=True, help="m110_lan")
         else:
             s.add_argument("--in", dest="inp", required=True, metavar="PAYLOAD.bin")
@@ -318,6 +320,8 @@ def main(argv=None):
     if a.cmd == "serve":
         argv_ = modem_argv(os.path.expanduser(a.modem), a.port, os.path.expanduser(a.spool), a.mode)
         os.makedirs(os.path.dirname(os.path.abspath(argv_[argv_.index("--tx-out") + 1])), exist_ok=True)
+        if a.activity_feed:
+            argv_.extend(["--activity-feed", *a.activity_feed])
         os.execv(argv_[0], argv_)
     try:
         with open(a.inp, "rb") as f:

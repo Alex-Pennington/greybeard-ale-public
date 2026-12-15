@@ -6,13 +6,13 @@ loads (docs/ale3g.md, "The choice 6 RLSU step"). scripts/test-menu.sh runs it in
   python3 -I tools/rlsu_leg.py [--bare-from DIR] [--state-dir DIR]
 
 Alex, 2026-12-03, in the question dialog: stages 5 and 6 are scripted steps of choice 6 ("Script both"). A station runs
-RLSU in place of ale-link (2G) only while gale-rx.conf sets ale-rlsu-addresses (tools/ale_ctl.py), and gale-rx reads
+RLSU alongside ale-link (2G) only while gale-rx.conf sets ale-rlsu-addresses (tools/ale_ctl.py), and gale-rx reads
 its conf at start, so the step switches both stations to RLSU and back. No value is typed by anyone: each is derived
 from what the stations already hold, and written on saga to the step's own folder (STATE_DIR/<station>/), never to the
 bare files: the step pushes its values to the station itself, the deploy ships none of them, and --fresh refuses any
 bare file the station map gives no place (choice 6, 2026-12-04: the step's files there refused the next --fresh). In
 order:
-  1. Derived, read only, before anything is changed (a value whose source cannot be read refuses, exit 2, naming it):
+  1. Derived before the RLSU switch (a value whose source cannot be read refuses, exit 2, naming it):
      - the RLSU address map: each station's address in the run's service (the bare files' T2 env, as the ALE leg reads
        them) to its Appendix C address. Neither 141B Appendix C nor ale_rlsu.py gives a rule from an operator address,
        so it is assigned in sorted station order from 1 (gangleri 1, har 2: each station's own station digit too);
@@ -22,8 +22,9 @@ order:
      - busy-dbfs: each station's receive noise, measured now with ale_rlsu.py's own measure: its decoder's 40 ms block
        levels (ale3g-decode --bw0-levels) on the station's live stream for NOISE_S, the NOISE_PERCENTILE-th percentile,
        with ALE answers off on both stations first so that neither keys; plus the busy margin ale-link's level detector
-       uses (its busy_db in status.ale.rx_level, ale-link --busy-db). Read only on the station: nothing is written there
-       and no audio leaves it. Not ale-link's floor: on a radio head that follows the receive audio during the
+       uses (its busy_db in status.ale.rx_level, ale-link --busy-db). If either station lacks a margin or order lead,
+       walk the ALE leg's call and end key both ways for levels and answer timings, then read status again.
+       No audio leaves the station. Not ale-link's floor: on a radio head that follows the receive audio during the
        station's own key, 10 dB under the channel's noise on Har (choice 6, 2026-12-04), and the threshold it gave
        read Har's channel busy throughout, so neither RLSU call could link;
      - order-lead-ms: each station's measured time from the controller's order to the start of its audio, the median
@@ -38,7 +39,8 @@ order:
      run left one), the six keys merged in, the address map beside it, gale-rx restarted; ale_rlsu.py must run within
      60 s, and the controller answer with its 5066 node ready.
   4. For each direction (Gangleri calls Har, then Har calls Gangleri): the called station's ALE answers turned off and
-     granted again from its kiosk, SETTINGS > STEPS > ALE ANSWER (the restarted controller holds no grant); the call
+     granted again from its kiosk, SETTINGS > STEPS > ALE ANSWER (the restarted controller holds no grant).
+     Gangleri first places and releases a 2G link to Har with both modems connected. Then the RLSU call
      from the caller's BOOK, which must link; on both controllers a new linked outcome with protocol rlsu, and the
      responder's measured reply_ms within 828-1,012 ms (141B Notice 1 C.5.2.4.2.10: 920 ms +-10%), a missing outcome or
      timing value failing; one message from the caller's kiosk with 5066 ARQ and its receipt from the other's, both to
@@ -66,8 +68,10 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+import mode_table  # noqa: E402
 
 PAIR = ("gangleri", "har")
+PROTOCOL = "rlsu"
 REPLY_MIN_MS, REPLY_MAX_MS = 828, 1012          # 141B Notice 1 C.5.2.4.2.10 and .10.2: 920 ms +-10%
 LSB_DBFS = 20 * math.log10(32768)               # ale-link's level is dB over one LSB squared (src/ale_link.h Level)
 ORDER_LEAD_MAX_MS = 252.0                       # ale_rlsu.py ORDER_LEAD_MAX_MS, pinned by the test
@@ -135,6 +139,9 @@ def channel_index(sets, service, labels):
         names = [r.get("label") for r in rows if isinstance(r, dict)]
         if label not in names:
             raise Refused(f"{st}: the transmitter's channel is not in the bare file {name}")
+        row = next(r for r in rows if isinstance(r, dict) and r.get("label") == label)
+        if any(row.get(flag, True) is not True for flag in ("ale_2g", "ale_3g")):
+            raise Refused(f"{st}: the common channel must allow both 2G and 3G ALE")
         idx[st] = names.index(label)
     if len(set(idx.values())) != 1:
         raise Refused("the channel's place differs between the stations' channel tables")
@@ -155,16 +162,20 @@ def noise_dbfs(levels):
     return got[min(len(got) - 1, len(got) * NOISE_PERCENTILE // 100)]
 
 
+def busy_margins(rx_level):
+    return sorted(x["busy_db"] for x in rx_level or [] if isinstance(x, dict)
+                  and isinstance(x.get("busy_db"), (int, float)) and not isinstance(x.get("busy_db"), bool))
+
+
 def busy_dbfs(noise, rx_level):
     """The channel-busy threshold in dBFS: the measured receive noise (noise_dbfs) plus the median busy margin
     ale-link's level detector uses (its busy_db in status.ale.rx_level, ale-link --busy-db). Not ale-link's floor: on a
     radio head the floor follows the receive audio during the station's own key, about 10 dB under the channel's noise
     on Har (2026-12-04), and a threshold under the noise reads the channel busy for ever. Refused when no margin is
     known."""
-    margins = sorted(x["busy_db"] for x in rx_level or [] if isinstance(x, dict)
-                     and isinstance(x.get("busy_db"), (int, float)) and not isinstance(x.get("busy_db"), bool))
+    margins = busy_margins(rx_level)
     if not margins:
-        raise Refused("no busy margin known: status.ale.rx_level is empty (the ALE leg runs first)")
+        raise Refused("no busy margin known: status.ale.rx_level has no numeric busy_db")
     v = round(noise + margins[len(margins) // 2], 1)
     if not BUSY_RANGE[0] <= v <= BUSY_RANGE[1]:
         raise Refused(f"the busy threshold works out to {v} dBFS, outside {BUSY_RANGE[0]:g}..{BUSY_RANGE[1]:g}")
@@ -174,11 +185,7 @@ def busy_dbfs(noise, rx_level):
 ORDER_PHASES = ("answer_gate_ms", "answer_send_ms", "answer_ptt_ms", "answer_play_ms")
 
 
-def order_lead_ms(last, head=True):
-    """The order lead from a controller's status.ale.last: the median over its answers of the order to the audio's
-    start (the gate, send, PTT and play phases it measured), rounded up. Refused when none was measured, or, with head
-    (a reply ordered after the traffic listen: ale_rlsu.py without --prepare-reply), when it is over ale_rlsu.py's
-    ORDER_LEAD_MAX_MS. derive passes head=False: every controller prepares its reply and never uses the lead."""
+def order_leads(last):
     leads = []
     for e in last or []:
         if not isinstance(e, dict) or e.get("role") != "called":
@@ -187,8 +194,17 @@ def order_lead_ms(last, head=True):
         if not isinstance(e.get("answer_play_ms"), (int, float)) and not isinstance(e.get("answer_ptt_ms"), (int, float)):
             continue
         leads.append(sum(t for t in terms if isinstance(t, (int, float))))
+    return leads
+
+
+def order_lead_ms(last, head=True):
+    """The order lead from a controller's status.ale.last: the median over its answers of the order to the audio's
+    start (the gate, send, PTT and play phases it measured), rounded up. Refused when none was measured, or, with head
+    (a reply ordered after the traffic listen: ale_rlsu.py without --prepare-reply), when it is over ale_rlsu.py's
+    ORDER_LEAD_MAX_MS. derive passes head=False: every controller prepares its reply and never uses the lead."""
+    leads = order_leads(last)
     if not leads:
-        raise Refused("no order lead measured: status.ale.last holds no answer with its play time (the ALE leg runs first)")
+        raise Refused("no order lead measured: status.ale.last holds no answer with play or PTT timing")
     leads.sort()
     v = math.ceil(leads[len(leads) // 2])
     if v < 0 or (head and v > ORDER_LEAD_MAX_MS):
@@ -199,20 +215,23 @@ def order_lead_ms(last, head=True):
 
 
 def map_programs(station, repo=REPO):
-    """{key: path} for the generator and decoder, where the station's deploy map installs them. Refused when absent."""
+    """Require all three modem programs and return the two RLSU configuration paths."""
+    import deploy_station as ds
     path = os.path.join(repo, "deploy", "stations", f"{station}.map")
     try:
-        with open(path, encoding="utf-8") as f:
-            lines = f.read().splitlines()
+        lines = ds.load_map(path, ds.station_config(repo)).splitlines()
+    except ds.MapError as ex:
+        raise Refused(str(ex)) from ex
     except OSError:
         raise Refused(f"{station}: no deploy map {os.path.relpath(path, repo)}") from None
     out = {}
-    for key, prog in PROGRAMS.items():
+    for key, prog in dict(PROGRAMS, link="ale-link").items():
         dest = next((x.split()[1] for x in lines if x.split()[:1] == ["build"] and len(x.split()) > 2
                      and x.split()[2] == f"greybeard-ale:build/{prog}"), None)
         if not dest:
             raise Refused(f"{station}: its deploy map installs no {prog}")
-        out[key] = dest
+        if key != "link":
+            out[key] = dest
     return out
 
 
@@ -291,7 +310,7 @@ def restart_wait(want):
             pass
     # reset-failed first: the run's earlier restarts of gale-rx must not trip its start limit (#202)
     subprocess.run(["sudo", "-n", "systemctl", "reset-failed", "gale-rx"], capture_output=True, text=True, timeout=60)
-    r = subprocess.run(["sudo", "-n", "systemctl", "restart", "gale-rx"], capture_output=True, text=True, timeout=120)
+    r = subprocess.run(["sudo", "-n", "systemctl", "restart", "gale-rx"], capture_output=True, text=True, timeout=60)
     if r.returncode:
         held = subprocess.run(["sudo", "-n", "systemctl", "show", "-p", "Result", "-p", "ActiveState", "gale-rx"],
                               capture_output=True, text=True, timeout=60).stdout.split()
@@ -468,7 +487,7 @@ def rlsu_verdict(caller_last, called_last, since):
     for who, e in (("the caller", a), ("the responder", b)):
         if e is None:
             bad.append(f"{who}'s controller has no new linked outcome")
-        elif e.get("protocol") != "rlsu":
+        elif e.get("protocol") != PROTOCOL:
             bad.append(f"{who}'s link protocol is {e.get('protocol') or 'none'}, not rlsu")
     ev.append(f"controller link protocols: caller {(a or {}).get('protocol')}, responder {(b or {}).get('protocol')}")
     ms = (b or {}).get("reply_ms")
@@ -516,11 +535,125 @@ def links_clear(ios, stations, cap_s=CLEAR_S, sleep=time.sleep):
     return False
 
 
+# Each BOOK call already includes 141B retries. Allow two more full calls for transient misses, bounding setup time.
+ALE_PRECONDITION_ATTEMPTS = 3
+
+
+def ale_precondition_call(caller, called, ios, addrs, out):
+    """One full exchange. Only end_key_link's logged LINK QUALITY result (0, None) permits a retry."""
+    import agent_walk as aw
+    import ale_leg as al
+    try:
+        if al.grant_answer(called, ios, aw.on_kiosk, out, "off"):
+            raise Refused(f"{called}: cannot grant ALE answers for the RLSU precondition")
+        rc, linked = al.end_key_link(caller, called, ios, addrs, None, aw.on_kiosk, out)
+    finally:
+        ok, said = ale_off_verify(ios[called])
+        if not ok:
+            raise Refused(f"{called}: cannot turn off ALE answers after the RLSU precondition: {said}")
+    if linked and not links_clear(ios, PAIR):
+        raise Refused(f"{caller}: ALE link did not clear after the RLSU precondition")
+    if rc or linked is False:
+        step = "end key" if linked else "call"
+        raise Refused(f"{caller}: ALE {step} failed during the RLSU precondition")
+    return linked
+
+
+def missing_measurements(statuses):
+    missing = []
+    for st in PAIR:
+        ale = statuses[st].get("ale") or {}
+        if not busy_margins(ale.get("rx_level")):
+            why = "has no numeric busy_db" if ale.get("rx_level") else "is empty"
+            missing.append(f"{st}: no busy margin known: status.ale.rx_level {why} after the ALE precondition")
+        if not order_leads(ale.get("last")):
+            missing.append(f"{st}: no order lead measured: status.ale.last holds no answer with play or PTT timing")
+    return missing
+
+
+def ale_precondition(ios, addrs, out):
+    """After quiet_noise verified answers off, get a measured answer at each station as well as frame levels."""
+    import ale_leg as al
+    out("== RLSU precondition: ALE calls both ways for busy margins and answer timings")
+    misses = []
+    for caller, called in (PAIR[::-1], PAIR):
+        for attempt in range(1, ALE_PRECONDITION_ATTEMPTS + 1):
+            if ale_precondition_call(caller, called, ios, addrs, out) is not None:
+                break
+            misses.append(f"{caller} to {called} attempt {attempt}/{ALE_PRECONDITION_ATTEMPTS}")
+    statuses = {st: al.ctl(ios[st], {"cmd": "status"}) for st in PAIR}
+    missing = missing_measurements(statuses)
+    if missing:
+        if misses:
+            missing.append("LINK QUALITY: " + ", ".join(misses))
+        raise Refused("; ".join(missing))
+    return statuses
+
+
+def prove_2g(caller, called, ios, addrs, out, cap_s=SWITCH_S):
+    """Hold both modems up. Prove a new 2G link and release it before BOOK places the 3G call."""
+    import ale_leg as al
+
+    def status(st):
+        rep = al.ctl(ios[st], {"cmd": "status"})
+        ale = rep.get("ale") or {}
+        if set(ale.get("generations") or []) != {"2g", "3g"}:
+            raise Refused(f"{st}: both ALE modems must be connected")
+        return rep, ale
+
+    before, ale = status(caller)
+    _, responder = status(called)
+    if not ale.get("service") or ale["service"] != responder.get("service"):
+        raise Refused("both ALE modems must serve the same service on both stations")
+    channel = transmit_channel(before)
+    if not channel or not links_clear(ios, (caller, called)):
+        raise Refused("no idle calling channel for the 2G call")
+    rep = al.ctl(ios[caller], {"cmd": "claim", "service": ale["service"], "channel": channel,
+                               "kind": "operator", "generation": "2g", "to": addrs[called], "confirmed": True})
+    cid = rep.get("claim")
+    if not cid:
+        out(f"FAIL {caller}: 2G claim refused")
+        return False
+    linked = False
+    try:
+        end = time.monotonic() + cap_s
+        while rep.get("granted") and time.monotonic() < end:
+            a, b = status(caller)[1], status(called)[1]
+            if (any(e.get("claim") == cid and e.get("generation") == "2g" and e.get("result") == "linked"
+                    for e in a.get("last", [])) and
+                    any(e.get("role") == "called" and e.get("to") == addrs[caller] and e.get("generation") == "2g"
+                        and e.get("result") == "linked" and e not in responder.get("last", [])
+                        for e in b.get("last", []))):
+                linked = True
+                break
+            time.sleep(0.5)
+    finally:
+        release = al.ctl(ios[caller], {"cmd": "release", "claim": cid})
+    ok = linked and release.get("ok") and links_clear(ios, (caller, called))
+    out(f"{'PASS' if ok else 'FAIL'} {caller} to {called}: 2G link and release with both modems running")
+    return ok
+
+
+class SetupVerdict(mode_table.Verdict):
+    """Save one setup result even if the direction stops before BOOK returns."""
+
+    def __init__(self, out, caller):
+        super().__init__(out)
+        self.caller = caller
+        self.saved = False
+
+    def setup(self, ok, error=None, miss=None):
+        mode_table.record(PROTOCOL, self.caller, ok, error, miss)
+        self.saved = True
+
+
 def one_way(caller, called, ios, addrs, base, out, on_kiosk=None):
     """One direction (step 4); 0 or 1."""
     import agent_walk as aw
     import ale_leg as al
     on_kiosk = on_kiosk or aw.on_kiosk
+    if not isinstance(out, SetupVerdict):
+        out = SetupVerdict(out, caller)
     rc = 0
     ok, said = ale_off_verify(ios[called])
     if not ok:
@@ -532,6 +665,9 @@ def one_way(caller, called, ios, addrs, base, out, on_kiosk=None):
         out(f"FAIL {called}: STEPS: ALE ANSWER: {al.why(e)}{al.screen_note(ios[called], 'steps', e)}")
         return 1
     out(f"PASS {called}: STEPS granted ALE ANSWER; steps confirms it (pressed {' '.join(keys)})")
+    coexist = (caller, called) == tuple(PAIR)
+    if coexist and not prove_2g(caller, called, ios, addrs, out):
+        return 1
     d = os.path.join(base, f"{caller}-calls-{called}")
     os.makedirs(d, exist_ok=True)
     arq = al.LinkSend(ios, caller, called, addrs, d, arq=True, sis_delivery=True)
@@ -548,8 +684,12 @@ def one_way(caller, called, ios, addrs, base, out, on_kiosk=None):
         if state != "linked":
             arq.stop()
             miss = al.call_miss(w, caller, called, "the RLSU call did not link and the called station logged no call")
+            out.setup(False, line, miss if not coexist else None)
             if miss:   # nothing after the call can run without the link: logged, not failed (#190)
                 out(miss)
+                if coexist:
+                    out("FAIL missing 3G answer after 2G release")
+                    return 1
                 return 0
             out(f"FAIL {caller}: the RLSU call: BOOK: {aw.mask(line)}")
             return 1
@@ -557,16 +697,24 @@ def one_way(caller, called, ios, addrs, base, out, on_kiosk=None):
         t_up = al.now()
         out(f"PASS {caller}: the RLSU call: BOOK: {aw.mask(line)} (pressed {' '.join(keys)})")
         try:
-            last = {st: ((al.ctl(ios[st], {"cmd": "status"}).get("ale") or {}).get("last") or []) for st in (caller, called)}
+            live = {st: al.ctl(ios[st], {"cmd": "status"}).get("ale") or {} for st in (caller, called)}
+            last = {st: state.get("last") or [] for st, state in live.items()}
             good, ev = rlsu_verdict(last[caller], last[called], since)
+            if coexist and any(set(state.get("generations") or []) != {"2g", "3g"} for state in live.values()):
+                good = False
+                ev.append("both modems must remain connected")
         except al.FAILURES as e:
             good, ev = False, [f"the controllers' status could not be read: {al.why(e)}"]
         out(f"{'PASS' if good else 'FAIL'} {caller} to {called}: both controllers establish the link using RLSU within "
             f"its reply window: {'; '.join(ev)}")
+        out.setup(good, "; ".join(ev))
         rc = 0 if good else 1
         if ready:
             res, code, log = arq.result()
-            rc = al.arq_steps(res, code, log, caller, called, t_up, out, require=al.SIS_STEP_DELIVERED) or rc
+            verdict = mode_table.Verdict(out)
+            result = al.arq_steps(res, code, log, caller, called, t_up, verdict, require=al.SIS_STEP_DELIVERED)
+            verdict.save("ARQ 600S", caller, result)
+            rc = result or rc
         else:
             rc = 1
         try:
@@ -637,7 +785,14 @@ def walk(ios, addrs, values, amap, base, out=print, switcher=switch, way=None):
         if not rc:
             for caller, called in (PAIR, PAIR[::-1]):
                 out(f"== {caller} calls {called} by RLSU")
-                rc = way(caller, called, ios, addrs, base, out) or rc
+                verdict = SetupVerdict(out, caller)
+                result = 1
+                try:
+                    result = way(caller, called, ios, addrs, base, verdict)
+                finally:
+                    if not verdict.saved:
+                        verdict.save(PROTOCOL, caller, result)
+                rc = result or rc
     finally:
         for st in PAIR:
             try:
@@ -683,13 +838,20 @@ def main(argv=None):
         service = env.get("GALE_RT_SERVICE") or aw.rt_service(ios, {})
         out(f"== Stage 6, fixed-channel RLSU and 5066 ARQ: {PAIR[0]} calls {PAIR[1]}, then back, in {service}")
         statuses = {st: al.ctl(ios[st], {"cmd": "status"}) for st in PAIR}
+        address_map(addrs)
+        channel_index(sets, service, {st: transmit_channel(statuses[st]) for st in PAIR})
         decoders = {}
         for st in PAIR:
             try:
+                if "2g" not in (statuses[st].get("ale") or {}).get("generations", []):
+                    raise Refused("2G ale-link must already be connected")
                 decoders[st] = map_programs(st)["ale-rlsu-decoder"]
             except Refused as e:
                 raise Refused(f"{st}: {e}") from None
         noise = quiet_noise(ios, decoders, out)
+        al.WATCH = lq.Watch
+        if missing_measurements(statuses):
+            statuses = ale_precondition(ios, addrs, out)
         values, amap = derive(sets, service, addrs, statuses, noise)
         for st in PAIR:
             v = values[st]
@@ -700,7 +862,6 @@ def main(argv=None):
                 f"40 ms blocks on its live stream, ALE answers off, before the switch), busy threshold "
                 f"{v['ale-rlsu-busy-dbfs']} dBFS; order lead {v['ale-rlsu-order-lead-ms']} ms, from this run's ALE leg")
             write_state(a.state_dir, st, v, amap)
-        al.WATCH = lq.Watch
         rc = walk(ios, addrs, values, amap, base, out=out)
     except Refused as e:
         out(f"refused: {e}")
@@ -721,4 +882,8 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import leg_stop
+    leg_stop.install()
+    import agent_walk
+    with mode_table.recording(agent_walk.mask):
+        sys.exit(main())

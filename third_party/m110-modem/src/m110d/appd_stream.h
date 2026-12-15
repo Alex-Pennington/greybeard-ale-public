@@ -189,6 +189,75 @@ private:
 
     long long end() const { return b0_ + (long long)buf_.size(); }
 
+    // Verbose diagnostics only. Count each sample once, outside the overlapping
+    // detector windows. Never promote an energy excursion to a decode attempt.
+    long long observed_ = 0, active_ = 0, quiet_ = 0;
+    double energy_ = 0, noise_ = 1e-7;
+    int failed_ = 0;
+    RxResult rejected_;
+
+    double energy(long long first, long long last) const {
+        double sum = 0;
+        for (long long i = first; i < last; ++i) {
+            double x = buf_[i - b0_];
+            sum += x * x;
+        }
+        return sum;
+    }
+
+    void failure(const RxResult& r, double power) {
+        const char* reason = !r.acquired ? "no-preamble" :
+                             r.wid_votes && !r.wid.checksum_ok ? "wrong-wid" : "lost-sync";
+        std::fprintf(stderr, "failed_burst=%d\nend_reason=%s\n", ++failed_, reason);
+        if (power > 0) std::fprintf(stderr, "input_level_dbfs=%.2f\n", 10 * std::log10(power));
+        if (r.acquired) std::fprintf(stderr, "freq_offset_hz=%.2f\n", r.freq_offset_hz);
+        if (r.wid_votes)
+            std::fprintf(stderr, "wid=%d\ninterleaver=%s\n", r.wid.waveform, interleaver_name(r.wid.interleaver));
+        std::fprintf(stderr, "\n");
+    }
+
+    void reset_activity(long long next) {
+        observed_ = next;
+        active_ = quiet_ = 0;
+        energy_ = 0;
+        rejected_ = {};
+    }
+
+    void observe(long long until, bool eof) {
+        // 100 ms RMS windows, 10 dB above background, 300 ms release.
+        const long long step = fs_ / 10;
+        while (observed_ + step <= until || (eof && observed_ < until)) {
+            long long n = std::min(step, until - observed_);
+            double sum = energy(observed_, observed_ + n);
+            observed_ += n;
+            double power = sum / n;
+            // The stream may open on steady receiver noise above the initial
+            // floor. A sustained background followed by a step up establishes
+            // the local floor without needing digital silence between bursts.
+            if (active_ >= fs_ && power > 10 * energy_ / active_) {
+                noise_ = energy_ / active_;
+                active_ = 0;
+                energy_ = 0;
+            }
+            if (power > 10 * noise_) {
+                active_ += n;
+                energy_ += sum;
+                quiet_ = 0;
+            } else {
+                noise_ = std::max(1e-10, 0.8 * noise_ + 0.2 * power);
+                quiet_ += n;
+            }
+            if (quiet_ >= 3 * step && active_) {
+                if (active_ >= 2 * step || rejected_.acquired) failure(rejected_, energy_ / active_);
+                reset_activity(observed_);
+            }
+        }
+        if (eof && (active_ >= 2 * step || rejected_.acquired)) {
+            failure(rejected_, active_ ? energy_ / active_ : 0);
+            reset_activity(observed_);
+        }
+    }
+
     void trim(long long from) {
         if (from <= b0_) return;
         long long d = std::min<long long>(from - b0_, (long long)buf_.size());
@@ -207,7 +276,7 @@ private:
                 int st = 0;
                 if ((long long)win.size() > sf_) {
                     AppDRx d(opt_);
-                    st = d.detect(win, fs_, t, m);
+                    st = d.detect(win, fs_, t, m, 0.7, opt_.verbose ? &rejected_ : nullptr);
                 }
                 if (opt_.verbose)
                     std::fprintf(stderr, "stream: search %.2f-%.2f s metric %.3f status %d\n", (double)w0 / fs_,
@@ -218,6 +287,7 @@ private:
                 }
                 if (st == 1) {
                     t_det_ = w0 + t;
+                    if (opt_.verbose) observe(t_det_, false);
                     seg0_ = std::max({b0_, floor_, t_det_ - hist_});
                     trim(seg0_);
                     decoding_ = true;
@@ -226,6 +296,7 @@ private:
                     continue;
                 }
                 scan_ = end();
+                if (opt_.verbose) observe(eof ? end() : end() - overlap_, eof);
                 trim(end() - overlap_ - hist_);
                 continue;
             }
@@ -251,6 +322,10 @@ private:
         if (!ok) {
             if (eof || cut || end() - t_det_ > max_pre_ + guard_) {
                 if (opt_.verbose) std::fprintf(stderr, "stream: detection at %.2f s dropped\n", (double)t_det_ / fs_);
+                if (opt_.verbose) {
+                    failure(r, energy(t_det_, end()) / (end() - t_det_));
+                    reset_activity(end());
+                }
                 floor_ = scan_ = end();
                 decoding_ = false;
                 trim(end() - overlap_ - hist_);
@@ -274,10 +349,20 @@ private:
             next_try_ = end() + gap;
             return;
         }
+        if (opt_.verbose) {
+            const long long first = std::max(seg0_, seg0_ + (long long)r.preamble_start_sample);
+            const long long last = std::min(end(), std::max(ds, es));
+            const double sum = energy(first, last);
+            if (sum > 0) r.input_power = sum / (last - first);
+            r.end_reason = r.eom ? "eom" : cut ? "cut" : !r.count_parity_ok ? "bad-count" :
+                           !r.payload_attempted ? "unsupported-mode" :
+                           r.end_by_input ? "input-ended" : "lost-sync";
+        }
         emit_(r, seg0_, fs_, cut && !r.eom ? "cut" : "");
         long long stop = r.payload_attempted ? es : ds;
         if (cut && !r.eom) stop = end();
         floor_ = scan_ = std::min(std::max(stop, t_det_ + sf_), end());
+        if (opt_.verbose) reset_activity(floor_);
         decoding_ = false;
         trim(floor_);
     }

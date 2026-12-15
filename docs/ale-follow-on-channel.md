@@ -102,6 +102,21 @@ to eligible calling channels. The confirmation displays the selected
 role before the operator's y. SETTINGS offers the follow-on reply
 grant when a worked service lists `ale_follow_on`.
 
+## Live follow-on step (#184, #186)
+
+MIL-STD-188-141B Appendix A §A.5.8.1.3.1 limits AQC-ALE addresses to
+one through six characters. Section A.5.8.1.3.2 specifies ASCII-38.
+The step checks the sending address each core actually uses, including
+the station call when the service has no identity file. It never switches
+to a receive alias, shortens an address or changes an identity.
+
+The step considers services both cores report as worked and enabled for
+transmit. It tries `GALE_RT_SERVICE` first, then the remaining services
+in name order. It announces the first service whose two addresses fit.
+If none fits, it reports the reason without printing addresses and exits
+2 before installing tables or keying. Both `steps` and choice 6 retain
+the refusal and continue independent steps if the station check passes.
+
 ## Bench acceptance
 
 Drive real controller and ALE modules in both directions, with fakes at

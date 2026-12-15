@@ -1,13 +1,15 @@
+import { PowerLine } from './frame/PowerLine';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { makeApi } from './core/api';
 import { TrainingWatch } from './core/training';
-import type { Transport } from './core/types';
+import type { Power, Transport } from './core/types';
 import { FrameContext, type Action, type FrameCtx, type Keypress } from './state/context';
 import { frameReducer, initialFrame, type FrameAction, type FrameState } from './state/frame';
 import { Confirmer, type ConfirmSpec, type OpenConfirm } from './confirm/controller';
 import { Question } from './confirm/ConfirmPanel';
 import { withBarEnd } from './frame/bar-end';
 import { ActionBar, FKeyBar, HelpLine, KeyRail, StatusStrip, TitleBar } from './frame/parts';
+import { askEmcon } from './screens/settings/acts';
 import { Screen } from './screens/index';
 import { HelpMarks, clearMarks, marksWaiting } from './frame/help-marks';
 import { rememberScreen } from './frame/screen-snapshot';
@@ -98,6 +100,7 @@ export function App({ transport, initial }: { transport: Transport; initial?: Pa
   if (hadQuestion.current && confirm === null) questionClosedAt.current = performance.now();
   hadQuestion.current = confirm !== null;
 
+  const [power, setPower] = useState<Power>();
   // Link state, first start and the status poll.
   // Subscribe, then take the state as it is now: the real core's socket can open between the
   // first render (which read transport.state) and this effect, and that 'up' would be lost,
@@ -126,11 +129,19 @@ export function App({ transport, initial }: { transport: Transport; initial?: Pa
       if (live && s.ok && s.setup_needed === true) rawDispatch({ type: 'setup', on: true });
       await poll();
     };
+    // Keep the UPS read independent of WebSocket availability and status latency.
+    const readPower = async () => {
+      const next = await transport.powerStatus?.();
+      if (live) setPower(old => next ?? (old && { state: 'unknown' }));
+    };
+    if (transport.powerStatus) void readPower();
+    const ups = transport.powerStatus && setInterval(readPower, 2000);
     void first();
     const t = setInterval(() => void poll(), STATUS_POLL_MS);
     return () => {
       live = false;
       clearInterval(t);
+      clearInterval(ups);
     };
   }, [api, transport, state.link]);
 
@@ -245,10 +256,20 @@ export function App({ transport, initial }: { transport: Transport; initial?: Pa
     a.run(k);
   }, [guardCtx, confirmer]);
 
-  const onFKey = useCallback((fkey: string) => {
+  const onFKey = useCallback((fkey: string, fromKeyboard = false) => {
     const cmd = fkeyCommand(fkey, guardCtx());
+    if (cmd.kind === 'emcon' && confirmer.busy) return;
+    if (fromKeyboard && stateRef.current.note) rawDispatch({ type: 'clearNote' });
     switch (cmd.kind) {
       case 'none': return;
+      case 'emcon': {
+        const { training, status } = stateRef.current;
+        const on = status?.emcon === true;
+        const ask = (spec: ConfirmSpec) => void confirmer.ask(spec, on ? undefined : { training });
+        return askEmcon(ask, api, on, () => {
+          void api.status().then((st) => { if (st.ok) rawDispatch({ type: 'status', status: st }); });
+        });
+      }
       case 'theme': return dispatch({ type: 'theme' });
       case 'guide': return dispatch({ type: 'guide' });
       case 'layer': return dispatch({ type: 'layer' });
@@ -257,7 +278,7 @@ export function App({ transport, initial }: { transport: Transport; initial?: Pa
       case 'station-only':
         return dispatch({ type: 'note', text: t('note.station-only', { what: cmd.fkey }), error: false });
     }
-  }, [guardCtx, dispatch]);
+  }, [guardCtx, dispatch, api, confirmer]);
 
   // gale-key (api.md 270063f): a y dialog belongs to the WebSocket that opened it, and the core
   // drops it when that connection closes. The link leaving 'up' (down, or reconnecting) closes an
@@ -313,10 +334,10 @@ export function App({ transport, initial }: { transport: Transport; initial?: Pa
       // any key taken ends the settle, so q, an F-key or Esc then a letter work at once.
       questionClosedAt.current = null;
       e.preventDefault();
+      if (cmd.kind === 'fkey') return onFKey(cmd.fkey, true);
       if (s.note && cmd.kind !== 'scale') rawDispatch({ type: 'clearNote' });
       switch (cmd.kind) {
         case 'scale': return rawDispatch({ type: 'scale', by: cmd.by });
-        case 'fkey': return onFKey(cmd.fkey);
         case 'block': return;
         case 'blur': return (e.target as HTMLElement).blur();
         case 'close': {
@@ -387,6 +408,7 @@ export function App({ transport, initial }: { transport: Transport; initial?: Pa
           <div className={css.coreDownBand} data-testid="coredown-band" role="alert" {...tt('band.core-down')} />
         )}
         <TitleBar />
+        <PowerLine power={power} health={state.screen === 'HEALTH'} />
         {state.training && <div className={css.trainingBand} data-testid="training-band" {...tt('band.training')} />}
         {noData && !state.setup && (
           <button type="button" className={css.noDataBand} data-testid="nodata-band" disabled={confirm !== null}

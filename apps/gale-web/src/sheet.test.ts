@@ -71,7 +71,7 @@ describe('the sheets', () => {
   it('the screens read their label, help, keys and rail from the sheet', () => {
     expect(screenDef('MSG-INBOX').label).toBe(SHEETS.classic.text['screen-MSG-INBOX']);
     expect(SCREENS.filter((s) => s.rail).map((s) => s.id)).toEqual(layoutOf('rail'));
-    expect(fkeyBar('operate').map((f) => f.fkey)).toEqual(['F1', 'F2', 'F3', 'F5', 'F8', 'F10', 'F12']);
+    expect(fkeyBar('operate').map((f) => f.fkey)).toEqual(['F1', 'F2', 'F3', 'F5', 'F8', 'F10', 'F11', 'F12']);
     expect(fkeyBar('station').find((f) => f.fkey === 'F8')?.label).toBe('Back to operate');
   });
   it("the stub's ?profile= and ?lang= name the stub core's screen-profile row, beside the stub's own head", () => {
@@ -302,6 +302,8 @@ describe('classic is today (Task 4.2)', () => {
     };
     // And GUIDE's Ask keys (#167): Enter back to the box, N a new conversation (the profiles hold the same key paths).
     const ADDED_GUIDE = {
+      auxfog: { help: 'Read AUXFOG 1.1 on this station.', key: 'a', label: 'AUXFOG 1.1' },
+      nifog: { help: 'Read NIFOG 2.02 on this station.', key: 'f', label: 'NIFOG 2.02' },
       'ask-next': { help: 'Go to the box to ask the next question.', key: 'Enter', label: 'Ask more' },
       'new-conversation': { help: 'Start a new conversation: forget the answers so far and ask a fresh question.', key: 'N', label: 'New conversation' },
     };

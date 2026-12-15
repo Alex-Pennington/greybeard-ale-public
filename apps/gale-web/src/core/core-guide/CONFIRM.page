@@ -1,0 +1,17 @@
+PAGE CONFIRM
+TITLE Answer a confirmation question
+KIND topic
+SCREENS CONFIRM
+HELP y yes  Esc no
+KEY y Confirms the action on the screen.
+KEY Esc Cancels the action.
+SEE HELP MSG-SENDING
+BEGIN_TEXT
+Read the question. Check the details before you answer. If the panel
+asks you to type text, copy it exactly with the keyboard. Press Enter
+to check the text. Then read the question again.
+
+The default answer is No. At the yes or no question, Enter means No.
+To answer Yes, press y once on the keyboard. A click on Yes shows a
+reminder. A paste or a key that you hold down cannot answer Yes.
+END

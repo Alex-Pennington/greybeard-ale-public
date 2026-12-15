@@ -1,0 +1,47 @@
+--- modem/src/m110d/appd_rx.h	2026-12-14 13:29:41.657723142 +0000
++++ modemB/src/m110d/appd_rx.h	2026-12-14 13:33:30.250520419 +0000
+@@ -1267,7 +1267,7 @@
+     void track_probes(int U, int K, const std::vector<cplx>& probe, const std::vector<cplx>& probe_b,
+                       std::vector<ProbeRec>& recs, const WidField& w, int frames_per_block) const {
+         const bool wid10_long = w.waveform == 10 && w.interleaver == 3;
+-        const bool hold_freq_on_fade = (w.waveform >= 1 && w.waveform <= 4) || wid10_long;
++        const bool hold_freq_on_fade = true;  // VARIANT B
+         ProbeRec p0;
+         p0.pos = data_start_sym_;
+         const double Tf = (double)(U + K);  // symbols between probe centres
+@@ -1296,7 +1296,7 @@
+             }
+             return best < initial + 0.05 || best < probe_q_track(K) ? 0.0 : residual;
+         };
+-        if (w.waveform == 1) {
++        if (true) {  // VARIANT B
+             constexpr int fade_probes = 32;
+             fr = initial_frequency(4);
+             if (fr == 0 && frames_per_block >= fade_probes)
+@@ -1310,7 +1310,7 @@
+         // WID 1's 40 ms probe spacing makes rapid loop updates follow path
+         // rotation in a fade instead of the residual carrier. Keep a slower loop.
+         // WID 10 Long also needs the slower loop to hold lock over sustained fading.
+-        const bool slow_frequency_loop = w.waveform == 1 || wid10_long;
++        const bool slow_frequency_loop = true;  // VARIANT B
+         const double kFrA = slow_frequency_loop ? 0.15 : 0.5;
+         const double kFrB = slow_frequency_loop ? 0.01 : 0.15;
+         double tau = 0, dtau = 0;
+@@ -1687,7 +1687,7 @@
+         // WIDs 1–4 place probes 40–53 ms apart. At the Poor test SNR a
+         // short fade can suppress several consecutive fits inside valid data.
+         // Keep the original cutoff position once low fits persist for 200 ms.
+-        const int low_fits = wp.wid >= 1 && wp.wid <= 4
++        const int low_fits = true  // VARIANT B
+             ? (int)std::ceil(0.2 * kSymbolRate / (wp.U + K)) : 2;
+         int first_low = 0;
+         for (int j = 1; j < M; ++j) {
+@@ -1701,7 +1701,7 @@
+                 break;
+             }
+         }
+-        if (wp.wid == 1) {
++        if (true) {  // VARIANT B
+             // Resume on the existing symbol grid when two ultra-short blocks'
+             // worth of consecutive probes support it beyond a candidate cutoff.
+             const int resume_fits = 2 * interleaver_params(1, 0)->frames;

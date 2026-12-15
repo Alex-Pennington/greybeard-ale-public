@@ -1,0 +1,30 @@
+PAGE NET
+TITLE Nets and check-ins
+KIND screen
+SCREENS NET
+HELP a open by hand  s schedule  i check in  o check out  x close net
+KEY s Shows the schedule.
+KEY a Opens a box for the net details.
+KEY i Opens a check-in for the selected open net.
+KEY j Selects the next station.
+KEY k Selects the previous station.
+KEY o Asks you to check out the selected station.
+KEY c Requests a call-up for missing stations.
+KEY C Requests a call-up for the full roster.
+KEY x Asks you to close the net.
+KEY g Reads the current list again.
+SEE GW-SCHEDULE DUTY CONFIRM
+BEGIN_TEXT
+Press s to use the schedule. Select a slot with Up or Down.
+Press Enter to review the net. To open a net by hand instead,
+press a in the net list. Enter the name. Separate stations in
+the roster with commas. Press Ctrl+Enter.
+
+Use Up and Down to select an open net. Press i. Enter the
+station and its traffic count. Press Ctrl+Enter to review the
+check-in. Use j and k to select a station for check-out.
+
+A call-up needs a service. Check the question before you send.
+Both call-ups go to all stations. The lower-case c asks only
+the missing stations to check in.
+END

@@ -22,7 +22,8 @@ the two-station walk, e2e-roundtrip/payload-air.spec.ts's T3 test, Gangleri to H
      full sha256 and byte count, and its reception in that waveform and mode, once the controller's report is in (a live
      row reads report "none" until then): the content check is every byte against the bytes sent. The receive path decodes live (ROADMAP §3); its rx_log lines for a far station's burst (decoded,
      then the re-encode check's verdict, docs/rx-events.md) are not this step's check, and neither the modem's
-     quality nor a recording decoded later stands for it. A failure stops the direction there. Each key goes into the dummy load its station's DUMMY
+     quality nor a recording decoded later stands for it. A FAIL stops the direction. After LINK QUALITY the walk resumes at the next mode.
+     Each key goes into the dummy load its station's DUMMY
      LOAD step confirmed, as every send of choice 6 does. No key-room wait (Alex, 2026-12-07: "during dev there is no
      key limit on dummy loads").
   4. Whatever happened: both kiosks brought home, and a message of this walk's still waiting to go on the sender (one
@@ -37,10 +38,13 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+import mode_table  # noqa: E402
 
 import link_quality as lq  # noqa: E402
 
@@ -128,12 +132,13 @@ def walk_rows_left(io):
 
 
 AIR_WAIT = "its core holds the {mode} decode of the bytes sent"   # payload-air.ts sendInMode: the far decode's wait
+ROW_NONE = re.compile(r'last seen \{\s*"row"\s*:\s*"none"\s*\}')
 NOT_RUN = "not run: an earlier mode failed"
 
 
 def air_miss(result, watch):
     """The LINK QUALITY line when the walk's one failed mode is the wait for the far decode and the stations' records
-    show the sender keyed and the far decoder delivered fewer bursts than the modes sent (tools/link_quality.py), else
+    show the sender keyed and the far decoder missed or corrupted the payload (tools/link_quality.py), else
     None. A failed content check, a refusal, a y question that did not name the mode and every other step fail."""
     steps = [x for x in result.get("steps") or [] if isinstance(x, dict)]
     bad = [x for x in steps if not x.get("ok") and x.get("error") != NOT_RUN]
@@ -144,8 +149,9 @@ def air_miss(result, watch):
         return None
     sent = sum(1 for x in steps if x.get("ok")) + 1
     dec = re.search(re.escape(AIR_WAIT.format(mode=mode)) + r", DEC-([0-9a-f]{12}):", err)
-    return watch.judge(f"{mode}: the far station's core never held the decode", expected=sent,
-                       payload=dec.group(1) if dec else None)
+    return watch.judge(f"{mode}: the far station's core never held the decode", expected=sent, kind="payload",
+                       payload=dec.group(1) if dec else None, mode=mode,
+                       row_missing=bool(ROW_NONE.search(err)))
 
 
 def report(result, code, log, sender, receiver, out, watch=None):
@@ -156,9 +162,17 @@ def report(result, code, log, sender, receiver, out, watch=None):
         return 1
     miss = air_miss(result, watch) if code == 1 else None
     for s in result.get("steps") or []:
+        detail = getattr(watch, "payload_detail", None)
+        if detail and not miss and not s.get("ok") and s.get("error") != NOT_RUN:
+            s = dict(s, error=ROW_NONE.sub(detail, s["error"]))
         words = f"{s.get('name')}{': ' + s['note'] if s.get('note') else ''}{': ' + s['error'] if s.get('error') else ''}"
+        if s.get("mode") and s.get("error") != NOT_RUN:
+            mode_table.record(mode_table.payload(s["mode"]), sender, s.get("ok"), s.get("error") or words,
+                              miss if not s.get("ok") else None,
+                              silent=getattr(watch, "silent_proof", None) if code == 1 and not s.get("ok") else None)
         if miss and not s.get("ok"):
-            out(miss if s.get("error") != NOT_RUN else f"not run: {s.get('name')}: {NOT_RUN}")
+            if s.get("error") != NOT_RUN:
+                out(miss)
             continue
         out(f"{'PASS' if s.get('ok') else 'FAIL'} {words}")
     if miss:
@@ -177,6 +191,8 @@ def direction(sender, receiver, ios, spec, out, cancel=None, home=None, watch=No
     cancel = cancel or standing_leg.cancel_test_rows
     tx = ios[sender]
     if not standing_leg.wait_idle(ios, (sender, receiver), f"both stations idle before {sender} keys", out):
+        if sender == PAIR[1]:
+            defer_idle(out)
         return 1
     prior = set(walk_rows_left(tx))
     rc = 0
@@ -196,7 +212,51 @@ def direction(sender, receiver, ios, spec, out, cancel=None, home=None, watch=No
             out(f"FAIL {sender}: its queue could not be read for this walk's messages: {type(e).__name__}: {e}")
             mine, rc = [], 1
         rc = cancel(tx, mine, "this walk's message left waiting to go:", out) or rc
+    # The reverse walk already waits after the forward one.
+    if rc and sender == PAIR[1] and not settle(ios, out):
+        defer_idle(out)
     return rc
+
+
+def pending_idle():
+    return Path(REPO) / "local" / "payload-modes-leg" / "pending-idle"
+
+
+def defer_idle(out):
+    marker = pending_idle()
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
+    except OSError as exc:
+        out(f"payload cleanup: could not save pending idle wait: {type(exc).__name__}")
+
+
+def settle(ios, out):
+    """A resumed walk waits for idle before sending. T2 also needs the controller answering after the last FAIL."""
+    import agent_walk as aw
+    import standing_leg
+    try:
+        if standing_leg.wait_idle(ios, PAIR, "both stations idle after failed payload walk", out):
+            return all(aw.run_check(ios[st], "core", "")[0] == "pass" for st in PAIR)
+    except (aw.DriverError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        out(f"payload cleanup: could not confirm idle: {type(exc).__name__}")
+    return False
+
+
+def finish_cleanup(out):
+    """Before the next payload prekey, finish an interrupted idle wait without touching either kiosk."""
+    marker = pending_idle()
+    if not marker.exists():
+        return
+    import agent_walk as aw
+    with tempfile.TemporaryDirectory() as logs:
+        ios = {st: aw.StationIO(st, logs, ctl=False) for st in PAIR}
+        try:
+            if settle(ios, lambda line: out(aw.mask(line))):
+                marker.unlink(missing_ok=True)
+        finally:
+            for io in ios.values():
+                io.close()
 
 
 def run(ios, reports, spec, out=print, cancel=None, home=None, watch=None, selected=DEFAULT_MODES):
@@ -223,8 +283,25 @@ def run(ios, reports, spec, out=print, cancel=None, home=None, watch=None, selec
                 misses.append(line)
             out(line)
 
-        result = direction(sender, receiver, ios, lambda s, r: spec(s, r, service, selected),
-                           emit, cancel, home, watch)
+        remaining = selected
+
+        def walk(s, r):
+            nonlocal remaining
+            response = spec(s, r, service, remaining)
+            # The browser stops at the first unsuccessful mode. Only resume after
+            # report confirms LINK QUALITY and direction finishes cleanup.
+            steps = (response[0] or {}).get("steps") or []
+            for index, step in enumerate(steps):
+                if not step.get("ok"):
+                    remaining = remaining[index + 1:]
+                    break
+            return response
+
+        while True:
+            misses.clear()
+            result = direction(sender, receiver, ios, walk, emit, cancel, home, watch)
+            if result or not misses or not remaining:
+                break
         if len(selected) == 1:
             verdict = "FAIL" if result else "LINK QUALITY (#190)" if misses else "PASS"
             out(f"Payload {selected[0]} {sender} to {receiver}: {verdict}")
@@ -246,6 +323,7 @@ def main(argv=None):
     ap.add_argument("where", nargs="?", choices=("step0",), help="on a station: its Step 0 service, one JSON line")
     ap.add_argument("--bare-from", default=fresh_station.DEFAULT_BARE)
     ap.add_argument("--modes", help="comma-separated payload modes in send order")
+    ap.add_argument("--matrix-start", type=int)
     a = ap.parse_args(argv)
     selected = tuple(a.modes.split(",")) if a.modes is not None else DEFAULT_MODES
     if a.where == "step0":
@@ -281,6 +359,8 @@ def main(argv=None):
 
         def spec(sender, receiver, service, modes):
             rundir = os.path.join(base, f"{sender}-to-{receiver}")
+            if len(modes) < len(selected):
+                rundir += f"-from-{len(selected) - len(modes) + 1}"
             os.makedirs(rundir, exist_ok=True)
             for st in (sender, receiver):
                 aw.kiosk_home(ios[st], out=lambda s: None)
@@ -295,7 +375,10 @@ def main(argv=None):
             return res, code, log
 
         out(f"== payload modes on the air: {PAIR[0]} to {PAIR[1]}, then back, in the Step 0 service, into the dummy loads")
-        rc = run(ios, reports, spec, out=out, home=lambda io: aw.kiosk_home(io, out=lambda s: None), watch=lq.Watch,
+        def watch(sender, receiver):
+            return lq.Watch(sender, receiver, matrix_start=a.matrix_start if len(selected) == 1 else None)
+
+        rc = run(ios, reports, spec, out=out, home=lambda io: aw.kiosk_home(io, out=lambda s: None), watch=watch,
                  selected=selected)
     except Refused as e:
         out(f"refused: {e}")
@@ -311,4 +394,8 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import leg_stop
+    leg_stop.install()
+    import agent_walk
+    with mode_table.recording(agent_walk.mask):
+        sys.exit(main())

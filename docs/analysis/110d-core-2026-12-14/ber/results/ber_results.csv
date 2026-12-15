@@ -1,0 +1,306 @@
+WID,interleaver,constraint_length,channel,SNR_dB,offset_dB,bursts,signal_hours,bits,errors,missing_bits,BER_decoded,BER_folded,sync_failures,early_ends,requirement,verdict
+0,l,7,awgn,-7.0,-1,12,12.0,3240000,0,0,0,0,0,0,1e-05,MEETS
+0,l,7,awgn,-8.0,-2,12,12.0,3240000,0,0,0,0,0,0,1e-05,MEETS
+0,l,7,awgn,-6.0,0,12,12.0,3240000,0,0,0,0,0,0,1e-05,MEETS
+0,l,7,awgn,-5.0,1,4,4.0,1080000,0,0,0,0,0,0,1e-05,MEETS
+0,l,7,awgn,-4.0,2,1,1.0,270000,0,0,0,0,0,0,1e-05,INDICATIVE (within limit; under 1e6 bits)
+0,l,7,awgn,-3.0,3,1,1.0,270000,0,0,0,0,0,0,1e-05,INDICATIVE (within limit; under 1e6 bits)
+1,l,7,awgn,-1.0,2,1,1.0,540000,0,0,0,0,0,0,1e-05,INDICATIVE (within limit; under 1e6 bits)
+1,l,7,awgn,0.0,3,1,1.0,540000,0,0,0,0,0,0,1e-05,INDICATIVE (within limit; under 1e6 bits)
+1,l,7,awgn,-2.0,1,1,1.0,540000,0,0,0,0,0,0,1e-05,INDICATIVE (within limit; under 1e6 bits)
+1,l,7,awgn,-4.0,-1,1,1.0,540000,0,0,0,0,0,0,1e-05,INDICATIVE (within limit; under 1e6 bits)
+1,l,7,awgn,-3.0,0,2,2.0,1080000,0,0,0,0,0,0,1e-05,MEETS
+1,l,7,awgn,-5.0,-2,1,1.0,540000,0,0,0,0,0,0,1e-05,INDICATIVE (within limit; under 1e6 bits)
+2,l,7,awgn,2.0,2,1,1.0,1080000,0,0,0,0,0,0,1e-05,MEETS
+2,l,7,awgn,1.0,1,1,1.0,1080000,0,0,0,0,0,0,1e-05,MEETS
+2,l,7,awgn,0.0,0,1,1.0,1080000,0,0,0,0,0,0,1e-05,MEETS
+2,l,7,awgn,-1.0,-1,1,1.0,1080000,0,0,0,0,0,0,1e-05,MEETS
+2,l,7,awgn,3.0,3,1,1.0,1080000,0,0,0,0,0,0,1e-05,MEETS
+2,l,7,awgn,-2.0,-2,1,1.0,1080000,3,0,2.78e-06,2.78e-06,0,0,1e-05,MEETS
+3,l,7,awgn,1.0,-2,1,1.0,2160000,0,0,0,0,0,0,1e-05,MEETS
+3,l,7,awgn,5.0,2,1,1.0,2160000,0,0,0,0,0,0,1e-05,MEETS
+3,l,7,awgn,2.0,-1,1,1.0,2160000,0,0,0,0,0,0,1e-05,MEETS
+3,l,7,awgn,3.0,0,1,1.0,2160000,0,0,0,0,0,0,1e-05,MEETS
+3,l,7,awgn,4.0,1,1,1.0,2160000,0,0,0,0,0,0,1e-05,MEETS
+3,l,7,awgn,6.0,3,1,1.0,2160000,0,0,0,0,0,0,1e-05,MEETS
+4,l,7,awgn,5.0,0,1,1.0,4320000,0,0,0,0,0,0,1e-05,MEETS
+4,l,7,awgn,3.0,-2,1,1.0,4320000,2,0,4.63e-07,4.63e-07,0,0,1e-05,MEETS
+4,l,7,awgn,4.0,-1,1,1.0,4320000,0,0,0,0,0,0,1e-05,MEETS
+4,l,7,awgn,8.0,3,1,1.0,4320000,0,0,0,0,0,0,1e-05,MEETS
+4,l,7,awgn,7.0,2,1,1.0,4320000,0,0,0,0,0,0,1e-05,MEETS
+4,l,7,awgn,6.0,1,1,1.0,4320000,0,0,0,0,0,0,1e-05,MEETS
+5,l,7,awgn,4.0,-2,1,1.0,5760000,0,0,0,0,0,0,1e-05,MEETS
+5,l,7,awgn,6.0,0,1,1.0,5760000,0,0,0,0,0,0,1e-05,MEETS
+5,l,7,awgn,7.0,1,1,1.0,5760000,0,0,0,0,0,0,1e-05,MEETS
+5,l,7,awgn,5.0,-1,1,1.0,5760000,0,0,0,0,0,0,1e-05,MEETS
+5,l,7,awgn,8.0,2,1,1.0,5760000,0,0,0,0,0,0,1e-05,MEETS
+5,l,7,awgn,9.0,3,1,1.0,5760000,0,0,0,0,0,0,1e-05,MEETS
+6,l,7,awgn,9.0,0,1,1.0,11520000,0,0,0,0,0,0,1e-05,MEETS
+6,l,7,awgn,7.0,-2,1,1.0,11520000,18,0,1.56e-06,1.56e-06,0,0,1e-05,MEETS
+6,l,7,awgn,10.0,1,1,1.0,11520000,0,0,0,0,0,0,1e-05,MEETS
+6,l,7,awgn,8.0,-1,1,1.0,11520000,0,0,0,0,0,0,1e-05,MEETS
+6,l,7,awgn,11.0,2,1,1.0,11520000,0,0,0,0,0,0,1e-05,MEETS
+6,l,7,awgn,12.0,3,1,1.0,11520000,0,0,0,0,0,0,1e-05,MEETS
+7,l,7,awgn,11.0,-2,1,1.0,17280000,31,0,1.79e-06,1.79e-06,0,0,1e-05,MEETS
+7,l,7,awgn,12.0,-1,1,1.0,17280000,0,0,0,0,0,0,1e-05,MEETS
+7,l,7,awgn,13.0,0,1,1.0,17280000,0,0,0,0,0,0,1e-05,MEETS
+7,l,7,awgn,16.0,3,1,1.0,17280000,0,0,0,0,0,0,1e-05,MEETS
+7,l,7,awgn,15.0,2,1,1.0,17280000,0,0,0,0,0,0,1e-05,MEETS
+7,l,7,awgn,14.0,1,1,1.0,17280000,0,0,0,0,0,0,1e-05,MEETS
+8,l,7,awgn,14.0,-2,1,1.0,23040000,7,0,3.04e-07,3.04e-07,0,0,1e-05,MEETS
+8,l,7,awgn,17.0,1,1,1.0,23040000,0,0,0,0,0,0,1e-05,MEETS
+8,l,7,awgn,15.0,-1,1,1.0,23040000,0,0,0,0,0,0,1e-05,MEETS
+8,l,7,awgn,16.0,0,1,1.0,23040000,0,0,0,0,0,0,1e-05,MEETS
+8,l,7,awgn,18.0,2,1,1.0,23040000,0,0,0,0,0,0,1e-05,MEETS
+8,l,7,awgn,19.0,3,1,1.0,23040000,0,0,0,0,0,0,1e-05,MEETS
+9,l,7,awgn,17.0,-2,1,1.0,28800000,0,0,0,0,0,0,1e-05,MEETS
+9,l,7,awgn,18.0,-1,1,1.0,28800000,0,0,0,0,0,0,1e-05,MEETS
+9,l,7,awgn,19.0,0,1,1.0,28800000,0,0,0,0,0,0,1e-05,MEETS
+9,l,7,awgn,22.0,3,1,1.0,28800000,0,0,0,0,0,0,1e-05,MEETS
+9,l,7,awgn,20.0,1,1,1.0,28800000,0,0,0,0,0,0,1e-05,MEETS
+9,l,7,awgn,21.0,2,1,1.0,28800000,0,0,0,0,0,0,1e-05,MEETS
+10,l,7,awgn,19.0,-2,1,1.0,34560000,35,0,1.01e-06,1.01e-06,0,0,1e-05,MEETS
+10,l,7,awgn,20.0,-1,1,1.0,34560000,7,0,2.03e-07,2.03e-07,0,0,1e-05,MEETS
+10,l,7,awgn,21.0,0,1,1.0,34560000,0,0,0,0,0,0,1e-05,MEETS
+10,l,7,awgn,22.0,1,1,1.0,34560000,0,0,0,0,0,0,1e-05,MEETS
+10,l,7,awgn,24.0,3,1,1.0,34560000,0,0,0,0,0,0,1e-05,MEETS
+10,l,7,awgn,23.0,2,1,1.0,34560000,0,0,0,0,0,0,1e-05,MEETS
+11,l,7,awgn,24.0,0,1,1.0,43200000,0,0,0,0,0,0,1e-05,MEETS
+11,l,7,awgn,23.0,-1,1,1.0,43200000,0,0,0,0,0,0,1e-05,MEETS
+11,l,7,awgn,22.0,-2,1,1.0,43200000,0,0,0,0,0,0,1e-05,MEETS
+11,l,7,awgn,26.0,2,1,1.0,43200000,0,0,0,0,0,0,1e-05,MEETS
+11,l,7,awgn,27.0,3,1,1.0,43200000,0,0,0,0,0,0,1e-05,MEETS
+11,l,7,awgn,25.0,1,1,1.0,43200000,0,0,0,0,0,0,1e-05,MEETS
+12,l,7,awgn,29.0,-1,1,1.0,57600000,0,0,0,0,0,0,1e-05,MEETS
+12,l,7,awgn,28.0,-2,1,1.0,57600000,0,0,0,0,0,0,1e-05,MEETS
+12,l,7,awgn,30.0,0,1,1.0,57600000,0,0,0,0,0,0,1e-05,MEETS
+12,l,7,awgn,31.0,1,1,1.0,57600000,0,0,0,0,0,0,1e-05,MEETS
+12,l,7,awgn,32.0,2,1,1.0,57600000,0,0,0,0,0,0,1e-05,MEETS
+12,l,7,awgn,33.0,3,1,1.0,57600000,0,0,0,0,0,0,1e-05,MEETS
+13,l,7,awgn,4.0,-2,1,1.0,8640000,92,0,1.06e-05,1.06e-05,0,0,1e-05,FAILS
+13,l,7,awgn,5.0,-1,1,1.0,8640000,3,0,3.47e-07,3.47e-07,0,0,1e-05,MEETS
+13,l,7,awgn,6.0,0,1,1.0,8640000,0,0,0,0,0,0,1e-05,MEETS
+13,l,7,awgn,8.0,2,1,1.0,8640000,0,0,0,0,0,0,1e-05,MEETS
+13,l,7,awgn,7.0,1,1,1.0,8640000,0,0,0,0,0,0,1e-05,MEETS
+13,l,7,awgn,9.0,3,1,1.0,8640000,0,0,0,0,0,0,1e-05,MEETS
+0,l,7,poor,-1.0,0,5,5.0,1350000,0,0,0,0,0,0,1e-05,"INDICATIVE (within limit; five 1 h bursts, not one continuous 5 h run)"
+0,l,7,poor,2.0,3,1,1.0,270000,0,0,0,0,0,0,1e-05,INDICATIVE (within limit; under 1e6 bits)
+0,l,7,poor,-2.0,-1,1,1.0,270000,0,0,0,0,0,0,1e-05,INDICATIVE (within limit; under 1e6 bits)
+0,l,7,poor,-3.0,-2,1,1.0,270000,0,0,0,0,0,0,1e-05,INDICATIVE (within limit; under 1e6 bits)
+0,l,7,poor,1.0,2,1,1.0,270000,0,0,0,0,0,0,1e-05,INDICATIVE (within limit; under 1e6 bits)
+0,l,7,poor,0.0,1,1,1.0,270000,0,0,0,0,0,0,1e-05,INDICATIVE (within limit; under 1e6 bits)
+0,l,7,poor,-7.0,-6,1,1.0,270000,1334,137520,1.01e-02,5.14e-01,0,1,1e-05,FAILS
+0,l,7,poor,-6.0,-5,1,1.0,270000,504,0,1.87e-03,1.87e-03,0,0,1e-05,FAILS
+0,l,7,poor,-4.0,-3,1,1.0,270000,8,0,2.96e-05,2.96e-05,0,0,1e-05,FAILS
+0,l,7,poor,-5.0,-4,1,1.0,270000,22,0,8.15e-05,8.15e-05,0,0,1e-05,FAILS
+1,l,7,poor,3.0,0,5,5.0,2700000,0,0,0,0,0,0,1e-05,"INDICATIVE (within limit; five 1 h bursts, not one continuous 5 h run)"
+1,l,7,poor,2.0,-1,3,3.0,1620000,0,0,0,0,0,0,1e-05,INDICATIVE (within limit; run shorter than the standard's)
+1,l,7,poor,1.0,-2,3,3.0,1620000,81718,864,5.05e-02,5.10e-02,0,1,1e-05,FAILS
+1,l,7,poor,6.0,3,1,1.0,540000,0,0,0,0,0,0,1e-05,INDICATIVE (within limit; under 1e6 bits)
+1,l,7,poor,5.0,2,1,1.0,540000,0,0,0,0,0,0,1e-05,INDICATIVE (within limit; under 1e6 bits)
+1,l,7,poor,4.0,1,1,1.0,540000,0,0,0,0,0,0,1e-05,INDICATIVE (within limit; under 1e6 bits)
+2,l,7,poor,5.0,0,5,5.0,5400000,2140,5215680,1.16e-02,9.66e-01,0,5,1e-05,FAILS
+2,l,7,poor,8.0,3,1,1.0,1080000,1532,1067712,1.25e-01,9.90e-01,0,1,1e-05,FAILS
+2,l,7,poor,15.0,10,1,1.0,1080000,7684,1015488,1.19e-01,9.47e-01,0,1,1e-05,FAILS
+3,l,7,poor,7.0,0,5,5.0,10800000,360399,9673600,3.20e-01,9.29e-01,0,5,1e-05,FAILS
+3,l,7,poor,10.0,3,1,1.0,2160000,29223,2078080,3.57e-01,9.76e-01,0,1,1e-05,FAILS
+3,l,7,poor,17.0,10,1,1.0,2160000,181698,460160,1.07e-01,2.97e-01,0,1,1e-05,FAILS
+4,l,7,poor,10.0,0,5,5.0,21600000,1336590,17364736,3.16e-01,8.66e-01,0,5,1e-05,FAILS
+4,l,7,poor,13.0,3,1,1.0,4320000,62548,3992320,1.91e-01,9.39e-01,0,1,1e-05,FAILS
+4,l,7,poor,20.0,10,1,1.0,4320000,183740,3754752,3.25e-01,9.12e-01,0,1,1e-05,FAILS
+5,l,7,poor,11.0,0,5,5.0,28800000,1155550,25138176,3.16e-01,9.13e-01,0,5,1e-05,FAILS
+5,l,7,poor,14.0,3,1,1.0,5760000,1160171,2761728,3.87e-01,6.81e-01,0,1,1e-05,FAILS
+5,l,7,poor,21.0,10,1,1.0,5760000,1570912,0,2.73e-01,2.73e-01,0,0,1e-05,FAILS
+6,l,7,poor,14.0,0,2,2.0,23040000,2160670,13676544,2.31e-01,6.87e-01,0,2,1e-05,FAILS
+6,l,7,poor,17.0,3,1,1.0,11520000,3618355,1591296,3.64e-01,4.52e-01,0,1,1e-05,FAILS
+6,l,7,poor,24.0,10,1,1.0,11520000,4861050,1591296,4.90e-01,5.60e-01,0,1,1e-05,FAILS
+7,l,7,poor,19.0,0,2,2.0,34560000,10979742,10450944,4.55e-01,6.20e-01,0,2,1e-05,FAILS
+7,l,7,poor,22.0,3,1,1.0,17280000,2949991,11049984,4.74e-01,8.10e-01,0,1,1e-05,FAILS
+7,l,7,poor,29.0,10,1,1.0,17280000,6138800,4672512,4.87e-01,6.26e-01,0,1,1e-05,FAILS
+8,l,7,poor,23.0,0,2,2.0,46080000,13294469,0,2.89e-01,2.89e-01,0,0,1e-05,FAILS
+8,l,7,poor,26.0,3,1,1.0,23040000,7939317,0,3.45e-01,3.45e-01,0,0,1e-05,FAILS
+8,l,7,poor,33.0,10,1,1.0,23040000,7690791,675840,3.44e-01,3.63e-01,0,1,1e-05,FAILS
+9,l,7,poor,27.0,0,2,2.0,57600000,15422218,9016320,3.17e-01,4.24e-01,0,1,1e-05,FAILS
+9,l,7,poor,30.0,3,1,1.0,28800000,10640758,0,3.69e-01,3.69e-01,0,0,1e-05,FAILS
+9,l,7,poor,37.0,10,1,1.0,28800000,9778371,0,3.40e-01,3.40e-01,0,0,1e-05,FAILS
+10,l,7,poor,31.0,0,5,5.0,172800000,1080,0,6.25e-06,6.25e-06,0,0,1e-05,"INDICATIVE (within limit; five 1 h bursts, not one continuous 5 h run)"
+10,l,7,poor,34.0,3,1,1.0,34560000,17,0,4.92e-07,4.92e-07,0,0,1e-05,INDICATIVE (within limit; run shorter than the standard's)
+10,l,7,poor,30.0,-1,3,3.0,103680000,1081,0,1.04e-05,1.04e-05,0,0,1e-05,FAILS
+10,l,7,poor,29.0,-2,3,3.0,103680000,1930,0,1.86e-05,1.86e-05,0,0,1e-05,FAILS
+10,l,7,poor,33.0,2,1,1.0,34560000,23,0,6.66e-07,6.66e-07,0,0,1e-05,INDICATIVE (within limit; run shorter than the standard's)
+10,l,7,poor,32.0,1,1,1.0,34560000,105,0,3.04e-06,3.04e-06,0,0,1e-05,INDICATIVE (within limit; run shorter than the standard's)
+13,l,7,poor,11.0,0,2,2.0,17280000,1751231,12026880,3.33e-01,7.97e-01,0,2,1e-05,FAILS
+13,l,7,poor,14.0,3,1,1.0,8640000,1410369,5672448,4.75e-01,8.20e-01,0,1,1e-05,FAILS
+13,l,7,poor,21.0,10,1,1.0,8640000,3378622,0,3.91e-01,3.91e-01,0,0,1e-05,FAILS
+2,l,7,static-wid2,50,,1,0.167,180000,0,0,,0,0,0,<1e-05,MEETS (opportunity 1)
+2,l,7,static-wid2,50,,1,0.167,180000,0,0,,0,0,0,<1e-05,MEETS (opportunity 2)
+2,l,7,static-wid2,50,,1,0.167,180000,0,0,,0,0,0,<1e-05,MEETS (opportunity 3)
+10,l,7,static-wid10,50,,1,0.167,5760000,0,0,,0,0,0,<1e-05,MEETS (opportunity 1)
+10,l,7,static-wid10,50,,1,0.167,5760000,0,0,,0,0,0,<1e-05,MEETS (opportunity 2)
+10,l,7,static-wid10,50,,1,0.167,5760000,0,0,,0,0,0,<1e-05,MEETS (opportunity 3)
+12,l,7,static-wid12,50,,1,0.167,9600000,0,0,,0,0,0,<1e-05,MEETS (opportunity 1)
+12,l,7,static-wid12,50,,1,0.167,9600000,0,0,,0,0,0,<1e-05,MEETS (opportunity 2)
+12,l,7,static-wid12,50,,1,0.167,9600000,0,0,,0,0,0,<1e-05,MEETS (opportunity 3)
+10,l,7,poor+--foff-75,30,,10,1.67,57600000,547,0,,,0,0,hold sync >= 5 min,MEETS
+10,l,7,poor+--foff75,30,,10,1.67,57600000,504,0,,,0,0,hold sync >= 5 min,MEETS
+10,l,7,awgn+--sweep75:3.5:-75,24,,1,1.0,34560000,17281574,0,,5.00e-01,0,0,1e-05,FAILS
+10,l,7,awgn+--sweep75:3.5:-75,24,,1,1.0,34560000,17251798,55296,,5.01e-01,0,1,1e-05,FAILS
+10,l,7,awgn+--sweep75:3.5:0,24,,1,1.0,34560000,17278731,0,,5.00e-01,0,0,1e-05,FAILS
+10,l,7,awgn+--sweep75:3.5:0,24,,1,1.0,34560000,0,34560000,,1.00e+00,1,0,1e-05,FAILS
+10,l,7,awgn+--sweep75:3.5:37.5,24,,1,1.0,34560000,17286759,0,,5.00e-01,0,0,1e-05,FAILS
+10,l,7,awgn+--sweep75:3.5:37.5,24,,1,1.0,34560000,17278744,0,,5.00e-01,0,0,1e-05,FAILS
+0,s,7,awgn,-6.0,0,3,0.25,67488,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+0,s,7,awgn,-3.0,3,3,0.25,67488,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+0,m,7,awgn,-6.0,0,3,0.25,67488,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+0,m,7,awgn,-3.0,3,3,0.25,67488,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+1,us,7,awgn,-3.0,0,3,0.25,135000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+1,us,7,awgn,0.0,3,3,0.25,135000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+1,s,7,awgn,-3.0,0,3,0.25,135000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+1,s,7,awgn,0.0,3,3,0.25,135000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+1,m,7,awgn,-3.0,0,3,0.25,135000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+1,m,7,awgn,0.0,3,3,0.25,135000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+2,us,7,awgn,0.0,0,3,0.25,270000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+2,us,7,awgn,3.0,3,3,0.25,270000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+2,s,7,awgn,0.0,0,3,0.25,270000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+2,s,7,awgn,3.0,3,3,0.25,270000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+2,m,7,awgn,0.0,0,3,0.25,270000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+2,m,7,awgn,3.0,3,3,0.25,270000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+3,us,7,awgn,3.0,0,3,0.25,540000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+3,us,7,awgn,6.0,3,3,0.25,540000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+3,s,7,awgn,3.0,0,3,0.25,540000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+3,s,7,awgn,6.0,3,3,0.25,540000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+3,m,7,awgn,3.0,0,3,0.25,540000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+3,m,7,awgn,6.0,3,3,0.25,540000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+4,us,7,awgn,5.0,0,3,0.25,1080000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+4,us,7,awgn,8.0,3,3,0.25,1080000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+4,s,7,awgn,5.0,0,3,0.25,1080000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+4,s,7,awgn,8.0,3,3,0.25,1080000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+4,m,7,awgn,5.0,0,3,0.25,1080000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+4,m,7,awgn,8.0,3,3,0.25,1080000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+5,us,7,awgn,6.0,0,3,0.25,1440000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+5,us,7,awgn,9.0,3,3,0.25,1440000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+5,s,7,awgn,6.0,0,3,0.25,1440000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+5,s,7,awgn,9.0,3,3,0.25,1440000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+5,m,7,awgn,6.0,0,3,0.25,1440000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+5,m,7,awgn,9.0,3,3,0.25,1440000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+6,us,7,awgn,9.0,0,3,0.25,2880000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+6,us,7,awgn,12.0,3,3,0.25,2880000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+6,s,7,awgn,9.0,0,3,0.25,2880000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+6,s,7,awgn,12.0,3,3,0.25,2880000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+6,m,7,awgn,9.0,0,3,0.25,2880000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+6,m,7,awgn,12.0,3,3,0.25,2880000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+7,us,7,awgn,13.0,0,3,0.25,4320000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+7,us,7,awgn,16.0,3,3,0.25,4320000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+7,s,7,awgn,13.0,0,3,0.25,4320000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+7,s,7,awgn,16.0,3,3,0.25,4320000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+7,m,7,awgn,13.0,0,3,0.25,4320000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+7,m,7,awgn,16.0,3,3,0.25,4320000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+8,us,7,awgn,16.0,0,3,0.25,5760000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+8,us,7,awgn,19.0,3,3,0.25,5760000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+8,s,7,awgn,16.0,0,3,0.25,5760000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+8,s,7,awgn,19.0,3,3,0.25,5760000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+8,m,7,awgn,16.0,0,3,0.25,5760000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+8,m,7,awgn,19.0,3,3,0.25,5760000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+9,us,7,awgn,19.0,0,3,0.25,7200000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+9,us,7,awgn,22.0,3,3,0.25,7200000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+9,s,7,awgn,19.0,0,3,0.25,7200000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+9,s,7,awgn,22.0,3,3,0.25,7200000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+9,m,7,awgn,19.0,0,3,0.25,7200000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+9,m,7,awgn,22.0,3,3,0.25,7200000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+10,us,7,awgn,21.0,0,3,0.25,8640000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+10,us,7,awgn,24.0,3,3,0.25,8640000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+10,s,7,awgn,21.0,0,3,0.25,8640000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+10,s,7,awgn,24.0,3,3,0.25,8640000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+10,m,7,awgn,21.0,0,3,0.25,8640000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+10,m,7,awgn,24.0,3,3,0.25,8640000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+11,us,7,awgn,24.0,0,3,0.25,10800000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+11,us,7,awgn,27.0,3,3,0.25,10800000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+11,s,7,awgn,24.0,0,3,0.25,10800000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+11,s,7,awgn,27.0,3,3,0.25,10800000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+11,m,7,awgn,24.0,0,3,0.25,10800000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+11,m,7,awgn,27.0,3,3,0.25,10800000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+12,us,7,awgn,30.0,0,3,0.25,14400000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+12,us,7,awgn,33.0,3,3,0.25,14400000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+12,s,7,awgn,30.0,0,3,0.25,14400000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+12,s,7,awgn,33.0,3,3,0.25,14400000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+12,m,7,awgn,30.0,0,3,0.25,14400000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+12,m,7,awgn,33.0,3,3,0.25,14400000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+13,us,7,awgn,6.0,0,3,0.25,2160000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+13,us,7,awgn,9.0,3,3,0.25,2160000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+13,s,7,awgn,6.0,0,3,0.25,2160000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+13,s,7,awgn,9.0,3,3,0.25,2160000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+13,m,7,awgn,6.0,0,3,0.25,2160000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+13,m,7,awgn,9.0,3,3,0.25,2160000,0,0,0,0,0,0,1e-05,INDICATIVE: within limit
+0,l,7,awgn,-14,-8,1,0.167,45000,0,45000,nan,1.00e+00,1,0,1e-05,INDICATIVE (10 min burst; above limit)
+0,l,7,awgn,-12,-6,1,0.167,45000,112,0,2.49e-03,2.49e-03,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+0,l,7,awgn,-11,-5,1,0.167,45000,0,0,0,0,0,0,1e-05,INDICATIVE (10 min burst; within limit)
+0,l,7,awgn,-10,-4,1,0.167,45000,0,0,0,0,0,0,1e-05,INDICATIVE (10 min burst; within limit)
+0,l,7,awgn,-9,-3,1,0.167,45000,0,0,0,0,0,0,1e-05,INDICATIVE (10 min burst; within limit)
+1,l,7,awgn,-11,-8,1,0.167,90000,0,90000,nan,1.00e+00,1,0,1e-05,INDICATIVE (10 min burst; above limit)
+1,l,7,awgn,-9,-6,1,0.167,90000,0,90000,nan,1.00e+00,1,0,1e-05,INDICATIVE (10 min burst; above limit)
+1,l,7,awgn,-8,-5,1,0.167,90000,1038,0,1.15e-02,1.15e-02,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+1,l,7,awgn,-7,-4,1,0.167,90000,58,0,6.44e-04,6.44e-04,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+1,l,7,awgn,-6,-3,1,0.167,90000,0,0,0,0,0,0,1e-05,INDICATIVE (10 min burst; within limit)
+2,l,7,awgn,-8,-8,1,0.167,180000,22725,115488,3.52e-01,7.68e-01,0,1,1e-05,INDICATIVE (10 min burst; above limit)
+2,l,7,awgn,-6,-6,1,0.167,180000,9865,0,5.48e-02,5.48e-02,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+2,l,7,awgn,-5,-5,1,0.167,180000,1589,0,8.83e-03,8.83e-03,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+2,l,7,awgn,-4,-4,1,0.167,180000,134,0,7.44e-04,7.44e-04,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+2,l,7,awgn,-3,-3,1,0.167,180000,8,0,4.44e-05,4.44e-05,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+3,l,7,awgn,-5,-8,1,0.167,360000,35048,0,9.74e-02,9.74e-02,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+3,l,7,awgn,-3,-6,1,0.167,360000,510,0,1.42e-03,1.42e-03,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+3,l,7,awgn,-2,-5,1,0.167,360000,38,0,1.06e-04,1.06e-04,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+3,l,7,awgn,-1,-4,1,0.167,360000,13,0,3.61e-05,3.61e-05,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+3,l,7,awgn,0,-3,1,0.167,360000,0,0,0,0,0,0,1e-05,INDICATIVE (10 min burst; within limit)
+4,l,7,awgn,-3,-8,1,0.167,720000,249902,0,3.47e-01,3.47e-01,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+4,l,7,awgn,-1,-6,1,0.167,720000,31256,0,4.34e-02,4.34e-02,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+4,l,7,awgn,0,-5,1,0.167,720000,3050,0,4.24e-03,4.24e-03,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+4,l,7,awgn,1,-4,1,0.167,720000,68,0,9.44e-05,9.44e-05,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+4,l,7,awgn,2,-3,1,0.167,720000,6,0,8.33e-06,8.33e-06,0,0,1e-05,INDICATIVE (10 min burst; within limit)
+5,l,7,awgn,-2,-8,1,0.167,960000,350814,0,3.65e-01,3.65e-01,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+5,l,7,awgn,0,-6,1,0.167,960000,42199,0,4.40e-02,4.40e-02,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+5,l,7,awgn,1,-5,1,0.167,960000,3435,0,3.58e-03,3.58e-03,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+5,l,7,awgn,2,-4,1,0.167,960000,152,0,1.58e-04,1.58e-04,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+5,l,7,awgn,3,-3,1,0.167,960000,10,0,1.04e-05,1.04e-05,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+6,l,7,awgn,1,-8,1,0.167,1920000,711631,0,3.71e-01,3.71e-01,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+6,l,7,awgn,3,-6,1,0.167,1920000,90066,0,4.69e-02,4.69e-02,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+6,l,7,awgn,4,-5,1,0.167,1920000,9110,0,4.74e-03,4.74e-03,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+6,l,7,awgn,5,-4,1,0.167,1920000,333,0,1.73e-04,1.73e-04,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+6,l,7,awgn,6,-3,1,0.167,1920000,15,0,7.81e-06,7.81e-06,0,0,1e-05,INDICATIVE (10 min burst; within limit)
+7,l,7,awgn,5,-8,1,0.167,2880000,911765,0,3.17e-01,3.17e-01,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+7,l,7,awgn,7,-6,1,0.167,2880000,127859,0,4.44e-02,4.44e-02,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+7,l,7,awgn,8,-5,1,0.167,2880000,18014,0,6.25e-03,6.25e-03,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+7,l,7,awgn,9,-4,1,0.167,2880000,1817,0,6.31e-04,6.31e-04,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+7,l,7,awgn,10,-3,1,0.167,2880000,132,0,4.58e-05,4.58e-05,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+8,l,7,awgn,8,-8,1,0.167,3840000,915236,0,2.38e-01,2.38e-01,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+8,l,7,awgn,10,-6,1,0.167,3840000,58035,0,1.51e-02,1.51e-02,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+8,l,7,awgn,11,-5,1,0.167,3840000,5401,0,1.41e-03,1.41e-03,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+8,l,7,awgn,12,-4,1,0.167,3840000,493,0,1.28e-04,1.28e-04,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+8,l,7,awgn,13,-3,1,0.167,3840000,31,0,8.07e-06,8.07e-06,0,0,1e-05,INDICATIVE (10 min burst; within limit)
+9,l,7,awgn,11,-8,1,0.167,4800000,858475,0,1.79e-01,1.79e-01,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+9,l,7,awgn,13,-6,1,0.167,4800000,39165,0,8.16e-03,8.16e-03,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+9,l,7,awgn,14,-5,1,0.167,4800000,3898,0,8.12e-04,8.12e-04,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+9,l,7,awgn,15,-4,1,0.167,4800000,217,0,4.52e-05,4.52e-05,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+9,l,7,awgn,16,-3,1,0.167,4800000,0,0,0,0,0,0,1e-05,INDICATIVE (10 min burst; within limit)
+10,l,7,awgn,13,-8,1,0.167,5760000,1384013,0,2.40e-01,2.40e-01,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+10,l,7,awgn,15,-6,1,0.167,5760000,141182,0,2.45e-02,2.45e-02,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+10,l,7,awgn,16,-5,1,0.167,5760000,18864,0,3.28e-03,3.28e-03,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+10,l,7,awgn,17,-4,1,0.167,5760000,1634,0,2.84e-04,2.84e-04,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+10,l,7,awgn,18,-3,1,0.167,5760000,135,0,2.34e-05,2.34e-05,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+11,l,7,awgn,16,-8,1,0.167,7200000,1900470,0,2.64e-01,2.64e-01,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+11,l,7,awgn,18,-6,1,0.167,7200000,103895,0,1.44e-02,1.44e-02,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+11,l,7,awgn,19,-5,1,0.167,7200000,8132,0,1.13e-03,1.13e-03,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+11,l,7,awgn,20,-4,1,0.167,7200000,485,0,6.74e-05,6.74e-05,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+11,l,7,awgn,21,-3,1,0.167,7200000,21,0,2.92e-06,2.92e-06,0,0,1e-05,INDICATIVE (10 min burst; within limit)
+12,l,7,awgn,22,-8,1,0.167,9600000,1415277,0,1.47e-01,1.47e-01,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+12,l,7,awgn,24,-6,1,0.167,9600000,41342,0,4.31e-03,4.31e-03,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+12,l,7,awgn,25,-5,1,0.167,9600000,3367,0,3.51e-04,3.51e-04,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+12,l,7,awgn,26,-4,1,0.167,9600000,256,0,2.67e-05,2.67e-05,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+12,l,7,awgn,27,-3,1,0.167,9600000,17,0,1.77e-06,1.77e-06,0,0,1e-05,INDICATIVE (10 min burst; within limit)
+13,l,7,awgn,-2,-8,1,0.167,1440000,595919,0,4.14e-01,4.14e-01,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+13,l,7,awgn,0,-6,1,0.167,1440000,202255,0,1.40e-01,1.40e-01,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+13,l,7,awgn,1,-5,1,0.167,1440000,46401,0,3.22e-02,3.22e-02,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+13,l,7,awgn,2,-4,1,0.167,1440000,5594,0,3.88e-03,3.88e-03,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+13,l,7,awgn,3,-3,1,0.167,1440000,420,0,2.92e-04,2.92e-04,0,0,1e-05,INDICATIVE (10 min burst; above limit)
+0,l,7,poor (one continuous 5 h burst),-1.0,0,1,5.0,1350000,0,0,,0,0,0,1e-05,MEETS
+1,l,7,poor (one continuous 5 h burst),3.0,0,1,5.0,2700000,0,0,,0,0,0,1e-05,MEETS
+10,l,7,poor (one continuous 5 h burst),31.0,0,1,5.0,172800000,723,0,,4.18e-06,0,0,1e-05,MEETS

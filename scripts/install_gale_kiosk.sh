@@ -11,6 +11,9 @@
 #   scripts/install_gale_kiosk.sh HOST [--vt N] [options]
 #   scripts/install_gale_kiosk.sh HOST --dry-run [--vt N]
 #   scripts/install_gale_kiosk.sh HOST --uninstall
+#   scripts/install_gale_kiosk.sh --image-root DIR --url http://127.0.0.1:PORT/
+#     Stage the standalone tty1 kiosk in a fresh factory tree. The builder supplies
+#     the user and packages, and the profile preset enables gale-kiosk.service.
 #   scripts/install_gale_kiosk.sh --help
 #
 # It installs the kiosk only. The message core must already be installed and running with
@@ -128,6 +131,61 @@
 set -euo pipefail
 
 usage() { sed -n '3,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
+# Factory images mask the gettys. There is no station, web root, walk or
+# fallback login to manage. Keep the launcher's PAM session and stop contract.
+if [ "${1:-}" = --image-root ]; then
+  if [[ $# != 4 || $3 != --url || ! $4 =~ ^http://127\.0\.0\.1:([1-9][0-9]{0,4})/$ ]]; then
+    echo "expected --image-root DIR --url http://127.0.0.1:PORT/" >&2; exit 2
+  fi
+  port=${BASH_REMATCH[1]}
+  root=$(realpath -- "$2")
+  [[ $root != / && -d $root && $port -le 65535 ]] || { echo "invalid image root or port" >&2; exit 2; }
+  src=$(dirname "$0")/../apps/gale-web/kiosk
+  dest=$root/opt/gale/kiosk
+  install -D -m755 "$src/gale-kiosk-launch" "$dest/gale-kiosk-launch"
+  install -D -m644 "$src/gale-kiosk.pam" "$root/etc/pam.d/gale-kiosk"
+  install -m644 "$src/wait.css" "$dest/"
+  sed -e "s/127.0.0.1:4101/127.0.0.1:$port/g" -e 's/message core/host/g;s/the core/the host/g;s/gale-web: //g' \
+    "$src/wait.html" > "$dest/wait.html"
+  sed -e "s/127.0.0.1:4101/127.0.0.1:$port/g" -e '/^  loadState();/d; /^  setInterval(loadState,/d' \
+    "$src/wait.js" > "$dest/wait.js"
+  mkdir -p "$root/etc/chromium/policies/managed" "$root/usr/lib/systemd/system"
+  sed "s/127.0.0.1:4101/127.0.0.1:$port/g" "$src/gale-kiosk-policy.json" \
+    > "$root/etc/chromium/policies/managed/gale-kiosk.json"
+  cat > "$root/usr/lib/systemd/system/gale-kiosk.service" <<EOF
+[Unit]
+Description=Appliance kiosk on tty1
+Wants=dbus.socket systemd-logind.service
+After=dbus.socket systemd-logind.service systemd-user-sessions.service
+
+[Service]
+User=gale-kiosk
+PAMName=gale-kiosk
+StateDirectory=gale-kiosk
+StateDirectoryMode=0700
+Environment=LANG=C.UTF-8 HOME=/var/lib/gale-kiosk GALE_KIOSK_STATE=/var/lib/gale-kiosk
+Environment=GALE_KIOSK_URL=$4 GALE_KIOSK_PORT=$port GALE_KIOSK_STOP_S=5
+ExecStart=/opt/gale/kiosk/gale-kiosk-launch
+KillMode=mixed
+TimeoutStopSec=25
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  exit 0
+fi
+
 HOST= VT=1 DIST= DRY= UNINSTALL= ROOT= NO_SYSTEMCTL= LOCAL=
 KUSER=gale-kiosk PORT_WANT=4101 KPKGS='cage chromium libpam-systemd'
 while [ $# -gt 0 ]; do

@@ -1,0 +1,25 @@
+PAGE FKEYS
+TITLE Function keys
+KIND topic
+SCREENS FKEYS
+HELP F8 change layer  Shift+F1 keys and states
+KEY F1 Opens the guide.
+KEY F2 Opens a new message.
+KEY F3 Opens the In Box.
+KEY F4 Opens Pending in Station setup.
+KEY F5 Opens the Out Box.
+KEY F6 Opens Search in Station setup.
+KEY F7 Opens Activity in Station setup.
+KEY F8 Changes between Operate and Station setup.
+KEY F9 Opens routing rules in Station setup.
+KEY F10 Goes to the start screen.
+KEY F11 Turns on radio silence or asks you to confirm that you want it off.
+KEY F12 Changes the colour theme.
+SEE HELP GUIDE EMCON
+BEGIN_TEXT
+Read the function keys for the current layer on the key bar.
+If a key is only in Station setup, press F8 from Operate first.
+
+At first start you can use F1 and F12. While you answer a
+confirmation question, the function keys have no effect.
+END

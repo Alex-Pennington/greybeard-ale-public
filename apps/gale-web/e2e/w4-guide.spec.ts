@@ -86,3 +86,20 @@ test('Station layer: E edits a page, Ctrl+Enter asks, a keyboard y writes it; R 
   await page.keyboard.press('R');
   await expectEntry(page.getByTestId('help-line'), 'guide-acts.reset-built-in', { want: 'MAIN' });
 });
+
+test('F1 opens both field guides from this station and returns to the same page', async ({ page }) => {
+  await openStub(page);
+  await page.keyboard.press('F1');
+  await expect(shown(page)).toHaveAttribute('data-page', 'MAIN');
+  for (const [key, file] of [['f', 'NIFOG-2.02-2025-01.pdf'], ['a', 'AUXFOG-1.1.pdf']]) {
+    const url = new URL('/references/' + file, page.url()).href;
+    const response = page.waitForResponse(url);
+    await page.keyboard.press(key);
+    await expect(page.getByTestId('guide-document')).toHaveAttribute('src', '/references/' + file);
+    const pdf = await response;
+    expect(pdf.status()).toBe(200);
+    expect(pdf.headers()['content-type']).toBe('application/pdf');
+    await page.keyboard.press('Escape');
+    await expect(shown(page)).toHaveAttribute('data-page', 'MAIN');
+  }
+});

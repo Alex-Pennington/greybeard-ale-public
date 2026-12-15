@@ -2,7 +2,7 @@
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "$id": "greybeard-ale/templates/station-characterization/profile.schema.json",
  "title": "Station profile for the step 0 characterization",
- "description": "One tester station's known facts. Every value is \"unknown\" until it is known; nothing is assumed. The instance lives outside the repo, in the private stations dir (tools/station_char.py). An enum field's value is a label and may be printed; a free-text field's value (call, cpu, memory, disk, os, port, make, model, antenna, wording version, ssh host) is never printed by the tool.",
+ "description": "One tester station's known facts. Every value is \"unknown\" until it is known; nothing is assumed. The instance lives outside the repo, in the private stations dir (tools/station_char.py). An enum field's value is a label and may be printed; a free-text field's value (call, cpu, memory, disk, os, port, device, make, model, antenna, wording version, ssh host) is never printed by the tool.",
  "type": "object",
  "additionalProperties": false,
  "required": ["schema_version", "label", "call", "approval", "grant", "pc", "time", "sound_card", "cat", "ptt",
@@ -36,20 +36,24 @@
   "sound_card": {"type": "object", "additionalProperties": false, "required": ["kind", "receive_stream"], "properties": {
    "kind": {"enum": ["unknown", "none", "scu-17", "usb-other", "built-in", "radio-head", "other"]},
    "receive_stream": {"enum": ["unknown", "none", "rtp-send", "draws-rtp", "arecord"],
-                      "description": "How the receive audio reaches gale-rx: tools/rtp_send.py, a radio head's draws-rtp, or arecord on the card."}}},
+                      "description": "How the receive audio reaches gale-rx: tools/rtp_send.py, a radio head's draws-rtp, or arecord on the card."},
+   "device": {"type": "string",
+              "description": "The ALSA device the station plays its transmit audio on (aplay -D). Optional: an instance made before it holds none. Private."}}},
   "cat": {"type": "object", "additionalProperties": false, "required": ["interface", "port"], "properties": {
    "interface": {"enum": ["unknown", "none", "scu-17", "radio-usb", "usb-serial", "radio-head", "other"]},
    "port": {"type": "string", "description": "The CAT port's stable name. Private."}}},
   "ptt": {"type": "object", "additionalProperties": false, "required": ["method"], "properties": {
-   "method": {"enum": ["unknown", "none", "rts", "dtr", "cat", "vox", "radio-head", "other"]}}},
+   "method": {"enum": ["unknown", "none", "rts", "dtr", "cat", "vox", "radio-head", "other"]},
+   "port": {"type": "string",
+            "description": "The PTT port's /dev/serial/by-id/ path, beside cat.port. Optional: an instance made before it holds none. Private."}}},
   "radio": {"type": "object", "additionalProperties": false, "required": ["make", "model", "family", "data_file"],
    "properties": {
    "make": {"type": "string"},
    "model": {"type": "string"},
-   "family": {"enum": ["unknown", "none", "yaesu-5byte", "icom-civ", "kenwood-ascii", "yaesu-ascii", "other"],
+   "family": {"enum": ["unknown", "none", "yaesu-5byte", "icom-civ", "kenwood-ascii", "yaesu-ascii", "icom-pcr", "other"],
               "description": "The tools/radio_drivers.py protocol family."},
    "data_file": {"enum": ["unknown", "none", "ft817.json", "ft857d.json", "ft897d.json", "ft991a.json",
-                          "ic7300.json", "ts590sg.json"],
+                          "ic7300.json", "ic746pro.json", "pcr2500.json", "ts590sg.json"],
                  "description": "The radio's data file in plans/radios, or none when the repo has none for it."}}},
   "receiver": {"type": "object", "additionalProperties": false, "required": ["kind"], "properties": {
    "kind": {"enum": ["unknown", "none", "rsp2", "rtl-sdr", "other"],
@@ -65,6 +69,15 @@
   "access": {"type": "object", "additionalProperties": false, "required": ["ssh_host"],
    "description": "How saga reaches the station. Optional: an instance made before it holds none.", "properties": {
    "ssh_host": {"type": "string", "pattern": "^(unknown|[a-z][a-z0-9-]{1,62})$",
-                "description": "The station's Host alias in saga's own ssh config (record --ssh), never an address. Private."}}}
+                "description": "The station's Host alias in saga's own ssh config (record --ssh), never an address. Private."}}},
+  "scan": {"type": "object", "additionalProperties": false,
+   "description": "The long-running scanner's opt-in extra scan set (tools/tester_scan.py): scan groups of a .qrg added to the radio's plan as another service's channels. Optional: an instance made before it holds none, and any field may be absent. Every one unknown or none: no extra set. Never in a committed plan.", "properties": {
+   "extra_qrg_file": {"type": "string", "pattern": "^(unknown|none|/[A-Za-z0-9._/+-]{1,250})$",
+                      "description": "The .qrg on saga the extra scan groups are read from, an absolute path outside git. Private."},
+   "extra_qrg_groups": {"type": "string",
+                        "pattern": "^(unknown|none|[A-Za-z][A-Za-z0-9 ._()-]{0,39}(, ?[A-Za-z][A-Za-z0-9 ._()-]{0,39})*)$",
+                        "description": "The scan group labels to add, as the .qrg's SCANGROUP lines name them, comma-separated. Private."},
+   "extra_qrg_service": {"type": "string", "pattern": "^(unknown|none|[a-z][a-z0-9-]{0,15})$",
+                         "description": "The service whose channels the extra scan groups are, on their chan lines (tools/merge_plan.py's service names); never the scan plan's own service."}}}
  }
 }

@@ -64,7 +64,7 @@
 import type { AleCallPrepare, Api } from '../core/api';
 import type { CoreReply, LinkState } from '../core/types';
 import { burstRoute, isControllerRoute, sendRoute } from './gate';
-import { sentFor, storeWords } from './store';
+import { sentFor, storeMoved, storeWords } from './store';
 import { autoServices, isAuto, modeOfWords, sendService, serviceName, serviceRefusal, standingLine, stationServices, type ServiceSpec } from '../core/services';
 import { namesIn, otherLines, otherNames, privateOthers } from './other-names';
 import { withWrite, withYes } from '../core/yes';
@@ -258,7 +258,7 @@ export class Confirmer {
     return this.actRunning;
   }
 
-  async ask(spec: ConfirmSpec): Promise<void> {
+  async ask(spec: ConfirmSpec, emconKey?: { training: boolean }): Promise<void> {
     const refused = spec.refused ?? t('confirm.not-done');
     if (this.busy) {
       this.d.say(t('confirm.refused', { refused, why: oneAtATime() }), true);
@@ -273,7 +273,8 @@ export class Confirmer {
     const where = this.d.where();
     const flight = ++this.flight;
     this.inflight = true;
-    const stale = () => flight !== this.flight || this.d.where() !== where;
+    // EMCON applies to the whole station, even if the operator moves to another screen.
+    const stale = () => flight !== this.flight || (!emconKey && this.d.where() !== where);
     // Second review should-fix 2: the connection this question was probed on. A reconnect (a core
     // restart) before the write refuses it: the core it would write to was never probed.
     const conn0 = this.conn;
@@ -305,6 +306,18 @@ export class Confirmer {
         return;
       }
       const training = st.training === true;
+      // The frame bypasses confirmation only to enter EMCON. Keep the store check and
+      // stamp the change, without opening a yes window for any send.
+      if (emconKey && spec.act) {
+        if (training !== emconKey.training) {
+          this.d.say(storeMoved(emconKey.training), true);
+          return;
+        }
+        if (st.emcon) return;
+        const done = await sentFor(training, spec.act);
+        this.d.say(done.text, done.error);
+        return;
+      }
       if (spec.gate === 'traffic') {
         const g = trafficRoute(spec, st);
         if (!g.ok) {

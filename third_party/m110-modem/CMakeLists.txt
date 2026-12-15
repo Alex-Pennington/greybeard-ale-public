@@ -14,6 +14,14 @@
 cmake_minimum_required(VERSION 3.16)
 project(m110a_modem CXX)
 
+option(M110_SERIAL_TESTS "Run each modem sweep and interop test with one worker" OFF)
+set(_m75_jobs 3)
+set(_interop_jobs 4)
+if(M110_SERIAL_TESTS)
+  set(_m75_jobs 1)
+  set(_interop_jobs 1)
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -358,7 +366,7 @@ if(M110A_HAVE_SCIPY)
   # starting "DE AAM402", noise in 3 kHz; each listed seed must decode exact (success=1,
   # eom=1, mode named, bytes equal) and no decode may succeed with wrong bytes.
   set(_m75 ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/test/m75/m75_sweep.py
-           --tool $<TARGET_FILE:modem_tx_wav> --chansim $<TARGET_FILE:hfchansim> --jobs 3)
+           --tool $<TARGET_FILE:modem_tx_wav> --chansim $<TARGET_FILE:hfchansim> --jobs ${_m75_jobs})
   set(_m75_cases
     # AWGN through ModemRX: exact at -8 dB (the knee is -9 to -10 dB)
     "m75_awgn|--wav-rx $<TARGET_FILE:m75_wav_rx> --modes 75S,75L --snr=-8 --seeds 1,2,3,4 --require 75S:-8:4 --require 75L:-8:4"
@@ -383,7 +391,7 @@ if(M110A_HAVE_SCIPY)
   # "DE AAM402", 2 seeds each; every case 0 bit errors (max_ber 1e-4 over 2880 bits) and no
   # decode may succeed with wrong bits
   set(_m75ber ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/test/m75/ber_sweep.py
-              --ber $<TARGET_FILE:m75_ber> --jobs 3 --seeds 1:2)
+              --ber $<TARGET_FILE:m75_ber> --jobs ${_m75_jobs} --seeds 1:2)
   add_test(NAME m75_4415_awgn COMMAND ${_m75ber}
            --case "75L-9|--mode 75L --bytes 180 --snr -9" --case "75S-9|--mode 75S --bytes 180 --snr -9"
            --require "75L-9:max_ber=1e-4" --require "75S-9:max_ber=1e-4")
@@ -438,7 +446,7 @@ endif()
 if(Python3_Interpreter_FOUND)
   add_test(NAME appd_interop_quick
            COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/test/110d/interop.py
-                   --tx $<TARGET_FILE:m110d_tx> --rx $<TARGET_FILE:m110d_rx> --subset quick --jobs 4
+                   --tx $<TARGET_FILE:m110d_tx> --rx $<TARGET_FILE:m110d_rx> --subset quick --jobs ${_interop_jobs}
                    --work ${CMAKE_BINARY_DIR}/appd_interop_work)
   set_tests_properties(appd_interop_quick PROPERTIES LABELS "fast;tx;rx;110d" TIMEOUT 300)
 endif()

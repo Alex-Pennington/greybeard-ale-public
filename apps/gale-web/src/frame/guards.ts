@@ -2,7 +2,7 @@
 
 import { inLayer, screenDef, screenForFKey, type Layer } from '../screens';
 import type { LinkState } from '../core/types';
-import { t } from '../sheet';
+import { keysOf, t } from '../sheet';
 
 export interface GuardCtx {
   /** A question is open or being asked. */
@@ -35,6 +35,7 @@ export function actionRefusal(c: GuardCtx, changes: boolean | undefined): string
 
 export type FKeyCmd =
   | { kind: 'none' }
+  | { kind: 'emcon' }
   | { kind: 'theme' }
   | { kind: 'guide' }
   | { kind: 'layer' }
@@ -48,6 +49,7 @@ export function fkeyCommand(fkey: string, c: GuardCtx): FKeyCmd {
   if (fkey === 'F12') return { kind: 'theme' };
   // W4: F1 opens the guide from the first-start screen too.
   if (c.setup) return fkey === 'F1' && c.screen === 'first-run' ? { kind: 'guide' } : { kind: 'none' };
+  if (fkey === keysOf('fkeys').emcon.key) return { kind: 'emcon' };
   if (fkey === 'F1') return { kind: 'guide' };
   if (fkey === 'F8') return { kind: 'layer' };
   if (fkey === 'F10') return { kind: 'main' };

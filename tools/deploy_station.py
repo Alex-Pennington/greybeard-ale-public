@@ -88,6 +88,37 @@ class MapError(Exception):
 
 # ---- the map --------------------------------------------------------------------------------
 
+CONFIG = "station_private/config.json"
+
+
+def setting(config, key):
+    if not isinstance(config, dict) or not isinstance(config.get(key), str) or not config[key]:
+        raise MapError(f"{CONFIG} needs {key}")
+    return config[key]
+
+
+def station_config(repo):
+    try:
+        return json.loads(read_bytes(os.path.join(repo, CONFIG)))
+    except (OSError, ValueError) as ex:
+        raise MapError(f"cannot load {CONFIG}: {ex}") from ex
+
+
+def render(text, config):
+    """Only named station fields are substituted. Leave shell and systemd syntax alone."""
+    return re.sub(r"{{([a-z_]+)}}", lambda match: setting(config, match[1]), text)
+
+
+def load_map(path, config=None):
+    """Resolve before parsing, hashing or sending the map to a standalone helper."""
+    text = read_bytes(path).decode()
+    if "{{" not in text:
+        return text
+    if config is None:
+        config = station_config(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    return render(text, config)
+
+
 def expand(path, home):
     if path == "~" or path.startswith("~/"):
         return os.path.join(home, path[2:]) if path != "~" else home
@@ -101,6 +132,8 @@ def parse_map(text, home, name="map"):
     (int or None), line. A run entry's running path is the checkout path itself; so is a build or
     tree entry's whose running path is "=" (it runs in place, from the checkout's build output).
     """
+    if "{{" in text:
+        raise MapError(f"{name}: unresolved map, load it with {CONFIG}")
     station, repos, entries, seen, makes, retired, units, present = None, {}, [], {}, [], [], [], []
     clears = []
     keys = []
@@ -788,7 +821,15 @@ class Checkout:
         obj = self.tree().get(src)
         if obj is None:
             return None
-        return git(self.path, "cat-file", "blob", obj, binary=True)
+        data = git(self.path, "cat-file", "blob", obj, binary=True)
+        # Deploy and verify must hash exactly the bytes installed. During --fresh the
+        # target commit (including its config) may only exist in the incoming bundle.
+        if src.startswith("deploy/units/") and data and b"{{" in data:
+            config = self.blob(CONFIG)
+            if not config:
+                raise MapError(f"{src} needs {CONFIG} at {self.head}")
+            return render(data.decode(), json.loads(config)).encode()
+        return data
 
     def blob_sha256(self, src):
         b = self.blob(src)
@@ -1187,7 +1228,7 @@ def fetch_runtime(pin, cache, out, url=None, dry=False):
         return None
     os.makedirs(cache, exist_ok=True)
     part = f"{path}.part-{os.getpid()}"
-    with urllib.request.urlopen(url or pin["url"], timeout=300) as r, open(part, "wb") as fh:
+    with urllib.request.urlopen(url or pin["url"], timeout=60) as r, open(part, "wb") as fh:
         shutil.copyfileobj(r, fh)
     have = sha256_file(part)
     if have != pin["sha256"]:
@@ -1262,6 +1303,7 @@ def plan(m, checkouts):
     want_sha (the checkout's sha256 or None for local), owner, group, mode, and a problem
     string when the checkout cannot supply the file."""
     rows = []
+    copies = {e["run"] for e in m["entries"] if e["kind"] == "copy"}
     for e in m["entries"]:
         co = checkouts.get(e["repo"]) if e["repo"] else None
         base = {"kind": e["kind"], "repo": e["repo"], "owner": e["owner"], "group": e["group"],
@@ -1298,6 +1340,8 @@ def plan(m, checkouts):
                                  problem=f"no build output directory at {sdir}", tree_root=e["run"]))
                 continue
             for rel in walk_files(sdir):
+                if os.path.join(e["run"], rel) in copies:  # in-place tree with a separately mapped file
+                    continue
                 rows.append(dict(base, run=os.path.join(e["run"], rel), src=os.path.join(e["src"], rel),
                                  source_path=os.path.join(sdir, rel),
                                  want=sha256_file(os.path.join(sdir, rel)), problem=None,
@@ -1805,7 +1849,10 @@ def make_cmds(mk, checkouts):
     if mk["recipe"] == "npm":
         return [(nice + ["npm", "ci", "--no-audit", "--no-fund"], src), (nice + ["npm", "run", "build"], src)]
     jobs = os.environ.get("GALE_DEPLOY_JOBS", "2")
-    return [(nice + ["cmake", "-S", src, "-B", outdir, "-DCMAKE_BUILD_TYPE=Release"], src),
+    flags = ["-DCMAKE_BUILD_TYPE=Release"]
+    if mk["repo"] == "greybeard-ale" and mk["args"][0] == ".":
+        flags.append("-DGALE_RTLSDR=OFF")
+    return [(nice + ["cmake", "-S", src, "-B", outdir, *flags], src),
             (nice + ["cmake", "--build", outdir, "-j", jobs, "--target", *mk["args"][2:]], src)]
 
 
@@ -2107,6 +2154,11 @@ def deploy(m, map_text, map_name, manifest_path, checkouts, dry, out, payloads=N
     for r in rows:
         if r["kind"] not in ("copy", "build") or r["run"] == r["source_path"]:
             continue
+        # A copy inside a replaced tree must travel with the swap.
+        root = next((d for d in trees if r["run"].startswith(d + "/")), None)
+        if root and r["kind"] == "copy":
+            trees[root].append(r)
+            continue
         have = sha256_file(r["run"])
         st = file_stat(r["run"])
         if have == r["want"] and st == (r["owner"], r["group"], r["mode"]):
@@ -2126,7 +2178,7 @@ def deploy(m, map_text, map_name, manifest_path, checkouts, dry, out, payloads=N
         current = set(walk_files(root)) if os.path.isdir(root) else set()
         wanted = {os.path.relpath(r["run"], root) for r in trows}
         same = current == wanted and all(
-            sha256_file(r["run"]) == r["want"] and file_stat(r["run"]) == (e["owner"], e["group"], e["mode"])
+            sha256_file(r["run"]) == r["want"] and file_stat(r["run"]) == (r["owner"], r["group"], r["mode"])
             for r in trows)
         if same:
             continue
@@ -2135,12 +2187,14 @@ def deploy(m, map_text, map_name, manifest_path, checkouts, dry, out, payloads=N
             continue
         new = f"{root}.deploy-new-{stamp}"
         for r in trows:
+            data = (checkouts[r["repo"]].blob(r["src"]) if r["kind"] == "copy"
+                    else read_bytes(r["source_path"]))
             install_bytes(os.path.join(new, os.path.relpath(r["run"], root)),
-                          read_bytes(r["source_path"]), e["owner"], e["group"], e["mode"], None)
+                          data, r["owner"], r["group"], r["mode"], None)
         sudo = ["sudo", "-n"] if needs_sudo(new, e["owner"], e["group"]) or not os.access(os.path.dirname(root), os.W_OK) else []
         dmode = f"{e['mode'] | ((e['mode'] & 0o444) >> 2):o}"  # directories searchable where readable
         run_cmd(sudo + ["find", new, "-type", "d", "-exec", "chmod", dmode, "{}", "+"])
-        run_cmd(sudo + ["chown", "-R", f"{e['owner']}:{e['group']}", new])
+        run_cmd(sudo + ["find", new, "-type", "d", "-exec", "chown", f"{e['owner']}:{e['group']}", "{}", "+"])
         if os.path.isdir(root):
             run_cmd(sudo + ["mv", "-T", root, f"{root}.bak-deploy-{stamp}"])
         run_cmd(sudo + ["mv", "-T", new, root])
@@ -2164,6 +2218,13 @@ def deploy(m, map_text, map_name, manifest_path, checkouts, dry, out, payloads=N
                 continue
             cmd = ["systemctl", "--user"] if scope == "user" else ["sudo", "-n", "systemctl"]
             run_cmd(cmd + ["daemon-reload"], env=user_env() if scope == "user" else None)
+
+    # After --fresh installs the station tables, even if no mapped file changed.
+    if any(pr["run"] == "pi:/etc/draws-station/channels" for pr in m["present"]):
+        if not dry:
+            script = os.path.join(checkouts[DEPLOYED_COMMIT_REPO].path, "tools/channels.py")
+            run_cmd([sys.executable, "-I", script, "draws-install"])
+        print(("WOULD REFRESH" if dry else "REFRESHED") + " the unit's authorised channel list", file=out)
 
     # files systemd-tmpfiles makes from: made now, not at the next boot
     tmpfiles = sorted(c for c in changed if c.startswith(TMPFILES_DIR + "/"))
@@ -2295,7 +2356,7 @@ def deploy(m, map_text, map_name, manifest_path, checkouts, dry, out, payloads=N
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="deploy_station.py", description=__doc__.split("\n")[0])
-    ap.add_argument("action", choices=("deploy", "verify", "parse", "ssh-deploy", "fetch"))
+    ap.add_argument("action", choices=("deploy", "verify", "parse", "ssh-deploy", "fetch", "map-b64"))
     ap.add_argument("--map", help="the station map file")
     ap.add_argument("--map-b64", help="the map's text, base64 (for a run over ssh)")
     ap.add_argument("--map-name", help="the map's name to record (default: --map)")
@@ -2312,10 +2373,13 @@ def main(argv=None):
     if bool(a.map) == bool(a.map_b64):
         ap.error("give one of --map or --map-b64")
     try:
-        text = read_bytes(a.map).decode() if a.map else base64.b64decode(a.map_b64).decode()
-    except (OSError, ValueError) as ex:
+        text = load_map(a.map) if a.map else base64.b64decode(a.map_b64).decode()
+    except (MapError, OSError, ValueError) as ex:
         print(f"deploy_station: cannot read the map: {ex}", file=sys.stderr)
         return 2
+    if a.action == "map-b64":
+        print(base64.b64encode(text.encode()).decode())
+        return 0
     name = a.map_name or a.map or "map"
     try:
         m = parse_map(text, a.home, name)
@@ -2377,4 +2441,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except MapError as ex:
+        sys.exit(f"deploy_station: {ex}")

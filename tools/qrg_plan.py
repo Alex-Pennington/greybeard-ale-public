@@ -26,6 +26,13 @@ auto: its whole 3 kHz USB passband lies in one of the service's automatic-contro
 --auto-only keeps only the auto channels (the trimmed set). No service's name or rule is in
 this code.
 
+--audio-receiver: the plan of a receiver that gives one channel's audio, not wideband I/Q (an IC-PCR2500
+tuned by CAT, ale-scan --source cat-audio; issue #172). Each channel is a window of its own, the window's
+centre its dial (no DC guard: the audio has none), at 48000 S/s and bw_khz 3, and the plan says "receiver
+audio". With --scan-rate the dwell is Td = 1 / CHPS (rate_dwell, one channel a window); a rate whose Td cannot
+hold one whole word (Trw 392 ms, MIL-STD-188-141B) is refused. Without --audio-receiver nothing a plan holds
+changes.
+
 usage:
   qrg_plan.py FILE.qrg --list
   qrg_plan.py FILE.qrg --group N|LABEL [--group ...] [-o local/plan.txt]
@@ -33,6 +40,7 @@ usage:
               [--wwv-khz auto --wwv-every-min 240 --wwv-mins 25]
   qrg_plan.py --hflink ROWS.txt --service-table plans/services/S.json --net HFN [--column USA]
               [--auto-only] [--scan-rate CHPS] [-o PLAN] [same window and wwv options]
+  either with --audio-receiver (no --rate, --bw-khz or wwv options)
 """
 import argparse
 import os
@@ -42,6 +50,11 @@ import sys
 AUDIO_HZ = 3000          # USB audio width above the dial
 DC_GUARD_HZ = 15000      # keep the channel's audio centre this far from the LO
 EDGE_GUARD_HZ = 50000    # stay inside the IF filter's flat part
+# --audio-receiver: ale-scan --source cat-audio's input (arecord, 48 kHz S16 mono), one 3 kHz channel.
+AUDIO_RATE = 48000
+AUDIO_BW_KHZ = 3
+AUDIO_RECEIVER_LINE = "receiver audio"
+TRW_S = 0.392  # one ALE word, MIL-STD-188-141B (Trw): the least a scanning dwell must hold
 
 
 def parse_qrg(path):
@@ -167,6 +180,34 @@ def plan_windows(freqs, half_width):
     return windows
 
 
+def audio_windows(freqs):
+    """One window per channel, its centre the dial: an audio receiver tuned to the dial gives that channel alone."""
+    return [(f, [f]) for f in sorted(set(freqs))]
+
+
+def audio_dwell(chps):
+    """Td = 1 / chps for a single-channel receiver (rate_dwell with one channel a window), refused (ValueError) when
+    it cannot hold one whole word: Td under Trw."""
+    td = rate_dwell(1, 1, chps)
+    if td < TRW_S:
+        raise ValueError(f"{chps:g} channels per second gives Td {td * 1000:.0f} ms, under one word (Trw "
+                         f"{TRW_S * 1000:.0f} ms): a single-channel receiver cannot hold a whole word at that rate")
+    return td
+
+
+def audio_receiver_args(a):
+    """--audio-receiver: the rate and bandwidth are the audio's; the RSP2's options and WWV do not apply."""
+    if a.rate is not None or a.bw_khz is not None or a.wwv_khz:
+        raise SystemExit("--audio-receiver takes no --rate, --bw-khz or --wwv-khz: the input is 48 kHz audio of one "
+                         "channel, and the receiver cannot be tuned to WWV for clock sync")
+    a.rate, a.bw_khz = AUDIO_RATE, AUDIO_BW_KHZ
+    if a.scan_rate:
+        try:
+            a.dwell = audio_dwell(a.scan_rate)
+        except ValueError as e:
+            raise SystemExit(str(e))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("qrg", nargs="?")
@@ -181,12 +222,16 @@ def main():
     ap.add_argument("--list", action="store_true", help="list scan groups and stop")
     ap.add_argument("--group", action="append", default=[], help="scan group number or label (repeatable)")
     ap.add_argument("-o", "--out", help="plan file (default stdout); put it under local/")
-    ap.add_argument("--rate", type=int, default=8000000, help="RSP2 sample rate, S/s")
-    ap.add_argument("--bw-khz", type=int, default=7000, help="RSP2 IF bandwidth, kHz")
+    ap.add_argument("--rate", type=int, default=None, help="RSP2 sample rate, S/s (default 8000000)")
+    ap.add_argument("--bw-khz", type=int, default=None, help="RSP2 IF bandwidth, kHz (default 7000)")
+    ap.add_argument("--audio-receiver", action="store_true",
+                    help="a receiver of one channel's audio (ale-scan --source cat-audio): one channel a window, "
+                         "centre = dial, 48000 S/s, bw_khz 3")
     ap.add_argument("--dwell", type=float, default=2.0, help="seconds on each window")
     ap.add_argument("--scan-rate", type=float, default=None, metavar="CHPS",
-                    help="with --hflink: the scan rate in channels per second (MIL-STD-188-141B A.4.2.1: 2 or 5); "
-                         "writes a scan_rate line, and the dwell that gives one scan cycle Ts = C / CHPS")
+                    help="the scan rate in channels per second (MIL-STD-188-141B A.4.2.1: 2 or 5), with --hflink or "
+                         "--audio-receiver; writes a scan_rate line, and the dwell that gives one scan cycle "
+                         "Ts = C / CHPS")
     ap.add_argument("--wwv-khz", default=None,
                     help="WWV for clock sync: \"auto\" (scan the bands for the strongest each block) or kHz")
     ap.add_argument("--wwv-every-min", type=float, default=60.0)
@@ -194,6 +239,11 @@ def main():
     a = ap.parse_args()
     if bool(a.qrg) == bool(a.hflink):
         raise SystemExit("give a .qrg file or --hflink FILE, not both")
+    if a.audio_receiver:
+        audio_receiver_args(a)
+    else:
+        a.rate = 8000000 if a.rate is None else a.rate
+        a.bw_khz = 7000 if a.bw_khz is None else a.bw_khz
     if a.hflink:
         return hflink_main(a)
 
@@ -215,8 +265,11 @@ def main():
     skipped = [c for c in channels if c["groups"] & groups and c["hz"] < 1_600_000]
     if not chosen:
         raise SystemExit("no channels in those groups")
-    usable = min(a.bw_khz * 1000, a.rate) / 2 - EDGE_GUARD_HZ
-    windows = plan_windows([c["hz"] for c in chosen], usable)
+    if a.audio_receiver:
+        windows = audio_windows([c["hz"] for c in chosen])
+    else:
+        usable = min(a.bw_khz * 1000, a.rate) / 2 - EDGE_GUARD_HZ
+        windows = plan_windows([c["hz"] for c in chosen], usable)
 
     out = open(a.out, "w") if a.out else sys.stdout
     names = ", ".join(f"{g} {labels.get(g, '')}".strip() for g in sorted(groups))
@@ -226,6 +279,10 @@ def main():
     print(f"rate {a.rate}", file=out)
     print(f"bw_khz {a.bw_khz}", file=out)
     print(f"dwell {a.dwell}", file=out)
+    if a.audio_receiver:
+        if a.scan_rate:
+            print(f"scan_rate {a.scan_rate:g}", file=out)
+        print(AUDIO_RECEIVER_LINE, file=out)
     if a.wwv_khz:
         band = "auto" if str(a.wwv_khz) == "auto" else str(int(float(a.wwv_khz) * 1000))
         print(f"wwv {band} {a.wwv_every_min} {a.wwv_mins}", file=out)
@@ -248,7 +305,7 @@ def rate_dwell(channels, windows, chps):
     return round(channels / (chps * windows), 3)
 
 
-def write_plan(out, rate, bw_khz, dwell, wwv, windows, head=(), tail=(), scan_rate=None):
+def write_plan(out, rate, bw_khz, dwell, wwv, windows, head=(), tail=(), scan_rate=None, audio_receiver=False):
     for h in head:
         print(h, file=out)
     print(f"rate {rate}", file=out)
@@ -256,6 +313,8 @@ def write_plan(out, rate, bw_khz, dwell, wwv, windows, head=(), tail=(), scan_ra
     print(f"dwell {dwell}", file=out)
     if scan_rate:
         print(f"scan_rate {scan_rate:g}", file=out)
+    if audio_receiver:
+        print(AUDIO_RECEIVER_LINE, file=out)
     if wwv:
         print(wwv, file=out)
     for center, members in windows:
@@ -280,10 +339,13 @@ def hflink_main(a):
         chans = [c for c in chans if c["auto"]]
         if not chans:
             raise SystemExit("no channel left by --auto-only")
-    usable = min(a.bw_khz * 1000, a.rate) / 2 - EDGE_GUARD_HZ
-    windows = plan_windows([c["hz"] for c in chans], usable)
-    if a.scan_rate:
-        a.dwell = rate_dwell(len(chans), len(windows), a.scan_rate)
+    if a.audio_receiver:
+        windows = audio_windows([c["hz"] for c in chans])
+    else:
+        usable = min(a.bw_khz * 1000, a.rate) / 2 - EDGE_GUARD_HZ
+        windows = plan_windows([c["hz"] for c in chans], usable)
+        if a.scan_rate:
+            a.dwell = rate_dwell(len(chans), len(windows), a.scan_rate)
     src = a.hflink.replace("\\", "/")
     head = [f"# ale-scan plan: {a.net}, {a.column} column{' (automatic-control channels only)' if a.auto_only else ''},"
             f" made by tools/qrg_plan.py --hflink {src}",
@@ -295,7 +357,8 @@ def hflink_main(a):
     tail = [f"chan {c['hz']} {c['label']} {svc}" + (" plus" if c["plus"] else "") + (" auto" if c["auto"] else "")
             for c in chans]
     out = open(a.out, "w") if a.out else sys.stdout
-    write_plan(out, a.rate, a.bw_khz, a.dwell, wwv_line(a), windows, head, tail, scan_rate=a.scan_rate)
+    write_plan(out, a.rate, a.bw_khz, a.dwell, wwv_line(a), windows, head, tail, scan_rate=a.scan_rate,
+               audio_receiver=a.audio_receiver)
     if a.out:
         out.close()
     print(f"{len(chans)} channels, {len(windows)} windows, cycle {len(windows) * a.dwell:.1f} s", file=sys.stderr)

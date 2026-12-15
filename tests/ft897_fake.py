@@ -112,7 +112,8 @@ def unbcd(b):
 
 class FakeFT897D:
     def __init__(self, freq=7_000_000, mode=0x01, ack=True, ptt=False, resync_s=0.2, dig_shift=0,
-                 band_stack=None):
+                 band_stack=None, dig_pair=b"\x00\x00"):
+        self.dig_pair = dig_pair
         self.dig_shift = dig_shift
         self._stack = band_stack_model(band_stack)
         self.master, self.slave = os.openpty()
@@ -188,9 +189,11 @@ class FakeFT897D:
                 elif op == OP_READ_TX_STATUS:
                     reply(b"\x00" if st["ptt"] else b"\x80")
                 elif op == OP_READ_EEPROM:
-                    reply(b"\x00\x00")
+                    reply(self.dig_pair if f[:2] == b"\x00\x7c" else b"\x00\x00")
                 else:
-                    if op == OP_SET_FREQ:
+                    if op == 0xBC and f[:2] == b"\x00\x7c":
+                        self.dig_pair = f[2:4]
+                    elif op == OP_SET_FREQ:
                         try:
                             hz = unbcd(f[:4])
                         except ValueError:

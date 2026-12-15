@@ -4,6 +4,7 @@
 
 No station and no ssh: the switch's own station script runs here against a scratch HOME with a fake sudo and pgrep.
 """
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -13,10 +14,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from station_fixture import CONFIG  # noqa: E402
 
 import rlsu_leg as rl  # noqa: E402
 
@@ -26,6 +30,12 @@ A, B = "STA1A", "STA2B"   # stand-in addresses, never a station's
 def table(labels):
     return json.dumps({"version": 1, "service": "amateur", "channels": [{"label": x, "mode": "USB", "dial_hz": 1}
                                                                         for x in labels]}).encode()
+
+
+def setUpModule():
+    config = mock.patch("deploy_station.station_config", return_value=CONFIG)
+    config.start()
+    unittest.addModuleCleanup(config.stop)
 
 
 class Values(unittest.TestCase):
@@ -41,6 +51,42 @@ class Values(unittest.TestCase):
     def test_the_channel_index_is_its_place_in_the_table_of_record(self):
         sets = {st: {"channels/amateur.json": table(["C1", "C2", "C3"])} for st in ("gangleri", "har")}
         self.assertEqual(rl.channel_index(sets, "amateur", {"gangleri": "C3", "har": "C3"}), 2)
+
+    def test_preflight_requires_both_modems_and_a_shared_calling_channel(self):
+        import station_read
+        with mock.patch.object(station_read, "deploy_check", return_value=0), \
+                mock.patch.object(rl, "map_programs", side_effect=rl.Refused("missing ale-link")):
+            lines = []
+            self.assertEqual(station_read.ready(["rlsu"], out=lines.append), 2)
+            self.assertIn("missing ale-link", lines[0])
+        for flag in ("ale_2g", "ale_3g"):
+            obj = json.loads(table(["C1"]))
+            obj["channels"][0][flag] = False
+            with self.assertRaisesRegex(rl.Refused, "both 2G and 3G"):
+                rl.channel_index({"har": {"channels/amateur.json": json.dumps(obj)}}, "amateur", {"har": "C1"})
+
+    def test_first_call_requires_fresh_2g_evidence_and_releases_even_on_failure(self):
+        import ale_leg
+        caller, called = rl.PAIR
+        for fresh in (True, False):
+            requests = []
+            def ctl(st, req):
+                requests.append(req)
+                if req["cmd"] == "claim":
+                    return {"ok": True, "claim": "C", "granted": True}
+                if req["cmd"] == "release":
+                    return {"ok": True}
+                linked = any(r["cmd"] == "claim" for r in requests)
+                e = {"claim": "C", "generation": "2g", "role": "called" if st == called else "caller",
+                     "result": "linked", "to": A if st == called else B}
+                return {"ale": {"generations": ["2g", "3g"], "service": "amateur",
+                                "last": [e] if linked or not fresh else []},
+                        "radios": [{"transmit": True, "radioChannel": "C1"}]}
+            with mock.patch.object(ale_leg, "ctl", ctl):
+                self.assertEqual(rl.prove_2g(caller, called, {s: s for s in rl.PAIR}, {caller: A, called: B},
+                                             lambda line: None, cap_s=0.1), fresh)
+            self.assertEqual([r["generation"] for r in requests if r["cmd"] == "claim"], ["2g"])
+            self.assertIn({"cmd": "release", "claim": "C"}, requests)
 
     def test_the_channel_refusals_name_what_is_missing(self):
         sets = {st: {"channels/amateur.json": table(["C1", "C2"])} for st in ("gangleri", "har")}
@@ -159,10 +205,11 @@ class Values(unittest.TestCase):
             clock, real = Clock(), ale_rlsu.time
             ale_rlsu.time = clock
             try:
-                for lead in (0, 100, 160, 200, 250, 253, 288, 352):
+                for lead in (0, 100, 160, 200, 250, 252, 253, 288, 352):
                     with self.subTest(lead=lead):
                         args = type("Args", (), {"addresses": path, "self": B, "order_lead_ms": lead,
-                                                 "prepare_reply": False, "channel": 0, "idle_s": 30})()
+                                                 "prepare_reply": False, "channel": 0, "idle_s": 30,
+                                                 "rate": 48000, "busy_dbfs": -46.0})()
                         ep = ale_rlsu.Endpoint(args)
                         seen = []
 
@@ -178,9 +225,14 @@ class Values(unittest.TestCase):
                         end = 1000.0
                         ep.attempt = {"peer": A, "role": "called", "phase": "answer", "call_end": end,
                                       "until": end + ale_rlsu.REPLY_MAX_S}
-                        ep.quiet_since = end
-                        for k in range(2400):  # 0.5 ms steps to 1.2 s; the channel heard quiet up to now (the best case)
-                            clock.now = ep.quiet_end = end + k * 0.0005
+                        # Best case: complete quiet decoder blocks from the call's end finalize the listen.
+                        ep.clock = lambda sample: end + sample / args.rate
+                        block = round(ale_rlsu.BW0_READ_BLOCK_S * args.rate)
+                        for k in range(2400):  # 0.5 ms steps to 1.2 s
+                            sample = k * (args.rate // 2000)
+                            clock.now = ep.clock(sample)
+                            if sample and sample % block == 0:
+                                ep.receive({"end_sample": sample, "samples": block, "level_dbfs": -50.0})
                             ep.tick()
                             if seen:
                                 break
@@ -237,6 +289,115 @@ class Values(unittest.TestCase):
         with self.assertRaisesRegex(rl.Refused, "^gangleri: no busy margin known"):
             rl.derive(sets, "amateur", {"gangleri": A, "har": B},
                       {"gangleri": dict(status, ale={"last": status["ale"]["last"]}), "har": status}, noise)
+
+
+class AlePrecondition(unittest.TestCase):
+    def run_step(self, missing=None, station="har", still_missing=False, outcomes=None):
+        import ale_leg as al
+        sets = {st: {"channels/amateur.json": table(["C1"])} for st in rl.PAIR}
+        env = {"GALE_RT_SERVICE": "amateur", "GALE_RT_GANGLERI_ADDR": A, "GALE_RT_HAR_ADDR": B}
+
+        def status(st, gaps):
+            ale = {"generations": ["2g"], "rx_level": [{"busy_db": 5}],
+                   "last": [{"role": "called", "answer_play_ms": 90}]}
+            if st == station and gaps:
+                ale.update(gaps)
+            return {"radios": [{"transmit": True, "radioChannel": "C1"}], "ale": ale}
+
+        reads = [status(st, missing) for st in rl.PAIR]
+        if missing:
+            reads.extend(status(st, missing if still_missing else None) for st in rl.PAIR)
+        with ExitStack() as stack:
+            def patch(*args, **kwargs):
+                return stack.enter_context(mock.patch(*args, **kwargs))
+
+            patch("fresh_station.read_bare", return_value=sets)
+            patch("fresh_station.t2_env", return_value=env)
+            patch("agent_walk.StationIO", side_effect=[mock.Mock(), mock.Mock()])
+            patch("agent_walk.learn_values")
+            patch("rlsu_leg.REPO", stack.enter_context(tempfile.TemporaryDirectory()))
+            patch("ale_leg.WATCH", al.WATCH)
+            patch("ale_leg.ctl", side_effect=reads)
+            patch("rlsu_leg.quiet_noise", return_value=dict.fromkeys(rl.PAIR, -45))
+            patch("ale_leg.grant_answer", return_value=0)
+            self.call = patch("ale_leg.end_key_link", return_value=(0, True), side_effect=outcomes)
+            patch("rlsu_leg.links_clear", return_value=True)
+            self.off = patch("rlsu_leg.ale_off_verify", return_value=(True, "off"))
+            patch("rlsu_leg.write_state")
+            self.walk = patch("rlsu_leg.walk", return_value=0)
+            log = patch("builtins.print")
+            rc = rl.main([])
+            self.log = "\n".join(c.args[0] for c in log.call_args_list)
+            return rc
+
+    def test_empty_levels_walk_ale_both_ways_and_use_new_measurements(self):
+        self.assertEqual(self.run_step({"rx_level": [], "last": []}), 0, self.log)
+        self.assertIn("RLSU precondition: ALE", self.log)
+        self.assertEqual([c.args[:2] for c in self.call.call_args_list], [rl.PAIR[::-1], rl.PAIR])
+        self.assertEqual(self.off.call_count, 2)
+        for values in self.walk.call_args.args[2].values():
+            self.assertEqual(values["ale-rlsu-busy-dbfs"], "-40")
+            self.assertEqual(values["ale-rlsu-order-lead-ms"], "90")
+
+    def test_link_quality_repeats_only_the_missed_direction(self):
+        outcomes = [(0, True), (0, None), (0, True)]
+        self.assertEqual(self.run_step({"last": []}, outcomes=outcomes), 0, self.log)
+        self.assertEqual([c.args[:2] for c in self.call.call_args_list], [rl.PAIR[::-1], rl.PAIR, rl.PAIR])
+        self.assertEqual(self.call.call_args_list[1], self.call.call_args_list[2])
+        self.assertEqual(self.off.call_count, 3)
+        self.walk.assert_called_once()
+
+    def test_exhausted_link_quality_names_missing_values_and_attempts(self):
+        outcomes = [(0, True)] + [(0, None)] * 3
+        self.assertEqual(self.run_step({"last": [], "rx_level": []}, still_missing=True, outcomes=outcomes), 2, self.log)
+        self.assertEqual(self.call.call_count, 4)
+        self.assertIn("har: no order lead measured", self.log)
+        self.assertIn("har: no busy margin known", self.log)
+        self.assertIn("LINK QUALITY", self.log)
+        for n in range(1, 4):
+            self.assertIn(f"gangleri to har attempt {n}/3", self.log)
+        self.walk.assert_not_called()
+
+    def test_exhausted_link_quality_with_complete_reread_proceeds(self):
+        outcomes = [(0, None)] * 3 + [(0, True)]
+        self.assertEqual(self.run_step({"last": []}, outcomes=outcomes), 0, self.log)
+        self.assertEqual(self.call.call_count, 4)
+        self.walk.assert_called_once()
+
+    def test_failed_call_refuses_immediately_and_turns_answers_off(self):
+        self.assertEqual(self.run_step({"last": []}, outcomes=[(1, False)]), 2, self.log)
+        self.assertIn("har: ALE call failed", self.log)
+        self.assertNotIn("LINK QUALITY", self.log)
+        self.call.assert_called_once()
+        self.off.assert_called_once()
+        self.walk.assert_not_called()
+
+    def test_missing_order_lead_alone_walks_once(self):
+        self.assertEqual(self.run_step({"last": [{"role": "called", "answer_tx_ms": 5}]}), 0, self.log)
+        self.assertEqual(self.call.call_count, 2)
+        self.walk.assert_called_once()
+
+    def test_missing_busy_margin_alone_walks_once(self):
+        self.assertEqual(self.run_step({"rx_level": [{"floor_db": 30}]}, station="gangleri"), 0, self.log)
+        self.assertEqual(self.call.call_count, 2)
+        self.walk.assert_called_once()
+
+    def test_still_missing_order_lead_refuses_after_ale(self):
+        self.assertEqual(self.run_step({"last": []}, still_missing=True), 2, self.log)
+        self.assertIn("har: no order lead measured: status.ale.last", self.log)
+        self.assertEqual(self.call.call_count, 2)
+        self.walk.assert_not_called()
+
+    def test_still_empty_refuses_after_ale(self):
+        self.assertEqual(self.run_step({"rx_level": []}, still_missing=True), 2, self.log)
+        self.assertIn("har: no busy margin known: status.ale.rx_level is empty after", self.log)
+        self.call.assert_called()
+        self.walk.assert_not_called()
+
+    def test_filled_levels_skip_ale(self):
+        self.assertEqual(self.run_step(), 0, self.log)
+        self.call.assert_not_called()
+        self.walk.assert_called_once()
 
 
 class StepFiles(unittest.TestCase):
@@ -570,6 +731,22 @@ class Walk(unittest.TestCase):
         self.assertEqual(self.ios["har"].asked, ["ale", "steps"])
         self.assertIn("PASS har: back on 2G ALE: y; gale-rx.conf as before, byte for byte", self.lines)
 
+    def test_direction_rows_keep_setup_separate_from_delivery(self):
+        def way(caller, called, ios, addrs, base, out):
+            if caller == rl.PAIR[0]:
+                out.setup(True)
+                out("FAIL delivery")
+            else:
+                out("FAIL grant")
+            return 1
+
+        run = rl.mode_table.Run(str)
+        with mock.patch.object(rl.mode_table, "active", run):
+            self.assertEqual(rl.walk(self.ios, {}, {st: {} for st in rl.PAIR}, {}, ".",
+                                     self.lines.append, self.switcher(), way), 1)
+        self.assertEqual([(r["mode"], r["direction"], r["result"], r["cause"]) for r in run.rows],
+                         [("rlsu", "A>B", "PASS", None), ("rlsu", "B>A", "FAIL", "FAIL grant")])
+
     def test_a_failed_switch_on_puts_back_the_one_already_changed(self):
         rc = rl.walk(self.ios, {}, {st: {} for st in rl.PAIR}, {}, ".", out=self.lines.append,
                      switcher=self.switcher(fail_on="har"), way=lambda *a: self.fail("no walk"))
@@ -655,7 +832,11 @@ class LinkQuality(unittest.TestCase):
         return rc, lines, calls
 
     def test_an_unheard_call_with_evidence_is_logged_and_passes(self):
-        rc, lines, calls = self.one_way(self.LQ)
+        run = rl.mode_table.Run(str)
+        with mock.patch.object(rl.mode_table, "active", run):
+            rc, lines, calls = self.one_way(self.LQ)
+        self.assertEqual([(r["mode"], r["direction"], r["result"]) for r in run.rows],
+                         [("rlsu", "B>A", "LINK QUALITY")])
         self.assertEqual(rc, 0, lines)
         self.assertIn(self.LQ, lines)
         self.assertFalse(any(x.startswith("FAIL") for x in lines), lines)

@@ -37,6 +37,8 @@ export type LinkState = 'connecting' | 'up' | 'down';
 /** Anything that can answer a core request: the WebSocket client or the stub core. */
 export interface Transport {
   request(req: CoreRequest, timeoutMs?: number): Promise<CoreReply>;
+  /** The core's read-only UPS endpoint, absent on transports without station hardware. */
+  powerStatus?(): Promise<Power | undefined>;
   readonly state: LinkState;
   onState(listener: (s: LinkState) => void): () => void;
   close(): void;
@@ -74,6 +76,13 @@ export interface NextNet {
   end?: number;
   /** The open net's id, when it is open. */
   net?: string;
+}
+
+export interface Power {
+  state: string;
+  charge_pct?: number | null;
+  minutes_left?: number | null;
+  shutdown_in_s?: number;
 }
 
 export interface Status extends CoreReply {

@@ -88,6 +88,7 @@ import shutil
 import signal
 import socket
 import stat
+import statistics
 import struct
 import subprocess
 import sys
@@ -97,7 +98,7 @@ import threading
 import time
 import wave
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import nullcontext
 from itertools import islice
 
@@ -228,7 +229,7 @@ except ImportError:
     rx_events = None
 PRIVATE_ROOT = os.path.expanduser("~/.local/share/greybeard-ale/private")
 LIB = os.path.expanduser("~/.local/lib/greybeard-ale/rx-sched")
-ANSWER_MODE = "ale"  # the standing mode of an ALE answer alone (tools/ale_ctl.py): no message keys under it
+ANSWER_MODE = "ale"  # the grant for an ALE answer and its link termination (tools/ale_ctl.py)
 DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]  # Python weekday() order
 WEEK_MIN = 7 * 1440
 HOUR_SPLIT_GRACE_S = 300  # no hour split when a slot boundary follows within this
@@ -262,13 +263,14 @@ DEFAULTS = {
     "send-wait-s": "60",
     # ALE link control (docs/station-controller.md, "ALE link control"): ale-link's program (empty: no
     # ALE link is made), its control port on 127.0.0.1, and its receive stream (empty: audio-source).
-    "ale-link": "", "ale-port": "4790", "ale-audio-source": "",
+    "ale-link": "", "ale-port": "4790", "ale-2g-port": "", "ale-audio-source": "",
     "ale-rlsu-addresses": "", "ale-rlsu-generator": "", "ale-rlsu-decoder": "",
     "ale-rlsu-channel": "", "ale-rlsu-busy-dbfs": "", "ale-rlsu-order-lead-ms": "",
     # The 5066 node (docs/station-controller.md, "The 5066 node"): its program (empty: none, and no ARQ), its SIS
     # port and the controller's record port on 127.0.0.1, the air it transmits on (radio: the Appendix A transmitter
     # below, on the stations; channel:127.0.0.1:PORT, a side of s5066-channel, on the T1 stand), and the test drop (choice 6 and the T1 stand only; T2 fails it on). Any
     # node timer as s5066-<key> (tools/arq_ctl.py NODE_DEFAULTS).
+    "s5066-clients": "",  # additional SIS clients by IPv4 address, separated by spaces
     "s5066-node": "", "s5066-port": "4791", "s5066-channel-port": "4792", "s5066-air": "", "s5066-tx-mode": "", "arq-test-drop": "",
     # The Appendix A transmitter (docs/appa-tx.md): its TCP data socket (127.0.0.1:PORT; the port its units give,
     # scripts/units/gale-appa-tx*.service) and its --tx-out file. With s5066-air = radio the node's transmissions go
@@ -683,6 +685,29 @@ def open_cat_port(conf, path, serial_number, spec):
     return radio_drivers.open_driver(spec, path)
 
 
+def check_row_cat_port(path):
+    """The CAT port a radio table row names (cat_port): a /dev/serial/by-id/ link to a serial tty, checked as
+    check_other_port checks one, and never the SCU-17's interface 01 (its PTT port). path when it is; Refused
+    otherwise. Opens nothing."""
+    check_other_port(path)
+    if not FAKES:
+        ident = usb_identity(os.path.basename(os.path.realpath(path)), sysfs_root())
+        if ident is not None and ident[:2] == SCU17_USB and ident[2] != CAT_INTERFACE:
+            raise Refused(f"the row's cat_port is the SCU-17's interface {ident[2]}: only interface "
+                          f"{CAT_INTERFACE} (CAT) is opened; interface 01 (PTT on RTS) is never opened")
+    return path
+
+
+def open_row_cat(conf, row, serial_number):
+    """The CAT radio's family driver on its port: the row's cat_port when it names one (check_row_cat_port), else
+    the SCU-17's (gale-rx.conf's cat-port, or the pinned serial's by-id link; check_cat_port)."""
+    if row.get("cat_port"):
+        check_backend(conf)
+        return radio_drivers.open_driver(row["spec"], check_row_cat_port(row["cat_port"]))
+    port = conf["cat-port"] or find_cat_port(check_serial(serial_number))
+    return open_cat_port(conf, port, serial_number, row["spec"])
+
+
 def check_other_port(path):
     """The port of a CAT radio other than the SCU-17's: under --test-fakes a pty slave; otherwise a
     /dev/serial/by-id/ link to a USB serial tty. path when it is; Refused otherwise."""
@@ -794,6 +819,8 @@ def load_conf(pdir):
     for key, env in HOST_ENV.items():  # the unit's own settings win (HOST_ENV)
         if env in os.environ:
             conf[key] = os.environ[env].strip()
+    if background_units() and conf["decode-unit"] == "none":
+        conf["decode-unit"] = DEFAULTS["decode-unit"]
     return conf
 
 
@@ -2029,8 +2056,15 @@ RADIO_ROW = {
     "recordings_dir": lambda v: isinstance(v, str) and bool(RECORDINGS_DIR_RE.match(v)),
     # The SDR's input (tools/sdr_input.py): RSP2 H, A or B; RSPdx A, B or C. Absent: the model's default.
     "sdrInput": lambda v: v in ("H", "A", "B", "C"),
+    # The CAT and PTT ports of a radio without the SCU-17: /dev/serial/by-id/ links (check_row_cat_port; the keying
+    # service's check_by_id_ptt_port). Absent: the SCU-17's, as before.
+    "cat_port": lambda v: _by_id(v), "ptt_port": lambda v: _by_id(v),
 }
-RADIO_ROW_OPTIONAL = ("recordings_dir", "sdrInput")
+RADIO_ROW_OPTIONAL = ("recordings_dir", "sdrInput", "cat_port", "ptt_port")
+
+
+def _by_id(v):
+    return isinstance(v, str) and v.startswith(BY_ID) and bool(re.fullmatch(r"[A-Za-z0-9_.:+-]{1,200}", v[len(BY_ID):]))
 ANTENNA_ROW = {"antennaIndex": _whole, "antennaModel": _text,
                "antennaMode": lambda v: v in ("RxOnly", "TxOnly", "RxTx")}
 PATCH_ROW = {"patchPortA": _text, "patchPortB": _text, "patchConnectionStatus": lambda v: v == "seized"}
@@ -2109,6 +2143,10 @@ def load_radio_table(path, owner_uid=0):
         if (r["driver"] == RADIO_DRIVER) != (r["driver_file"] is not None):
             raise Refused(f"radio {r['radio']}: driver_file names the data file of a radio with driver "
                           f"{RADIO_DRIVER}, and only of one")
+        if "cat_port" in r and r["driver"] != RADIO_DRIVER:
+            raise Refused(f"radio {r['radio']}: cat_port is for a radio with driver {RADIO_DRIVER}")
+        if "ptt_port" in r and (r["ptt"] != "gale-key" or r.get("cat_port") == r["ptt_port"]):
+            raise Refused(f"radio {r['radio']}: ptt_port is for a radio keyed by gale-key, and is not its cat_port")
         if "sdrInput" in r and (r["driver"] != "ale-scan" or r["transmit"] or not r["receive"]):
             raise Refused(f"radio {r['radio']}: sdrInput is for the receive-only ale-scan row only")
         if r["driver"] == UNIT_DRIVER:
@@ -2126,7 +2164,7 @@ def load_radio_table(path, owner_uid=0):
             except Refused as e:
                 raise Refused(f"radio {r['radio']}: data file {r['driver_file']}: {e}")
             try:
-                spec = radio_drivers.parse_radio_file(data, r["driver_file"])
+                spec = radio_drivers.parse_radio_file(data, r["driver_file"], transmit=r["transmit"])  # #172: set-only, receive-only rows
             except Refused as e:
                 raise Refused(f"radio {r['radio']}: {e}")
             if not set(r["modes"]) <= set(spec["modes"]):
@@ -2209,6 +2247,7 @@ def unit_times(order, gate_end, out):
         return utc_text(datetime.datetime.fromtimestamp(x, datetime.timezone.utc)) if isinstance(x, (int, float)) else None
     tx = out.tx or {}
     return {"order": at(order), "gate_end": at(gate_end), "send_start": at(out.started), "send_end": at(out.ended),
+            **({"copy_end": at(out.copy_end)} if getattr(out, "copy_end", None) is not None else {}),
             "ptt_order": tx.get("ptt_order"), "ptt_on": tx.get("ptt_on"), "play_start": tx.get("play_start"),
             "ptt_off": tx.get("ptt_off"), "audio_s": tx.get("audio_s"), "lead_set_ms": tx.get("lead_ms"),
             "player": tx.get("player"), "ssh": "held" if out.held else "plain",
@@ -2347,6 +2386,221 @@ class BurstError(Exception):
     """The burst could not be built; str() is the reason sentence."""
 
 
+# FT-897D/857D BD ALC is the low nibble (0..15), not dB. Allow one
+# division, back off one drive-level stair, recover slowly after quiet sends.
+ALC_FAMILIES = ("110a", "110d", "110b-appc")
+ALC_NEAR_ZERO = 1
+ALC_DOWN_DB, ALC_UP_DB, ALC_FLOOR_DB = 2, 1, -12
+ALC_ZERO_RUN = 3
+ALC_POLL_S, ALC_PROOF_S = 0.5, 3.0  # drive_level.Meter cadence and PTT proof
+
+
+def payload_waveform(mode):
+    return ("110b-appc" if mode.startswith("C") else
+            "110d" if re.fullmatch(r"D[0-9]+[USML]", mode) else "110a")
+
+
+class AlcFeedback:
+    """One payload at a time, sampled by the CAT loop or the unit meter thread."""
+
+    def __init__(self, runner):
+        self.r = runner
+        self.active = self.worker = None
+        self.path = os.path.join(runner.pdir, f"alc-{terminal_of(runner.conf)}.json")
+        self.defaults, self.zeros = {}, {}
+        self.dig_limit = None
+        self.gains = {k: {} for k in ALC_FAMILIES}
+        self.last = {k: {} for k in ALC_FAMILIES}
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                saved = json.load(f)
+            if isinstance(saved, dict):
+                # Old files held one integer per family. Keep those starts across rewrites.
+                defaults = saved.get("defaults", saved)
+                for family in ALC_FAMILIES:
+                    start = defaults.get(family) if isinstance(defaults, dict) else None
+                    if type(start) is int and ALC_FLOOR_DB <= start <= 0:
+                        self.defaults[family] = start
+                    gains = saved.get(family)
+                    if isinstance(gains, dict):
+                        self.gains[family] = {k: v for k, v in gains.items()
+                                              if type(v) is int and ALC_FLOOR_DB <= v <= 0}
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError):
+            runner.log("alc-state-unreadable")
+
+    def dig_start(self, rw):
+        self.dig_limit = None
+        cat = self.r.cat
+        try:
+            self.dig_limit = frontend_set.dig_gain(rw)
+            self.dig_rw, self.dig_cat = rw, cat
+        except (frontend_set.ReadFailed, Refused) as e:
+            self.r.log("alc-dig-gain", why=type(e).__name__)
+
+    def dig_down(self):
+        if self.dig_limit is None or self.cat is not self.dig_cat or self.r.cat is not self.dig_cat:
+            self.r.log("alc-dig-gain", channel=self.channel, why="no startup reading for this CAT")
+            return False
+        try:
+            new = frontend_set.dig_gain(self.dig_rw, step_from=self.dig_limit)
+        except (frontend_set.ReadFailed, frontend_set.NotApplied, Refused, CatError, OSError) as e:
+            self.r.log("alc-dig-gain", channel=self.channel,
+                       why=str(e) if isinstance(e, Refused) else type(e).__name__)
+            return False
+        self.dig_limit = new
+        self.r.log("alc-dig-gain", channel=self.channel, old=new + 1, new=new)
+        return True
+
+    def gain(self, family, channel):
+        gains = self.gains[family]
+        if channel in gains:
+            return gains[channel]
+        if family in self.defaults:
+            return self.defaults[family]
+        chans = getattr(self.r, "chans", {})
+        rows = chans.get(channel, ())
+        if not gains or len(rows) != 1:
+            return 0
+        hz = rows[0]["dial_hz"]
+        nearest = min(((abs(chans[name][0]["dial_hz"] - hz), name) for name in gains
+                       if len(chans.get(name, ())) == 1), default=None)
+        return gains[nearest[1]] if nearest else 0
+
+    def status(self):
+        return {k: {name: {"gain_db": self.gain(k, name), "last_alc": self.last[k].get(name)}
+                    for name in self.gains[k].keys() | self.last[k].keys()} for k in ALC_FAMILIES}
+
+    def read(self):
+        if self.r.cat is not self.cat or self.r.cat_stopped or not getattr(self.cat, "offers_tx_meter", False):
+            self.why = "no TX meter"
+            return {}
+        try:
+            row = self.cat.read_tx_meter()
+            if isinstance(row, dict) and row.get("ok", True) is True and type(row.get("ptt_tx")) is bool:
+                return row
+        except (CatError, Refused, OSError):
+            pass
+        self.why = "TX meter read failed"
+        return {}
+
+    def unit_start(self, ident, family, drv, channel):
+        """Run unit CAT separately. Neither upload nor the controller waits for SSH."""
+        if not hasattr(drv, "check_tx_meter"):
+            self.r.log("alc-skipped", why="no TX meter")
+            return None
+        if self.worker is not None and self.worker.is_alive():
+            self.r.log("alc-skipped", why="previous unit meter read still running")
+            return None
+        done = Future()
+        self.worker = threading.Thread(target=self.unit_sample, args=(ident, family, drv, channel, done), daemon=True)
+        self.worker.start()
+        return done
+
+    def unit_sample(self, ident, family, drv, channel, done):
+        why = None if drv.offers_tx_meter else drv.check_tx_meter()
+        if why or self.r.cat is not drv:
+            self.r.log("alc-skipped", why=why or "CAT changed")
+            return
+        before = self.begin(ident, family, {"channel": channel})
+        while not done.done() and not self.why:
+            try:
+                done.result(timeout=max(0, self.due - time.monotonic()))
+            except FutureTimeout:
+                started = time.monotonic()
+                self.poll(started)
+                elapsed = time.monotonic() - started
+                if elapsed > ALC_POLL_S:
+                    self.r.log("alc-slow-read", seconds=round(elapsed, 3))
+        out = done.result()
+        tx = out.tx or {}
+        start = ale_ctl.utc_s(tx.get("play_start")) if ale_ctl else None
+        seconds = tx.get("audio_s")
+        # The first read races the upload. Require proof it preceded PTT.
+        if start is None or before is None or before >= (ale_ctl.utc_s(tx.get("ptt_on")) or 0):
+            self.why = self.why or "no meter proof before unit PTT"
+        self.finish(ident, dict(exit=out.code, keyed=out.keyed, seconds=seconds, payload_s=seconds,
+                                played_end=start + seconds if start and seconds else None))
+
+    def begin(self, ident, family, order):
+        self.active, self.family, self.cat = ident, family, self.r.cat
+        self.channel = order["channel"]
+        order["gain_db"] = self.old = self.gain(family, self.channel)
+        self.samples, self.why = [], None
+        first = self.read()
+        if first.get("ptt_tx"):
+            self.why = "PTT high before key"
+        self.start = time.monotonic()
+        self.due = self.start + ALC_POLL_S
+        return first.get("sample_at")
+
+    def poll(self, mono):
+        if self.active is None or self.why or mono < self.due:
+            return
+        self.due = mono + ALC_POLL_S
+        row = self.read()
+        if self.why:
+            return
+        if row["ptt_tx"] and row.get("hi_swr") is True:
+            self.why = "HI SWR while transmitting"
+            # gale-key cuts the key on connection to its unkey socket.
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                    sock.setblocking(False)
+                    sock.connect(os.path.expanduser(self.r.host.get("unkey-socket") or "/run/gale-key/unkey.sock"))
+            except OSError:
+                self.r.log("alc-unkey-failed")
+        elif not self.samples and mono - self.start > ALC_PROOF_S:
+            self.why = "PTT not proven"
+        elif row["ptt_tx"]:
+            alc = row.get("alc")
+            if type(alc) is int and 0 <= alc <= 15:
+                # Unit playback stamps and meter samples use the same Pi clock.
+                self.samples.append((row.get("sample_at", time.time()), alc))
+            else:
+                self.why = "invalid ALC"
+
+    def finish(self, ident, rep):
+        if self.active != ident:
+            return
+        self.active = None
+        family, channel = key = self.family, self.channel
+        old = gain = self.old
+        start = played_start(rep)
+        values = []
+        if start is None or rep.get("exit") != EXIT_OK or rep.get("keyed") is not True:
+            self.why = self.why or "payload not played"
+        elif not self.why:
+            if self.read().get("ptt_tx"):
+                self.why = "PTT high after key"
+            # played_end includes the ID. Only the payload, measured from
+            # the player's start plus the sound card delay when known, counts.
+            payload = rep.get("payload_s")
+            if type(payload) in (int, float) and payload > 0:
+                start += rep.get("start_up_s", 0)
+                quarter = payload / 4
+                values = [a for t, a in self.samples if start + quarter <= t <= start + 3 * quarter]
+        if not values:
+            self.why = self.why or "no proven middle-half ALC"
+        alc = self.last[family][channel] = None if self.why else statistics.median(values)
+        self.zeros[key] = self.zeros.get(key, 0) + 1 if alc == 0 and not any(values) else 0
+        if alc is not None and alc > ALC_NEAR_ZERO:
+            gain = max(ALC_FLOOR_DB, old - ALC_DOWN_DB)
+            if old == ALC_FLOOR_DB and self.dig_down():
+                gain += 6
+        elif self.zeros[key] >= ALC_ZERO_RUN:
+            gain = min(0, old + ALC_UP_DB)
+            self.zeros[key] = 0
+        if alc is not None and self.gains[family].get(channel) != gain:
+            self.gains[family] = {**self.gains[family], channel: gain}
+            try:
+                write_json(self.path, {**self.gains, "defaults": self.defaults})
+            except OSError:
+                self.r.log("alc-state-not-written")
+        self.r.log("alc-feedback", family=family, alc=alc, old_db=old, gain_db=gain, changed=gain != old, why=self.why)
+
+
 def build_burst_110a(updu, wav, conf):
     """Render the U_PDU with gale-tx into wav. Raises BurstError."""
     d, name = os.path.split(wav)
@@ -2357,10 +2611,11 @@ def build_burst_110a(updu, wav, conf):
             f.write(updu)
         try:
             mode = conf["waveform-mode"]
-            waveform = ("110b-appc" if mode.startswith("C") else
-                        "110d" if re.fullmatch(r"D[0-9]+[USML]", mode) else "110a")
+            waveform = payload_waveform(mode)
             args = [sys.executable, "-I", conf["gale-tx"], "--waveform", waveform,
                     "--mode", mode, "--in", payload, "--out", wav]
+            if conf.get("unit-gain-db"):
+                args.extend(["--level-dbfs", str(-6 + conf["unit-gain-db"])])
             if gale_voice is not None and gale_voice.melpe_mode_profile(mode):
                 args.append("--digital-voice")
             p = subprocess.run(args, capture_output=True, text=True, timeout=BURST_TIMEOUT_S)
@@ -2634,16 +2889,57 @@ def background_preexec():
     os.setpriority(os.PRIO_PROCESS, 0, LOW_NICE)
 
 
+def background_units():
+    return os.environ.get("GALE_RX_BACKGROUND_UNITS") == "yes"
+
+
 class FlushProcess(subprocess.Popen):
     """Collect the mover's CPU before reaping, including runs shorter than a sample."""
 
     def __init__(self, *args, account, **kwargs):
         self.account = account
         super().__init__(*args, **kwargs)
+        self.worker_pid = self.pid if self.stdout is None else None
+        self.worker_fd = None
+        self.pending = None
+        if self.stdout is not None:
+            os.set_blocking(self.stdout.fileno(), False)
+
+    def send_signal(self, sig):
+        if self.stdout is None:
+            return super().send_signal(sig)
+        # A key or store loss can arrive before the service reports its PID.
+        if self.worker_fd is None:
+            if self.pending != signal.SIGTERM:
+                self.pending = sig
+        else:
+            try:
+                signal.pidfd_send_signal(self.worker_fd, sig)
+            except ProcessLookupError:
+                pass  # systemd-run is still collecting the exit status
+
+    def accept_worker(self):
+        # --pipe carries the PID and final CPU time. Keep the actual mover under
+        # the key hold, not systemd-run. Never wait for the user manager here.
+        line = self.stdout.readline()
+        if not line:
+            return
+        try:
+            self.worker_pid = int(line)
+            self.worker_fd = os.pidfd_open(self.worker_pid)
+            if self.pending:
+                self.send_signal(self.pending)
+            os.write(self.stdin.fileno(), b"1")
+        except (OSError, ValueError):
+            pass  # without the acknowledgement the worker exits
+        finally:
+            self.stdin.close()
 
     def cpu_seconds(self):
+        if self.worker_pid is None:
+            return 0.0
         try:
-            with open(f"/proc/{self.pid}/stat") as f:
+            with open(f"/proc/{self.worker_pid}/stat") as f:
                 fields = f.read().rsplit(")", 1)[1].split()
             return sum(int(v) for v in fields[11:15]) / os.sysconf("SC_CLK_TCK")
         except (OSError, IndexError, ValueError):
@@ -2652,6 +2948,8 @@ class FlushProcess(subprocess.Popen):
     def poll(self):
         if self.returncode is not None:
             return self.returncode
+        if self.worker_pid is None:
+            self.accept_worker()
         try:
             ended = os.waitid(os.P_PID, self.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
         except ChildProcessError:
@@ -2659,7 +2957,17 @@ class FlushProcess(subprocess.Popen):
             return super().poll()
         if ended is None:
             return None
-        self.account(self.cpu_seconds())
+        if self.stdout is None:
+            self.account(self.cpu_seconds())
+        else:
+            try:
+                self.account(float(self.stdout.readline()))
+            except ValueError:
+                self.account(None)
+            self.stdout.close()
+            self.stdin.close()
+            if self.worker_fd is not None:
+                os.close(self.worker_fd)
         return super().poll()
 
 
@@ -2930,6 +3238,9 @@ class Segment:
 
 # ---- the scheduler -----------------------------------------------------------------------------
 
+POWER_DIR = "/run/gale-power"
+
+
 class Runner:
     """The scheduler. The capture (arecord, and this loop writing the FLAC) comes first; CAT,
     the schedule copy and decoding fit round it."""
@@ -2983,6 +3294,7 @@ class Runner:
         self.backlog = False
         self.queue_log_next = 0.0
         self.cat = None
+        self.alc = AlcFeedback(self)
         self.cat_next = 0.0
         self.cat_stopped = False  # CAT-DESYNC: no CAT until a restart
         self.frontend_state = None  # "set" once the front-end set held (issue #116)
@@ -3048,6 +3360,7 @@ class Runner:
         self.claims = {}  # radio name: its granted claim
         self.line = []  # the claims and sends waiting for a radio, in arrival order
         self.sends = {}  # send id: a message taken on SIS and not yet answered
+        self.dropped_builds = set()  # keep each send id until its builder returns
         self.last = []  # status.last: the last LAST_SENDS sends, newest first
         self.grants = {}  # service: the standing modes gale-key granted it, as the grant and revoke replies say
         self.key_cap = None
@@ -3281,9 +3594,14 @@ class Runner:
             return False
         self.cat_next = mono + float(self.conf["cat-retry-s"])
         if self.unit():
-            # A radio head: nothing is opened here. Its driver orders draws-setfreq on the Pi, and the
-            # dial is set only by a claim's tune: the unit has no read-only order, so no park is read.
+            # Check the model off the loop, before the first upload if possible.
             self.cat = self.unit_driver()
+            if self.conf.get("draws-dry-run") != "yes":
+                def probe(drv):
+                    why = drv.check_tx_meter()
+                    if why:
+                        self.log("alc-skipped", why=why)
+                threading.Thread(target=probe, args=(self.cat,), daemon=True).start()
             self.log("cat-open", ok=True, radio=self.cat_radio(), driver=UNIT_DRIVER)
             return True
         spec = self.cat_spec()
@@ -3293,8 +3611,7 @@ class Runner:
                 self.log("cat-open", ok=False, error="no radio with driver gale-rx in the radio table: nothing is tuned")
             return False
         try:
-            port = self.conf["cat-port"] or find_cat_port(check_serial(self.serial))
-            self.cat = open_cat_port(self.conf, port, self.serial, spec)
+            self.cat = open_row_cat(self.conf, dict(self.radios.get(self.cat_radio()) or {}, spec=spec), self.serial)
             self.log("cat-open", ok=True)
         except (CatError, Refused) as e:
             self.log("cat-open", ok=False, error=str(e))
@@ -3756,9 +4073,25 @@ class Runner:
         if self.seg is not None:
             keep.append(self.seg.path)
         argv = self.child_argv("flush-buffer", *[a for p in keep for a in ("--keep", p)])
-        self.mover = FlushProcess(background_argv(argv), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL, preexec_fn=background_preexec,
-                                  account=self.account_mover_cpu)
+        if background_units():
+            sr = systemd_bin("systemd-run")
+            if not sr:
+                self.log("buffer-flush-deferred", why="no systemd-run")
+                return
+            argv = [sr, "--user", "--quiet", "--collect", "--pipe", "--wait", "--unit=gale-rx-mover",
+                    "--description=gale-rx mover", "-p", "Nice=19", "-p", "IOSchedulingClass=idle",
+                    "-p", "CPUQuota=50%", "--setenv=GALE_RX_MOVER_PIPE=yes",
+                    *[f"--setenv={k}={v}" for k, v in self.unit_env().items()], "--", *argv]
+            try:
+                self.mover = FlushProcess(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                          stderr=subprocess.DEVNULL, account=self.account_mover_cpu)
+            except OSError as e:
+                self.log("buffer-flush-deferred", why=type(e).__name__)
+                return
+        else:
+            self.mover = FlushProcess(background_argv(argv), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL, preexec_fn=background_preexec,
+                                      account=self.account_mover_cpu)
         self.log("buffer-flush-start", count=len(keep))
 
     # -- live events: follow and lost (src live), written by a child (emit-event), so the loop
@@ -4060,7 +4393,7 @@ class Runner:
             for r in self.channel_tables[svc]:
                 o = {"label": r["label"], "service": svc, "mode": r["mode"],
                      "tuned": r["mode"] == "USB" and svc in self.tables}
-                for k in ("use", "ant_rx", "ant_tx"):
+                for k in ("use", "ant_rx", "ant_tx", "ale_2g", "ale_3g"):
                     if k in r:
                         o[k] = r[k]
                 rows.append(o)
@@ -4213,7 +4546,7 @@ class Runner:
         return systemd_bin("systemctl")
 
     def new_id(self, prefix):
-        used = {c["claim"] for c in self.all_claims()} | set(self.sends)
+        used = {c["claim"] for c in self.all_claims()} | set(self.sends) | self.dropped_builds
         while True:
             i = f"{prefix}-{os.urandom(2).hex()}"
             if i not in used:
@@ -4297,10 +4630,10 @@ class Runner:
 
     def cue_refusal(self, svc, row):
         """None when a cue on channel row of service svc may move the transceiver there, else why. It moves
-        only a radio this controller keys through gale-key, with no claim on it and nothing of ALE on the air,
+        only a radio this controller keys directly or through gale-key, with no claim on it and nothing of ALE on the air,
         for a service whose answer is granted (ale) on a channel where the table allows that answer."""
         name = self.cat_radio()
-        if self.unit() or name is None or (self.radios.get(name) or {}).get("ptt") != "gale-key":
+        if name is None or (not self.unit() and self.radios[name].get("ptt") != "gale-key"):
             return "no transceiver of this station answers a call heard on the scanner"
         if self.claims.get(name) is not None:
             return "the transceiver is claimed"
@@ -4315,7 +4648,8 @@ class Runner:
             return f"no standing grant for {ale_ctl.ANSWER_MODE} in service {svc}: the station does not answer"
         if row is None:
             return f"the scanner's channel is not a channel of {svc} in the channel table"
-        return self.table_refusal(table, row, {"control": "automatic", "standing": ale_ctl.ANSWER_MODE})
+        return self.ale.channel_refusal(row, "2g") or self.table_refusal(
+            table, row, {"control": "automatic", "standing": ale_ctl.ANSWER_MODE})
 
     def cue_row(self, svc, khz):
         """The channel table's row of service svc at the scanner's dial (kHz), within 50 Hz, or None."""
@@ -4593,6 +4927,8 @@ class Runner:
             return
         self.frontend_next = mono + FRONTEND_RETRY_S
         res = self.req_frontend({})
+        if res.get("ok"):
+            self.alc.dig_start(frontend_set.Unit(self.cat) if self.unit() else frontend_set.Cat(self.cat))
         if not res.get("ok") and res.get("code") == "refused" and "offers no front-end set" in str(res.get("reason")):
             self.frontend_state = "set"  # a radio with no set: nothing to try again
 
@@ -4669,7 +5005,7 @@ class Runner:
         mover_cpu = (None if None in live_cpu else self.completed_mover_cpu_s + sum(live_cpu))
         return {"ok": True, "instance": self.cpu_activity_instance,
                 "counts": dict(self.cpu_activity_counts), "active": active,
-                "mover_cpu_s": mover_cpu, "mover_pids": [p.pid for p in running]}
+                "mover_cpu_s": mover_cpu, "mover_pids": [p.worker_pid for p in running if p.worker_pid]}
 
     def req_status(self, req=None):
         """Where each radio is, by label and service; its claim; what waits and why; the last send."""
@@ -4712,7 +5048,7 @@ class Runner:
                           for profile in table.get("radio", {}).get("voice_modes", ())}
         voice_decoders = {profile: gale_voice.decoder_problem(profile) if gale_voice else "voice decoder unavailable"
                           for profile in sorted(voice_profiles)}
-        out = {"ok": True, "radios": radios, "waiting": waiting, "voice_decoders": voice_decoders,
+        out = {"ok": True, "alc": self.alc.status(), "radios": radios, "waiting": waiting, "voice_decoders": voice_decoders,
                "send_channel": {svc: self.send_channel(svc) for svc in sorted(self.tables) if self.tables[svc]["transmit"]},
                "last": self.last, "services": sorted(self.tables), "heard": [dict(e) for e in self.heard],
                "sis": {"sockets": self.sis.services() if self.sis is not None else [],
@@ -4731,6 +5067,11 @@ class Runner:
         with self.lock:
             out["grants"] = [{"service": service, "mode": mode}
                              for service, modes in sorted(self.grants.items()) for mode in sorted(modes)]
+        try:
+            with open(os.path.join(POWER_DIR, "public/status.json"), encoding="utf-8") as stream:
+                out["power"] = json.load(stream)
+        except (OSError, ValueError):
+            out["power"] = {"state": "unknown", "source": "unknown"}
         out["scan_cue"] = self.cue_view()
         if self.unit():
             out["unit_ssh"] = self.unit_ssh_view()
@@ -4796,15 +5137,32 @@ class Runner:
         radio, why = self.pick_radio(row, receive=kind == RECEIVE_KIND)
         if why:
             raise Refused(why)
+        generation = req.get("generation", "3g" if self.conf.get("ale-rlsu-addresses") else "2g")
+        if "generation" in req and (not req.get("to") or self.ale is None or generation not in self.ale.generations()):
+            raise Refused("generation must name a configured ALE modem (2g or 3g) for a link")
         if req.get("to") is not None:  # a link to a station: ALE link control (docs/station-controller.md)
             why = "this controller has no ALE link control (tools/ale_ctl.py)" if self.ale is None else \
                 self.ale.claim_refusal(svc, kind, req.get("to"))
             if why:
                 raise Refused(why)
+            if row:
+                why = self.ale.channel_refusal(row, generation)
+                if why:
+                    raise Refused(why)
+            if kind == "operator" and (not self.ale.outbox() or "amd" in req or "confirmed" in req):
+                if req.get("confirmed") is not True:
+                    raise Refused("an operator confirmation is required for this ALE call")
+        if "amd" in req:
+            if (not req.get("to") or kind != "operator" or generation != "2g"
+                    or req.get("lqa_poll") or req.get("follow_on") is not None):
+                raise Refused("AMD requires an individual operator 2G call without polling or follow-on")
+            # MIL-STD-188-141B A.5.7.2.3, Table A-XV: Expanded-64, at most 30 three-character words.
+            if not isinstance(req["amd"], str) or not re.fullmatch(r"[ -_]{1,90}", req["amd"]):
+                raise Refused("AMD requires 1 to 90 Expanded-64 characters (141B A.5.7.2.3)")
         follow_on_role = req.get("follow_on")
         if follow_on_role is not None:
             if (follow_on_role not in ("data", "voice") or not req.get("to") or
-                    self.ale is None or not self.ale.aqc_enabled(svc)):
+                    generation != "2g" or self.ale is None or not self.ale.aqc_enabled(svc)):
                 raise Refused("follow_on requires an AQC ALE peer and a data or voice role")
             if kind == "automatic" and follow_on_role == "voice":
                 raise Refused("automatic voice follow-on is unavailable")
@@ -4812,11 +5170,15 @@ class Runner:
         if type(lqa_poll) is not bool:
             raise Refused("lqa_poll is true or false")
         if lqa_poll and (kind != "operator" or not req.get("to") or
-                         self.ale is None or not self.ale.lqa_poll_enabled()):
+                         generation != "2g" or self.ale is None or not self.ale.lqa_poll_enabled()):
             raise Refused("an LQA poll requires an operator's ALE claim with polling enabled")
         owner = req.get("owner") if _text(req.get("owner")) else "core"
         c = self.add_claim(radio, owner[:32], svc, kind, table["priority"][PRIORITY_COLUMN[kind]], float(hold), True,
                            channel=row["label"] if row else None, to=req.get("to"))
+        if req.get("to"):
+            c["generation"] = generation
+        if "amd" in req:
+            c["amd"] = req["amd"]
         if follow_on_role is not None:
             c["follow_on_role"] = follow_on_role
         if lqa_poll:
@@ -4831,7 +5193,9 @@ class Runner:
 
     def req_release(self, req):
         c = self.claim_by_id(req.get("claim"))
-        if c is None or not c["caller"]:
+        answered = (c and c.get("owner") == "ale" and c.get("ale") == "linked"
+                    and self.ale is not None and self.ale.called_link(c, c.get("to")))
+        if c is None or not (c["caller"] or answered):
             raise Refused(f"claim {req.get('claim')} is not held")
         if c.get("send"):
             c["release_pending"] = True
@@ -4924,7 +5288,12 @@ class Runner:
             raise Refused(why)
         done = {"ok": True, "channel": row["label"], "service": svc}
         if self.tuner_busy():  # a key may follow at once: answer only once the tuner has answered
-            return ("later", lambda: None if self.tuner_busy() else done, CORE_TIMEOUT_S + 5,
+            def tuned():
+                busy = self.tuner_busy()
+                if self.claims.get(c["radio"]) is not c:
+                    return {"ok": False, "reason": "the claim ended while waiting for the tuner"}
+                return None if busy else done
+            return ("later", tuned, CORE_TIMEOUT_S + 5,
                     "the tuner did not answer: the radio is tuned, and nothing may key yet")
         return done
 
@@ -5240,6 +5609,8 @@ class Runner:
         """Prepare, grant and revoke a radio head's standing modes."""
         cmd = req.get("cmd")
         if cmd in ("prepare", "grant"):
+            if os.path.exists(os.path.join(POWER_DIR, "shutdown")):
+                raise Refused("the station is shutting down")
             kind = req.get("kind", "")
             mode = req.get("mode")
             if cmd == "prepare":
@@ -5330,7 +5701,7 @@ class Runner:
 
     def unit_ale_order(self, n, c, order):
         """One ALE frame's order on a radio head (ale_ctl.Manager.on_tx). Two kinds key there:
-        - the answer under ale alone, every gate of unit_ale_gate with the frame's length but the DUMMY LOAD
+        - the answer and termination of that link under ale, every gate of unit_ale_gate except the DUMMY LOAD
           attestation's read-back, which the grant made (Alex, 2026-12-01: "Drop the DUMMY LOAD Attestetion
           READBACK and see if that works. Its a gimic anyway"), the grant still held;
         - a frame of an operator's call to an individual address (calling, acknowledging, terminating),
@@ -5374,6 +5745,8 @@ class Runner:
         elif self.ale is None or self.ale.proc is None or a.get("to") != self.ale.proc.address \
                 or not isinstance(a.get("peer"), str) or not ale_ctl.INDIVIDUAL_RE.fullmatch(a["peer"]):
             why = f"the {ANSWER_MODE} grant covers only the answer to an individual call to this station's own address"
+        elif state == "terminating":
+            why = self.ale.answer_refusal(c, state, a["peer"])
         elif ANSWER_MODE not in self.grants.get(svc, ()):
             why = f"no standing grant for {ANSWER_MODE} in service {svc}"
         if why is None and not call:
@@ -5493,6 +5866,11 @@ class Runner:
         """From RadioAir's build thread: to the loop (poll_controller, arq-built)."""
         with self.lock:
             self.done.append(("arq-built", n, t is not None, (t, build_s), why))
+        # A finished build must not wait for recorder input or the loop's 200 ms timeout.
+        try:
+            self.build_wake.send(b"x")
+        except OSError:
+            pass  # already readable, or the loop has stopped
 
     def arq_order(self, n, c, wav, digest, seconds, control, standing, peer):
         """One transmission of the 5066 node on the radio, under the ALE link's claim c, as ale-link's frames go
@@ -5544,7 +5922,10 @@ class Runner:
             t_order = time.time()
 
             def run():
+                meter = None if dry else self.alc.unit_start(n, "110a", drv, order["channel"])
                 out = drv.send(wav, ORDER_TIMEOUT_S, dry=dry, ale_answer=True, go=go)
+                if meter:
+                    meter.set_result(out)
                 out.held = drv.hold_refusal() is None
                 if not dry:
                     drv.hold_check()
@@ -5552,6 +5933,7 @@ class Runner:
                     self.done.append(("arq-unit", n, True, (out, t_order), None))
             threading.Thread(target=run, daemon=True).start()
         else:
+            self.alc.begin(n, "110a", order)  # Appendix A sends 110A
             threading.Thread(target=self.ask_thread, args=("arq", n, order, self.order_timeout()), daemon=True).start()
         return None
 
@@ -5631,6 +6013,7 @@ class Runner:
             key_at = ale_ctl.utc_s(times.get("ptt_on")) or start  # the Pi's PTT on: the key's start
             self.arq_cancel_go(n)
         else:
+            self.alc.finish(n, rep)
             keyed = sent and rep is not None and rep.get("exit") == 0 and rep.get("keyed") is True
             said = (rep or {}).get("reason") or f"gale-key did not answer ({why})"
             start = ale_ctl.Manager.audio_start(rep, None)
@@ -5918,7 +6301,7 @@ class Runner:
 
         def shape(rep):
             rep = self.step_shape(step, rep)
-            return rep, (None if isinstance(rep, dict) and rep.get("ok") else c["claim"])
+            return rep, (None if isinstance(rep, dict) and rep.get("ok") else c)
         return ("step", dict(fields, cmd="prepare"), STEP_ASK_S, shape)
 
     def req_step(self, req):
@@ -5951,7 +6334,7 @@ class Runner:
         self.key_on(c)
         self.log("step-ordered", step=step)
         return ("step", dict(h["fields"], cmd="key", token=token, confirm=phrase), ORDER_TIMEOUT_S,
-                lambda rep: (rep, h["claim"]))
+                lambda rep: (rep, c))
 
     def req_step_cancel(self, req):
         h = self.step
@@ -5977,13 +6360,13 @@ class Runner:
                 self.done.append(("step", release, sent, rep, why))
         self.reply(conn, rep, 2.0)
 
-    def step_done(self, cid):
-        """In the loop: the step's claim ends, whatever the result, and the radio returns to the schedule."""
-        c = self.claim_by_id(cid)
-        if c is not None:
-            self.key_off(c)
-            self.release(c, "step ended")
-        if self.step is not None and self.step["claim"] == cid:
+    def step_done(self, c):
+        """A late prepare can outlive its claim and even the reuse of its short id."""
+        if self.claims.get(c["radio"]) is not c:
+            return
+        self.key_off(c)
+        self.release(c, "step ended")
+        if self.step is not None and self.step["claim"] == c["claim"]:
             self.step = None
 
     # -- the station controller: SIS (network messages, D.4.2.8.3)
@@ -6077,7 +6460,10 @@ class Runner:
                 m = json.loads(msg)
                 if not isinstance(m, dict):
                     raise ValueError("not an object")
-                if type(m.get("carrier")) is bool:
+                if m.get("appa_activity") in ("tx", "rx"):
+                    self.appa_activity(m.get("radio"), m["appa_activity"])
+                    ok, why = True, None
+                elif type(m.get("carrier")) is bool:
                     self.live_carrier(m)
                     ok, why = True, None
                 elif "check" in m:
@@ -6091,6 +6477,17 @@ class Runner:
                 conn.send(json.dumps({"ok": ok, "why": why}).encode(), socket.MSG_DONTWAIT)
             except OSError:
                 pass
+
+    def appa_activity(self, radio, direction):
+        """141B A.5.5.3.5.2: data sent or received on this link, including a direct Appendix A DTE."""
+        if self.ale is None or self.arq is None or not isinstance(radio, str) or radio != self.ale.radio()[0]:
+            return
+        c = self.claims.get(radio)
+        if not c or c.get("ale") != "linked" or (direction == "rx" and c.get("keyed")):
+            return
+        for peer, link in self.ale.links.items():
+            if link["claim"] == c["claim"]:
+                self.arq.activity(peer, time.monotonic())
 
     def live_carrier(self, m):
         arq = getattr(self, "arq", None)
@@ -6271,6 +6668,8 @@ class Runner:
         digest = hashlib.sha256(data).hexdigest()
         info = {"radio": radio, "burst": m.get("burst"), "waveform": m.get("waveform"), "bytes": len(data),
                 "sha256": digest[:16], "lag_s": lag}
+        if m.get("waveform") == "110D":
+            info.update(mode=m.get("mode"), eom=m.get("complete") is True)
         verdict = m.get("modem_verdict")
         if verdict is not None and verdict != "accepted":
             if verdict not in ("quality-rejected", "decode-failed", "aborted", "missing-verdict", "no-eom"):
@@ -6547,11 +6946,23 @@ class Runner:
                 granted = standing in self.grants.get(svc, ())
             if not granted:
                 return sis.UD_REJ_UNKNOWN, f"no standing grant for {standing} in service {svc}"
-        if req.get("tx_mode") == sis.TX_ARQ:
+        # Transport is decided before either radio builds a plain burst. An operator
+        # receipt can arrive with the non-ARQ SIS default even on a made link.
+        requested = req.get("tx_mode") == sis.TX_ARQ
+        linked = (kind == "operator" and getattr(self, "arq", None) is not None
+                  and self.arq.established(svc))
+        self.log("sis-route", kind=kind, requested_arq=requested, established=linked,
+                 why_code="requested-arq" if requested else "link-arq" if linked else "plain",
+                 bytes=len(req["updu"]))
+        if requested or linked:
+            if clip is not None:
+                return sis.UD_REJ_UNKNOWN, "voice clips use non-ARQ"
             if required_channel:
                 return sis.UD_REJ_UNKNOWN, "a required channel is only supported for non-ARQ submissions"
             if getattr(self, "arq", None) is None:
                 return sis.UD_REJ_UNKNOWN, "tools/arq_ctl.py is not installed: no ARQ"
+            # The node always requests ARQ delivery confirmation. Keep the core's
+            # mode so SIS answers a promoted receipt with LOCAL_SENT only then.
             return self.arq.submit(cid, svc, kind, dict(req, arq_peer=peer, standing=standing))
         label = self.send_channel(svc)
         if label is None:
@@ -6590,17 +7001,19 @@ class Runner:
              "ttd": ttd, "deadline": min(x for x in (mono + float(self.conf["send-wait-s"]), ttd) if x is not None),
              "entry": None}
         self.sends[sid] = s
-        threading.Thread(target=self.build, args=(sid, req["updu"], wav, mode), daemon=True).start()
+        threading.Thread(target=self.build, args=(sid, req["updu"], wav, mode, label), daemon=True).start()
         self.log("send-accepted", kind=kind, ok=True)
         return None
 
-    def build(self, sid, updu, wav, mode=None):
+    def build(self, sid, updu, wav, mode=None, channel=None):
         """In a thread: the burst, through the one replaceable step (BURST_BUILDER), then the
         WAV's sha256, taken at once: the order to gale-key carries it (keyer_order), so what is
         keyed is the WAV as it was built. A WAV that cannot be read then rejects the message."""
         digest = None
         try:
             conf = self.conf if mode is None else {**self.conf, "waveform-mode": mode}
+            if getattr(self, "alc", None) and self.unit():
+                conf = {**conf, "unit-gain-db": self.alc.gain(payload_waveform(conf["waveform-mode"]), channel)}
             BURST_BUILDER(updu, wav, conf)
             why = None
         except BurstError as e:
@@ -6619,6 +7032,7 @@ class Runner:
         wav, digest = built
         s = self.sends.get(sid)
         if s is None:  # dropped while it was built
+            self.dropped_builds.discard(sid)
             self.remove_spool(wav)
             return
         if not ok:
@@ -6741,8 +7155,10 @@ class Runner:
             self.sends.pop(s["send"], None)
             c = self.claim_by_id(s["claim"])
             if c is not None:
-                self.after_send(c) if c["granted"] else self.release(c, "dropped")
-            if s["state"] != "building":  # a burst still being built is removed when it is done
+                self.after_send(c, "sis-disconnect") if c["granted"] else self.release(c, "dropped")
+            if s["state"] == "building":
+                self.dropped_builds.add(s["send"])
+            else:
                 self.remove_spool(s["wav"])
             self.log("send-dropped", kind=s["c"]["kind"], why="the client unbound")
 
@@ -6770,6 +7186,10 @@ class Runner:
                 if slot is not None and slot[0] >= waiting[0]["priority"]:
                     for e in waiting:
                         e["why"] = f"waiting for the {slot[1]} schedule slot to end (priority {slot[0]})"
+                    continue
+                # A completion can release the radio before poll_controller expires waiters.
+                send = self.sends.get(waiting[0].get("send"))
+                if send is not None and time.monotonic() > send["deadline"]:
                     continue
                 held = waiting.pop(0)
                 self.line.remove(held)
@@ -6856,7 +7276,7 @@ class Runner:
                     self.order(s, c)
                 elif mono > s["hold_until"]:
                     self.finish(s, "refused", "ale-link did not give the radio for the message (HOLD): not keyed")
-                    self.ride_over(c)
+                    self.after_send(c, "hold-timeout")
             elif s["state"] == "tuner" and c is not None:
                 if not self.tuner_busy():
                     self.ride_hold(s, c)
@@ -6904,6 +7324,13 @@ class Runner:
         """Step 6: order gale-key to key, from a thread (gale-key answers when the key is over).
         Not once the message's TTL has run out: the key must start before it does."""
         if self.ttl_out(s, time.monotonic()):
+            self.after_send(c, "ttl")
+            return
+        # A plain burst may have waited through CAS setup. Do not key it on
+        # the newly established link or silently resubmit an old queued send.
+        if (s["c"]["kind"] == "operator" and getattr(self, "arq", None) is not None
+                and self.arq.established(s["c"]["service"])):
+            self.finish(s, "refused", "5066 link established while waiting: submit again with ARQ")
             self.after_send(c)
             return
         if self.unit():
@@ -6920,11 +7347,13 @@ class Runner:
         s["entry"] = self.note_last({"send": s["send"], "sha256": s["req"]["sha256"], "service": s["c"]["service"],
                                      "channel": s["c"]["channel"], "result": "unknown", "why": ""})
         self.key_on(c)
+        self.alc.begin(s["send"], payload_waveform(s["payload_mode"]), order)
         self.log("send-ordered", kind=s["c"]["kind"])
         threading.Thread(target=self.ask_thread, args=("key", s["send"], order, ORDER_TIMEOUT_S), daemon=True).start()
 
     def order_done(self, sid, sent, rep, why):
         """Step 7: gale-key's answer to a key order, which comes when the key is over."""
+        self.alc.finish(sid, rep)
         s = self.sends.get(sid)
         if s is None:
             return
@@ -7011,6 +7440,8 @@ class Runner:
         """None when a burst of `seconds` may be ordered to the unit now, else the reason: the
         service's max_key_s and keys_per_hour, the two of gale-key's caps that come from the table,
         since no gale-key keys this radio. The Pi's own time limit (TX_MAX_SECONDS) stays under them."""
+        if os.path.exists(os.path.join(POWER_DIR, "shutdown")):
+            return "the station is shutting down"
         k = table["keying"]
         if seconds is None:
             return "the burst's length could not be read: not sent"
@@ -7067,10 +7498,14 @@ class Runner:
             self.unit_key_note(s["c"]["service"])
         self.log("send-ordered", kind=s["c"]["kind"], radio=c["radio"], to=UNIT_PTT, dry=dry)
         drv = self.cat
-        threading.Thread(target=self.unit_thread, args=(s["send"], drv, s["wav"], dry), daemon=True).start()
+        threading.Thread(target=self.unit_thread, args=(s["send"], drv, s["wav"], dry, s["payload_mode"],
+                                                        s["c"]["channel"]), daemon=True).start()
 
-    def unit_thread(self, sid, drv, wav, dry):
+    def unit_thread(self, sid, drv, wav, dry, mode, channel):
+        meter = None if dry else self.alc.unit_start(sid, payload_waveform(mode), drv, channel)
         out = drv.send(wav, ORDER_TIMEOUT_S, dry=dry)
+        if meter:
+            meter.set_result(out)
         out.held = drv.hold_refusal() is None
         if not dry:
             drv.hold_check()  # for status.unit_ssh: did the send leave a master running?
@@ -7112,9 +7547,14 @@ class Runner:
             # gale-key's path; any other send: step 8.
             self.ride_over(c)
 
-    def after_send(self, c):
+    def after_send(self, c, path="pre-key-refusal"):
         """Step 8: release the send's claim. A link's claim, which the message rode, stays the link's."""
+        if c.get("ale") and self.ale is not None and self.ale.holding:
+            self.ale.unhold(path)
         c["send"] = None
+        if c.get("ale") == "linked" and c.get("release_pending") and self.ale is not None:
+            self.ale.release(c, "released", break_first=True)
+            return
         if c.get("ale") and not c.get("release_pending"):
             return
         if not c["caller"] or c.get("release_pending"):
@@ -7406,6 +7846,10 @@ class Runner:
     def unit_unreadable(self):
         """systemctl could not say whether the decode unit runs. gale-rx stops using units until it
         restarts, rather than wait for ever; the decode lock still keeps one decoder at a time."""
+        if background_units():
+            self.unit_wait = time.monotonic() + UNIT_RETRY_S
+            self.log("DECODE-UNIT-UNREADABLE", retry_s=UNIT_RETRY_S)
+            return
         if self.unit_ok:
             self.log("DECODE-UNIT-UNREADABLE", why="systemctl failed: decoders run as gale-rx's child from now on")
         self.unit_ok = False
@@ -7552,6 +7996,11 @@ class Runner:
             return
         unit = self.conf["decode-unit"]
         use_unit = unit != "none" and self.unit_ok and systemd_bin("systemd-run")
+        if background_units() and not use_unit:
+            if mono >= self.unit_wait:
+                self.log("decode-unit-unavailable", retry_s=UNIT_RETRY_S)
+                self.unit_wait = mono + UNIT_RETRY_S
+            return
         if use_unit and mono < self.unit_wait:
             return
         if self.defer(mono):
@@ -7729,9 +8178,22 @@ class Runner:
         """run_loop, and on every way out of it (a stop, a crash) a decode frozen for a WWV block is
         thawed."""
         try:
-            return self.run_loop()
+            reader, self.build_wake = socket.socketpair()
+            with reader, self.build_wake:
+                self.build_reader = reader
+                self.build_wake.setblocking(False)
+                return self.run_loop()
         finally:
             self.thaw_on_stop("gale-rx-crash")  # nothing left to thaw after a clean stop
+
+    def stop_head(self):
+        if (os.path.exists(os.path.join(POWER_DIR, "shutdown"))
+                and terminal_of(self.conf).lower() == "har" and self.unit()
+                and not os.path.exists(os.path.join(POWER_DIR, "rehearsal.json"))):
+            try:
+                self.unit_driver().power_down()
+            except (OSError, subprocess.SubprocessError):
+                self.log("radio-head-shutdown", ok=False)
 
     def run_loop(self):
         for s in (signal.SIGTERM, signal.SIGINT):
@@ -7792,6 +8254,8 @@ class Runner:
                     self.seg.meta["tune"] = dict(self.tune_result)
                     self.maybe_follow()
             self.poll_controller(mono)
+            if not self.unit():
+                self.alc.poll(mono)
             if self.ale is not None:
                 self.ale.poll(mono)
             if getattr(self, "arq", None) is not None:
@@ -7811,6 +8275,7 @@ class Runner:
                 fds.append(self.control.fileno())
             if self.sis is not None:
                 fds += self.sis.fds()
+            fds.append(self.build_reader.fileno())
             fds += self.live_fds()
             if self.ale is not None:
                 fds += self.ale.fds()
@@ -7823,6 +8288,8 @@ class Runner:
                 r, w, _ = select.select(fds, wfds, [], 0.2)
             except InterruptedError:
                 r, w = [], []
+            if self.build_reader.fileno() in r:
+                self.build_reader.recv(4096)  # poll_controller takes the results after ready link events
             if self.control is not None and self.control.fileno() in r:
                 self.serve_control()
             if self.sis is not None:
@@ -7897,6 +8364,7 @@ class Runner:
         if self.rec is not None:
             self.rec_reap(time.monotonic(), "stop")
         self.close_segment("stop")
+        self.stop_head()
         self.cat_drop()
         for name in self.others:
             self.other_drop(name)
@@ -8523,10 +8991,12 @@ def _decode(flac48, wav8, conf, run_ale=True, log=None):
         _start_passes(conf, kind, wav8, run_ale, passes)
         _decode_all(flac48, wav8, conf, run_ale, res, side, overruns, payloads, passes, base, kind, x)
     finally:
-        for _, (p, out) in passes.items():  # anything left after a failure: stopped, its file removed
+        for _, (p, out, err) in passes.items():  # anything left after a failure: stopped, its file removed
             if p.poll() is None:
                 p.kill()
                 p.wait()
+            if err:
+                err.close()
             try:
                 os.unlink(out)
             except OSError:
@@ -8706,7 +9176,14 @@ def appc_result(runs, keep):
             "detected": len(kept), "received": sum(1 for r in kept if r.get("received"))}
 
 
-def appc_in_pieces(rx, wav8, x, overruns, t0, piece_s, overlap_s, sr=8000):
+def _wait_pass(p, err, t0):
+    p.wait(timeout=max(1.0, t0 + PASS_TIMEOUT_S - time.monotonic()))
+    if err and p.returncode:
+        err.seek(0)
+        raise subprocess.CalledProcessError(p.returncode, p.args, stderr=err.readline())
+
+
+def appc_in_pieces(rx, wav8, x, overruns, t0, piece_s, overlap_s, sr=8000, strict=False):
     """appc_rx over a long recording in pieces of piece_s overlapping by overlap_s: each piece a
     private WAV in the work dir, removed by exact path after its run, as is appc_rx's payload
     directory. Returns the runs for appc_result. A timeout or any other failure removes the piece's
@@ -8723,6 +9200,7 @@ def appc_in_pieces(rx, wav8, x, overruns, t0, piece_s, overlap_s, sr=8000):
         out = f"{piece}.out"
         fd = os.open(piece, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         os.close(fd)
+        err = tempfile.TemporaryFile() if strict else None
         try:
             wavfile.write(piece, sr, x[int(start * sr):int((start + piece_s) * sr)])
             pd = piece + APPC_DIR_SUFFIX
@@ -8730,11 +9208,11 @@ def appc_in_pieces(rx, wav8, x, overruns, t0, piece_s, overlap_s, sr=8000):
             fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             try:
                 p = subprocess.Popen([rx, "--out-dir", pd, piece], stdin=subprocess.DEVNULL, stdout=fd,
-                                     stderr=subprocess.DEVNULL)
+                                     stderr=err or subprocess.DEVNULL)
             finally:
                 os.close(fd)
             try:
-                p.wait(timeout=max(1.0, t0 + PASS_TIMEOUT_S - time.monotonic()))
+                _wait_pass(p, err, t0)
             except subprocess.TimeoutExpired:
                 p.kill()
                 p.wait()
@@ -8746,6 +9224,8 @@ def appc_in_pieces(rx, wav8, x, overruns, t0, piece_s, overlap_s, sr=8000):
                                         until=None if last else start + step + APPC_EDGE_S)
             runs.append((start, min(start + piece_s, total), p.returncode, recs, bad, cap))
         finally:
+            if err:
+                err.close()
             remove_appc_dir(piece)
             for f in (out, piece):
                 try:
@@ -8799,7 +9279,14 @@ def _start_passes(conf, kind, wav8, run_ale, passes):
         fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
             with open(stdin, "rb") if stdin else open(os.devnull, "rb") as f:
-                passes[tag] = (subprocess.Popen(argv, stdin=f, stdout=fd, stderr=subprocess.DEVNULL), out)
+                # A pipe could fill before the concurrent passes are collected.
+                err = tempfile.TemporaryFile() if conf.get("strict-decoders") else None
+                try:
+                    passes[tag] = (subprocess.Popen(argv, stdin=f, stdout=fd, stderr=err or subprocess.DEVNULL), out, err)
+                except OSError:
+                    if err:
+                        err.close()
+                    raise
         finally:
             os.close(fd)
     return passes
@@ -8807,8 +9294,8 @@ def _start_passes(conf, kind, wav8, run_ale, passes):
 
 def _pass_output(passes, tag, t0):
     """(exit, stdout) of a pass started by _start_passes, waited for within PASS_TIMEOUT_S of t0."""
-    p, out = passes[tag]
-    p.wait(timeout=max(1.0, t0 + PASS_TIMEOUT_S - time.monotonic()))
+    p, out, err = passes[tag]
+    _wait_pass(p, err, t0)
     with open(out, encoding="utf-8", errors="replace") as f:
         text = f.read()
     os.unlink(out)
@@ -8828,6 +9315,7 @@ def _decode_all(flac48, wav8, conf, run_ale, res, side, overruns, payloads, pass
 
     # 110A: find preambles, then decode a copy cut 0.1 s before each (m110a_rx AUTO fails when
     # the preamble starts more than about 0.2 s into its buffer), with the offset search.
+    strict = conf.get("strict-decoders", False)
     rx = bin_path(conf, "m110a_rx")
     a = {"rx": "m110a_rx", "candidates": [], "messages": []}
     if os.access(rx, os.X_OK):
@@ -8838,7 +9326,7 @@ def _decode_all(flac48, wav8, conf, run_ale, res, side, overruns, payloads, pass
             piece = x[start:start + mc.CHUNK_S * sr]
             if len(piece) < sr:
                 break
-            _, text = mc.run_rx(rx, piece, sr, 0.0)
+            _, text = mc.run_rx(rx, piece, sr, 0.0, strict=strict)
             found += [(m["start_s"] + start / sr, m.get("end_s", m["start_s"] + 1.0) + start / sr)
                       for m in mc.parse(text) if "start_s" in m]
         spans = bursts(x, sr)
@@ -8862,14 +9350,14 @@ def _decode_all(flac48, wav8, conf, run_ale, res, side, overruns, payloads, pass
                 continue
             full = min(len(x) / sr, t + max_s)
             end = cut_end(t, spans, max_s, len(x) / sr)
-            best = decode_cut(mc, rx, x, sr, a0, end, offsets, offset_jobs)
+            best = decode_cut(mc, rx, x, sr, a0, end, offsets, offset_jobs, strict)
             recut = end < full and best and not complete(best, end)
             if recut:
                 # m110a_rx saw 110A in the shorter copy but did not decode it whole: the copy may
                 # have cut the message short, so the full copy decides. A copy in which it saw
                 # nothing at any offset is not cut again: the full copy starts on the same samples.
                 end = full
-                best = decode_cut(mc, rx, x, sr, a0, end, offsets, offset_jobs)
+                best = decode_cut(mc, rx, x, sr, a0, end, offsets, offset_jobs, strict)
             if best is None:
                 silent.append((a0, end))
             span_end = max([t_end] + [m.get("end_s", t) for m in best or []])
@@ -8983,7 +9471,7 @@ def _decode_all(flac48, wav8, conf, run_ale, res, side, overruns, payloads, pass
         res["appc"] = appc_result([(0.0, len(x) / 8000, rc, recs, bad, cap)], keep)
     elif os.access(bin_path(conf, "appc_rx"), os.X_OK):
         piece_s, overlap_s = float(conf["appc-piece-s"]), float(conf["appc-overlap-s"])
-        runs = appc_in_pieces(bin_path(conf, "appc_rx"), wav8, x, overruns, t0, piece_s, overlap_s)
+        runs = appc_in_pieces(bin_path(conf, "appc_rx"), wav8, x, overruns, t0, piece_s, overlap_s, strict=strict)
         res["appc"] = {**appc_result(runs, keep), "pieces": len(runs), "piece_s": piece_s, "overlap_s": overlap_s}
     else:
         res["appc"] = {"missing": True}
@@ -9008,13 +9496,13 @@ def in_silent_copy(t, a0, silent):
     return any(s0 <= a0 and t + SILENT_GUARD_S <= s1 for s0, s1 in silent)
 
 
-def decode_cut(mc, rx, x, sr, a0, end, offsets, offset_jobs=1):
+def decode_cut(mc, rx, x, sr, a0, end, offsets, offset_jobs=1, strict=False):
     """m110a_rx over the copy [a0, end) s with the offset search: the first offset's successes, else
     the first offset's messages, else None. Times are in the recording's seconds."""
     piece = x[int(a0 * sr):int(end * sr)]
 
     def run_offset(off):
-        _, text = mc.run_rx(rx, piece, sr, off)
+        _, text = mc.run_rx(rx, piece, sr, off, strict=strict)
         ms = mc.parse(text)
         for m in ms:
             for k in ("start_s", "end_s"):
@@ -9030,7 +9518,9 @@ def decode_cut(mc, rx, x, sr, a0, end, offsets, offset_jobs=1):
         run_batch = pool.map if pool else map
         # Submit only one batch ahead of the decision; map yields in offset order.
         while batch := list(islice(offsets, jobs)):
-            for ms in run_batch(run_offset, batch):
+            results = run_batch(run_offset, batch)
+            # A winning offset must not hide a failed sibling in the same batch.
+            for ms in (list(results) if strict else results):
                 good = [m for m in ms if m.get("success")]
                 if good:
                     return good
@@ -9668,6 +10158,10 @@ def main(argv=None):
     global FAKES
     o = parse_args(sys.argv[1:] if argv is None else argv)
     FAKES = bool(o.test_fakes)
+    if background_units():
+        # System service running as the station user, with that user's manager.
+        os.environ["XDG_RUNTIME_DIR"] = f"/run/user/{os.getuid()}"
+        os.environ["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + os.environ["XDG_RUNTIME_DIR"] + "/bus"
     if not o.private:
         os.makedirs(PRIVATE_ROOT, mode=0o700, exist_ok=True)
     pdir = private_dir(o.private)
@@ -9698,6 +10192,11 @@ def main(argv=None):
             print(json.dumps({"ok": False, "why": str(e)}))
         return EXIT_OK
     if o.cmd == "flush-buffer":
+        pipe = os.environ.get("GALE_RX_MOVER_PIPE") == "yes"
+        if pipe:
+            print(os.getpid(), flush=True)
+            if sys.stdin.buffer.read(1) != b"1":
+                return EXIT_FAILED
         try:
             terminal_of(conf)
             check_store_conf(pdir, conf)
@@ -9712,7 +10211,10 @@ def main(argv=None):
         except BlockingIOError:
             log("buffer-flush-busy")
             return EXIT_REFUSED
-        return EXIT_OK if flush_buffer(pdir, conf, o.keep, log) is not None else EXIT_FAILED
+        result = flush_buffer(pdir, conf, o.keep, log)
+        if pipe:
+            print(time.process_time(), flush=True)
+        return EXIT_OK if result is not None else EXIT_FAILED
     if o.cmd == "check":
         return cmd_check(pdir, conf)
     if o.cmd == "tuner-channel":

@@ -214,6 +214,8 @@ messages", "The send sequence" step 6 and "What gale-key keeps".
   gale-rx does, and never starts a controller that was stopped. Known limit: if gale-rx is not running when
   gale-key starts (it failed at boot and was started by hand later, or the udev rule started gale-key alone),
   gale-key refuses orders until it is restarted. That fails closed.
+- During [UPS shutdown](gale-power.md), gale-key refuses new orders and ends any key
+  on its next recheck.
 - **No exception for root.** The confirm-dummy-load and first on-air steps are on the operator
   kiosk's screen, and the bench and confirm-PTT steps are made in the engineering kiosk
   (test-menu choice e12), through the core ("The steps on the screen", below). Their orders come from the

@@ -25,6 +25,8 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from station_fixture import CONFIG  # noqa: E402
 
 import deploy_station as ds  # noqa: E402
 import fresh_station as fs  # noqa: E402
@@ -68,6 +70,7 @@ class GitPair(unittest.TestCase):
         os.makedirs(os.path.join(self.saga, "deploy", "stations"))
         git(self.tmp, "init", "-q", "-b", "main", self.saga)
         for f in fs.SENT_FILES:
+            os.makedirs(os.path.dirname(os.path.join(self.saga, f)), exist_ok=True)
             put(os.path.join(self.saga, f), "w", "# tool\n")
         put(os.path.join(self.saga, "deploy", "stations", "fake.map"), "w", "# map\n")
         put(os.path.join(self.saga, "tools", "gale_rx.py"), "w", "# controller, A\n")  # changes in B
@@ -82,7 +85,9 @@ class GitPair(unittest.TestCase):
         # B, on saga only: the two files #62 mapped
         os.makedirs(os.path.join(self.saga, "deploy", "units"))
         put(os.path.join(self.saga, "deploy", "units", "gale-roundtrip-start.path"), "w", "[Path]\n")
-        put(os.path.join(self.saga, "deploy", "units", "gale-roundtrip.tmpfiles"), "w", "d /run/x 0770 a a -\n")
+        put(os.path.join(self.saga, ds.CONFIG), "w", json.dumps(CONFIG))
+        put(os.path.join(self.saga, "deploy", "units", "gale-roundtrip.tmpfiles"), "w",
+            "d /run/x 0770 {{gangleri_user}} {{gangleri_user}} -\n")
         # and tracked files that run from the checkout, changed and new (2026-11-30: the dry run compared the
         # old working tree's tools/gale_rx.py with B's and refused it, "the checkout's file differs from HEAD")
         put(os.path.join(self.saga, "tools", "gale_rx.py"), "w", "# controller, B\n")
@@ -138,7 +143,9 @@ class DeployCommit(GitPair):
         self.assertTrue(os.path.isfile(os.path.join(self.st, "deploy", "units", "gale-roundtrip-start.path")))
         st, said = self.fake_station(c)  # moved: the plain checkout is the commit
         self.assertEqual(fs.Station.deploy(st, dry=False), 0, "\n".join(said))
-        self.assertTrue(os.path.isfile(os.path.join(self.tmp, "run", "gale-roundtrip.conf")))
+        self.assertEqual(ds.station_config(self.st), CONFIG)
+        with open(os.path.join(self.tmp, "run", "gale-roundtrip.conf")) as f:
+            self.assertEqual(f.read(), "d /run/x 0770 stationa stationa -\n")
 
     def test_a_station_already_at_the_commit_gets_no_bundle(self):
         self.assertEqual(fs.deploy_commit(self.saga, self.b, "deploy/stations/fake.map"), (self.b, None))
@@ -186,7 +193,7 @@ class DeployCommit(GitPair):
 
 
 class CorePair(GitPair):
-    """GitPair plus the core: saga's phoenix_nest_mars repository (bare, as /opt/repos holds it) with main and
+    """GitPair plus the core: saga's phoenix_nest_mars repository (bare) with main and
     feat/appliance-core apart, and the station's core checkout, cloned at the commit both branches share."""
 
     def setUp(self):
@@ -330,6 +337,8 @@ class FakeHost(fs.Sys):
     def systemctl(self, scope, *args, check=True):
         self.calls.append(args)
         verb, unit = args[0], args[-1]
+        if verb == "reset-failed" and self.refuse.get(unit) == "start-limit-hit":
+            del self.refuse[unit]
         if verb == "restart" and unit in self.refuse:
             raise fs.Failed(f"systemctl restart {unit}: exit 1: {self.refuse[unit]}")
         if verb in ("start", "restart"):
@@ -354,6 +363,8 @@ class FakeHost(fs.Sys):
         return subprocess.CompletedProcess(args, 0, b"", b"")
 
     def show(self, scope, unit, *props):
+        if self.refuse.get(unit) == "start-limit-hit":
+            return {"ActiveState": "failed", "Result": "start-limit-hit", "NRestarts": "64"}
         if unit not in self.state:
             return {"LoadState": "not-found", "ActiveState": "inactive"}
         return {"LoadState": "loaded", "ActiveState": self.state[unit], "FragmentPath": self.unit_file,
@@ -480,6 +491,31 @@ class StationFixture(CorePair):
         put(self.unit_file, "w", "[Service]\n")
         return FakeHost(self.tmp, self.CALL, self.argv, self.db, self.unit_file)
 
+
+
+class PinnedRun(StationFixture):
+    def test_pinned_build_leaves_store_and_core_alone_then_normal_fast_forward(self):
+        p = self.payload("20261214T000000Z")
+        host = self.host(p)
+        put(os.path.join(self.db, "record"), "w", "preserve")
+        before = fs.tree_sums(host.store_root)
+        # Start at a newer commit with the same deployment contract.
+        fs.take_commit(self.st, p["commit"], "initial.bundle")
+        fs.move_checkout(self.st, self.b)
+        git(self.st, "commit", "--allow-empty", "-m", "newer")
+        newer = git(self.st, "rev-parse", "HEAD")
+        git(self.saga, "fetch", self.st, "HEAD:refs/remotes/saga/main")
+        sha, bundle = fs.deploy_commit(self.saga, newer, "deploy/stations/fake.map", pin=self.b)
+        self.assertIsNone(bundle)
+        p.update(pin=sha, commit={"repo": fs.DEPLOY_REPO, "sha": sha, "from": newer})
+        rc, out = self.run_station(p, host)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(git(self.st, "rev-parse", "HEAD"), self.b)
+        self.assertEqual(fs.tree_sums(host.store_root), before)
+        self.assertFalse(host.book or host.chans)
+        self.assertNotIn(fs.CORE_UNIT, host.started)
+        fs.move_checkout(self.st, newer)
+        self.assertEqual(git(self.st, "rev-parse", "HEAD"), newer)
 
 
 class StationRun(StationFixture):
@@ -1177,7 +1213,7 @@ class RemoteKeyLines(StationRun):
         p = super().payload(utc)
         me, group = pwd.getpwuid(os.getuid()).pw_name, grp.getgrgid(os.getgid()).gr_name
         env = os.path.join(self.tmp, "upstream.env")
-        put(env, "w", 'PIH=rayven@pi.invalid\nPIO=""\n')
+        put(env, "w", 'PIH=operator@pi.example.invalid\nPIO=""\n')
         self.pi_env = os.path.join(self.tmp, "pi", "etc", "station.env")
         os.makedirs(os.path.dirname(self.pi_env), exist_ok=True)
         if not os.path.exists(self.pi_env):
@@ -1262,6 +1298,15 @@ class TimeSync(StationRun):
         ds.Remote.login = lambda self: ["sh", "-c"]
         ds.Remote.sudo = []
         self.pi_restarts = []
+        orig_run = ds.Remote.run
+        self.pi_calls = []
+        def run(rem, words, data=None):
+            if words[0] == "systemctl":
+                self.pi_calls.append(words[1:3])
+                return subprocess.CompletedProcess(words, 0, b"ActiveState=active\nResult=success\n", b"")
+            return orig_run(rem, words, data)
+        ds.Remote.run = run
+        self.addCleanup(setattr, ds.Remote, "run", orig_run)
         def restart(rem, unit):  # the Pi's systemctl restart, faked: the unit starts again now
             self.pi_restarts.append(unit)
             self.h.started[f"pi:{unit}"] = time.time()
@@ -1275,7 +1320,7 @@ class TimeSync(StationRun):
         p = super().payload(utc)
         me, group = pwd.getpwuid(os.getuid()).pw_name, grp.getgrgid(os.getgid()).gr_name
         env = os.path.join(self.tmp, "upstream.env")
-        put(env, "w", 'PIH=rayven@pi.invalid\nPIO=""\n')
+        put(env, "w", 'PIH=operator@pi.example.invalid\nPIO=""\n')
         self.conf = os.path.join(self.tmp, "etc", "chrony", "conf.d", "greybeard-timesync.conf")
         self.allow = os.path.join(self.tmp, "pi", "chrony", "conf.d", "station-lan.conf")
         p["map_text"] = p["map_text"].replace("\n", f"\nremote pi {env} PIH PIO\n", 1) + (
@@ -1362,6 +1407,7 @@ class TimeSync(StationRun):
         self.assertIn(f"WROTE pi:{self.allow}", out)
         self.assertIn(("restart", "chrony.service"), h.calls)
         self.assertEqual(self.pi_restarts, ["chrony.service"])
+        self.assertEqual(self.pi_calls, [["show", "chrony.service"], ["reset-failed", "chrony.service"]])
         # nothing of the Pi's file came back to the station's backup
         bk = os.path.join(self.tmp, "store", "core", "core-backups", f"{self.UTC}-fresh", "setup")
         for root, _, files in os.walk(bk):
@@ -1404,7 +1450,7 @@ class TxRamChecks(unittest.TestCase):
                               (b"size=64M", b"size=50%", "size=N with K, M or G"),
                               (b"size=64M,", b"", "size=N with K, M or G"),
                               (b"mode=0700", b"mode=0755", "mode=0700"),
-                              (b"uid=1001", b"uid=mint", "uid= and gid= as numbers"),
+                              (b"uid=1001", b"uid=user", "uid= and gid= as numbers"),
                               (b"uid=1001", b"uid=0", "not root"),
                               (b",noexec", b"", "noexec"),
                               (b"Where=/run/greybeard/tx", b"Where=/srv/greybeard-store", "Where must be /run/greybeard/tx"),
@@ -1425,9 +1471,9 @@ class TxRamChecks(unittest.TestCase):
                                                                   b"/run/greybeard/tx/../x"))), 1)
 
     def test_the_maps_place_the_mount_and_enable_it(self):
-        for n, home in (("gangleri.map", "/home/mint"), ("har.map", "/home/rayven")):
+        for n, home in (("gangleri.map", "/home/stationa"), ("har.map", "/home/stationb")):
             with self.subTest(map=n):
-                m = ds.parse_map(open(os.path.join(fs.REPO, "deploy", "stations", n)).read(), home, n)
+                m = ds.parse_map(ds.load_map(os.path.join(fs.REPO, "deploy", "stations", n), CONFIG), home, n)
                 bare = {e["src"]: e for e in m["entries"] if e["kind"] == "bare"}
                 e = bare[fs.TX_MOUNT_BARE]
                 self.assertEqual((e["run"], e["owner"], e["mode"]),
@@ -1583,10 +1629,28 @@ class StaleUnits(StationRun):
         rc, out = self.run_station(p, h)
         return rc, out, h, [u for verb, *rest in h.calls if verb == "restart" for u in rest[-1:]]
 
+    def test_start_limited_kiosk(self):
+        unit = "gale-kiosk.service"
+        p = self.payload("20261130T000020Z")
+        p["map_text"] += f"unit system {unit} greybeard-ale:tools/gale_rx.py\n"
+        h = self.host(p)
+        h.state[unit] = "failed"
+        h.refuse[unit] = "start-limit-hit"
+        rc, out = self.run_station(p, h)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual([a for a in h.calls if a[-1] == unit], [("reset-failed", unit), ("restart", unit)])
+        self.assertIn("WARNING gale-kiosk.service", out)
+        self.assertIn("Result=start-limit-hit NRestarts=64", out)
+        self.assertIn("reset-failed gale-kiosk.service", out)
+
     def test_a_unit_outside_the_old_list_whose_file_changed_is_restarted(self):
         rc, out, h, restarts = self.stale_run("20261130T000021Z")
         self.assertEqual(rc, 0, out)
         self.assertIn("ale-lqa.service", restarts)
+        for unit in restarts:
+            i = h.calls.index(("restart", unit))
+            self.assertEqual(h.calls[i - 1], ("reset-failed", unit))
+            self.assertNotIn(f"WARNING {unit}", out)
         self.assertIn("restarted ale-lqa.service (it runs from", out)
         self.assertIn("tools/gale_rx.py, changed after its start)", out)
 
@@ -1991,6 +2055,35 @@ class ScannerLauncherChanged(ScannerLauncherRun):
         self.assertNotIn("RECORDS BREACH", out)
 
 
+class SelfAddresses(unittest.TestCase):
+    def validate(self, own=b"LOCAL", peer=b"REMOTE", row="REMOTE,,"):
+        table = b'{"service":"alpha","worked":true,"keying":{"identity_file":"own.txt"}}'
+        local = {"services/alpha.json": table, "identity/own.txt": own}
+        m = {"entries": [{"kind": "bare", "src": path} for path in local]}
+        local.update({"core.argv": f"--station LOCAL --db-dir {fs.STORE_ROOT}/greybeard-ale/gangleri/db --api-port 1".encode(),
+                      "book.csv": f"service,call,name,ale\nalpha,{row}\n".encode(),
+                      "core-channels.csv": b"name,service\n", "core-settings.conf": b""})
+        sets = {"gangleri": local, "har": {"services/alpha.json": table, "identity/own.txt": peer}}
+        return fs.validate("gangleri", m, sets, lambda repo, src: b"")
+
+    def test_rule_12(self):
+        self.validate(own=b"LOCAL\nL")
+        self.validate(own=b"L\nlocal@ # second")
+        with self.assertRaisesRegex(fs.Refused, "rule 12"):
+            self.validate(own=b"L")
+
+    def test_peer_call_or_name(self):
+        self.validate(peer=b"REMOTE\nR", row="REMOTE,,R")
+        self.validate(peer=b"R\nREMOTE", row="REMOTE,,R")
+        self.validate(peer=b"R\nREMOTE", row=",REMOTE,REMOTE")
+        with self.assertRaisesRegex(fs.Refused, "book.csv"):
+            self.validate(peer=b"R")
+
+    def test_unknown_peer_ale(self):
+        with self.assertRaisesRegex(fs.Refused, "book.csv"):
+            self.validate(row="REMOTE,,LOCAL")
+
+
 class AleTable(unittest.TestCase):
     """--fresh refuses before it changes anything when a worked table that offers the ale waveform does not list
     ale in automatic_modes: the ALE ANSWER step would have nothing to grant (Alex, 2026-11-30)."""
@@ -2020,8 +2113,8 @@ class IdleCpuArgv(unittest.TestCase):
     WANT = "/home/op/.local/state/greybeard-health/idle-cpu.json"
 
     def setUp(self):
-        with open(os.path.join(fs.REPO, "deploy", "stations", "gangleri.map")) as fh:
-            self.m = ds.parse_map(fh.read(), "/nonexistent-home", "gangleri.map")
+        path = os.path.join(fs.REPO, "deploy", "stations", "gangleri.map")
+        self.m = ds.parse_map(ds.load_map(path, CONFIG), "/nonexistent-home", "gangleri.map")
         with open(os.path.join(fs.REPO, fs.HEALTH_UNIT), "rb") as fh:
             unit = fh.read()
         self.blob = lambda repo, src: unit if (repo, src) == (fs.DEPLOY_REPO, fs.HEALTH_UNIT) else None
@@ -2187,6 +2280,9 @@ class FakeSaga:
     the wrapper and T2 are recorded, never run; the bare files, their checks and the commits are stubbed."""
 
     def __init__(self, tc):
+        config = mock.patch.object(ds, "station_config", return_value=CONFIG)
+        config.start()
+        tc.addCleanup(config.stop)
         self.calls, self.tc = [], tc
         names = ("ssh_out", "read_bare", "validate", "t2_env", "mask_pairs", "payload", "checkout_head",
                  "deploy_commit", "core_commit", "subprocess", "saga_main_refusal", "refresh_saga_main")
@@ -2209,7 +2305,7 @@ class FakeSaga:
             return "1" * 40
         fs.checkout_head = checkout_head
         fs.saga_main_refusal = lambda repo, ref="HEAD": None
-        fs.deploy_commit = lambda repo, head, map_name: ("2" * 40, b"bundle")
+        fs.deploy_commit = lambda repo, head, map_name, *, pin=None: ("2" * 40, b"bundle")
 
         def branch_commit(saga_git, head, branch=fs.CORE_BRANCH, repo=fs.CORE_REPO):
             digit = {fs.CORE_REPO: "3", fs.DRAWS_REPO: "4", fs.GUIDE_REPO: "5", fs.SUITE_REPO: "6"}[repo]
@@ -2223,7 +2319,8 @@ class FakeSaga:
                 self.stdin, self.stdout = io.BytesIO(), iter([b"fresh: station side faked\n"])
                 self.stdin.close = lambda: None
 
-            def wait(self):
+            def wait(self, timeout):
+                tc.assertEqual(timeout, 60)
                 return 0
 
         def run(argv, **kw):
@@ -2333,6 +2430,7 @@ class OneStationT2(unittest.TestCase):
                 fs.payload = lambda *a: sent.setdefault("p", {"station": a[0]})
                 rc, log = quiet(fs.run, station, "/nowhere", True, out_dir=self.tmp)
                 self.assertEqual(rc, 0, text(log))
+                self.assertEqual(sent["p"]["wwv"], CONFIG["wwv"])
                 extras = {c["repo"]: c for c in sent["p"]["commits"] if c["repo"] in fs.EXTRA_CHECKOUTS}
                 self.assertEqual(set(extras), set(fs.EXTRA_CHECKOUTS))
                 for commit in extras.values():
@@ -2474,6 +2572,14 @@ class S5066Address(unittest.TestCase):
                          ["BB2BBB 0x0000102"])
         self.assertEqual(sets["har"]["peer/amateur/peer_5066_addresses.txt"].decode().splitlines()[1:],
                          ["AA1AAA 0x0000101"])
+
+    def test_peer_map_keeps_all_self_addresses_with_book_call_first(self):
+        sets = self.sets()
+        sets["har"]["identity/amateur/own_address.txt"] = b"ZZ1\nTEST123\nALT123\n"
+        sets["gangleri"]["book.csv"] = b"service,call,ale\namateur,TEST123,ZZ1\n"
+        rows = fs.add_peer_files(sets)["gangleri"]["peer/amateur/peer_5066_addresses.txt"].splitlines()[1:]
+        self.assertTrue([r.split()[0] for r in rows] == [b"TEST123", b"ZZ1", b"ALT123"])
+        self.assertEqual(len({r.split()[1] for r in rows}), 1)
 
     def test_a_typed_peer_file_is_refused(self):
         sets = self.sets()

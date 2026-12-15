@@ -140,7 +140,7 @@ describe('check-offline, hardened (N5)', () => {
     expect(r.hits).toEqual([]);
     const html = readFileSync(join(d, 'index.html'), 'utf8');
     expect(html).toContain('http-equiv="Content-Security-Policy"');
-    expect(html).toContain("connect-src ws://127.0.0.1:4101");
+    expect(html).toContain("connect-src ws://127.0.0.1:4101 'self';");
     expect(html).not.toContain('unsafe-inline');
     expect(readFileSync(join(d, 'OFL.txt'), 'utf8')).toContain('SIL Open Font License');
   });

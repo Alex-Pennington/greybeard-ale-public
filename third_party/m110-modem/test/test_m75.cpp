@@ -23,6 +23,7 @@
 
 #include "api/modem.h"
 #include "m110a/brain_preamble.h"
+#include <chrono>
 #include "m110a/m75_codec.h"
 #include "m110a/m75_rx.h"
 #include "modem/scrambler_fixed.h"
@@ -198,7 +199,7 @@ static void symbols() {
 }
 
 // ---------------------------------------------------------------- 4/5. loopback
-static DecodeResult rx(const Samples& s, Mode m) {
+static DecodeResult rx(const Samples& s, Mode m, bool compare = true) {
     RxConfig cfg;
     cfg.sample_rate = 48000;
     cfg.mode = m;
@@ -206,8 +207,20 @@ static DecodeResult rx(const Samples& s, Mode m) {
     std::streambuf* out = std::cout.rdbuf(sink.rdbuf());
     std::streambuf* err = std::cerr.rdbuf(sink.rdbuf());
     DecodeResult r = decode(s, cfg);
+    bool same = true;
+    if (compare) {
+        ModemRX stream(cfg);
+        stream.start();
+        for (size_t i = 0; i < s.size(); i += 997)
+            same &= stream.push_samples(Samples(s.begin() + i, s.begin() + std::min(s.size(), i + 997))).ok();
+        const auto got = stream.finish();
+        same &= got.data == r.data && got.mode == r.mode && got.success == r.success &&
+                got.eom_detected == r.eom_detected && got.eom_sequence == r.eom_sequence &&
+                got.block_fec_mismatches == r.block_fec_mismatches && got.quality_db == r.quality_db;
+    }
     std::cout.rdbuf(out);
     std::cerr.rdbuf(err);
+    if (compare) report("stream vs whole " + mode_name(m), same);
     return r;
 }
 
@@ -224,6 +237,42 @@ static Samples tx_audio(Mode m, const std::string& text, bool lead = true) {
     s.insert(s.end(), e.value().begin(), e.value().end());
     s.insert(s.end(), 24000, 0.0f);
     return s;
+}
+
+// 20 ms audio callbacks. Include the last push and delivery of the records in the
+// tail time. A fast machine can decode a whole burst within 4.8 s, so require sync
+// before the last block too.
+static void live(Mode mode) {
+    const std::string text(180, 'X');
+    Samples s = tx_audio(mode, text);
+    const size_t span = mode == Mode::M75_SHORT ? 28800 : 230400;
+    RxConfig cfg;
+    cfg.sample_rate = 48000;
+    cfg.mode = mode;
+    ModemRX stream(cfg);
+    stream.start();
+    StreamSync sync;
+    bool early = false, ok = s.size() > span;
+    using Clock = std::chrono::steady_clock;
+    auto last = Clock::now();
+    for (size_t i = 0; i < s.size(); i += 960) {
+        size_t end = std::min(s.size(), i + 960);
+        last = Clock::now();
+        ok &= stream.push_samples(Samples(s.begin() + i, s.begin() + end)).ok();
+        if (stream.take_sync(sync)) early = sync.mode == mode && end + span < s.size();
+    }
+    const auto r = stream.finish();
+    const auto blocks = stream.take_blocks();
+    const double ms = std::chrono::duration<double, std::milli>(Clock::now() - last).count();
+    std::vector<uint8_t> bytes;
+    for (const auto& b : blocks) bytes.insert(bytes.end(), b.data.begin(), b.data.end());
+    const auto whole = rx(s, mode, false);
+    char buf[160];
+    snprintf(buf, sizeof buf, "%s live tail %.3f ms, early sync %d", mode_name(mode).c_str(), ms, early);
+    report(buf, ok && early && ms * 48 <= span && r.success && r.eom_detected &&
+           !blocks.empty() && blocks.back().last && blocks.back().eom && bytes == r.data &&
+           r.data == whole.data && r.success == whole.success && r.eom_sequence == whole.eom_sequence &&
+           r.block_fec_mismatches == whole.block_fec_mismatches && std::string(bytes.begin(), bytes.end()) == text);
 }
 
 static void loopback(Mode m, Mode rx_mode, const std::string& text) {
@@ -326,10 +375,45 @@ static void other_mode_as_75(Mode sent, size_t keep_ms) {
     report(buf, !r.success && !why.empty());
 }
 
+// A windowed substitute can give the same bytes yet change a close decision.
+// Compare the actual cancelled samples, including changes of FFT length.
+static void cm_stream() {
+    Samples rf, whole, live;
+    m75::CmStream cm;
+    bool same = true;
+    for (size_t n : {48000u, 65535u, 65536u, 65537u, 123457u}) {
+        while (rf.size() < n) {
+            const size_t end = std::min(n, rf.size() + 997);
+            while (rf.size() < end) {
+                const double t = rf.size() / 48000.0;
+                rf.push_back(std::cos(2 * M_PI * (1575 + 75 * t) * t));
+            }
+            cm.push(rf);
+        }
+        auto snapshot = cm;
+        same &= cm.fed == n && m75::cm_cancel(rf, 48000, 1800, whole) &&
+                m75::cm_cancel(rf, 48000, 1800, live, nullptr, {}, &snapshot) && live == whole;
+    }
+    report("constant-modulus stream vs whole samples", same);
+}
+
 int main() {
+    cm_stream();
     tables();
     interleaver();
     symbols();
+    // Message recorded in release/examples/refrence_pcm/75_BPS_*_metadata.json.
+    const std::string reference = "THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG 1234567890";
+    loopback(Mode::M75_SHORT, Mode::M75_SHORT, reference);
+    loopback(Mode::M75_LONG, Mode::M75_LONG, reference);
+    live(Mode::M75_SHORT);
+    live(Mode::M75_LONG);
+    // Stop after the preamble and two complete payload blocks, before EOM.
+    auto cut = tx_audio(Mode::M75_LONG, std::string(180, 'X'));
+    cut.resize(24000 + 3 * 230400);
+    const auto partial = rx(cut, Mode::M75_LONG);
+    report("75L whole blocks without EOM", !partial.data.empty() && !partial.eom_sequence &&
+           !partial.success && partial.quality_db >= partial.quality_threshold_db);
     const std::string msg = "DE AAM402 75 BPS TEST THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG 0123456789";
     loopback(Mode::M75_SHORT, Mode::AUTO, msg);
     loopback(Mode::M75_LONG, Mode::AUTO, msg);

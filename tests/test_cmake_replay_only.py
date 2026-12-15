@@ -5,6 +5,7 @@ that has it, and no librtlsdr either. GALE_SDRPLAY=OFF leaves the RSP2 out and k
 GALE_REQUIRE_RTLSDR stops the configure when librtlsdr is not there. Configures only (no
 compile); reads the link line cmake wrote for ale-scan."""
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import tempfile
@@ -48,6 +49,23 @@ class ReplayOnly(unittest.TestCase):
         else:
             self.assertIn("librtlsdr not found", out)
             self.assertNotIn("rtlsdr", link.lower())
+
+    def test_station_and_m4_omit_available_rtl_but_tester_links_it(self):
+        # Seed discovery even on a builder without the development package.
+        available = ["-DRTLSDR_LIB=/opt/test/librtlsdr.so", "-DRTLSDR_INC=/opt/test/include"]
+        for script in ("scripts/deploy_gangleri.sh", "scripts/m4_measure.sh"):
+            with self.subTest(script=script):
+                configs = [line for line in Path(REPO, script).read_text().replace("\\\n", " ").splitlines()
+                           if "cmake -S ." in line or 'cmake -S "$REPO"' in line]
+                self.assertTrue(configs)
+                for config in configs:
+                    self.assertIn("-DGALE_RTLSDR=OFF", config.split())
+        _, link = self.configure(*available, "-DGALE_RTLSDR=OFF")
+        self.assertNotIn("rtlsdr", link)
+        tester = Path(REPO, "tools/build_x86_scan.sh").read_text()
+        self.assertIn("-DGALE_RTLSDR=ON", tester.split())
+        _, link = self.configure(*available, "-DGALE_RTLSDR=ON", "-DGALE_REQUIRE_RTLSDR=ON")
+        self.assertIn("rtlsdr", link)
 
     def test_requiring_the_rtlsdr_with_replay_only_is_refused(self):
         out, _ = self.configure("-DGALE_REPLAY_ONLY=ON", "-DGALE_REQUIRE_RTLSDR=ON", ok=False)

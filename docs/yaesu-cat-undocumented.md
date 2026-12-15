@@ -87,9 +87,21 @@ YO3GGX's, as the comment on #116 had it.
 | NB | 006A bit 5 | 1 on | global | [1], [2] (FT-817's 0057), [3] `nb` |
 | AGC mode | 006A bits 1-0 | [1]: 00 SLOW, 10 FAST, 01 AUTO. [2] (FT-817's 0057) and [3]: 00 AUTO, 01 FAST, 10 SLOW, 11 OFF | global | **the sources disagree** |
 | AGC on/off | 00A8 bit 5 | 1 on | global | [1] only; [3] leaves the byte unnamed |
+| DIG GAIN (menu 037) | 007D bits 6-0 | unsigned 0 to 100, step 1 | global | [3] `dig_mic` (both models), [1] address anchor |
 | DIG MODE | 0078 bits 7-5 | 5 USER-U | global | [4] (Hamlib reads it for the DIG submode) |
 | IPO | band record + 2, bit 5 | 1 IPO on (preamp bypassed) | **per band, per VFO** | [1], [2], [3] `ipo` |
 | ATT | band record + 2, bit 4 | 1 on | **per band, per VFO** | [1], [2], [3] `att` |
+
+**DIG GAIN (#231).** For both the FT-897D and FT-857D, the shared
+[CHIRP FT857Radio layout](https://github.com/kk7ds/chirp/blob/master/chirp/drivers/ft857.py#L172-L191)
+puts `dig_mic` five bytes after `dig_mode`, which [YO3GGX](https://www.yo3ggx.ro/ft8x7ee/eeprom.html)
+places at 0078. That gives 007D (image offset 0017). CHIRP's
+[menu setting](https://github.com/kk7ds/chirp/blob/master/chirp/drivers/ft857.py#L724-L727)
+uses the field directly. This is a map calculation, confirmed on Gangleri's FT-897D, Alex 2026-12-14 (panel 037 = 15, EEPROM 007D = 0F); FT-857D by shared layout.
+BB and BC use the even pair 007C. Preserve 007C (FM mic and its high bit) and bit 7 of 007D.
+In the engineering take-over, use `frontend_set.py --dig-gain-read` or `--dig-gain N` with
+`--cat` or `--draws-unit UPSTREAM_ENV`. A change must read back as the entire expected pair.
+The 08 and BE exclusions below still apply. See [the ALC procedure](m8-dummy-load.md).
 
 **Band records.** VFO A's 16 records start at 00BA and VFO B's at 027A, 28 bytes each, in the order
 1.8, 3.5, 5, 7, 10, 14, 18, 21, 24, 28 and 50 MHz, FM broadcast, air, 144 MHz, 430 MHz and the
@@ -129,7 +141,7 @@ checks match the layout above.
 Alex, 2026-12-03 (#116): "Read, and set by BC". `tools/frontend_set.py` reads the pairs below, writes only
 the pair that differs, with just the front-end bits changed and the neighbour byte as read (no checksum),
 and reads every written pair again. A pair that is writable and still differs after the re-read fails
-the run. BC is allowed at 006A, 00A8 and the IPO/ATT byte of each band record of VFO A and VFO B, and
+the run. BC is allowed at 006A, the 007C pair for DIG GAIN, 00A8 and the IPO/ATT byte of each band record of VFO A and VFO B, and
 nowhere else (`radio_drivers.FRONTEND_MASKS`). BE is in no frame.
 
 **The no-08 rule stays.** No frame carries byte 08 (PTT on) in any position, so a pair is safe to send

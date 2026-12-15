@@ -67,6 +67,9 @@ ALLOWED = {
     "src/ale_scan.cpp": (WORLD_DOC,),                      # the comment citing the identity file's document
     "tools/gale_key.py": (RETIRED_PLAN, REPO_NAME),        # the retired-key list; the core's repository in a comment
     "tools/gale_rx.py": (REPO_NAME,),
+    "tools/harness_preflight.py": (REPO_NAME, "'test_amateur_world.py'"),  # the core repository in the refusal and a test filename in the required-binaries map
+    "tools/link_quality.py": (REPO_NAME,),        # the core checkout key
+    "tools/mode_table.py": (REPO_NAME,),          # the table's core commit field
     "tools/radio_head.py": (REPO_NAME,),                   # the unit's README, in the core's repository
     "tools/gale_term.py": (REPO_NAME,),
     "tools/agent_walk.py": (REPO_NAME, "side-loaded by MARS members"),
@@ -77,7 +80,6 @@ ALLOWED = {
     "tools/ale_leg.py": ("what a real MARS link does",),  # the roadmap quotation
     "tools/fresh_station.py": (REPO_NAME, SUITE_REPO),
     "tools/t1_inputs.py": (REPO_NAME,),
-    "tools/harness.py": (REPO_NAME,),             # --remote archives the core from its saga repository
     "tools/build_pi_scan.sh": (REPO_NAME,),
     "scripts/m4_measure.sh": (REPO_NAME,),   # the core's repository: the Pi 5 build's toolchain (lines 35 and 101)
     "tools/station_char.py": ("plans/amateur/hfn-rtlsdr",),  # the fixed receiver replay plan

@@ -9,8 +9,8 @@ simulator (tools/ldg_tuner_sim.py) on a SimLine, its forward and reflected power
 carrier. The core's step port and gale-key's status and unkey sockets are the tune walk's fakes
 (tests/test_ldg_tune_walk.py). gale-rx's control socket is FakeGaleRx here: channels, claim, tune,
 release, rx_status (an S-meter that follows the simulator's antenna port) and status (an ale-link
-floor). Every exit path is a test: refused, baseline too high, A-B that does not repeat, no
-difference, ANT1 not confirmed at the end, high SWR, the tuner hanging after the unpolled carrier,
+floor). Every exit path is a test: refused, baseline too high, unconfirmed switch,
+ANT1 not confirmed at the end, high SWR, the tuner hanging after the unpolled carrier,
 PTT off not confirmed, and a full pass.
 """
 import ast
@@ -394,19 +394,33 @@ class Exits(Base):
         self.assertIn("protocol: FAIL; PTT off confirmed; exit 1", self.out)
         self.assert_clean_output()
 
-    def test_a_b_a_that_does_not_repeat(self):
+    def test_confirmed_switches_pass_with_nonrepeating_readings(self):
         self.station(smeter=lambda ch, ant, n2: QUIET[1] if ant == 1 else (8 if n2 < 2 else 5))
-        self.assertEqual(self.run_protocol(), tp.EXIT_FAIL, self.out)
-        self.assertIn("FAIL 2 A-B repeat", self.out)
-        self.assertIn("the results do not repeat", self.out)
+        self.assertEqual(self.run_protocol(), tp.EXIT_OK, self.out)
+        self.assertIn("PASS 2 A-B-A-B-A", self.out)
+        self.assertIn("ANT2 reads 8, 5", self.out)
         self.assert_ends_on_ant1()
         self.assert_ant2_only_under_a_claim()
-        self.assertNotIn("step_prepare", self.ev.what("core"))
 
-    def test_no_difference(self):
+    def test_confirmed_switches_pass_with_equal_readings(self):
         self.station(smeter=lambda ch, ant, n2: 1)
+        self.assertEqual(self.run_protocol(), tp.EXIT_OK, self.out)
+        self.assertIn("PASS 2 A-B-A-B-A", self.out)
+        self.assertIn("ANT1 reads 1, 1, 1; ANT2 reads 1, 1", self.out)
+        self.assertEqual(self.result()["abab_diff_s"], 0)
+        windows = [r for r in self.records() if r["event"] == "smeter" and r["step"] == "2"]
+        self.assertEqual([w["antenna"] for w in windows], [1, 2, 1, 2, 1])
+        for w in windows:
+            self.assertGreater(w["reads"], 0)
+            self.assertEqual(w["smeter"], [1] * w["reads"])
+        self.assert_ends_on_ant1()
+
+    def test_ant2_switch_not_confirmed(self):
+        self.station()
+        self.line.tuner._ant = lambda settings=False: sim.ANT_REPLY[1]
         self.assertEqual(self.run_protocol(), tp.EXIT_FAIL, self.out)
-        self.assertIn("FAIL 2 A-B difference", self.out)
+        self.assertIn("FAIL 2 switch 2 ANT2", self.out)
+        self.assertIn("PASS 2 end on ANT1", self.out)
         self.assert_ends_on_ant1()
         self.assertNotIn("step_prepare", self.ev.what("core"))
 
@@ -416,11 +430,13 @@ class Exits(Base):
 
         def stuck(cmd, p1, p2):
             out = handle(cmd, p1, p2)
-            if cmd == OPS["ant2"] and self.rx.n_ant2() >= 2:
+            if cmd == OPS["ant1"] and self.rx.n_ant2() >= 2:
                 self.line.tuner.b["antenna_report"] = "port2"  # every antenna reply says port 2 from now
             return out
         self.line.tuner.handle = stuck
         self.assertEqual(self.run_protocol(), tp.EXIT_PTT, self.out)
+        self.assertIn("PASS 2 switch 5 ANT1", self.out)
+        self.assertIn("FAIL 2 end on ANT1", self.out)
         self.assertIn(tp.ANT1_UNCONFIRMED, self.out)
         self.assertIn("protocol: FAIL; PTT off (or ANT1) not confirmed; exit 5", self.out)
         self.assertNotIn("step_prepare", self.ev.what("core"))

@@ -1,0 +1,19 @@
+PAGE FORMS
+TITLE Forms and templates
+KIND screen
+SCREENS FORMS
+HELP Enter fill in  E edit template  R put back  j keymasters  g read again
+KEY Enter Opens the selected form.
+KEY E Opens the template for changes.
+KEY R Asks you to restore the built-in template.
+KEY j Opens the keymaster screen.
+KEY g Reads the list again.
+SEE GW-FORM-EDIT KEYS FIRST-RUN
+BEGIN_TEXT
+In Station setup, use Up and Down to select a form. Press Enter
+to fill it in. First start has its own screen.
+
+To change the template itself, press E. Edit the text. Press
+Ctrl+Enter to review the change or Esc to close the editor.
+Read the question. Press y only if you want the change.
+END

@@ -18,12 +18,12 @@ function noOutsideUrls(): Plugin {
   };
 }
 
-// The Content Security Policy for the built app (index.html meta). Only the core's WebSocket
-// may be reached; scripts, styles, fonts and images come from the app's own origin. Built-in
+// The Content Security Policy for the built app (index.html meta). Allow the core's WebSocket
+// and same-origin requests for UPS status. Scripts, styles, fonts and images stay local. Built-in
 // only: the dev server injects inline scripts and styles that this policy refuses.
 export const CSP = [
   "default-src 'self'",
-  "connect-src ws://127.0.0.1:4101",
+  "connect-src ws://127.0.0.1:4101 'self'",
   "font-src 'self'",
   "img-src 'self' data:",
   "style-src 'self'",
@@ -57,6 +57,13 @@ function stubAir(): Plugin {
     name: 'gale-stub-air',
     apply: 'serve',
     configureServer(server) {
+      // In the kiosk the station maps install these under the core's web root.
+      for (const file of ['NIFOG-2.02-2025-01.pdf', 'AUXFOG-1.1.pdf']) {
+        server.middlewares.use('/references/' + file, (_req, res) => {
+          res.setHeader('Content-Type', 'application/pdf');
+          res.end(readFileSync(new URL('../../docs/references/cisa/' + file, import.meta.url)));
+        });
+      }
       server.middlewares.use('/__stub_air', (req, res) => {
         res.setHeader('Content-Type', 'application/json');
         if (req.method === 'POST') {

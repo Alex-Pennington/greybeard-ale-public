@@ -1,0 +1,23 @@
+PAGE RX-LOG
+TITLE Modem receive log
+KIND screen
+SCREENS RX-LOG
+HELP s stream  r result  c clear filters  Enter burst  g read again
+KEY s Selects the next stream filter.
+KEY r Selects the next result filter.
+KEY c Clears both filters.
+KEY Enter Opens the burst for the selected row.
+KEY A Plays the recording if audio is available.
+KEY Esc Closes the burst or leaves the log.
+SEE CAPTURES RADIO NO-DATA
+BEGIN_TEXT
+The log shows receive events from all receivers, newest first.
+Check the stream, waveform, quality and result. If a filter hides
+an event, press c. Press g to read the log again.
+
+Select a row. Press Enter to read the full time and reason.
+Check the source and channel of the recording. If you play the
+audio, press t to stop it. On the classic screen, press S to stop.
+
+If the log is unavailable, read the reason on the screen.
+END

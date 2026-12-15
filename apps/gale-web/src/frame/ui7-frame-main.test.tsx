@@ -115,16 +115,18 @@ describe('Title bar A: the code first and dim, then the plain name bright and bo
 });
 
 describe('MAIN B: the link on the strip only, from ale_calls (new)', () => {
-  it('callRows: calling lines, else the newest call, else "Last call: none"; nothing of the link itself', () => {
+  it('callRows: calling lines, else the newest call, else "Last call: none" with live links', () => {
     const base = { ok: true, ale: { radio: 'ft897d', service: 'amateur' } };
     const placed = { claim: 'C-1', to: 'STAB1', placed: '2099-12-31T14:59:58Z', service: 'amateur', channel: 'PRAC-A' };
     const rows = (r: Record<string, unknown>) => callRows(aleView({ ...base, ...r })).map((x) => [x.testid, x.text]);
     expect(rows({ calls: [], linked: [], answers: [] })).toEqual([['main-last-call', t('main-last-call.none')]]);
     expect(rows({ calls: [{ ...placed, state: 'calling' }], linked: [] })[0][0]).toBe('main-ale-calling');
-    // A link up is the strip's: the Call panel names the call as the last one, with no "link up" line.
-    const up = rows({ calls: [{ ...placed, state: 'linked', since: '2099-12-31T15:00:00Z' }], linked: [{ to: 'STAB1', role: 'caller', service: 'amateur', channel: 'PRAC-A', since: '2099-12-31T15:00:00Z' }] });
-    expect(up.map((r) => r[0])).toEqual(['main-last-call']);
-    expect(up[0][1]).toBe(t('main-last-call', {
+    // The controller maps the short wire address to the station label in linked.to.
+    const station = placed.to.repeat(2);
+    const up = rows({ calls: [{ ...placed, state: 'linked', since: '2099-12-31T15:00:00Z' }], linked: [{ to: station, role: 'caller', service: 'amateur', channel: 'PRAC-A', since: '2099-12-31T15:00:00Z' }] });
+    expect(up.map((r) => r[0])).toEqual(['main-ale-up', 'main-last-call']);
+    expect(up[0][1].includes(station)).toBe(true);
+    expect(up[1][1]).toBe(t('main-last-call', {
       peer: 'STAB1', role: t('main-ale-role.caller'), where: t('main-ale-where', { channel: 'PRAC-A', service: 'amateur' }), at: t('main-ale-end.at', { time: '14:59:58Z' }), why: '',
     }));
     const ended = rows({ calls: [{ ...placed, state: 'ended', why: 'released', at: '2099-12-31T15:02:10Z' }], linked: [] });
@@ -142,7 +144,7 @@ describe('MAIN B: the link on the strip only, from ale_calls (new)', () => {
     expect(newestCall(v)?.peer).toBe('STAC1');
   });
 
-  it('a link up the controller reports is on the strip, though status.link says none; MAIN has no link line, only the last call', async () => {
+  it('a link up the controller reports is on the strip, though status.link says none; MAIN shows the link and the last call', async () => {
     const core = new StubCore();
     core.ale.answered = [{ to: 'STAC1', service: 'amateur', channel: 'PRAC-HFL-2', since: '2099-12-31T16:00:00Z' }];
     core.ale.answers = [{ from: 'STAC1', service: 'amateur', channel: 'PRAC-HFL-2', result: 'linked', why: '', at: '2099-12-31T16:00:00Z' }];
@@ -150,12 +152,13 @@ describe('MAIN B: the link on the strip only, from ale_calls (new)', () => {
     expect(core.status().link?.stations).toEqual([{ state: 'linked', station: 'AAM492' }]);
     show('new', 'MAIN', core);
     await waitFor(() => expect(screen.getByTestId('st-link').textContent).toBe(t('strip.linked', { stations: 'STAC1' })), wait);
-    expect(screen.queryByTestId('main-ale-up')).toBeNull();
+    expect(screen.getByTestId('main-ale-up')).toBeTruthy();
     expect(screen.queryByTestId('call-none')).toBeNull();
     expect(screen.getByTestId('main-last-call').textContent).toContain('STAC1');
     core.ale.answered = [];
     core.ale.answers.unshift({ from: 'STAC1', service: 'amateur', channel: 'PRAC-HFL-2', result: 'released', why: 'TWAS heard', at: '2099-12-31T16:01:30Z' });
     await waitFor(() => expect(screen.getByTestId('st-link').textContent).toBe(t('strip.no-link')), wait);
+    expect(screen.queryByTestId('main-ale-up')).toBeNull();
     await waitFor(() => expect(screen.getByTestId('main-last-call').textContent).toContain('TWAS heard'), wait);
   });
 

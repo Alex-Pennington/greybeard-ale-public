@@ -30,6 +30,7 @@ $ALE_LINK, else build/ale-link. Scratch goes under $TMPDIR, else <repo>/.tmp.
 Addresses are made-up test values.
 """
 import json
+import math
 import os
 import pathlib
 import random
@@ -150,6 +151,61 @@ class Control:
             self.s.close()
         except OSError:
             pass
+
+
+class SpectrumTest(unittest.TestCase):
+    def setUp(self):
+        port, = free_ports(1)
+        self.proc = subprocess.Popen(
+            [ALE_LINK, "--self", "TSA", "--control", f"127.0.0.1:{port}",
+             "--channel-hz", "7100000", "--rate", "8000", "--offsets", "100,0,-100"],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        self.addCleanup(self.proc.communicate, timeout=5)
+        self.addCleanup(self.proc.terminate)
+        self.a, self.b = Control(port), Control(port)
+        self.addCleanup(self.a.close)
+        self.addCleanup(self.b.close)
+        self.a.send("SPECTRUM ON")
+        self.assertIsNotNone(self.a.wait("^OK SPECTRUM ON$", 2)[0])
+
+    def tone(self, samples):
+        pcm = [round(16000 * math.sin(2 * math.pi * 1000 * i / 8000)) for i in range(samples)]
+        self.proc.stdin.write(struct.pack(f"<{samples}h", *pcm))
+        self.proc.stdin.flush()
+
+    def test_tone(self):
+        start = time.time()
+        self.tone(3200)
+        _, line = self.a.wait("^SPECTRUM ", 2)
+        self.assertIsNotNone(line)
+        fields = dict(item.split("=") for item in line.split()[1:])
+        self.assertEqual(fields["channel_hz"], "7100000")
+        self.assertLessEqual(start - 0.001, float(fields["at"]))
+        self.assertLessEqual(float(fields["at"]), time.time() + 0.001)
+        self.assertEqual(fields["unit"], "dBFS")
+        self.assertEqual(int(fields["count"]), 1025)
+        self.assertEqual(float(fields["hz_per_bin"]), 3.90625)
+        bins = list(map(float, fields["bins"].split(",")))
+        self.assertEqual(len(bins), 1025)
+        self.assertEqual(bins.index(max(bins)), 256)
+        self.b.send("STATUS")
+        self.assertIsNotNone(self.b.wait("^STATUS ", 2)[0])
+        self.assertFalse(any(line.startswith("SPECTRUM ") for _, line in self.b.lines))
+
+    def test_unsubscribe(self):
+        self.tone(3200)
+        self.assertIsNotNone(self.a.wait("^SPECTRUM ", 2)[0])
+        self.b.send("SPECTRUM ON")
+        self.assertIsNotNone(self.b.wait("^OK SPECTRUM ON$", 2)[0])
+        self.a.send("SPECTRUM OFF")
+        off, _ = self.a.wait("^OK SPECTRUM OFF$", 2)
+        self.assertIsNotNone(off)
+        self.tone(800)
+        self.assertIsNotNone(self.b.wait("^SPECTRUM ", 2)[0])
+        # STATUS fences any rows queued for A during the same audio block.
+        self.a.send("STATUS")
+        self.assertIsNotNone(self.a.wait("^STATUS ", 2)[0])
+        self.assertFalse(any(t >= off and line.startswith("SPECTRUM ") for t, line in self.a.lines))
 
 
 class AlePair:
@@ -365,8 +421,8 @@ class AleLinkTest(unittest.TestCase):
         finally:
             pair.close()
         called_log = pathlib.Path(pair.dir, "ale-b.log").read_text()
-        self.assertRegex(called_log, r"CHANNEL_OFFER TSA\n")
-        self.assertNotIn("CHANNEL_OFFER TSA 1 2 USB LSB", called_log)
+        offers = [line.split("CHANNEL_OFFER ", 1)[1] for line in called_log.splitlines() if "CHANNEL_OFFER " in line]
+        self.assertTrue(offers == ["peer_length=3"] * 2)
 
     def test_individual_lqa_poll(self):
         pair = AlePair("lqa-poll", 26, extra=("--lqa-poll",))
@@ -407,6 +463,7 @@ class AleLinkTest(unittest.TestCase):
                     control.send(f"{command}\nSTATUS" if command else "STATUS")
                     _, status = control.wait(r"^STATUS ", 2, after=start)
                     self.assertIsNotNone(status)
+                    return status
 
                 proc.stdin.write(noise(520, 3))
                 proc.stdin.flush()
@@ -429,11 +486,13 @@ class AleLinkTest(unittest.TestCase):
                         proc.stdin.flush()
                         stop.wait(0.1)
 
+                # The last quiet block predates HOLD. A TWAS could already be
+                # starting in the next one, so don't grant on that stale reading.
+                start = time.time()
+                self.assertIn("hold-asked wait=audio", sync("HOLD"))
                 feed = threading.Thread(target=feed_channel)
                 feed.start()
                 try:
-                    start = time.time()
-                    control.send("HOLD")
                     _, result = control.wait(r"^HELD$", 1, after=start)
                 finally:
                     stop.set()

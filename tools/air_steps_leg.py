@@ -202,7 +202,11 @@ def on_station(station, run=subprocess.run, out=print):
     """The station side, over ssh, from the station's own checkout; its lines go to out as they come. Its exit."""
     argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", station,
             f"cd {CHECKOUT} && python3 -I tools/air_steps_leg.py station"]
-    p = run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600)
+    try:
+        p = run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600)
+    except subprocess.TimeoutExpired:
+        out(f"{station}: station steps did not finish within 600 s")
+        return 3
     for ln in (p.stdout or "").splitlines():
         out(f"{station}: {ln}")
     if p.returncode == 255:
@@ -252,4 +256,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    if "station" not in sys.argv[1:]:  # station_side uses step0_keyed.Signals locally
+        import leg_stop
+        leg_stop.install()
     sys.exit(main())

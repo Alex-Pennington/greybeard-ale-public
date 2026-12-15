@@ -245,7 +245,7 @@ class Enter(unittest.TestCase):
         state, _ = quiet(t.enter, "s2")
         self.assertEqual([a[2] for a in h.acts("stop")],
                          ["gale-kiosk.service", "gale-kiosk-state.service", "ale-engine.service", "ale-lqa.service",
-                          "gale-live-110a.service", "gale-appa-tx.service", "appliance-core.service",
+                          "gale-live-110a.service", "gale-live-110d.service", "gale-appa-tx.service", "appliance-core.service",
                           "gale-rx.service"])
         self.assertEqual(h.acts("ptt-open"), [])
         self.assertIsNone(state["dummy_load_ok"])

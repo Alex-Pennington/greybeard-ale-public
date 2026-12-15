@@ -56,6 +56,17 @@ public:
         }
     }
 
+    // openALE's stage-1 scan squelch on every branch (third_party/openALE Demodulator::set_scan_squelch_enabled):
+    // a tonal block counts toward the 8-FSK detector only when its tone stands margin_db above the noise floor the
+    // decoder learned from its own non-tonal blocks. margin_db < 0: off (openALE's default). It gates the stage-1
+    // detection (the scan's "ALE activity" hold) and nothing else: the word decoder never sees it.
+    void set_scan_squelch(double margin_db) {
+        for (auto& b : branches_) {
+            b->demod.set_scan_squelch_enabled(margin_db >= 0);
+            if (margin_db >= 0) b->demod.set_scan_detect_margin_db(static_cast<float>(margin_db));
+        }
+    }
+
     // The next samples contain transport padding, which cannot establish an edge.
     void mark_input_loss(uint32_t n) {
         complete_start_ = false;
@@ -82,6 +93,18 @@ public:
     bool last_activity(uint64_t& sample) const {
         uint64_t a = any_activity_ ? last_activity_ : 0;
         bool any = any_activity_;
+        for (auto& b : branches_)
+            if (b->demod.is_word_locked()) { a = pos_; any = true; }
+        sample = a;
+        return any;
+    }
+
+    // Audio sample of the last word sync: a valid word decoded (pending or not), or a branch
+    // holding word sync. Unlike last_activity, neither the stage-1 tone detector nor a
+    // candidate that failed FEC counts. false if none yet.
+    bool last_sync(uint64_t& sample) const {
+        uint64_t a = any_sync_ ? last_sync_ : 0;
+        bool any = any_sync_;
         for (auto& b : branches_)
             if (b->demod.is_word_locked()) { a = pos_; any = true; }
         sample = a;
@@ -211,6 +234,8 @@ private:
         // failed FEC keeps its defaults, type UNKNOWN and payload 0, which word24()
         // prints as e00000. It is traffic, not a word, so it never enters a slot.
         if (!w.valid) return;
+        last_sync_ = sample;
+        any_sync_ = true;
         for (auto& p : pending_) {
             uint64_t d = p.end > end ? p.end - end : end - p.end;
             if (d < SAME_SLOT) {
@@ -255,6 +280,8 @@ private:
     uint64_t pos_ = 0;
     uint64_t last_activity_ = 0;
     bool any_activity_ = false;
+    uint64_t last_sync_ = 0;
+    bool any_sync_ = false;
 };
 
 // Comma-separated list of offsets in Hz, each within +-1500.

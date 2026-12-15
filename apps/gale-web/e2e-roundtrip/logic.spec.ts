@@ -836,7 +836,7 @@ test('keepLink reads every row every time: a failed receipt row is noted, and ev
 
 interface ArqCore { name: string; out: Map<string, Row & { events: string[] }>; in: Map<string, Row> }
 
-function arqPair(o: { inboxAfterMs?: number; deliverAfterMs?: number | null; outState?: string; garble?: (t: string) => string } = {}): [Station, Station, Record<string, string>] {
+function arqPair(o: { plainReceipt?: boolean; inboxAfterMs?: number; deliverAfterMs?: number | null; outState?: string; garble?: (t: string) => string } = {}): [Station, Station, Record<string, string>] {
   const cores: Record<string, ArqCore> = {};
   const typedText: Record<string, string> = {};
   for (const n of ['QQ9AAA', 'QQ9BBB']) cores[n] = { name: n, out: new Map(), in: new Map() };
@@ -918,7 +918,8 @@ function arqPair(o: { inboxAfterMs?: number; deliverAfterMs?: number | null; out
             const out = `${me}-${++seq}`;
             c.out.set(out, { id: out, core_state: 'queued', receipted: false, events: [] });
             c.in.get(id)!.receipt_id = out;
-            deliver(c, out);
+            if (o.plainReceipt) c.out.get(out)!.core_state = 'sent';
+            else deliver(c, out);
             Object.assign(p.out.get(id)!, { receipted: true });
           } };
         }
@@ -942,6 +943,12 @@ function arqPair(o: { inboxAfterMs?: number; deliverAfterMs?: number | null; out
   return [station('QQ9AAA', 'QQ9BBB'), station('QQ9BBB', 'QQ9AAA'), typedText];
 }
 
+test('6c: late CAS setup leaves the first 1200S burst time for a selective retry', async () => {
+  const [a, b] = arqPair({ inboxAfterMs: 3_500 });
+  const r = await arqTrip(a, b, opts({ send: 'ui', receipt: 'ui', waitMs: 2_500, arqAirFactor: 1, arqSetupMs: 2_500 }));
+  expect(r.steps.filter((s) => !s.ok)).toEqual([]);
+});
+
 test('6c: a 75S transfer can reach the inbox after the ordinary wait', async () => {
   const [a, b] = arqPair({ inboxAfterMs: 1_500 });
   const r = await arqTrip(a, b, opts({ send: 'ui', receipt: 'ui', waitMs: 500, arqAirFactor: 8 }));
@@ -958,6 +965,14 @@ test('6c: a message and its receipt by ARQ, each read from MSG-VIEW\'s EVENTS, o
   expect(typed[r.id!]).toBe(ARQ_REMARKS);
   expect(r.steps.find((s) => s.name === "A's MSG-VIEW: ARQ confirmed the link transfer")!.note).toBe(`EVENTS: "${ARQ_CONFIRMED}"`);
   expect(r.steps.find((s) => s.name === "B's MSG-VIEW: ARQ confirmed the receipt's link transfer")!.note).toBe(`EVENTS: "${ARQ_CONFIRMED}", after "${ARQ_GOES}"`);
+});
+
+test('6c: a locally sent receipt without ARQ ends the wait before the slow air cap', async () => {
+  const [a, b] = arqPair({ plainReceipt: true });
+  const r = await arqTrip(a, b, opts({ send: 'ui', receipt: 'ui', waitMs: 4_000, arqAirFactor: 2 }));
+  const bad = r.steps.find((s) => !s.ok)!;
+  expect(bad.name).toBe("B's MSG-VIEW: ARQ confirmed the receipt's link transfer");
+  expect(bad.error).toContain('sent without ARQ');
 });
 
 test('6c: a text that reaches B out of order fails on B\'s TEXT, before A waits for the confirm', async () => {

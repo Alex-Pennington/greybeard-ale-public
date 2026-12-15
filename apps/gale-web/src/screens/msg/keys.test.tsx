@@ -70,6 +70,25 @@ describe('the round-trip screens draw their keys from keys.ts', () => {
     expectFromTable('MSG-COMPOSE');
   });
 
+  it('follows a linked send through confirmation when aggregate counters stay unchanged', async () => {
+    const core = new StubCore();
+    const handle = core.handle.bind(core);
+    let phase = 'sending';
+    let polls = 0;
+    core.handle = (req) => {
+      if (req.cmd === 'status') ++polls;
+      if (req.cmd === 'list' && req.dir === 'out') {
+        return { ok: true, messages: [{ id: 'message', direction: 'out', core_state: phase }] };
+      }
+      return handle(req);
+    };
+    render(<App transport={new StubTransport(core, 0)} initial={{ screen: 'MSG-OUTBOX' }} />);
+    await waitFor(() => expect(screen.getByTestId('outbox-row-0').dataset.state).toBe('sending'));
+    await waitFor(() => expect(polls).toBeGreaterThan(1), { timeout: 2500 });
+    phase = 'delivered';
+    await waitFor(() => expect(screen.getByTestId('outbox-row-0').dataset.state).toBe('delivered'), { timeout: 3000 });
+  });
+
   it('a list row carries the core state, whether it is selected and whether its receipt came back', async () => {
     const core = new StubCore();
     core.handle({ cmd: 'compose_send', template: 'GENADMIN_SIMPLE', service: 'mars', routing: 'AAM492', to: 'AAM492', subj: 'S', remarks: 'T' });

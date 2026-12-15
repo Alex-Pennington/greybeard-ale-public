@@ -2,18 +2,22 @@ import { defineConfig, devices } from '@playwright/test';
 
 // The walk runs headless chromium against the dev server with the stub core (?stub=1).
 // Browsers live in ~/.cache/ms-playwright; set TMPDIR to the worktree's .tmp/ (README).
+// Only the station step supplies the tunneled origin. Keep page diagnostics out of its logs.
+const live = process.env.GALE_WEB_URL;
 export default defineConfig({
+  ...(live && { testMatch: '**/first-send.spec.ts', outputDir: process.env.GALE_FIRST_SEND_OUTPUT }),
   testDir: 'e2e',
   fullyParallel: false,
   workers: 1,
-  reporter: [['list']],
+  reporter: live ? [['null']] : [['list']],
   use: {
-    baseURL: 'http://127.0.0.1:5173',
+    baseURL: live || 'http://127.0.0.1:5173',
     viewport: { width: 1280, height: 720 },
     trace: 'off',
+    storageState: live ? { cookies: [], origins: [] } : undefined,
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 720 } } }],
-  webServer: [
+  projects: [{ name: live ? 'first-send-live' : 'chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 720 } } }],
+  webServer: live ? undefined : [
     {
       command: 'npx vite --host 127.0.0.1 --port 5173 --strictPort',
       url: 'http://127.0.0.1:5173/',

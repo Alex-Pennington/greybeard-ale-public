@@ -1,0 +1,24 @@
+PAGE GUIDE
+TITLE Use the guide
+KIND screen
+SCREENS GUIDE
+HELP Left Right topic  Enter open  Esc back
+KEY Left Shows the previous topic.
+KEY Right Shows the next topic.
+KEY Enter Opens the selected item in a list.
+KEY 1-9 Opens a numbered related page.
+KEY n Goes to the next step when the guide shows one.
+KEY Esc Goes back one page or leaves the guide.
+SEE GUIDE-ASK CISA-FOG START HELP
+BEGIN_TEXT
+Press F1 or ? for help with the current screen. At first start,
+the guide shows the first steps.
+
+Select All pages to find a screen, topic, form or message type.
+Use Up and Down to select a row. Press Enter. Use Page Up and
+Page Down to read a long page.
+
+In Station setup, press E to edit a page that permits changes.
+Press Ctrl+Enter to review the change or Esc to close the editor.
+On the page, R asks you to restore the built-in text.
+END

@@ -159,6 +159,7 @@ export function Guide() {
   /** Pages opened here (a step, a contents entry, a see-also), newest last: Esc goes back through them. */
   const [opened, setOpened] = useState<{ id: string; reply: CoreReply | null }[]>([]);
   const [sel, setSel] = useState(0);
+  const [guideFile, setGuideFile] = useState<string | null>(null);
   const [editor, setEditor] = useState<{ id: string; text: string } | null>(null);
   /** Ask: the question typed, and the conversation so far (each turn: the question, then waiting or the core's reply). */
   const [question, setQuestion] = useState('');
@@ -325,7 +326,9 @@ export function Guide() {
   };
 
   let actions: Action[];
-  if (editor) {
+  if (guideFile) {
+    actions = [{ ...keyDef('guide', 'back-page'), run: () => setGuideFile(null) }];
+  } else if (editor) {
     actions = [
       {
         ...keyDef('guide', 'save-page'), changes: true,
@@ -346,6 +349,10 @@ export function Guide() {
       { ...keyDef('guide', 'page-down'), bar: false, run: () => scroll('pgdn') },
       { ...keyDef('guide', 'top'), bar: false, run: () => scroll('home') },
       { ...keyDef('guide', 'end'), bar: false, run: () => scroll('end') },
+      ...(!asking ? [
+        { ...keyDef('guide', 'nifog'), run: () => setGuideFile('NIFOG-2.02-2025-01.pdf') },
+        { ...keyDef('guide', 'auxfog'), run: () => setGuideFile('AUXFOG-1.1.pdf') },
+      ] : []),
       ...(listing ? [{ ...keyDef('guide', 'open'), run: enter }] : []),
       ...(asking ? [
         { ...keyDef('guide', 'ask-next'), run: () => field.current?.focus() },
@@ -366,6 +373,10 @@ export function Guide() {
     ];
   }
   useActions(actions);
+
+  if (guideFile) {
+    return <iframe className={css.guideDocument} data-testid="guide-document" title={guideFile} src={`/references/${guideFile}`} />;
+  }
 
   const shownFrom = from === FIRST_RUN ? t('screen-first-run') : screenDef(from).label;
   return (

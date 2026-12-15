@@ -103,7 +103,7 @@ class Migrate(unittest.TestCase):
         os.makedirs(TMP, exist_ok=True)
         self.d = tempfile.mkdtemp(prefix="migrate_munin.", dir=TMP)
         self.fake = os.path.join(self.d, "hosts")
-        self.munin = os.path.join(self.fake, "munin.internal")
+        self.munin = os.path.join(self.fake, "worker.example.invalid")
         self.gang = os.path.join(self.fake, "gangleri")
         self.mlocal = os.path.join(self.munin, "greybeard-ale", "local")
         self.root = os.path.join(self.d, "srv-store")
@@ -116,12 +116,12 @@ class Migrate(unittest.TestCase):
         shutil.copytree(os.path.join(REPO, "tools"), os.path.join(self.gang, "greybeard-ale", "tools"),
                         ignore=shutil.ignore_patterns("__pycache__"))
         self.bin = os.path.join(self.d, "bin")
-        for b in (self.bin, os.path.join(self.fake, "bin-munin.internal"), os.path.join(self.fake, "bin-gangleri")):
+        for b in (self.bin, os.path.join(self.fake, "bin-worker.example.invalid"), os.path.join(self.fake, "bin-gangleri")):
             os.makedirs(b, exist_ok=True)
         write_exec(os.path.join(self.bin, "ssh"), SSH)
         write_exec(os.path.join(self.bin, "scp"), SCP)
         write_exec(os.path.join(self.bin, "smbclient"), SMBCLIENT)
-        for h in ("munin.internal", "gangleri"):
+        for h in ("worker.example.invalid", "gangleri"):
             write_exec(os.path.join(self.fake, "bin-" + h, "systemctl"),
                        '#!/bin/sh\n[ "$2" = is-active ] && { cat "$HOME/.active-$3" 2>/dev/null || echo inactive; }\n'
                        '[ "$2" = is-enabled ] && { cat "$HOME/.enabled-$3" 2>/dev/null || echo disabled; }\n'
@@ -154,7 +154,7 @@ class Migrate(unittest.TestCase):
     def run_it(self, *extra, **envx):
         env = dict(os.environ, FAKE=self.fake, PATH=self.bin + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
                    **envx)
-        return subprocess.run(["bash", os.path.join(REPO, "scripts", "migrate_munin_records.sh"), "--store", self.g,
+        return subprocess.run(["bash", os.path.join(REPO, "scripts", "migrate_munin_records.sh"), "--munin", "worker.example.invalid", "--store", self.g,
                                "--scratch", os.path.join(self.d, "scratch"), *extra],
                               env=env, capture_output=True, text=True, timeout=120)
 

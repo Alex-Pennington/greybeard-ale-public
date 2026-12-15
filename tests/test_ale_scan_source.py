@@ -11,12 +11,19 @@ No radio is opened: every case is refused before the source is made, or runs on 
 Test-only frequencies.
 """
 import os
+import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(REPO, "tools"))
+sys.path.insert(0, os.path.join(REPO, "tests"))
+import qrg_plan  # noqa: E402
+from local_replay_test import DIALS_KHZ, RATE  # noqa: E402
+
 BUILD = os.environ.get("GALE_TEST_BUILD") or os.path.join(REPO, "build")
 ALE_SCAN = os.path.join(BUILD, "ale-scan")
 TMP = os.path.join(REPO, ".tmp")
@@ -50,6 +57,31 @@ class Source(unittest.TestCase):
         self.assertGreaterEqual(r.returncode, 0, f"ale-scan died by signal {-r.returncode}: {r.stderr[-800:]}")
         return r
 
+    def test_jitc_ten_channel_scan(self):
+        # One channel per window, deliberately out of sorted order. Replay shares
+        # one sample timeline across tunes. Leave slack so EOF cannot end a dwell.
+        centers = [DIALS_KHZ[i] * 1000 for i in (3, 1, 8, 4, 0, 9, 2, 7, 5, 6)]
+        windows = [(hz, [hz]) for hz in centers]
+        iq = self.replay_file(RATE, secs=12)
+        replay = [arg for hz in centers for arg in ("--replay", f"{hz}={iq}")]
+        plan = os.path.join(self.d, "plan")
+        for chps, td_ms, ts_ms in ((2, 500, 5000), (5, 200, 2000)):
+            with self.subTest(chps=chps):
+                with open(plan, "w") as out:
+                    qrg_plan.write_plan(out, RATE, 60, qrg_plan.rate_dwell(10, 10, chps),
+                                        None, windows, head=("service test",), scan_rate=chps)
+                r = self.run_scan("--plan", plan, *replay, "--cycles", "2", "--threads", "2", "-v")
+                self.assertEqual(r.returncode, 0)
+                # -v reports hundredths of a second, finer than the 20 ms read block.
+                visits = re.findall(r"^ale-scan: window (\d+) \(([\d.]+) MHz\) ([\d.]+) s", r.stderr, re.M)
+                self.assertEqual(len(visits), 20)
+                for i, (number, center, seconds) in enumerate(visits):
+                    self.assertEqual(int(number), i % 10 + 1)
+                    self.assertTrue(round(float(center) * 1e6) == centers[i % 10], f"wrong tune at visit {i}")
+                    self.assertEqual(round(float(seconds) * 1000), td_ms)
+                for start in (0, 10):
+                    self.assertEqual(sum(round(float(v[2]) * 1000) for v in visits[start:start + 10]), ts_ms)
+
     def test_help_names_the_sources(self):
         r = self.run_scan("--help")
         self.assertEqual(r.returncode, 0)
@@ -59,7 +91,7 @@ class Source(unittest.TestCase):
     def test_an_unknown_source_is_refused(self):
         r = self.run_scan("--plan", self.plan(2000000, 1600), "--source", "airspy")
         self.assertEqual(r.returncode, 2)
-        self.assertIn("--source is rsp2 or rtlsdr", r.stderr)
+        self.assertIn("--source is rsp2, rtlsdr or cat-audio", r.stderr)
 
     def test_the_rsp2_plan_is_refused_for_the_rtlsdr_before_any_device(self):
         r = self.run_scan("--plan", os.path.join(REPO, "plans", "amateur", "hfn"), "--source", "rtlsdr")

@@ -3,7 +3,8 @@
 #
 # Build the RTL-SDR scanner on x86-64 Debian 11 or Ubuntu 20.04.
 # Needs CMake, Make, a C++17 compiler, binutils, and librtlsdr-dev.
-# GALE_X86_OUT names an absolute output directory, default .t/x86-scan.
+# GALE_X86_OUT names an absolute output directory, default .t/x86-scan. ale-rx, the receive-only walk's
+# decoder, is built beside ale-scan (issue #172).
 set -euo pipefail
 export LC_ALL=C
 
@@ -60,6 +61,7 @@ cmake -S "$REPO" -B "$OUT/build" -DCMAKE_BUILD_TYPE=Release \
     -DGALE_SDRPLAY=OFF -DGALE_REPLAY_ONLY=OFF -DGALE_RTLSDR=ON \
     -DGALE_REQUIRE_RTLSDR=ON -DBUILD_TESTING=OFF \
     '-DCMAKE_EXE_LINKER_FLAGS=-static-libgcc -static-libstdc++'
-cmake --build "$OUT/build" --parallel "$(nproc)" --target ale-scan
+cmake --build "$OUT/build" --parallel "$(nproc)" --target ale-scan ale-rx
 check "$OUT/build/ale-scan"
 install -m 0755 "$OUT/build/ale-scan" "$OUT/ale-scan"
+install -m 0755 "$OUT/build/ale-rx" "$OUT/ale-rx"  # the receive-only walk's decoder (issue #172)

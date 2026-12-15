@@ -11,18 +11,18 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-User=mint
-Group=mint
-WorkingDirectory=/home/mint/greybeard-ale
-Environment=HOME=/home/mint
+User={{gangleri_user}}
+Group={{gangleri_user}}
+WorkingDirectory=/home/{{gangleri_user}}/greybeard-ale
+Environment=HOME=/home/{{gangleri_user}}
 # the deploy-owned node first (deploy/runtimes/node-linux-x64.pin), then systemd's own search path
-Environment=PATH=/home/mint/.local/lib/greybeard-ale/runtimes/node-v22.23.5-linux-x64/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+Environment=PATH=/home/{{gangleri_user}}/.local/lib/greybeard-ale/runtimes/node-v22.23.5-linux-x64/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
 EnvironmentFile=/etc/greybeard-ale/gale-roundtrip.env
 StateDirectory=gale-roundtrip
 StateDirectoryMode=0755
 UMask=0022
 ExecStartPre=-/bin/rm -f /run/gale-roundtrip/start
-ExecStart=/usr/bin/python3 -I /home/mint/greybeard-ale/tools/agent_walk.py t3
+ExecStart=/usr/bin/python3 -I /home/{{gangleri_user}}/greybeard-ale/tools/agent_walk.py t3
 TimeoutStartSec=1h
 # A stop sends SIGTERM and t3 then runs RESTORE (both kiosks home, each station's services read; nothing put back,
 # rule 12), which can take a few minutes at worst; the default 90 s would kill it mid-step. Kept at 360 s.

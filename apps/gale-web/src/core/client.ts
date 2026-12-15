@@ -5,7 +5,7 @@
 
 import { scrub, scrubReply } from './secrets';
 import { t } from '../sheet';
-import type { CoreReply, CoreRequest, LinkState, Transport } from './types';
+import type { CoreReply, CoreRequest, LinkState, Power, Transport } from './types';
 
 export const CORE_WS_URL = 'ws://127.0.0.1:4101/ws';
 /** gale-term waits 5 s on a call (MM_TIMEOUT_S): search, report and re-run read the whole store. */
@@ -57,6 +57,18 @@ export class WsTransport implements Transport {
     private readonly reconnectMs: number = RECONNECT_MS,
   ) {
     this.connect();
+  }
+
+  // The core serves the UPS separately from its WebSocket status reply (docs/gale-power.md).
+  async powerStatus(): Promise<Power | undefined> {
+    try {
+      const response = await fetch('/power/status.json', { cache: 'no-store', signal: AbortSignal.timeout(1800) });
+      if (!response.ok) return undefined;
+      const block = await response.json();
+      return typeof block?.state === 'string' ? block : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   get state(): LinkState {

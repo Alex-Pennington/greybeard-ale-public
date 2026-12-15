@@ -37,17 +37,15 @@ const selected = (list: string) => document.querySelector(`[data-testid^="${list
 const help = () => screen.getByTestId('help-line').textContent;
 
 describe('in the Station layer (spec section 8)', () => {
-  it.each([['e', 'F11', 'RESENDS']])('%s / %s: %s only after F8', (letter, fkey, id) => {
+  it('e opens RESENDS only after F8', () => {
+    const id = 'RESENDS';
+    expect(screenDef(id).fkey).toBeUndefined();
     setup();
-    key(letter!);
+    key('e');
     expect(screen.getByTestId('screen-id').textContent).toBe('MAIN');
     expect(help()).toBe(sheetT('note.station-only', { what: screenDef(id).label }));
-    if (fkey) {
-      key(fkey);
-      expect(screen.getByTestId('screen-id').textContent).toBe('MAIN');
-    }
     key('F8');
-    key(letter!);
+    key('e');
     expect(screen.getByTestId('screen-id').textContent).toBe(id);
     key('F8');
     expect(screen.getByTestId('screen-id').textContent).toBe('MAIN');

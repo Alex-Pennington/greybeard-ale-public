@@ -1,0 +1,54 @@
+# Feature or screen ID, sheet key table, actions belonging to it.
+# Assign new bindings explicitly so a new feature cannot inherit a screen's
+# coverage or pending entry unnoticed. Shared controls have their own rows.
+# Read screens and rail directly. All shortcuts in the shipped fkeys tables
+# share the FKEYS topic, regardless of their targets. DEV-CONFIRM and the unshipped
+# Placeholder fallback are excluded.
+MAIN bar-end main
+BBS-GUARD bbs-guard a-add a-edit a-remove a-tab again back close g-add g-edit g-remove g-tab save
+BBS-ROUTES bbs-routes add again back broadcast close down edit remove rerun routing-off routing-on save-rule set-it up
+BBS-SETUP bbs-setup again back change close count-ask flip purge save set-it
+BOOK book add add-heard ale-call back close edit end-link export import import-save pick-ask pick-close remove reread save
+CHANNELS channels add back close edit reload remove reread save
+CHAT chat back read-again send
+MSG-SENDING compose send
+MSG-COMPOSE compose back leaveDropIt more pasteCopied procedure stay stay2 template urgency
+CONFIRM confirm no yes
+DUTY duty back close entry off on read-again save
+FORM-EDIT form-edit back queue run
+FORMS forms again back close edit fill keep keymasters put-back
+GUIDE-ASK guide ask-next new-conversation
+CISA-FOG guide auxfog nifog
+START guide next
+GUIDE guide back back-page close-editor down edit end start open page-down page-up put-back save-page top topic-next topic-prev up
+KEYS keys accept accept-go again back check check-go install load open refuse remove tape-close tape-install tape-load tape-open tape-zeroize typing-close zeroize
+MAIN main decode-close decode-view guide received-down received-open received-up trim-off trim-on
+MSG-ACTIVITY msg-activity back clearView down eventsOf first lastTab newest nextTab pageDown pageUp up
+MSG-INBOX msg-inbox back doneProcessed export find gotItQsl gotItReceipt hideDelivered mineOnly new read reply showDone
+MSG-LIST msg-list down end home pageDown pageUp undo up
+MONTHLY msg-monthly back read
+MSG-OUTBOX msg-outbox back cancel export find hold new read release sendAgain
+MSG-PENDING msg-pending allDone back discard discardAll done otherList read readAgain
+MSG-REPORTS msg-reports back comtrafstat comtrafsum days export pageDown pageUp station_log
+MSG-SEARCH msg-search back fields newSearch read search
+MSG-VIEW msg-view back close close2 close3 copyGroups correct discard done down export gotItQsl gotItReceipt nextTab pageDown pageUp previousTab reply saveTheCopy sendAgain sendItAgain setTheTag tag up
+NET net back back-to-nets call-missing call-roster check-in check-out close open-by-hand open-slot pick-station-next pick-station-prev read-again read-again-schedule save schedule
+CALLS radio-CALLS again all back details done filter stations
+CAPTURES radio-CAPTURES again back play stop
+DETAILS radio-DETAILS again back calls health stations
+HEALTH radio-HEALTH again back
+HEARD radio-HEARD again back fav fav-all open
+HELP radio-HELP back
+HELP radio-HELP-frame back colour guide help layer start text-size yes
+NO-DATA radio-NO-DATA back go-on
+RADIO radio-RADIO again-scanner again-table audio-down audio-next audio-up back close hold hold-window record release submit-hold submit-record trim trim-off
+RX-LOG radio-RX-LOG again back clear close open play result stop stream
+EMCON radio-SETTINGS emcon-off emcon-on
+SETTINGS radio-SETTINGS again ale-off ale-on back book change channels close find follow-on-off follow-on-on reset save schedule services steps svc-set svc-toggle
+TUNER radio-TUNER again antenna-1 antenna-2 ask-again back bypass close full memory recall store tune
+RESENDS resends again back drop read send send-all when-net when-now
+SCHEDULE schedule add back close edit remove reread save
+FIRST-RUN setup set
+STATION station back change close done reread service-call set
+STEPS steps back make reread run-test service
+TRAINING training again back enter leave reread

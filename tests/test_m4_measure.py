@@ -4,7 +4,7 @@
 
   python3 -I tests/test_m4_measure.py [-v]
 
-No radio, no build and no chain run: canned lscpu, /proc/asound and aplay -l text, a fake sysfs
+No radio or build. A fake scanner runs a CPU-bound WWV child. Other tests use canned lscpu, /proc/asound and aplay -l text, a fake sysfs
 USB tree, and made-up reports for the pass/fail summary. The synthetic plan must have the live
 shape (21 channels in 4 windows) and no frequency may reach the summary. --modems-only's stream
 pieces, judges and summary are checked on made-up decoder output. bash -n checks the script. Scratch goes to a new directory under TMPDIR and is left there.
@@ -61,7 +61,7 @@ def report(pct=33.0, kept=True, noise=None):
         "rows": {"ale_scan": {"cores": 0.5}, "ale_engine": {"cores": 1.5, "words": 12},
                  "m110a_rx": {"cores": 0.3, "runs": 2, "decode_s_per_run": 9.0, "signal_s": 32.0, "exits": [0], "decoded": 2},
                  "m110d_rx": {"cores": 0.3, "runs": 9, "decode_s_per_run": 0.9, "signal_s": 3.0, "exits": [0], "decoded": 9},
-                 "wwv": m4.wwv_hook(None)},
+                 "wwv": {"status": "SKIP", "why": "legacy report"}},
         "chain": {"cores": 2.6, "pct_of_machine": pct, "pass_pct": 50.0, "includes_wwv": False},
         "conditions": {"other_load_cores": 2.0, "loadavg_before": ["2.0", "2.0", "2.0"]},
     }
@@ -135,6 +135,19 @@ class Summary(unittest.TestCase):
         self.assertIn(": PASS", text)
         self.assertIn("noise      NOT MEASURED", text)
 
+    def test_refuse_old_loader_failure_and_zero_window_without_cpu(self):
+        path = m4.Path(tempfile.mkdtemp(dir=WORK), "m4-report.json")
+        for wall, rc in ((0.0, 0), (0.04, 0), (0.2, 127)):
+            rep = report(pct=50.2)
+            rep["run"]["wall_s"] = wall
+            rep["rows"]["ale_scan"]["exit"] = rc
+            path.write_text(json.dumps(rep))
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                self.assertEqual(m4.main(["finish", "--report", str(path)]), 2)
+            self.assertIn("REFUSED", buf.getvalue())
+            self.assertNotIn("50.2", buf.getvalue())
+
     def test_over_the_line_fails(self):
         self.assertEqual(m4.summarise(report(pct=50.1))[1], "FAIL")
         self.assertEqual(m4.summarise(report(pct=50.0))[1], "INCOMPLETE")
@@ -195,9 +208,78 @@ class Summary(unittest.TestCase):
             m4.main(["finish", "--report", "x.json", "--noise-off", "a.cs16"])
         self.assertEqual(e.exception.code, 2)
 
-    def test_wwv_hook_is_marked_skip(self):
-        self.assertEqual(m4.wwv_hook(None)["status"], "SKIP")
-        self.assertIn("WWV HOOK", m4.wwv_hook.__doc__)
+    def test_wwv_failure_invalidates_measurement(self):
+        for log in ("", "WWV block done (NOT confirmed, exit 256)"):
+            rep = report()
+            rep["rows"]["wwv"] = m4.wwv_result(log, 0)
+            self.assertEqual(m4.summarise(rep)[1], "FAIL")
+
+
+class WWV(unittest.TestCase):
+    def test_wwv_hook_and_child_cpu(self):
+        d = m4.Path(tempfile.mkdtemp(dir=WORK))
+        (d / "bin").mkdir()
+        (d / "data").mkdir()
+        rate = 1_000_000
+        text, _ = m4.synthetic_plan([1], rate=rate)
+        plan = m4.wwv_plan(text + "wwv auto 60 25\n")
+        self.assertEqual([line for line in plan.splitlines() if line.startswith("wwv ")],
+                         ["wwv 5000000 60 0.05"])
+        (d / "data/scan.plan").write_text(plan)
+        (d / "data/ale_segment.cs16").write_bytes(bytes(rate * 4))
+        modem = {"rate": 8000, "offset_hz": 0, "file": "unused", "secs": 1}
+        (d / "bundle.json").write_text(json.dumps({"a110": modem, "d110": modem, "plan_source": "test"}))
+
+        def program(name, body):
+            path = d / "bin" / name
+            path.write_text("#!" + sys.executable + "\n" + body)
+            path.chmod(0o755)
+
+        program("ale-engine", "import time; time.sleep(10)")
+        program("wwv_live", """import sys, time
+assert any(sys.stdin.buffer.read(4096))
+while time.process_time() < 0.12:
+    pass
+""")
+        program("ale-scan", """import resource, subprocess, sys
+from pathlib import Path
+args = sys.argv
+live = args[args.index("--wwv-live") + 1]
+assert Path(live) == Path(__file__).with_name("wwv_live")
+assert args[args.index("--wwv-first-mins") + 1] == "0"
+files = dict(args[i+1].split("=", 1) for i, arg in enumerate(args) if arg == "--replay")
+assert files["4900000"] != files["9000000"]
+with open(files["4900000"], "rb") as stream:
+    subprocess.run([live], stdin=stream, check=True)
+ru = resource.getrusage(resource.RUSAGE_CHILDREN)
+Path("child.cpu").write_text(str(ru.ru_utime + ru.ru_stime))
+print("ale-scan: WWV block done (NOT confirmed, exit 0)", file=sys.stderr)
+""")
+        out = d / "report"
+        with mock.patch.object(m4, "host_facts", return_value={"nproc": 4, "loadavg_before": []}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(m4.main(["run", "--bundle", str(d), "--out", str(out),
+                                      "--secs", "1", "--no-modems"]), 0)
+        rep = json.loads((out / "m4-report.json").read_text())
+        child = float((out / "child.cpu").read_text())
+        self.assertGreaterEqual(child, 0.11)
+        rows = rep["rows"]
+        self.assertGreaterEqual(rows["ale_scan"]["cpu_s"] + 0.005, child)
+        self.assertEqual(rows["wwv"]["status"], "PASS")
+        self.assertTrue(rep["chain"]["includes_wwv"])
+        self.assertAlmostEqual(rep["chain"]["cores"], rows["ale_scan"]["cores"] + rows["ale_engine"]["cores"])
+
+        # Even an immediate successful exit must not produce a CPU report.
+        (d / "bin/ale-scan").unlink()
+        (d / "bin/ale-scan").symlink_to("/bin/true")
+        buf = io.StringIO()
+        with mock.patch.object(m4, "host_facts", return_value={"nproc": 4, "loadavg_before": []}), \
+                contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            self.assertEqual(m4.main(["run", "--bundle", str(d), "--out", str(d / "short"),
+                                      "--secs", "1", "--no-modems"]), 2)
+        self.assertIn("REFUSED", buf.getvalue())
+        self.assertNotIn("run: chain", buf.getvalue())
+        self.assertFalse((d / "short/m4-report.json").exists())
 
 
 PI_LSCPU = """Architecture:                            aarch64
@@ -679,10 +761,12 @@ class PrepareTxBin(unittest.TestCase):
         a = m4.argparse.Namespace(bundle=os.path.join(d, "bundle"), build=os.path.join(d, "build"),
                                   modem_bin=os.path.join(d, "rx"), tx_bin=os.path.join(d, "tx"),
                                   t5=os.path.join(d, "t5"), plan=plan, shape=None, remake=False, seg_secs=1.0,
-                                  a110_secs=1, modem_commit="", repo_commit="")
+                                  wwv_live=os.path.join(d, "build/ale-scan"), a110_secs=1, modem_commit="", repo_commit="")
         with self.assertRaises(SystemExit) as e:
             m4.prepare(a)
         self.assertIn("tx-dir", str(e.exception))
+        self.assertIn("wwv 5000000 60 0.05", m4.Path(a.bundle, "data/scan.plan").read_text().splitlines())
+        self.assertTrue(m4.Path(a.bundle, "bin/wwv_live").is_file())
         a.tx_bin = None
         with self.assertRaises(SystemExit) as e:
             m4.prepare(a)
@@ -967,6 +1051,34 @@ class Script(unittest.TestCase):
         self.assertIn("rtp_send.py -> live_110a.py -> m110_lan", r.stdout)
         self.assertNotIn("set -euo", r.stdout)
 
+    def test_missing_library_refused_before_run_on_target(self):
+        root = m4.Path(tempfile.mkdtemp(dir=WORK))
+        script = root / "scripts/m4_measure.sh"
+        script.parent.mkdir()
+        script.write_text(m4.Path(ROOT, "scripts/m4_measure.sh").read_text())
+        bundle = root / "local/m4/bundle"
+        (bundle / "bin").mkdir(parents=True)
+        (bundle / "bundle.json").write_text("{}")
+        for name in ("ale-scan", "wwv_live"):
+            (bundle / "bin" / name).touch()
+        # ldd returns zero even with a missing dependency. Simulate remote execution
+        # with a separate HOME and a copy already present on the target.
+        (root / "m4-measure").symlink_to(bundle.parent)
+        for name, body in {
+            "ldd": 'case "$1" in */wwv_live) echo "libmissing.so.2 => not found" ;; esac',
+            "ssh": 'exec bash -c "${!#}"',
+            "rsync": "exit 0",
+        }.items():
+            path = root / name
+            path.write_text("#!/bin/bash\n" + body + "\n")
+            path.chmod(0o755)
+        for args in ([], ["--host", "fake"]):
+            r = subprocess.run(["bash", str(script), "--no-build", *args], capture_output=True, text=True,
+                               env=dict(os.environ, HOME=str(root), TMPDIR=WORK, PATH=f"{root}:{os.environ['PATH']}"))
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertRegex(r.stderr, r"REFUSED: .*wwv_live.*libmissing.so.2")
+            self.assertNotIn("run: chain", r.stderr)
+
     def test_bash_syntax(self):
         r = subprocess.run(["bash", "-n", os.path.join(ROOT, "scripts", "m4_measure.sh")],
                            capture_output=True, text=True)
@@ -977,6 +1089,11 @@ class Script(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0)
         self.assertIn("M4 in one command", r.stdout)
+        self.assertIn("--wwv-src DIR", r.stdout)
+        station = m4.Path(ROOT, "scripts/station_build_voror.sh").read_text()
+        pin = next(line.split("=")[1] for line in station.splitlines() if line.startswith("WWV_COMMIT="))
+        self.assertRegex(pin, r"^[0-9a-f]{40}$")
+        self.assertIn("Build wwv_live from phoenix-wwv commit " + pin, r.stdout)
 
     def test_pc_flag_is_in_the_help(self):
         r = subprocess.run(["bash", os.path.join(ROOT, "scripts", "m4_measure.sh"), "--help"],

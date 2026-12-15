@@ -71,7 +71,7 @@ ssh -o BatchMode=yes "$HOST" "echo $SHA > ~/$DIR/DEPLOYED_COMMIT"
 
 say "building on $HOST"
 ssh -o BatchMode=yes "$HOST" "cd ~/$DIR && nice -n 19 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_CXX_FLAGS='-march=native' > build.log 2>&1 && nice -n 19 cmake --build build -j\$(nproc) >> build.log 2>&1 \
+    -DGALE_RTLSDR=OFF -DCMAKE_CXX_FLAGS='-march=native' > build.log 2>&1 && nice -n 19 cmake --build build -j\$(nproc) >> build.log 2>&1 \
     && grep -i 'sdrplay' build.log || true; test -x build/ale-scan && echo built ale-rx ale-multi ale-scan"
 fi
 

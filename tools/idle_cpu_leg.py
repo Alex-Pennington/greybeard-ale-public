@@ -5,12 +5,13 @@
 The notice is measured only on an idle station: ROADMAP's done-when says "on a station with no key, send,
 decode or recording move in progress", and the sampler voids any interval with a send, batch decode or
 station test (tools/health_sample.py, idle_cpu_notice). So each station's check first waits for a quiet
-window, judged by the deployed sampler's own activity rule, then starts the probe. When an activity voids
-the hold, or drops the notice before the clear rule does, it waits for quiet again and retries.
+window and for any existing notice to clear under the deployed sampler's rule, then starts the probe.
+When activity voids the hold, or drops the notice before the clear rule does, it waits for quiet again
+and retries.
 
 Each station is measured on its own: one station not measured does not skip the other.
 Exit: 0 both measured and passed; 1 a station failed; 2 a station was not measured (no quiet window within
-QUIET_WAIT_S, or activity voided every try), and none failed.
+QUIET_WAIT_S, an existing notice did not clear, or activity voided every try), and none failed.
 """
 import json
 import os
@@ -161,23 +162,37 @@ def current(io):
     return report
 
 
-def wait_quiet(st, deadline, clock=time.monotonic, out=print):
-    """Return once every activity source has been quiet for QUIET_S; NotMeasured at the deadline."""
+def wait_quiet(st, deadline, clear, pending, clock=time.monotonic, out=print):
+    """Wait for QUIET_S of quiet and sampler evidence that any existing notice cleared."""
     started = clock()
+    waiting = f"existing CPU notice needs {clear:.0f} s of quiet low CPU to clear"
+    if pending:
+        out(f"{st.station}: {waiting}")
     since, busy = None, "no activity reading yet"
     next_note = started + PROGRESS_S
     while True:
         now = clock()
-        if since is not None and now - since >= QUIET_S:
-            out(f"{st.station}: quiet for {QUIET_S} s after {(now - started) / 60:.0f} min, starting the probe")
+        if not pending and since is not None and now - since >= QUIET_S:
+            out(f"{st.station}: quiet for {QUIET_S} s after {(now - started) / 60:.0f} min")
             return
         if now >= deadline:
+            if pending:
+                raise NotMeasured(f"existing CPU notice did not clear within {QUIET_WAIT_S // 60} min "
+                                  f"({clear:.0f} s of quiet low CPU required)")
             raise NotMeasured(f"no {QUIET_S} s quiet window within {QUIET_WAIT_S // 60} min: {busy}")
         if now >= next_note:
             state = busy if since is None else f"quiet for {now - since:.0f} of {QUIET_S} s"
+            if pending:
+                state = waiting
             out(f"{st.station}: waiting for a quiet window: {state}, {(now - started) / 60:.0f} min so far")
             next_note += PROGRESS_S
         for m in st.poll():
+            if "sample" in m:
+                notice = m["notice"]
+                if notice.get("process"):
+                    pending = True
+                elif notice.get("low_s", 0) >= clear:
+                    pending = False
             if "activity" not in m:
                 continue
             kinds = m["activity"]
@@ -239,8 +254,6 @@ def watch(st, expected, seconds, need, clock=time.monotonic, out=print):
 
 def cycle(st, hold, clear, clock=time.monotonic, out=print):
     """One try on the kiosk: raise, then clear. None when both passed, else why the try did not count."""
-    if "High CPU while idle" in st.screen():
-        raise RuntimeError("the kiosk already shows a CPU notice")
     st.begin()
     started = clock()
     why = watch(st, PROBE, hold + SAMPLE_ALLOWANCE_S, hold, clock, out)
@@ -260,9 +273,22 @@ def cycle(st, hold, clear, clock=time.monotonic, out=print):
 def measure(st, hold, clear, clock=time.monotonic, out=print):
     """Quiet window, then a try, up to ATTEMPTS tries within QUIET_WAIT_S. NotMeasured when activity wins."""
     deadline = clock() + QUIET_WAIT_S
+    # Release the kiosk while waiting. A notice at probe start costs time, never a measurement try.
+    existing = object()
+
+    def try_cycle():
+        if st.core() or "High CPU while idle" in st.screen():
+            return existing
+        return cycle(st, hold, clear, clock, out)
+
     for _ in range(ATTEMPTS):
-        wait_quiet(st, deadline, clock, out)
-        why = st.on_kiosk(lambda: cycle(st, hold, clear, clock, out))
+        pending = bool(st.core())
+        while True:
+            wait_quiet(st, deadline, clear, pending, clock, out)
+            why = st.on_kiosk(try_cycle)
+            if why is not existing:
+                break
+            pending = True
         if why is None:
             return
         out(f"{st.station}: {why}; waiting for a quiet window again")
@@ -362,8 +388,6 @@ class StationLink:
 
 
 def check(io):
-    if current(io).get("process"):
-        raise RuntimeError("the station already has a CPU notice")
     link = StationLink(io)
     try:
         hold, clear = link.start()
@@ -393,4 +417,6 @@ def main():
 
 
 if __name__ == "__main__":
+    import leg_stop
+    leg_stop.install()
     sys.exit(main())

@@ -1,0 +1,20 @@
+PAGE GW-FORM-EDIT
+TITLE Fill in a form
+KIND screen
+SCREENS GW-FORM-EDIT FORM-EDIT
+HELP Ctrl+Enter run or queue  Esc back  ? form help
+KEY Ctrl+Enter Checks the form and asks for confirmation.
+KEY Esc Goes back.
+SEE FORMS CONFIRM MSG-OUTBOX
+BEGIN_TEXT
+Fill in each required field. Put a block of text
+in the box on the form. When you leave a field, look for a problem
+beside it. Press ? for help with this form.
+
+If the form queues traffic, check the service below the fields.
+Select a service if the form asks for one.
+
+Press Ctrl+Enter. Read the question before you press y. Look below
+the form for the result. If you see a list of next forms, press the
+number of the form you want.
+END

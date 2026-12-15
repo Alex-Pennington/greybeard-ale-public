@@ -206,6 +206,10 @@
         "help": "Go to the box. Then ask the next question.",
         "label": "Ask more"
       },
+      "auxfog": {
+        "help": "Read AUXFOG 1.1 on this station.",
+        "label": "AUXFOG 1.1"
+      },
       "back": {
         "help": "Back to the screen you came from.",
         "label": "Back"
@@ -237,6 +241,10 @@
       "next": {
         "help": "The next first-start step: {title}.",
         "label": "Next step"
+      },
+      "nifog": {
+        "help": "Read NIFOG 2.02 on this station.",
+        "label": "NIFOG 2.02"
       },
       "open": {
         "help": "Open the page picked.",

@@ -4,7 +4,7 @@
 # scripts/install_gale_kiosk.sh against a Mint-like target that is a directory on munin, not a
 # host (--local --root DIR). Nothing is installed anywhere and no host is reached.
 #
-#   scripts/test_install_gale_kiosk.sh [--dist DIR]
+#   scripts/test_install_gale_kiosk.sh [--dist DIR] [--boot-only]
 #
 # The fake target has gale-term's tty1 getty drop-in (as scripts/install_gale_term.sh writes
 # it). Two kinds of run:
@@ -18,16 +18,16 @@
 # cases: there real process trees run on munin under the run's directory (a copy of bash named
 # appliance-core, as the unit's main process or under a launcher), the fake systemctl names the
 # tree's top as MainPID (FAKE_MAINPID), and the installer reads /proc. They are killed at the
-# end. munin's own processes are
-# read for the VT check: tty1 must be free on munin, and a VT with munin's desktop session on
-# it stands in for a held VT (skipped when there is none).
+# end. VT checks use fixture processes only, independent of the host console.
 # Each run has its own directory, .tmp/install-test/<UTC>/, left in place.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
+BOOT_ONLY=
 DIST=$REPO/apps/gale-web/dist
 while [ $# -gt 0 ]; do
   case $1 in
+    --boot-only) BOOT_ONLY=1; shift ;;
     --dist) DIST=$2; shift 2 ;;
     -h|--help) sed -n '3,/^set -euo/p' "$0" | sed '$d'; exit 0 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
@@ -35,6 +35,7 @@ while [ $# -gt 0 ]; do
 done
 [ -f "$DIST/index.html" ] || { echo "no $DIST/index.html (npm run build in apps/gale-web)" >&2; exit 2; }
 RUN=$REPO/.tmp/install-test/$(date -u +%Y%m%dT%H%M%SZ)
+if [ -n "$BOOT_ONLY" ]; then RUN=$(mktemp -d); fi
 F=$RUN/fakes
 mkdir -p "$F"
 I=$REPO/scripts/install_gale_kiosk.sh
@@ -275,9 +276,89 @@ called() { grep -qE -- "$2" "$1.calls"; }               # ROOT REGEX: a stand-in
 after() { awk -v a="$2" -v b="$3" '$0 ~ a && !x {x = NR} $0 ~ b && x {y = NR} END {exit !(x && y)}' "$1.calls"; }  # ROOT A B: B after A
 state() { cat "$1.state/$2" 2>/dev/null || echo inactive; }
 
-# munin's tty1 must be free for the tty1 cases; any VT with a process on it stands for held.
-if /bin/ps -e -o tty= | grep -qx 'tty1'; then echo "munin's tty1 is held; the tty1 cases need it free" >&2; exit 2; fi
-HELD_VT=$(/bin/ps -e -o tty= | sed -n 's/^tty\([0-9][0-9]*\)$/\1/p' | sort -n | head -n 1)
+# Give every --local invocation an empty process list unless a case supplies holders.
+export GALE_KIOSK_TEST_HOLDERS=/dev/null
+
+# ---- the fallback: a login prompt only when systemd has given up on the kiosk -----------------------
+# gale-kiosk-vt fallback and stopped with a stand-in systemctl (GALE_KIOSK_SYSTEMCTL): show
+# answers from FB_STATE and FB_RESULT, list-jobs from FB_JOBS (a job type, or empty), and
+# every call is logged. The record (GALE_KIOSK_STOP_FILE) is this run's. The real-systemd
+# version is scripts/test_kiosk_unit_systemd.sh.
+VTH=$REPO/apps/gale-web/kiosk/gale-kiosk-vt
+cat > "$RUN/fb-systemctl" <<'FBEOF'
+#!/bin/bash
+echo "$*" >> "$FB_LOG"
+case $1 in
+  show) [ -z "${FB_SHOW_FAILS:-}" ] || exit 1
+        printf 'Result=%s\nActiveState=%s\n' "$FB_RESULT" "$FB_STATE" ;;
+  list-jobs) [ -z "${FB_JOBS_FAIL:-}" ] || exit 1
+             [ -z "${FB_JOBS:-}" ] || echo "4711 gale-kiosk.service $FB_JOBS running" ;;
+  --no-block) ;;
+  *) exit 1 ;;
+esac
+FBEOF
+chmod 755 "$RUN/fb-systemctl"
+FBREC=$RUN/fb-last-stop
+fb() {  # NAME STATE RESULT JOB HOW: run the fallback for tty1 (HOW: the record, or "none")
+  local n=$1; : > "$RUN/fb-$n.log"
+  if [ "$5" = none ]; then rm -f "$FBREC"; else echo "$5 signal" > "$FBREC"; fi
+  FB_LOG=$RUN/fb-$n.log FB_STATE=$2 FB_RESULT=$3 FB_JOBS=$4 GALE_KIOSK_STOP_FILE=$FBREC \
+    GALE_KIOSK_SYSTEMCTL=$RUN/fb-systemctl "$VTH" fallback 1 > "$RUN/fb-$n.out" 2>&1
+}
+
+# Audit 3.1: a stock graphical boot, before gale-term has ever been installed.
+# The login is enabled for the next boot but idle now, so the VT is free to install.
+if [ -n "$BOOT_ONLY" ]; then
+  r=$(mkroot boot)
+  rm "$r/$DROPIN_REL"
+  echo inactive > "$r.state/getty@tty1.service"
+  echo enabled > "$r.state/getty@tty1.service.enabled"
+  echo graphical.target > "$r.state/default-target"
+  instf "$r" || { tail -15 "$r.log"; exit 1; }
+
+  units=$r/etc/systemd/system
+  kiosk=$units/gale-kiosk.service
+  target=$(cat "$r.state/default-target")
+  check "boot: desktop target is out of the boot path" test "$target" = multi-user.target
+  check "boot: default target starts the installed kiosk" test "$units/$target.wants/gale-kiosk.service" -ef "$kiosk"
+  check "boot: kiosk is active" test "$(state "$r" gale-kiosk.service)" = active
+  check "boot: kiosk owns tty1" grep -Fxq 'TTYPath=/dev/tty1' "$kiosk"
+  check "boot: kiosk runs the web launcher" grep -Fxq 'ExecStart=/opt/gale/kiosk/gale-kiosk-launch' "$kiosk"
+  check "boot: web launcher installed" test -x "$r/opt/gale/kiosk/gale-kiosk-launch"
+  check "boot: kiosk starts the wait page state service" grep -Eq '^Wants=.*gale-kiosk-state[.]service' "$kiosk"
+  check "boot: state service runs the state helper" grep -Fxq 'ExecStart=/opt/gale/kiosk/gale-kiosk-vt state' "$units/gale-kiosk-state.service"
+  check "boot: kiosk stops both tty1 login names before starting" grep -Eq '^ExecStartPre=.*systemctl stop getty@tty1[.]service autovt@tty1[.]service' "$kiosk"
+  check "boot: fallback runs only the recovery helper" test \
+    "$(grep '^Exec' "$units/gale-kiosk-fallback.service")" = 'ExecStart=/opt/gale/kiosk/gale-kiosk-vt fallback 1'
+  check "boot: fallback on failure" grep -Fxq 'OnFailure=gale-kiosk-fallback.service' "$kiosk"
+  # Check both ways the installer enables units: links and the fake systemctl.
+  # Include arbitrary session and greeter names, even ones unknown to this fixture.
+  check "boot: only the kiosk is linked into the default target" test \
+    "$(find "$units" \( -path "*/$target.wants/*" -o -path "*/$target.requires/*" \) -printf '%f\n')" = gale-kiosk.service
+  check "boot: no desktop session or display manager greeter pulled in by the kiosk" awk '
+    /^[[:space:]]*(Wants|Requires|BindsTo)[[:space:]]*=/ {
+      sub(/^[^=]*=/, "")
+      for (i = 1; i <= NF; i++)
+        if ($i !~ /^(dbus[.]socket|systemd-logind[.]service|gale-kiosk-state[.]service)$/) exit 1
+    }' "$units"/gale-kiosk*.service
+  for flag in "$r.state"/*.service.enabled; do
+    case ${flag##*/} in gale-kiosk.service.enabled|getty@tty1.service.enabled) continue ;; esac
+    check "boot: ${flag##*/} is not enabled" test "$(cat "$flag")" != enabled
+  done
+
+  # The one maintenance path is the stock tty1 recovery login. With no local
+  # unit or drop-in, getty prompts for credentials instead of starting a shell.
+  check "boot: tty1 recovery login remains enabled for maintenance" test "$(state "$r" getty@tty1.service.enabled)" = enabled
+  check "boot: recovery login is idle while the kiosk runs" test "$(state "$r" getty@tty1.service)" = inactive
+  check "boot: no getty override for console autologin or another operator screen" test -z \
+    "$(find "$units" ! -type d \( -name 'getty@*' -o -name 'autovt@*' -o -path '*/getty@*.service.d/*' -o -path '*/autovt@*.service.d/*' \))"
+
+  VTH=$r/opt/gale/kiosk/gale-kiosk-vt
+  check "boot: installed fallback handles a kiosk that gave up" fb recovery failed start-limit-hit '' none
+  check "boot: recovery starts only the maintenance login" test \
+    "$(grep -vE '^(show|list-jobs) ' "$RUN/fb-recovery.log")" = '--no-block start getty@tty1.service'
+  exit "$FAIL"
+fi
 
 # ---- options ------------------------------------------------------------------------------------
 set +e
@@ -325,14 +406,10 @@ check "accepts a web root holding an earlier gale-web build (rc $rc)" bash -c '[
 FAKE_APT=snap refuse snap-stub "is a snap stub"
 FAKE_APT=ubuntu refuse not-mint "not a Linux Mint build"
 FAKE_APT=elsewhere refuse other-archive "not packages.linuxmint.com"
-if [ -n "$HELD_VT" ]; then
-  refuse "held-tty$HELD_VT" "tty$HELD_VT on mint-like is held" --vt "$HELD_VT"
-  r=$RUN/refuse-held-tty$HELD_VT
-  check "refuses held-tty$HELD_VT: holders named by program name only, no arguments" \
-    bash -c 'l=$(grep "  process " "$1"); [ -n "$l" ] && ! grep -q "  process .*/" <<< "$l" && grep -qE "  process [0-9]+ [^ ]+ \(user [^)]*\) has tty" <<< "$l"' _ "$r.log"
-else
-  echo "test_install_gale_kiosk: skip  held VT: no process on munin holds a VT"
-fi
+echo '4000 tty1 1001 mint /user.slice/user-1001.slice/session-3.scope bash' > "$RUN/held-tty1"
+GALE_KIOSK_TEST_HOLDERS=$RUN/held-tty1 refuse held-tty1 "tty1 on mint-like is held" --vt 1
+check "refuses held-tty1: holder named by program name only, no arguments" \
+  grep -Fq '  process 4000 bash (user mint) has tty1 as its terminal' "$RUN/refuse-held-tty1.log"
 
 # ---- refusals with the stand-ins -----------------------------------------------------------------------
 refusef() {  # NAME WANT_TEXT [ARGS...]
@@ -761,32 +838,6 @@ tree two "$WEBARGS"
 refusep two-cores "has 2 direct children named appliance-core"
 TOP=0 refusep no-main-pid "appliance-core is not running on mint-like (its unit's main process is 'none')"
 
-# ---- the fallback: a login prompt only when systemd has given up on the kiosk -----------------------
-# gale-kiosk-vt fallback and stopped with a stand-in systemctl (GALE_KIOSK_SYSTEMCTL): show
-# answers from FB_STATE and FB_RESULT, list-jobs from FB_JOBS (a job type, or empty), and
-# every call is logged. The record (GALE_KIOSK_STOP_FILE) is this run's. The real-systemd
-# version is scripts/test_kiosk_unit_systemd.sh.
-VTH=$REPO/apps/gale-web/kiosk/gale-kiosk-vt
-cat > "$RUN/fb-systemctl" <<'FBEOF'
-#!/bin/bash
-echo "$*" >> "$FB_LOG"
-case $1 in
-  show) [ -z "${FB_SHOW_FAILS:-}" ] || exit 1
-        printf 'Result=%s\nActiveState=%s\n' "$FB_RESULT" "$FB_STATE" ;;
-  list-jobs) [ -z "${FB_JOBS_FAIL:-}" ] || exit 1
-             [ -z "${FB_JOBS:-}" ] || echo "4711 gale-kiosk.service $FB_JOBS running" ;;
-  --no-block) ;;
-  *) exit 1 ;;
-esac
-FBEOF
-chmod 755 "$RUN/fb-systemctl"
-FBREC=$RUN/fb-last-stop
-fb() {  # NAME STATE RESULT JOB HOW: run the fallback for tty1 (HOW: the record, or "none")
-  local n=$1; : > "$RUN/fb-$n.log"
-  if [ "$5" = none ]; then rm -f "$FBREC"; else echo "$5 signal" > "$FBREC"; fi
-  FB_LOG=$RUN/fb-$n.log FB_STATE=$2 FB_RESULT=$3 FB_JOBS=$4 GALE_KIOSK_STOP_FILE=$FBREC \
-    GALE_KIOSK_SYSTEMCTL=$RUN/fb-systemctl "$VTH" fallback 1 > "$RUN/fb-$n.out" 2>&1
-}
 # Gives the getty: systemd has given up.
 for c in "crash-loop-gave-up failed exit-code - unasked" "crash-loop-core-dump failed core-dump - unasked" \
          "manual-start-refused failed start-limit-hit - asked" "no-record failed exit-code - none"; do

@@ -38,6 +38,10 @@ def setUpModule():
         slot = patch.object(aw.test_slot, "slot_path", return_value=Path(scratch.name) / "test-slot.lock")
         slot.start()
         unittest.addModuleCleanup(slot.stop)
+    for name in ("t0", "t1"):
+        check = patch.object(aw.preflight, name)
+        check.start()
+        unittest.addModuleCleanup(check.stop)
     # Nor the host's port locks: a unit test never waits behind a live T0 or T1 run on this host.
     for name in ("T1_LOCK", "T0_E2E_LOCK"):
         if hasattr(aw, name):
@@ -211,7 +215,7 @@ class Tiers(unittest.TestCase):
         try:
             rc, text = self.main("t1", "--summary-dir", os.path.join(tmp, "out"))
             self.assertEqual(rc, 2)
-            self.assertEqual(text.count("t1 error:"), 1, "one message")
+            self.assertEqual(text.count("REFUSED: T1:"), 1, "one message")
             self.assertIn("5 inputs could not be found or made", text)
             for name in (t1_inputs.N_DEPS, t1_inputs.N_BROWSER, t1_inputs.N_CORE, t1_inputs.N_SERVICES, t1_inputs.N_MODEM):
                 self.assertIn(f"  - {name}: ", text)
@@ -922,9 +926,12 @@ except aw._Interrupted:
         with self.assertRaisesRegex(aw.WalkError, "its own controller stand"):
             aw.run_t1(use_running=True, payload_modes=True)
 
-    def _rw_stand(self, tmp, arq_fails=()):
-        """run_stand_phase(reply_windows=True) on a made-up stand, after an earlier phase failed: the reverse flags
-        run_arq_case was called with."""
+    def _rw_stand(self, tmp, arq_fails=(), pending=None, grants=(), standing_only=False):
+        """run_stand_phase(reply_windows=True) on a made-up stand, after an earlier phase failed: the ARQ directions
+        and subsequent steps in call order."""
+        if HERE not in sys.path:
+            sys.path.insert(0, HERE)
+        pending = [] if pending is None else pending
         import rt_stand
 
         class Units:
@@ -939,6 +946,17 @@ except aw._Interrupted:
             def p(self, path):
                 return os.path.join(tmp, path)
 
+            def api(self, cmd, **req):
+                if cmd == "queue":
+                    return {"ok": True, "messages": list(pending)}
+                if cmd == "cancel":
+                    pending.remove(next(m for m in pending if m["id"] == req["id"]))
+                    return {"ok": True}
+                if cmd == "status":
+                    return {"ok": True, "queued": 0, "written": len(pending),
+                            "keying": {"standing": [], "grants": list(grants)}}
+                raise AssertionError(cmd)
+
         station = Station()
         key_log = station.p(f"gk/state/{rt_stand.gale_key.LOG_NAME}")
         os.makedirs(os.path.dirname(key_log), exist_ok=True)
@@ -946,53 +964,114 @@ except aw._Interrupted:
             for mode in ("routing", "auto_qsl", "ale"):
                 file.write(json.dumps({"event": "key-up", "service": rt_stand.SERVICE, "standing": mode}) + "\n")
 
+        active = []
+        patterns = []
+
         class Stand:
             def __init__(self, *a, **k):
-                self.kw, self.root, self.logdir, self.units, self.st = k, tmp, tmp, Units(), [station]
+                self.kw, self.root, self.logdir, self.units, self.st = k, tmp, os.path.join(tmp, "logs"), Units(), [station]
+                os.makedirs(self.logdir, exist_ok=True)
 
             def up(self):
-                pass
+                active.append(self)
 
             def close(self):
-                pass
+                active.remove(self)
 
             def remove(self):
                 pass
 
-        names = ("address_step", "_check", "_fold_roundtrip", "run_arq_case", "run_ale_case")
+        names = ("address_step", "_check", "_fold_roundtrip", "run_arq_case", "run_ale_case",
+                 "run_standing_step_case", "run_emcon_step_case")
         real = {n: getattr(aw, n) for n in names}
         real_stand, calls = rt_stand.Stand, []
         rt_stand.Stand = Stand
         aw.address_step = lambda ask, svc, want, var: ({"label": var, "result": "pass", "seconds": 0, "evidence": []},
                                                        None, want)
-        aw._check = lambda label, *a, **kw: {"label": label, "result": "pass", "seconds": 0, "evidence": []}
+
+        def check(label, argv, *args, env, **kw):
+            stand, = active
+            pattern = argv[argv.index("--grep") + 1]
+            patterns.append(pattern)
+            self.assertEqual(stand.kw["relay"], "T1: standing routing" in pattern)
+            self.assertEqual(stand.kw["relay"], "GALE_C_ADDR" in env)
+            return {"label": label, "result": "pass", "seconds": 0, "evidence": []}
+
+        aw._check = check
         aw._fold_roundtrip = lambda s, d, n, pw, prefix='': s["phases"].append({"name": prefix + "playwright",
                                                                                 "result": "pass", "seconds": 0,
                                                                                 "steps": [pw]})
 
+        def pair_only(s, root, stand, env, *args):
+            self.assertEqual(active, [stand])
+            self.assertFalse(stand.kw["relay"])
+            self.assertFalse({"GALE_C_ADDR", "GALE_C_URL", "GALE_C_API"} & env.keys())
+
         def arq(s, *a, reply_windows=False, reverse=False, **kw):
+            pair_only(s, *a)
+            self.assertFalse(pending, "ARQ started with traffic left in the queue")
             calls.append((reply_windows, reverse))
             s["phases"].append({"name": "arq", "result": "fail" if reverse in arq_fails else "pass", "seconds": 0,
                                 "steps": []})
         aw.run_arq_case = arq
+        aw.run_standing_step_case = lambda *a: pair_only(*a) or calls.append("standing")
+        aw.run_emcon_step_case = lambda *a: pair_only(*a) or calls.append("emcon")
         aw.run_ale_case = lambda *a, **kw: calls.append("ale")
         s = aw._tier_summary("T1", "x")
         s["phases"].append({"name": "playwright", "result": "fail", "seconds": 0, "steps": []})
         s["first_failure"] = {"phase": "playwright", "walk": None, "step": "#105", "reason": "x", "last_event": None}
         try:
-            aw.run_stand_phase(s, tmp, "/bin/true", "/m", out=lambda *_: None, reply_windows=True)
+            with patch.object(rt_stand, "api_call", return_value={"ok": True}) as api:
+                aw.run_stand_phase(s, tmp, "/bin/true", "/m", out=lambda *_: None, reply_windows=True,
+                                   standing_only=standing_only)
+            self.assertFalse(active)
+            self.assertEqual(patterns[0], "T1: standing routing")
+            if calls:
+                self.assertEqual(len(patterns), 2)
+                self.assertIn("T1: a kiosk standing grant", patterns[1])
+                self.assertEqual(aw.STAND_TEST in patterns[1], not standing_only)
+                if standing_only:
+                    self.assertEqual([c.args[1]["cmd"] for c in api.call_args_list], ["book_put", "book_put"])
+            else:
+                self.assertEqual(len(patterns), 1)
         finally:
             rt_stand.Stand = real_stand
             for n, f in real.items():
                 setattr(aw, n, f)
         return calls, s
 
+    def test_standing_only_uses_a_fresh_pair_after_relay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            calls, _ = self._rw_stand(tmp, standing_only=True)
+            self.assertEqual(calls, ["standing", "emcon"])
+
+    def test_relay_clears_only_its_own_written_rows_before_arq(self):
+        if HERE not in sys.path:
+            sys.path.insert(0, HERE)
+        import rt_stand
+        rows = [dict(id=str(i), service=rt_stand.SERVICE, to=rt_stand.address(rt_stand.RELAY_DEST),
+                     direction="out", state="written") for i in range(2)]
+        with tempfile.TemporaryDirectory() as tmp:
+            calls, _ = self._rw_stand(tmp, pending=rows)
+            self.assertEqual(rows, [])
+            self.assertEqual(calls, [(True, False), (True, True), "standing", "emcon"])
+            other = dict(id="other", service=rt_stand.SERVICE, to=rt_stand.address(rt_stand.STATIONS[1]),
+                         direction="out", state="written")
+            rows.append(other)
+            calls, summary = self._rw_stand(tmp, pending=rows)
+            self.assertEqual(summary["phases"][1]["result"], "fail")
+            self.assertEqual(rows, [other])
+            self.assertEqual(calls, [])
+            calls, summary = self._rw_stand(tmp, grants=["routing"])
+            self.assertEqual(summary["phases"][1]["result"], "fail")
+            self.assertEqual(calls, [])
+
     def test_the_reply_windows_run_both_ways_after_an_earlier_phase_failed(self):
         tmp = tempfile.mkdtemp(dir=os.environ.get("TMPDIR") or None)
         try:
             calls, s = self._rw_stand(tmp)
-            self.assertEqual(calls, [(True, False), (True, True)], "gated on its own stand, not on #105's failure")
-            self.assertTrue(s["phases"][1]["name"].startswith(aw.T1_RW_STAND))
+            self.assertEqual(calls, [(True, False), (True, True), "standing", "emcon"], "gated on its own stand, not on #105's failure")
+            self.assertTrue(s["phases"][3]["name"].startswith(aw.T1_RW_STAND))
             self.assertEqual(s["first_failure"]["step"], "#105", "the earlier failure stays the first")
             calls, _ = self._rw_stand(tmp, arq_fails=(False,))
             self.assertEqual(calls, [(True, False)], "a failed forward case stops the reverse")
@@ -1481,9 +1560,14 @@ class AleCase(unittest.TestCase):
         long_tmp = tempfile.mkdtemp(dir=os.environ.get("TMPDIR") or None, prefix="x" * 60)
         deep = os.path.join(long_tmp, "y" * 60)
         os.makedirs(deep)
-        old = os.environ.get("TMPDIR")
-        os.environ["TMPDIR"] = deep
-        try:
+        self.addCleanup(shutil.rmtree, long_tmp, ignore_errors=True)
+        # HOME may itself be inside a deep worktree. Use the user runtime
+        # directory for sockets, even when the test runner overrides XDG.
+        runtime = os.environ.get("XDG_RUNTIME_DIR")
+        roots = [r for r in (runtime, f"/run/user/{os.getuid()}") if r]
+        short = aw.short_scratch(roots)
+        self.addCleanup(shutil.rmtree, short, ignore_errors=True)
+        with patch.dict(os.environ, TMPDIR=deep, HOME=deep, XDG_RUNTIME_DIR=short):
             self.assertGreater(len(os.path.join(deep, aw.CHROME_SOCKET)), aw.SOCKET_PATH_MAX)
             s = aw.short_scratch()
             try:
@@ -1492,15 +1576,10 @@ class AleCase(unittest.TestCase):
             finally:
                 shutil.rmtree(s, ignore_errors=True)
             # a root too long, or a refused one, is passed over for the next
-            short = tempfile.mkdtemp(dir=os.path.expanduser("~/.cache") if os.path.isdir(os.path.expanduser("~/.cache"))
-                                     else os.path.expanduser("~"))
-            try:
-                s = aw.short_scratch([deep, "/tmp", "/dev/shm", short])
-                self.assertEqual(os.path.dirname(s), os.path.realpath(short))
-                with self.assertRaises(RuntimeError):
-                    aw.short_scratch([deep, "/tmp"])
-            finally:
-                shutil.rmtree(short, ignore_errors=True)
+            s = aw.short_scratch([deep, "/tmp", "/dev/shm", short])
+            self.assertEqual(os.path.dirname(s), os.path.realpath(short))
+            with self.assertRaises(RuntimeError):
+                aw.short_scratch([deep, "/tmp"])
             # the child gets that TMPDIR, and it is gone when the page closes
             seen = os.path.join(long_tmp, "seen")
             fake = _exe(os.path.join(long_tmp, "chrome"))
@@ -1515,12 +1594,6 @@ class AleCase(unittest.TestCase):
                 self.assertLessEqual(len(os.path.join(got, aw.CHROME_SOCKET)), aw.SOCKET_PATH_MAX)
                 b.close()
             self.assertFalse(os.path.exists(got))
-        finally:
-            if old is None:
-                os.environ.pop("TMPDIR", None)
-            else:
-                os.environ["TMPDIR"] = old
-            shutil.rmtree(long_tmp, ignore_errors=True)
 
     def test_the_case_reads_settings_ale_line_on_both_pages_before_and_after_b_s_grant(self):
         """Choice 6, 2026-12-01: Gangleri's kiosk drew no ALE answers line, and no walk had read SETTINGS' line end to

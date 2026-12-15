@@ -868,7 +868,7 @@ def analyse(screens, fb, bindings, mains, frame, spec, warn):
         "Same as K1.", "none found", 2)
     # F-keys
     st_only = [f for f in fb if f["layer"] == "station"]
-    add("K3", "medium", "F-keys are global only in Station setup; in Operate five of them refuse",
+    add("K3", "medium", f"{len(st_only)} F-keys require Station setup",
         "all screens", [f["loc"] for f in st_only][:6],
         "F-keys %s are drawn only in the Station layer. Pressed in Operate each says 'is under Station setup: press F8 first' "
         "(frame/guards.ts fkeyCommand; screens.ts fkeyBar). HELP lists 'On every screen' F-keys by the layer in view. "

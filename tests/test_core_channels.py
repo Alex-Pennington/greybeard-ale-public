@@ -629,8 +629,8 @@ class TableOfRecord(Base):
         self.addCleanup(core.close)
         rc, out = run(["--channels-dir", cdir, "--apply", "--core-port", str(core.port)])
         self.assertEqual(rc, 0, out)
-        self.assertEqual(sorted(core.held), ["01BALE", "03DALE", "07DALE", "10DALE", "14BALE", "18AALE", "21BALE",
-                                             "24BALE", "28BALE"])
+        self.assertEqual(sorted(core.held), ["01BALE", "03DALE", "07DALE", "10DALE", "14ALE-DATA", "14ALE-VOICE",
+                                             "14BALE", "18AALE", "21BALE", "24BALE", "28BALE"])
         self.assertEqual({r["service"] for r in core.held.values()}, {"amateur"})
         self.assertEqual({r["label"] for r in core.held.values()}, set(core.held))
         self.assertLabelsOnly(core)

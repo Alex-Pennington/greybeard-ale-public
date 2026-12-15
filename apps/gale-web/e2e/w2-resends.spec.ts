@@ -13,13 +13,13 @@ const rowWords = (what: string, parts: string, station: string) =>
 const stateWords = (state: string) => words('resends.state-text', { word: words(`resends.state.${state}`), state });
 const ROOM = () => words('resends-acts.room', { room: 12, per: 12 });
 
-type Stub = { __galeStub: { core: { calls: Record<string, unknown>[]; emcon: boolean; partAsks: { request: string; state: string }[] } } };
+type Stub = { __galeStub: { core: { calls: Record<string, unknown>[]; partAsks: { request: string; state: string }[] } } };
 const sent = (page: Page) => page.evaluate(() => (window as unknown as Stub).__galeStub.core.calls.filter((c) => c.cmd === 'parts_queue_send'));
 
 test('RESENDS: s by keyboard with a trusted y sends one request; a click on Yes sends nothing', async ({ page }) => {
   await openStub(page, '&resends=1');
   await page.keyboard.press('F8');
-  await page.keyboard.press('F11');
+  await page.keyboard.press('e');
   await expect(page.getByTestId('resends-row-3')).toBeVisible();
   await expectEntry(page.getByTestId('resends-room'), 'resends-acts.room', { room: 12, per: 12 });
   await expectFrame(page);
@@ -80,7 +80,8 @@ test('RESENDS by mouse: d drops after a y; w and the net box hold s for the slot
   await expect(page.locator('[data-id="AAM494-8"]')).toContainText(stateWords('DROPPED'));
   await expectEntry(page.getByTestId('help-line'), 'resends-acts.dropped', { n: 1, station: 'AAM494', request: 'AAM494-8' });
   expect(await stubCalls(page, 'parts_queue_drop')).toBe(1);
-  await page.evaluate(() => { (window as unknown as Stub).__galeStub.core.emcon = true; });
+  await page.keyboard.press('F11');
+  await expectEntry(page.getByTestId('st-emcon'), 'strip.emcon-on');
   await expect(page.locator('[data-id="AAM492-41"]')).toContainText(stateWords('HELD-EMCON'));
   await expect(page.locator('[data-id="AAM492-41"]')).toContainText('MARS');
   await page.locator('[data-id="AAM492-41"]').click();

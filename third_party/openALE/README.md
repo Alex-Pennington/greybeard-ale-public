@@ -12,6 +12,8 @@ When a file here is changed, say so in its header and in this list.
 
 Changed files (each change marked `greybeard-ale:` in the code):
 
+- `src/Modem/ale2g_modem.cpp` — the constructor starts stage-1 tone history as `reset()` leaves it
+  (no recent tones), even in reused storage (#172, #179).
 - `src/Modem/word_grid_tracker.cpp`, `include/Modem/word_grid_tracker.h` — the
   word-boundary refinement window stays open up to three symbols (was one) until a
   candidate decodes with no Golay corrections, then closes one symbol after it.
@@ -27,6 +29,10 @@ Changed files (each change marked `greybeard-ale:` in the code):
   noise and the start of the next transmission could cold-lock as a corrected TIS word
   5.5 symbols early and gate out the true first word (`tests/replay_lost_word.py`, 2 of 8
   cases lost a word; now 8/8). Vectors 465/475, 0 false; joined-late 67/67, 0 false.
+- `src/Modem/ale2g_modem.cpp` — the `Demodulator` constructor sets `last_triple_pos_` as
+  `reset()` does. Upstream leaves it uninitialised, so a demodulator used without `reset()`
+  (ale-scan builds one per visit) fired stage 1 on noise: 134 of 360 real-noise visits held,
+  1 after. Reported upstream as dl3hc/openALE#11.
 - `src/Codec/ale_decoder.cpp`, `include/Codec/ale_decoder.h`, `src/Modem/ale2g_modem.cpp`,
   `include/Modem/ale2g_modem.h` — optional soft combining (`ALEDecoder::set_soft_combining`,
   `ale-rx --soft`, off by default): the three copies of each bit are combined by summed

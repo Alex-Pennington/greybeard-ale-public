@@ -66,6 +66,7 @@ import wave
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+import mode_table  # noqa: E402
 
 import gale_voice  # noqa: E402
 import link_quality as lq  # noqa: E402
@@ -94,12 +95,7 @@ PW_TIMEOUT_S = 30 * 60
 NPM_CI_S = 15 * 60
 
 
-# Both directions of MELPe 2400 on the Gangleri-Har dummy-load link are the known #190 link quality fail
-# (Alex, 2026-12-10). Keyed by sender
-# station, receiver station and profile; the value is the issue. Only a no-decode (the far core has no decoded clip,
-# NO_DECODE_STEP failing with NO_DECODE_ERROR) on such a leg is logged and not failed; every other failure of it fails.
-# It is logged as tools/link_quality.py's line, without the stations' evidence when they give none. Every other profile's
-# no-decode is link quality only with that evidence (link_misses).
+# Mention the known #190 legs on success. Every miss needs the same evidence.
 KNOWN_LINK_FAILS = {
     ("gangleri", "har", "melpe-2400"): 190,
     ("har", "gangleri", "melpe-2400"): 190,
@@ -526,47 +522,20 @@ def no_decode(r):
                 or steps[2].get("name") != NO_DECODE_STEP or NO_DECODE_ERROR not in str(steps[2].get("error")))
 
 
-def known_no_decode(case, r):
-    """The issue number when r (the walk's result for case) is the known leg's no-decode, else None."""
-    issue = KNOWN_LINK_FAILS.get((case["from"], case["to"], case["profile"]))
-    return issue if issue is not None and no_decode(r) else None
-
-
-def sent_count(cases, result, case):
-    """The sends of case's direction that went out, up to and including case (each walk case is one send): the bursts
-    the far decoder should have delivered by the time this one is missed."""
-    by_key = {(r.get("direction"), r.get("profile")): r for r in (result or {}).get("cases") or [] if isinstance(r, dict)}
-    n = 0
-    for c in cases:
-        if c["direction"] != case["direction"]:
-            continue
-        steps = (by_key.get((c["direction"], c["profile"])) or {}).get("steps") or []
-        if len(steps) >= 2 and all(isinstance(x, dict) and x.get("ok") is True for x in steps[:2]):
-            n += 1
-        if c["profile"] == case["profile"]:
-            break
-    return n
-
-
-def link_misses(cases, result, link=None):
-    """{(direction, profile): the LINK QUALITY line} for each case whose no-decode is link quality (tools/link_quality.py):
-    link(case, expected_sends) gives the line when the sender keyed and the far decoder had nothing decodable for it.
-    The known 2400 legs (KNOWN_LINK_FAILS, Alex 2026-12-10) are logged on the no-decode alone, with the evidence when
-    the stations give it; any other profile needs the evidence."""
+def link_misses(cases, result, watches):
+    """Judge each no-decode against its planned clip and its own walk window."""
     by_key = {(r.get("direction"), r.get("profile")): r for r in (result or {}).get("cases") or [] if isinstance(r, dict)}
     found = {}
     for c in cases:
         r = by_key.get((c["direction"], c["profile"]))
         if r is None or not no_decode(r):
             continue
-        name, way = PROFILES[c["profile"]]["name"], f"{c['from']} to {c['to']}"
-        got = link(c, sent_count(cases, result, c)) if link else None
-        issue = KNOWN_LINK_FAILS.get((c["from"], c["to"], c["profile"]))
-        if got is None and issue is not None:
-            got = lq.line(way, f"{name}: the far core has no decoded clip ({r['steps'][2].get('error')})",
-                          f"known fail #{issue} (Alex's 2026-12-10 ruling on 2400 bps), logged without the stations' evidence")
+        what = f"{PROFILES[c['profile']]['name']}: the far core has no decoded clip"
+        got, reason = watches[c["direction"]].judge_clip(what, c["decoded"][4:], r.get("sent_ms"), r.get("end_ms"))
         if got:
             found[(c["direction"], c["profile"])] = got
+        else:
+            r["link_error"] = reason
     return found
 
 
@@ -576,7 +545,7 @@ def spec_code_explained(code, cases, result, misses=None):
     1, a result, at least one failed case, none of them anything else."""
     if code != 1 or not isinstance(result, dict):
         return False
-    misses = link_misses(cases, result) if misses is None else misses
+    misses = {} if misses is None else misses
     by_key = {(r.get("direction"), r.get("profile")): r for r in result.get("cases") or [] if isinstance(r, dict)}
     failed = [c for c in cases if by_key.get((c["direction"], c["profile"]), {}).get("ok") is not True]
     return bool(failed) and all(c["direction"] is not None and (c["direction"], c["profile"]) in by_key
@@ -586,10 +555,9 @@ def spec_code_explained(code, cases, result, misses=None):
 def report(cases, result, check, out, misses=None):
     """Each case's walk steps (the spec's result) and its pass, as PASS, FAIL and MEASURED lines. check(case): the
     verdict's (ok, reasons) or (ok, reasons, notes) for a case whose clip reached the far core; the case carries the
-    walk's `received`, the far core's id for the clip it got. misses: link_misses' lines (default: the known legs
-    only). 0 when every case passed, else 1."""
+    walk's `received`, the far core's id for the clip it got. misses: link_misses' lines. 0 when every case passed, else 1."""
     rc = 0
-    misses = link_misses(cases, result) if misses is None else misses
+    misses = {} if misses is None else misses
     by_key = {(r.get("direction"), r.get("profile")): r for r in (result or {}).get("cases") or [] if isinstance(r, dict)}
     for c in cases:
         name, way = PROFILES[c["profile"]]["name"], f"{c['from']} to {c['to']}"
@@ -602,17 +570,26 @@ def report(cases, result, check, out, misses=None):
         if miss:
             for s in r["steps"][:2]:
                 out(f"PASS {way}: {name}: {s.get('name')}{': ' + s['note'] if s.get('note') else ''}")
+            mode_table.voice(c, PROFILES, False, miss=miss)
             out(miss)
             continue
         for s in r.get("steps") or []:
             words = f"{s.get('name')}{': ' + s['note'] if s.get('note') else ''}{': ' + s['error'] if s.get('error') else ''}"
+            if s.get("name") == NO_DECODE_STEP and no_decode(r):
+                words += f"; {r.get('link_error', 'missing link evidence for this send')}"
             out(f"{'PASS' if s.get('ok') else 'FAIL'} {way}: {name}: {words}")
-        if not r.get("ok"):
+        error = next((s.get("error") or s.get("name") for s in r.get("steps") or [] if not s.get("ok")), None)
+        if error and r.get("link_error"):
+            error += "; " + r["link_error"]
+        ok = bool(r.get("ok"))
+        if not ok:
             rc = 1
         if r.get("ready_ms") is not None:
             out(f"MEASURED {way}: {name}: y on the send question to the far core's playback-ready: {r['ready_ms']} ms")
             got = check(dict(c, received=r.get("received")))
-            ok, bad, notes = got if len(got) == 3 else (*got, [])
+            decoded, bad, notes = got if len(got) == 3 else (*got, [])
+            ok = ok and decoded
+            error = error or "; ".join(bad)
             for n in notes:
                 out(f"MEASURED {way}: {name}: {n}")
             for b in bad:
@@ -628,6 +605,7 @@ def report(cases, result, check, out, misses=None):
             if ok and (c["from"], c["to"], c["profile"]) in KNOWN_LINK_FAILS:
                 out(f"PASS {way}: {name}: known link quality fail #{KNOWN_LINK_FAILS[(c['from'], c['to'], c['profile'])]} "
                     f"did not occur this run: it can be retested and closed")
+        mode_table.voice(c, PROFILES, ok, error or "voice check failed")
     return rc
 
 
@@ -720,10 +698,7 @@ def walk(clips, ios, addrs, service, scratch, out=print, web=None, rundir=None, 
 
         def check(c):
             return judge_far(ios[c["to"]].api, c, *expected[c["profile"]])
-        def link(c, sent):
-            return watches[c["direction"]].judge(f"{PROFILES[c['profile']]['name']}: the far core has no decoded clip",
-                                                 expected=sent)
-        misses = link_misses(cases, result, link)
+        misses = link_misses(plan, result, watches)
         one = report(cases, result, check, out, misses)
         if result is None or (code != 0 and not spec_code_explained(code, cases, result, misses)):
             out(f"FAIL the walk: {'it did not end in time' if code is None else f'exit {code}'} (log: {log})")
@@ -795,4 +770,8 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import leg_stop
+    leg_stop.install()
+    import agent_walk
+    with mode_table.recording(agent_walk.mask):
+        sys.exit(main())

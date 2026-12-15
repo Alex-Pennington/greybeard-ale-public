@@ -370,10 +370,10 @@ describe('RX LOG', () => {
     key('y');
     expect(id()).toBe('RX-LOG');
   });
-  it('F1 opens the guide: the core has no RX-LOG page, so it gives its MAIN page and says so', async () => {
+  it('F1 opens the receive log guide page', async () => {
     setup({ layer: 'station', screen: 'RX-LOG' });
     key('F1');
-    await waitFor(() => expect(screen.getByTestId('guide-not-found').textContent).toBe(sheetText('guide-not-found.screen', { core: "RX-LOG", page: "MAIN" })));
+    await waitFor(() => expect(screen.getByTestId('guide-page').getAttribute('data-page')).toBe('RX-LOG'));
   });
 });
 

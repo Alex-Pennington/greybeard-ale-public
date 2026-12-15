@@ -23,7 +23,7 @@ TOOLS = pathlib.Path(REPO, "tools")
 def shipped():
     """The tools the image gets: the names of the loop that installs src/tools/$t."""
     src = pathlib.Path(REPO, "scripts", "build_image.sh").read_text()
-    m = re.search(r'^for t in ((?:[^\n]*\\\n)*[^\n]*); do\n\s+install -D -m 644 "src/tools/\$t" "\$G/tools/\$t"\n', src, re.M)
+    m = re.search(r'^ +for t in ((?:[^\n]*\\\n)*[^\n]*); do\n\s+echo "\$t"\n +done > "\$PLAN/tools"', src, re.M)
     assert m, "the loop that installs tools/ into the image was not found"
     return sorted(m.group(1).replace("\\\n", " ").split())
 

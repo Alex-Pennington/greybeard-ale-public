@@ -1,0 +1,19 @@
+PAGE CHAT
+TITLE Chat
+KIND screen
+SCREENS CHAT
+HELP Ctrl+Enter send  g read again  Esc back
+KEY Ctrl+Enter Asks you to confirm the message.
+KEY g Reads the links and recent messages again.
+SEE CONFIRM MSG-OUTBOX MAIN
+BEGIN_TEXT
+Use Chat to send one line to one station. You need a plain link to
+that station. Enter the destination. Look for the plain link notice.
+
+Select a service if the list has more than one. Type one line of
+printable ASCII text. Press Ctrl+Enter. Check the destination and the
+text before you press y.
+
+The list shows recent chat messages in both directions. Each line
+shows the station, the service and the text.
+END

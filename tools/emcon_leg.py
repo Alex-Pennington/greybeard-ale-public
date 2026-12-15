@@ -17,11 +17,13 @@ station in turn, Gangleri then Har:
      ALE ANSWER (tools/agent_walk.py ale_steps_walk, as --fresh grants it). Read back: the core's own modes
      (status.keying.standing), the station controller's grants as the core reads them from it (status.keying.grants)
      and, where fitted, gale-key's own status.
-  3. SETTINGS e, y to "Turn radio silence (EMCON) ON?". Every grant must go: none left in the core's status.keying, at
+  3. F11 on the current screen. Every grant must go: none left in the core's status.keying, at
      the station controller or at gale-key, read every 0.5 s up to REVOKE_S (a MEASURED line); on screen, SETTINGS
      reads radio silence ON and ALE answers off, and BBS-SETUP's standing grants line reads none.
-  4. SETTINGS e, y to "Turn radio silence (EMCON) OFF?". status.emcon reads false, and still no grant anywhere: EMCON
+     An ALE call prepare must be refused for EMCON, with gale-key idle and its hourly count unchanged where fitted.
+  4. F11 again must ask to turn EMCON off, still on until y. After y, status.emcon reads false, and still no grant anywhere: EMCON
      off grants nothing back; SETTINGS reads radio silence off and BBS-SETUP's standing grants line none.
+     Check SETTINGS e, y once each way.
   5. Whatever happened: EMCON off through the core if it is still on, every mode off (standing_off), the BBS settings
      (machine mode, Acknowledge, routing) back to what step 1 read; each read back. Anything not back fails the step.
 No key goes on the air here: nothing is sent, and a grant is made only on an idle station.
@@ -46,7 +48,7 @@ ORDER = ("machine", "auto_qsl", "routing", "ale")   # the standing modes, in the
 MODE_WORDS = {"machine": "machine mode", "auto_qsl": "auto-QSL", "routing": "routing", "ale": "ALE answers"}
 HEAD_NEVER = {"routing": "a radio head's station controller grants machine, auto_qsl and ale only"}
 CORE_HELD = ("machine", "auto_qsl", "routing")     # modes the core holds; ale granted in STEPS is the controller's
-IDLE_S, IDLE_PAUSE_S = 120, 1
+IDLE_S, IDLE_PAUSE_S = 60, 1
 REVOKE_S = 30        # gale-key revokes on EMCON every 2 s; the station controller reads gale-key's grants every 5 s
 GRANT_S = 60
 RESTORE_S = 15
@@ -208,7 +210,8 @@ for _ in range(5):
             b += d
         r = json.loads(b.split(b"\n", 1)[0].decode())
         if r.get("ok") is True:
-            print(json.dumps({"fitted": True, "grants": r.get("grants")})); sys.exit(0)
+            print(json.dumps({"fitted": True, "ok": True, "grants": r.get("grants"),
+                              "keyed": r.get("keyed"), "cap": r.get("cap")})); sys.exit(0)
     except (OSError, ValueError):
         pass
     time.sleep(1)
@@ -217,8 +220,7 @@ print(json.dumps({"fitted": True, "grants": None}))
 
 
 def ssh_gale_key(station, run=subprocess.run):
-    """A reader of the station's gale-key grants over ssh: None where no gale-key is fitted, False where it cannot be
-    read, else the set of modes it holds."""
+    """Read gale-key status over ssh, None when absent, False on error."""
     def read():
         argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", station, "python3", "-I", "-"]
         try:
@@ -228,9 +230,33 @@ def ssh_gale_key(station, run=subprocess.run):
             return False
         if rep.get("fitted") is False:
             return None
-        g = grant_modes(rep.get("grants"))
-        return False if g is None else g
+        return rep
     return read
+
+
+def key_count(gk):
+    """Keys this hour, only with a positive read of idle from gale-key itself."""
+    st = gk() if gk else None
+    if not st or st.get("ok") is not True or st.get("keyed") is not False:
+        raise RuntimeError("gale-key did not report keyed false")
+    n = (st.get("cap") or {}).get("used")
+    if type(n) is not int or n < 0:
+        raise RuntimeError("gale-key keys this hour not read")
+    return n
+
+
+def refused_call(io, service, peer, gk):
+    """Only prepare the operator's ALE call. Never confirm it, even on unexpected success."""
+    before = key_count(gk) if gk else None
+    if io.api({"cmd": "status"}).get("emcon") is not True:
+        raise RuntimeError("EMCON not on before the call")
+    r = io.api({"cmd": "ale_call_prepare", "service": service, "to": peer})
+    after = key_count(gk) if gk else None
+    if before != after:
+        raise RuntimeError(f"gale-key keys this hour changed from {before} to {after}")
+    if r.get("ok") is not False or "EMCON is on" not in str(r.get("error")) or r.get("keyed"):
+        raise RuntimeError("ALE call prepare was not refused for EMCON on")
+    return "ALE call prepare refused for EMCON" + (f"; gale-key not keyed, keys this hour still {after}" if gk else "")
 
 
 # ---- the walks on the kiosk --------------------------------------------------------------------------------------
@@ -287,6 +313,32 @@ class KioskWalks:
         return f"BBS-ROUTES: {'; '.join(said)} (pressed {' '.join(keys)})"
 
     def emcon(self, on):
+        """F11 on the current screen. Only leaving EMCON requires y."""
+        import agent_walk as aw
+
+        def fn(d):
+            def press(key):
+                d.do({"op": "keys", "keys": [key]})
+
+            def confirm(key):
+                if self.io.api({"cmd": "status"}).get("emcon") is not True:
+                    raise aw.DriverError("EMCON not on before answering the second F11")
+                press(key)
+
+            before = not on
+            if self.io.api({"cmd": "status"}).get("emcon") is not before:
+                raise aw.DriverError("unexpected EMCON state before F11")
+            press("F11")
+            if on:
+                if aw.question_open(d.do({"op": "text", "wait": 1})["text"]):
+                    raise aw.DriverError("F11 opened a question")
+                return "pressed F11, no question"
+            aw._answer_y(d, confirm, EMCON_OFF_ASKS)
+            aw._wait_screen(d, lambda t: not aw.question_open(t), 15, "the off question to close")
+            return f"second F11: EMCON still on, y to {EMCON_OFF_ASKS[0]}"
+        return self._on(fn)
+
+    def settings_emcon(self, on):
         """SETTINGS e and the y; the SETTINGS line read back. Returns words."""
         import agent_walk as aw
         want = "ON" if on else "off"
@@ -300,7 +352,7 @@ class KioskWalks:
                     raise aw.DriverError(f"SETTINGS reads radio silence {want} before e was pressed")
                 press("e")
                 aw._answer_y(d, press, asks)
-                text = aw._wait_screen(d, lambda t: emcon_line(t) == want, 15, f"SETTINGS to read radio silence {want}")
+                aw._wait_screen(d, lambda t: emcon_line(t) == want, 15, f"SETTINGS to read radio silence {want}")
                 return f"SETTINGS e, y to {asks[0]}: radio silence {want}"
             return aw._walk(d, steps)
         said, keys = self._on(fn)
@@ -384,18 +436,30 @@ def restore(io, before, modes, out, gk=None, sleep=time.sleep, clock=time.monoto
     return 0
 
 
-def station_check(io, service, out, walks=None, gk=None, sleep=time.sleep, clock=time.monotonic):
+def station_check(io, service, out, peer, walks=None, gk=None, sleep=time.sleep, clock=time.monotonic):
     """One station: the grants, EMCON on revokes every one, EMCON off grants none back, the restore. 0 or 1.
-    Raises Refused (before anything was asked) for exit 2. gk: a reader of gale-key's grants (None: not fitted)."""
+    Raises Refused (before anything was asked) for exit 2. gk: a reader of gale-key's status (None: not fitted)."""
     walks = walks or KioskWalks(io, service)
     st = io.api({"cmd": "status"})
     if st.get("ok") is not True:
         raise Refused(f"{io.station}: the core's status did not answer ok")
     if st.get("emcon") is not False:
         raise Refused(f"{io.station}: EMCON is on already: the grants cannot be given to be revoked")
+    if not peer:
+        raise Refused(f"{io.station}: no peer address for the ALE call")
     modes, skipped = wanted(io.api({"cmd": "services_list"}), service, st)
-    gk_now = gk() if gk else None
     head = (st.get("keying") or {}).get("gale_key_fitted") is False
+    read_key = None if head else gk
+
+    def grants():
+        if head:
+            return None
+        r = read_key() if read_key else None
+        modes = grant_modes(r.get("grants")) if r and r.get("ok") is True else None
+        return False if modes is None else modes
+
+    if grants() is False:
+        raise Refused(f"{io.station}: gale-key grants not read")
     for m, why in skipped:
         out(f"{io.station}: {MODE_WORDS[m]} not granted here: {why}")
     t0 = clock()
@@ -410,7 +474,7 @@ def station_check(io, service, out, walks=None, gk=None, sleep=time.sleep, clock
         return 1
     before = read_bbs(io)
     out(f"{io.station}: before: machine mode {'ON' if before['machine_mode'] else 'OFF'}, Acknowledge {before['ack']}, "
-        f"routing {'ON' if before['routing'] else 'OFF'}; {'a radio head (no gale-key)' if head else 'gale-key fitted' if gk_now is not None else 'no gale-key read'}")
+        f"routing {'ON' if before['routing'] else 'OFF'}; {'a radio head (no gale-key)' if head else 'gale-key fitted'}")
     rc = 0
     try:
         # 2. the grants, each with its own y
@@ -426,7 +490,7 @@ def station_check(io, service, out, walks=None, gk=None, sleep=time.sleep, clock
             return 1
         end = clock() + GRANT_S
         while True:   # the controller's copy of gale-key's grants follows within its 5 s read
-            miss = missing_on(modes, core_grants(io.api({"cmd": "status"})), controller_grants(io), gk() if gk else None)
+            miss = missing_on(modes, core_grants(io.api({"cmd": "status"})), controller_grants(io), grants())
             if not miss or clock() >= end:
                 break
             sleep(0.5)
@@ -434,8 +498,8 @@ def station_check(io, service, out, walks=None, gk=None, sleep=time.sleep, clock
             out(f"FAIL {io.station}: granted on the kiosk and not held: {'; '.join(miss)}")
             return 1
         words = ", ".join(MODE_WORDS[m] for m in modes)
-        out(f"PASS {io.station}: held in the core, at the station controller{' and at gale-key' if gk_now is not None else ''}: {words}")
-        # 3. EMCON on, from SETTINGS
+        out(f"PASS {io.station}: held in the core, at the station controller{' and at gale-key' if not head else ''}: {words}")
+        # 3. EMCON on, from the current screen
         try:
             out(f"PASS {io.station}: {walks.emcon(True)}")
         except Exception as e:  # noqa: BLE001
@@ -445,7 +509,7 @@ def station_check(io, service, out, walks=None, gk=None, sleep=time.sleep, clock
         while True:
             s = io.api({"cmd": "status"})
             left = ([] if s.get("emcon") is True else ["the core: status.emcon not true"]) + \
-                left_on(core_grants(s), controller_grants(io), gk() if gk else None)
+                left_on(core_grants(s), controller_grants(io), grants())
             if not left or clock() - t1 >= REVOKE_S:
                 break
             sleep(0.5)
@@ -455,7 +519,7 @@ def station_check(io, service, out, walks=None, gk=None, sleep=time.sleep, clock
             rc = 1
         else:
             out(f"PASS {io.station}: EMCON on revoked every grant: none in the core, at the station controller"
-                f"{' or at gale-key' if gk_now is not None else ''} ({words} were on)")
+                f"{' or at gale-key' if not head else ''} ({words} were on)")
         got, ok = screen_until(walks, lambda g: g["emcon"] == "ON" and g["grants"] == "none"
                                and g["ale"] in (None, "off"), REVOKE_S, sleep, clock)
         out(f"{'PASS' if ok else 'FAIL'} {io.station}: the screen with EMCON on: radio silence {got['emcon']}, "
@@ -464,7 +528,13 @@ def station_check(io, service, out, walks=None, gk=None, sleep=time.sleep, clock
         if "ale" in modes and got["ale"] is None:
             out(f"FAIL {io.station}: SETTINGS shows no ALE answers line, and ALE answers were granted")
             rc = 1
-        # 4. EMCON off, from SETTINGS: nothing comes back
+        if not rc:
+            try:
+                out(f"PASS {io.station}: {refused_call(io, service, peer, read_key)}")
+            except Exception as e:  # noqa: BLE001
+                out(f"FAIL {io.station}: under EMCON: {type(e).__name__}: {e}")
+                rc = 1
+        # 4. EMCON off, from F11: nothing comes back
         try:
             out(f"PASS {io.station}: {walks.emcon(False)}")
         except Exception as e:  # noqa: BLE001
@@ -472,7 +542,7 @@ def station_check(io, service, out, walks=None, gk=None, sleep=time.sleep, clock
             return 1
         s = io.api({"cmd": "status"})
         left = ([] if s.get("emcon") is False else ["the core: status.emcon not false"]) + \
-            left_on(core_grants(s), controller_grants(io), gk() if gk else None)
+            left_on(core_grants(s), controller_grants(io), grants())
         got, ok = screen_until(walks, lambda g: g["emcon"] == "off" and g["grants"] == "none"
                                and g["ale"] in (None, "off"), 15, sleep, clock)
         if left or not ok:
@@ -481,10 +551,20 @@ def station_check(io, service, out, walks=None, gk=None, sleep=time.sleep, clock
             rc = 1
         else:
             out(f"PASS {io.station}: EMCON off granted nothing back: none in the core, at the station controller"
-                f"{' or at gale-key' if gk_now is not None else ''}; the screen reads radio silence off, "
+                f"{' or at gale-key' if not head else ''}; the screen reads radio silence off, "
                 f"standing grants none")
+        if not rc:
+            try:
+                for on in (True, False):
+                    said = walks.settings_emcon(on)
+                    if io.api({"cmd": "status"}).get("emcon") is not on:
+                        raise RuntimeError(f"status.emcon did not read {on} after SETTINGS e, y")
+                    out(f"PASS {io.station}: {said}")
+            except Exception as e:  # noqa: BLE001
+                out(f"FAIL {io.station}: SETTINGS EMCON: {type(e).__name__}: {e}")
+                rc = 1
     finally:
-        rc = restore(io, before, modes, out, gk, sleep, clock) or rc
+        rc = restore(io, before, modes, out, grants, sleep, clock) or rc
     return rc
 
 
@@ -496,16 +576,21 @@ def step_line(value):
 def run(ios, service, out=print, gks=None):
     """Each station in turn; the exit code. A refusal on a station before any act there is exit 2 only when nothing
     was asked of any station yet."""
+    import agent_walk as aw
+    addresses = {}
     for st in PAIR:   # every refusal that needs no act, before any grant: both stations' EMCON and tables
         s = ios[st].api({"cmd": "status"})
         if s.get("emcon") is not False:
             raise Refused(f"{st}: EMCON is on already (or status gives none)")
         wanted(ios[st].api({"cmd": "services_list"}), service, s)
+        addresses[st] = aw.service_address(ios[st].api, service)[0]
+        if not addresses[st]:
+            raise Refused(f"{st}: no address for the ALE call in {service}")
     rc = 0
-    for st in PAIR:
+    for st, other in zip(PAIR, reversed(PAIR)):
         out(f"== {st}: EMCON revokes every grant")
         try:
-            rc = station_check(ios[st], service, out, gk=(gks or {}).get(st)) or rc
+            rc = station_check(ios[st], service, out, peer=addresses[other], gk=(gks or {}).get(st)) or rc
         except Refused as e:
             out(f"FAIL {st}: {e}")
             rc = 1
@@ -554,4 +639,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    import leg_stop
+    leg_stop.install()
     sys.exit(main())

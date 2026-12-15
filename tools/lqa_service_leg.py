@@ -80,7 +80,7 @@ NOT_RUN = 4
 ONE_SERVICE = 6       # station_check: the core lists fewer than two services with a table
 LEND_N = 2            # the run's service's channels the test service holds while it is on
 LQA_UNITS = ("ale-lqa.service",)   # the LQA writer: it follows each worked service's word log from its start
-HEARD_WAIT_S = 180    # the far station's call in CALLED's core (the LQA writer closes a transmission 5 s after it)
+HEARD_WAIT_S = 60    # the far station's call in CALLED's core (the LQA writer closes a transmission 5 s after it)
 CALL_SLACK_S = 5      # the call's rows read from this long before it was placed (clocks of saga and the station)
 PAUSE_S = 2
 
@@ -453,7 +453,6 @@ def main(argv=None):
     os.makedirs(base, exist_ok=True)
     import ale_leg
     import scan_services_leg as ssl
-    ssl.stop_on_signal()
     ios, rc = {}, 3
     try:
         for st in PAIR:
@@ -488,4 +487,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    import leg_stop
+    leg_stop.install()
     sys.exit(main())

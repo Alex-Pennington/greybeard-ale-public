@@ -43,12 +43,13 @@ class Core:
     """A stand-in core: idle status, services_list, and a queue."""
 
     def __init__(self, station, modes=MODES, queue=None):
+        self.controller = "answering"
         self.station, self.modes, self.queue = station, modes, list(queue or [])
 
     def api(self, req):
         cmd = req["cmd"]
         if cmd == "status":
-            return {"ok": True, "keying": {}}
+            return {"ok": True, "keying": {"controller": self.controller}}
         if cmd == "services_list":
             return {"ok": True, "services": [{"service": SVC, "payload_modes": self.modes}, {"service": "svc-b"}]}
         if cmd == "queue":
@@ -56,9 +57,9 @@ class Core:
         raise AssertionError(req)
 
 
-def walk_ok(sender, receiver, service=SVC):
+def walk_ok(sender, receiver, service=SVC, modes=MODES):
     return {"ok": True, "steps": [{"name": f"{sender} to {receiver} in {m}", "mode": m, "ok": True, "note": "decoded"}
-                                  for m in MODES]}, 0, "log"
+                                  for m in modes]}, 0, "log"
 
 
 class FakeWatch:
@@ -209,10 +210,60 @@ class Leg(unittest.TestCase):
         self.assertIn("FAIL gangleri to har in 75S: har: the 75S decode's content check failed", out)
         self.assertEqual(len(self.calls), 2)
 
+    def test_failed_last_direction_leaves_next_one_mode_call_ready(self):
+        import agent_walk
+        import standing_leg
+        import station_read
+
+        modes = ("D1L", "C4800L")
+        reports = {st: step0(modes=modes) for st in pl.PAIR}
+        for io in self.ios.values():
+            io.modes = modes
+            io.close = lambda: None
+        har = self.ios["har"]
+
+        def release(_):
+            har.controller = "answering"
+
+        def spec(sender, receiver, service, selected):
+            if sender == "har" and selected == modes[:1]:
+                har.controller = "busy"
+                return {"ok": False, "steps": [{"name": "send", "mode": modes[0], "ok": False,
+                                                "error": "content check failed"}]}, 1, "log"
+            return walk_ok(sender, receiver, service, selected)
+
+        def prekey(tier, out=print, flags=()):
+            return 0 if agent_walk.run_check(har, "core", "")[0] == "pass" else 2
+
+        def call(mode):
+            return station_read.ready(["payload-modes"], self.lines.append, check_prekey=True) or pl.run(
+                self.ios, reports, spec, self.lines.append, cancel=self.cancel, selected=(mode,))
+
+        with (tempfile.TemporaryDirectory() as scratch, patch.object(pl, "REPO", scratch),
+              patch.object(station_read, "deploy_check", return_value=0),
+              patch("test_slot.lock_available", return_value=True), patch.object(station_read, "only", return_value=0),
+              patch.object(station_read, "prekey", side_effect=prekey),
+              patch.object(agent_walk, "StationIO", side_effect=lambda st, *a, **kw: self.ios[st]),
+              patch.object(standing_leg.time, "sleep", side_effect=release)):
+            for interrupted in (False, True):
+                with self.subTest(interrupted=interrupted), patch.object(pl.mode_table, "active") as table:
+                    har.controller = "answering"
+                    with patch.object(standing_leg.time, "sleep", side_effect=OSError if interrupted else release):
+                        self.assertEqual(call(modes[0]), 1)
+                    self.assertEqual(pl.pending_idle().exists(), interrupted)
+                    self.assertEqual(har.controller, "busy" if interrupted else "answering")
+                    self.assertEqual(call(modes[1]), 0, self.lines)
+                    self.assertFalse(pl.pending_idle().exists())
+                    rows = [c.args[:4] for c in table.record.call_args_list if c.args[1] == "har"]
+                    self.assertEqual(rows, [(pl.mode_table.payload(modes[0]), "har", "FAIL", "content check failed"),
+                                            (modes[1], "har", "PASS", None)])
+
     LQ = "LINK QUALITY (to test on air, #190): {pair}: 75S: the far station's core never held the decode: evidence"
 
     def miss_spec(self, error, fails_at=1):
         def spec(sender, receiver):
+            if sender == "gangleri" and MODES[fails_at] not in self.selected:
+                return walk_ok(sender, receiver, modes=self.selected)
             if sender == "gangleri":
                 steps = [{"name": f"gangleri to har in {m}", "mode": m, "ok": n < fails_at, "note": "decoded"}
                          for n, m in enumerate(MODES[:fails_at + 1])]
@@ -227,20 +278,35 @@ class Leg(unittest.TestCase):
 
     def test_a_decode_that_never_came_with_the_stations_evidence_is_link_quality_and_passes(self):
         FakeWatch.answer, FakeWatch.asked = self.LQ, []
-        rc, out = self.run_(self.miss_spec(self.AIR), watch=FakeWatch)
+        with patch.object(pl.mode_table, "active") as table:
+            rc, out = self.run_(self.miss_spec(self.AIR), watch=FakeWatch)
+        rows = [c.args[:3] for c in table.record.call_args_list if c.args[1] == "gangleri"]
         self.assertEqual(rc, 0, out)
         self.assertIn(self.LQ.format(pair="gangleri to har"), out)
         self.assertNotIn("FAIL", out)
         self.assertIn("PASS gangleri to har in 600S: decoded", out)
-        self.assertIn(f"not run: gangleri to har in 1200S: {pl.NOT_RUN}", out)
+        self.assertEqual(rows, [("600S", "gangleri", "PASS"), ("75S", "gangleri", "LINK QUALITY"),
+                                ("75L", "gangleri", "PASS"), ("1200S", "gangleri", "PASS")])
+        self.assertNotIn("not run:", out)
         self.assertEqual(FakeWatch.asked[0][3], 2, "two modes were sent when the second was missed")
-        self.assertEqual(len(self.calls), 2, "the other direction still runs")
+        self.assertEqual(len(self.calls), 3, "resume once before the other direction")
+
+    def test_cleanup_failure_after_link_quality_stops_the_direction(self):
+        FakeWatch.answer, FakeWatch.asked = self.LQ, []
+        with patch.object(self, "cancel", side_effect=[1, 0]):
+            rc, out = self.run_(self.miss_spec(self.AIR), watch=FakeWatch)
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(self.calls, [(*pl.PAIR, SVC), (*pl.PAIR[::-1], SVC)])
 
     def test_the_same_miss_without_the_evidence_fails(self):
         FakeWatch.answer, FakeWatch.asked = None, []
-        rc, out = self.run_(self.miss_spec(self.AIR), watch=FakeWatch)
+        with patch.object(pl.mode_table, "active") as table:
+            rc, out = self.run_(self.miss_spec(self.AIR), watch=FakeWatch)
+        rows = [c.args[:3] for c in table.record.call_args_list if c.args[1] == "gangleri"]
         self.assertEqual(rc, 1, out)
         self.assertIn("FAIL gangleri to har in 75S", out)
+        self.assertEqual(rows, [("600S", "gangleri", "PASS"), ("75S", "gangleri", "FAIL")])
+        self.assertEqual(len(self.calls), 2, "no continuation on FAIL")
         rc, out = self.run_(self.miss_spec(self.AIR), watch=None)
         self.assertEqual(rc, 1, out)
 

@@ -303,7 +303,9 @@ public:
     /**
      * Push audio samples of the burst. Decodes as far as they allow: the preamble (then
      * take_sync() reports it), and each interleaver block once the next one is in (then
-     * take_blocks() returns it). Samples after the EOM are ignored.
+     * take_blocks() returns it). At 75 bps the two Walsh profiles advance as
+     * samples arrive and finish() releases the blocks after the message-wide
+     * profile and reliability checks. Other rates ignore samples after the EOM.
      * @param samples Audio samples to process
      * @return Success or error (RX_NOT_STARTED before start())
      */

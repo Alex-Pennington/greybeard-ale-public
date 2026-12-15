@@ -26,6 +26,13 @@ A plan's "scan_rate CHPS" line is its scan rate in channels per second (MIL-STD-
 scan cycle over the merged windows lasts Ts = C / CHPS (Table A-XV, Ts = C x Td), C the channels
 scanned, with the highest rate any plan gives; the merged plan carries that scan_rate line.
 
+A plan's "receiver audio" line marks the plan of a receiver of one channel's audio (tools/qrg_plan.py
+--audio-receiver; ale-scan --source cat-audio): its windows are one channel each, centred on the dial. Plans
+merge only with plans of the same receiver; the merged plan of audio plans is one too, its windows one channel
+each, 48000 S/s and bw_khz 3. --audio-receiver makes the merged plan an audio plan from any service plans (their
+dials and labels; their rate and bandwidth do not apply): with a scan rate its dwell is Td = 1 / CHPS, refused
+when Td cannot hold one whole word (qrg_plan.audio_dwell). Without either, nothing changes.
+
 Refused: two plans of one service, a plan or chan line of another service, "both", a rate,
 bandwidth, scan rate, or (with no scan rate) dwell that differs between plans, a plan with no windows. A dial two services' plans
 both hold stays with the service given first and is left out of the later one. OUT may hold
@@ -38,7 +45,8 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from qrg_plan import AUDIO_HZ, EDGE_GUARD_HZ, plan_windows, rate_dwell  # noqa: E402,F401
+from qrg_plan import (AUDIO_BW_KHZ, AUDIO_HZ, AUDIO_RATE, AUDIO_RECEIVER_LINE, EDGE_GUARD_HZ,  # noqa: E402,F401
+                      audio_dwell, audio_windows, plan_windows, rate_dwell)
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,15}$")
 NOT_NAMES = ("both",)
@@ -60,7 +68,7 @@ def read_plan(path, service):
         raise PlanError(f"{service!r} is not a service name")
     name = os.path.basename(path)
     p = {"service": service, "path": path, "rate": None, "bw_khz": None, "dwell": None, "scan_rate": None, "dials": [],
-         "keep": [], "chan": {}}
+         "keep": [], "chan": {}, "audio": False}
     try:
         f = open(path, encoding="utf-8")
     except OSError as e:
@@ -95,6 +103,10 @@ def read_plan(path, service):
                     p["keep"].append(line)
                 elif k in ("local-only", "trimmable"):
                     pass  # the merge sets these from the tables
+                elif k == "receiver":
+                    if line != AUDIO_RECEIVER_LINE:
+                        raise PlanError(f"{name}:{n}: the receiver line is \"{AUDIO_RECEIVER_LINE}\"")
+                    p["audio"] = True
                 else:
                     raise PlanError(f"{name}:{n}: unknown key {k}")
             except (IndexError, ValueError):
@@ -108,8 +120,9 @@ def num(v):
     return str(int(v)) if float(v).is_integer() else str(v)
 
 
-def merge(plans, local_only=(), trimmable=(), auto_only=()):
-    """plans: read_plan() results, in scan order. Returns (lines, summary without frequencies)."""
+def merge(plans, local_only=(), trimmable=(), auto_only=(), audio_receiver=False):
+    """plans: read_plan() results, in scan order. audio_receiver: make an audio receiver's plan of them whatever
+    they are. Returns (lines, summary without frequencies)."""
     if not plans:
         raise PlanError("no plan to merge")
     seen = [p["service"] for p in plans]
@@ -119,13 +132,20 @@ def merge(plans, local_only=(), trimmable=(), auto_only=()):
         for s in names:
             if s not in seen:
                 raise PlanError(f"{opt} {s}: no plan of that service")
+    if not audio_receiver and len({p["audio"] for p in plans}) != 1:
+        raise PlanError("an audio receiver's plan merges only with audio receivers' plans")
+    audio = audio_receiver or plans[0]["audio"]
     chps = [p["scan_rate"] for p in plans if p["scan_rate"]]
     for k, default in DEFAULTS:
         if k == "dwell" and chps:
             continue  # made from the scan rate below
+        if k != "dwell" and audio_receiver:
+            continue  # the audio's own
         if len({p[k] or default for p in plans}) != 1:
             raise PlanError(f"{k} differs between the plans")
     rate, bw, dwell = (plans[0][k] or d for k, d in DEFAULTS)
+    if audio_receiver:
+        rate, bw = AUDIO_RATE, AUDIO_BW_KHZ
     chps = max(chps) if chps else None
     usable = min(bw * 1000, rate) / 2 - EDGE_GUARD_HZ
     taken, windows, chans, counts, clash = set(), [], [], [], 0
@@ -142,17 +162,25 @@ def merge(plans, local_only=(), trimmable=(), auto_only=()):
             dials.append(hz)
             chans.append(" ".join(["chan", str(hz), label, s] + flags))
         taken.update(dials)
-        windows += plan_windows(dials, usable)
+        windows += audio_windows(dials) if audio else plan_windows(dials, usable)
         counts.append(f"{s} {len(dials)}")
     if not windows:
         raise PlanError("no channel left to scan")
-    if chps:
+    if chps and audio:
+        try:
+            dwell = audio_dwell(chps)
+        except ValueError as e:
+            raise PlanError(str(e)) from None
+    elif chps:
         dwell = rate_dwell(len(chans), len(windows), chps)
     out = ["# ale-scan plan: merged by tools/merge_plan.py. May hold restricted frequencies: local/ only.",
            "services " + " ".join(seen), f"rate {num(rate)}", f"bw_khz {num(bw)}", f"dwell {num(dwell)}"]
     if chps:
         out.append(f"scan_rate {num(chps)}")
-    out += [ln for pl in plans for ln in pl["keep"] if ln.startswith("wwv")][:1]
+    if audio:
+        out.append(AUDIO_RECEIVER_LINE)
+    else:  # an audio receiver cannot be tuned to WWV for its clock: no wwv line
+        out += [ln for pl in plans for ln in pl["keep"] if ln.startswith("wwv")][:1]
     out += ["window " + str(c) + " " + " ".join(str(f) for f in m) for c, m in windows]
     out += [ln for p in plans for ln in p["keep"] if not ln.startswith("wwv")]
     out += [f"local-only {s}" for s in seen if s in local_only]
@@ -181,9 +209,12 @@ def main(argv=None):
     ap.add_argument("--local-only", action="append", default=[], metavar="SERVICE")
     ap.add_argument("--trimmable", action="append", default=[], metavar="SERVICE")
     ap.add_argument("--auto-only", action="append", default=[], metavar="SERVICE")
+    ap.add_argument("--audio-receiver", action="store_true",
+                    help="the plan of a receiver of one channel's audio (ale-scan --source cat-audio)")
     a = ap.parse_args(argv)
     try:
-        lines, summary = merge([read_plan(path, s) for s, path in a.plan], a.local_only, a.trimmable, a.auto_only)
+        lines, summary = merge([read_plan(path, s) for s, path in a.plan], a.local_only, a.trimmable, a.auto_only,
+                               a.audio_receiver)
         write_plan(lines, a.out)
     except PlanError as e:
         print(f"merge_plan: refused: {e}", file=sys.stderr)

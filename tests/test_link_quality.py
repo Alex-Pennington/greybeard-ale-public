@@ -10,7 +10,10 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from pathlib import Path
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
@@ -111,12 +114,46 @@ class Judge(unittest.TestCase):
 
 
 class StationSide(unittest.TestCase):
-    """STATION_PY on scratch files: the decoder's events and the modem's gate line, the window by wall time."""
+    """STATION_PY on scratch files: the decoder's events and the modem's gate line."""
+
+    def scratch(self):
+        base = Path(HERE).parent / ".t" / "tmp"
+        base.mkdir(parents=True, exist_ok=True)
+        return tempfile.TemporaryDirectory(dir=base)
 
     def run_py(self, home, *args):
         env = dict(os.environ, HOME=home)
         p = subprocess.run([sys.executable, "-I", "-", *args], input=lq.STATION_PY, capture_output=True, text=True, env=env)
         return json.loads(p.stdout.strip().splitlines()[-1])
+
+    def test_previous_clip_finished_inside_clock_slack_but_started_before_it(self):
+        previous = {"event": "burst", "burst": 221, "mode": "1200H", "bytes": 1843, "last_flag": True,
+                    "carrier_wall": 1797124019.058, "wall": 1797124032.711}
+        current = {"event": "burst", "burst": 222, "mode": "2400S", "rate": 2400, "bytes": 0, "chunks": 0,
+                   "last_flag": False, "carrier_wall": 1797124037.958, "wall": 1797124044.999}
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as home:
+            d = os.path.join(home, "greybeard-ale", "local", "live-110a", "draws857")
+            os.makedirs(d)
+
+            def judge(burst):
+                with open(os.path.join(d, "events.jsonl"), "w") as f:
+                    for e in (previous, burst):
+                        f.write(json.dumps(e) + "\n")
+                probe = Probe(ale=[{"payloads": {}}, {}, {"payloads": {"clip": "keyed"}}])
+                probe.window = lambda station, start, end: self.run_py(home, "window", str(start), str(end))
+                w = lq.Watch("gangleri", "har", probe=probe).begin()
+                return w.judge_clip("MELPe 2400", "clip", 1797124034336, 1797124104634)
+
+            got, reason = judge(current)
+            self.assertIsNone(reason)
+            self.assertEqual(lq.lines_in(got), [got])
+            self.assertIn("burst 222 (2400 bps) synced and delivered no bytes", got)
+            delivered = dict(current, bytes=1843, chunks=1, last_flag=True)
+            refusal = (None, "har delivered 1 burst(s) in this send's window")
+            self.assertEqual(judge(delivered), refusal)
+            # The carrier sample also identifies a delivery logged after the window closed.
+            self.assertEqual(judge(dict(delivered, carrier_wall=None, carrier_sample_utc=1797124037.958,
+                                        wall=1797124105.0)), refusal)
 
     def test_window_reads_the_decoders_events_and_the_gate_line_of_a_rejected_burst(self):
         with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as home:
@@ -172,6 +209,194 @@ class StationSide(unittest.TestCase):
         for other in (dict(send, result="refused"), dict(send, result="unknown"), dict(send, sha256="a" * 64)):
             self.assertIsNone(miss(start, mark([other])))
 
+    def test_payload_timeout_requires_a_key_and_a_logged_miss(self):
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as home:
+            decoder = os.path.join(home, "greybeard-ale", "local", "live-110a", "radio1")
+            controller = os.path.join(home, ".local", "share", "greybeard-ale", "private", "rx-sched")
+            os.makedirs(decoder)
+            os.makedirs(controller)
+
+            def report(mode, events=(), records=(), keys=(21, 22)):
+                for path, rows in ((os.path.join(decoder, "events.jsonl"), events),
+                                   (os.path.join(controller, "gale-rx.log"), records)):
+                    if rows is None:
+                        os.remove(path)
+                        continue
+                    with open(path, "w") as f:
+                        for row in rows:
+                            f.write(json.dumps(row) + "\n")
+                probe = Probe(keys=keys, window=self.run_py(home, "window", "90", "110"))
+                w = lq.Watch("gangleri", "har", probe=probe).begin()
+                error = (f"har: its core holds the {mode} decode of the bytes sent, DEC-0e5a14222c3d: "
+                         'not within 180000 ms; last seen {"row":"none"}')
+                step = {"name": mode, "mode": mode, "ok": False, "error": error}
+                lines = []
+                rc = pl.report({"ok": False, "steps": [step]}, 1, "log", "gangleri", "har", lines.append, w)
+                return rc, lines[0]
+
+            before = {"event": "burst", "waveform": "110B-AppC", "burst": 356, "mode": "C3200VL",
+                      "wall": 85, "bytes": 0}
+            after = dict(before, burst=357, mode="C4800VS", wall=120, modem_verdict="decode-failed")
+            self.assertEqual(report("C4800US", [before, after]), (0,
+                lq.PREFIX + "gangleri to har: C4800US: the far station's core never held the decode: "
+                "gangleri keyed (gale-key's key count rose 21 to 22); har: its 110B-AppC decoder logged "
+                "no burst in the send window between burst 356 (C3200VL) and burst 357 (C4800VS)"))
+            for events, keys in (([], (21, 22)), ([before], (21, 22)), ([after], (21, 22)),
+                                 ([before, after], (21, 21)),
+                                 ([before, dict(after, waveform="110D")], (21, 22)),
+                                 ([before, {"event": "start", "wall": 95}, after], (21, 22)),
+                                 ([before, {"event": "start", "wall": 115}, after], (21, 22))):
+                with self.subTest(events=events, keys=keys):
+                    self.assertEqual(report("C4800US", events, keys=keys)[0], 1)
+
+            burst = {"event": "burst", "wall": 100, "waveform": "110D", "rate": 3200, "burst": 100,
+                     "mode": "D6U", "bytes": 192, "modem_verdict": "no-eom"}
+            prefix = (lq.PREFIX + "gangleri to har: {mode}: the far station's core never held the decode: "
+                      "gangleri keyed (gale-key's key count rose 21 to 22); har: its 110D decoder logged burst ")
+            self.assertEqual(report("D6U", [burst]), (0, prefix.format(mode="D6U") +
+                             "100 (3200 bps) synced, decoded 192 bytes, no EOM: not verified"))
+            eom = dict(burst, burst=25, mode="D8M", rate=6400, bytes=26, eom=True,
+                       modem_verdict="accepted", sha256="4cd10968e57d" + "0" * 52)
+            feed = {"event": "feed", "wall": 101, "burst": 25, "ok": True}
+            self.assertEqual(report("D8M", [eom, feed]), (0, prefix.format(mode="D8M") +
+                             "25 (6400 bps) decoded 26 bytes with EOM, sha256 4cd10968e57d, sent 0e5a14222c3d"))
+            matching = dict(eom, sha256="0e5a14222c3d" + "0" * 52)
+            for events in ([matching], [eom, matching], [dict(eom, mode="D6M")], [dict(eom, eom=False)],
+                           [dict(eom, sha256=None)], [dict(eom, sha256="invalid")]):
+                with self.subTest(events=events):
+                    rc, line = report("D8M", events)
+                    self.assertEqual(rc, 1, line)
+                    self.assertTrue(line.startswith("FAIL "), line)
+            self.assertEqual(report("D8M", [eom], keys=(21, 21))[0], 1)
+            failed = {"event": "live-burst", "t": "1970-01-01T00:01:40.000Z", "radio": "radio1",
+                      "waveform": "110D", "burst": 101, "ok": False, "bytes": 0, "why": "the burst carries no bytes"}
+            # The standalone 110D unit feeds gale-rx without a live-110a burst event.
+            decoded = dict(failed, mode="D8U", bytes=26, eom=True, sha256="136b3631dee07537",
+                           ok=True, delivered=1, why=None)
+            rc, detail = report("D8U", [], [decoded])
+            self.assertEqual(rc, 1, detail)
+            self.assertIn("decoded 26 bytes with EOM, payload mismatch", detail)
+            self.assertIn("DEC-136b3631dee0", detail)
+            self.assertIn("SIS delivered 1", detail)
+            self.assertNotIn('"row":"none"', detail)
+            rc, detail = report("D8U", [], [dict(decoded, ok=False, delivered=0)])
+            self.assertEqual(rc, 1, detail)
+            self.assertIn("SIS delivered 0", detail)
+            rc, detail = report("D8U", [], [dict(decoded, sha256="0e5a14222c3d0000"), decoded])
+            self.assertEqual(rc, 1, detail)
+            self.assertNotIn("payload mismatch", detail)
+            for other in (dict(decoded, mode="D8M"), dict(decoded, eom=False),
+                          dict(decoded, sha256="0e5a14222c3d0000"), dict(decoded, sha256="bad"),
+                          dict(decoded, t="1970-01-01T00:00:01Z")):
+                rc, detail = report("D8U", [], [other])
+                self.assertEqual(rc, 1, detail)
+                self.assertNotIn("payload mismatch", detail)
+            empty = dict(burst, burst=101, mode="D6M", bytes=0, modem_verdict="decode-failed", ok=False)
+            for events, records, suffix in (([], [failed], "101"), (None, [failed], "101"),
+                                            ([empty], [], "101 (3200 bps)"),
+                                            ([dict(empty, ok=None)], [failed], "101 (3200 bps)")):
+                with self.subTest(events=events, suffix=suffix):
+                    self.assertEqual(report("D6M", events, records),
+                                     (0, prefix.format(mode="D6M") + suffix + " ok=False, no bytes"))
+            refusal = dict(failed, why="no such radio in the radio table")
+            self.assertEqual(report("C4800US", [before, after], [refusal])[0], 1)
+            for events, records, keys in (([], [], (21, 22)), ([empty], [failed], (21, 21)),
+                                          ([], [dict(failed, why="no such radio in the radio table")], (21, 22)),
+                                          ([], [dict(failed, t="1970-01-01T00:00:01.000Z")], (21, 22)),
+                                          ([dict(burst, modem_verdict="accepted")], [failed], (21, 22))):
+                with self.subTest(events=events, records=records, keys=keys):
+                    rc, line = report("D6M", events, records, keys)
+                    self.assertEqual(rc, 1, line)
+                    self.assertTrue(line.startswith("FAIL "), line)
+
+    def test_consecutive_silent_modes_require_the_original_live_decoder(self):
+        with self.scratch() as home:
+            decoder = Path(home) / "greybeard-ale/local/live-110a/radio"
+            decoder.mkdir(parents=True)
+            rx = Path(home) / ".local/share/greybeard-ale/private/rx-sched"
+            rx.mkdir(parents=True)
+            (rx / "gale-rx.log").touch()
+            now = time.time() - 60
+            start = dict(event="start", modem_pid=1, wall=now)
+            burst = dict(event="burst", waveform="110B-AppC", mode="C3200VL", burst=4, wall=now + 1)
+
+            def judge(mode, offset, events, keys=(5, 6), run=now):
+                (decoder / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+                t = now + offset
+                win = self.run_py(home, "window", str(t - 3), str(t + 6))
+                ticks = iter([t, t + 1])
+                w = lq.Watch("gangleri", "har", Probe(keys, win), lambda: next(ticks), run).begin()
+                return w.judge(mode, kind="payload", mode=mode, payload="0e5a14222c3d")
+
+            events = [start, burst]
+            for mode, offset in (("C4800US", 10), ("C4800VS", 30)):
+                self.assertIn("PID", judge(mode, offset, events) or "")
+            for bad in ([burst], [dict(start, modem_pid=99999999), burst],
+                        events + [dict(start, wall=now + 5)], events + [dict(event="stop", wall=now + 10)]):
+                self.assertIsNone(judge("C4800US", 10, bad))
+            self.assertIsNone(judge("C4800US", 10, [dict(start, modem_pid=os.getpid(), wall=1), burst]))
+            self.assertIsNone(judge("D6U", 10, events))
+            self.assertIsNone(judge("C4800US", 10, events, keys=(5, 5)))
+            self.assertIsNone(judge("C4800US", 10, events, run=now + 2))
+            (rx / "gale-rx.log").unlink()
+            self.assertIsNone(judge("C4800US", 10, events))
+
+    def test_rejudge_requires_frozen_send_and_later_burst(self):
+        mt = pl.mode_table
+        wave = "110B-AppC"
+        win = {"bursts": [], "carriers": 0, "before": {wave: [85, 356, "C3200VL"], "110D": [84, 355, "D7U"]}}
+        with self.scratch() as tmp:
+            table, local = Path(tmp) / "table.jsonl", Path(tmp) / "modes"
+            mt.write_table(table, {key: mt.blank(key) for key in mt.offered()})
+            with mock.patch.object(mt, "TABLE", table), mock.patch.object(mt, "LOCAL", local), \
+                    mock.patch.object(lq, "run_on", return_value={"ale": "a"*40, "core": "b"*40}):
+                # Always populate the scratch table, even in a --no-table or remote gate.
+                with mock.patch.dict(os.environ, GALE_NO_TABLE="0", GALE_REMOTE_MODE_ROWS=""), \
+                        mock.patch.object(mt, "utc", return_value="2026-12-14T06:00:00Z"), \
+                        mt.recording(str, table=table, directory=local):
+                    for mode in ("C4800US", "C4800VS", "C9600L", "D10S"):
+                        error = (f'har: its core holds the {mode} decode of the bytes sent, DEC-0e5a14222c3d: '
+                                 'not within 180000 ms; last seen {"row":"none"}')
+                        result = {"ok": False, "steps": [{"mode": mode, "ok": False, "error": error}]}
+                        ticks = iter([93, 105])
+                        probe = Probe(window=win, keys=(5, 5 if mode == "C9600L" else 6))
+                        w = lq.Watch(*mt.PAIR, probe, lambda: next(ticks), matrix_start=80).begin()
+                        self.assertEqual(pl.report(result, 1, "log", *mt.PAIR, lambda _: None, w), 1)
+                original = mt.read(table)
+                snapshot = {p: p.read_bytes() for p in Path(tmp).rglob("*") if p.is_file()}
+                args = ["--since", "1970-01-01T00:00:00Z", "--exclude", "C4800VS,D8S"]
+                lines = []
+                probe = mock.Mock()
+                probe.window.return_value = win
+                lq.rejudge(["--since", "2026-12-15T00:00:00Z"], probe, lines.append)
+                probe.window.assert_not_called()
+                win["live_pid"] = 1
+                lq.rejudge(args + ["--apply"], probe, lines.append)
+                probe.window.assert_called_once_with("har", 90, 110)
+                self.assertEqual(mt.read(table), original)
+                win["after"] = {"110D": [125, 358, "D7U"]}
+                lq.rejudge(args + ["--apply"], probe, lines.append)
+                self.assertEqual(mt.read(table), original)
+                win["after"][wave] = [120, 357, "C4800VS"]
+                for flags in ([], ["--dry-run"]):
+                    lq.rejudge(args + flags, probe, lines.append)
+                    self.assertIn("DRY RUN", lines[-2])
+                    self.assertIn("burst 357 (C4800VS)", lines[-2])
+                    self.assertEqual({p: p.read_bytes() for p in Path(tmp).rglob("*") if p.is_file()}, snapshot)
+                win["bursts"] = [GOOD]
+                lq.rejudge(args + ["--apply"], probe, lines.append)
+                self.assertEqual(mt.read(table), original)
+                win["bursts"] = []
+                lq.rejudge(args + ["--apply"], probe, lines.append)
+                updated = mt.read(table)
+                key = ("C4800US", "A>B")
+                self.assertEqual([k for k in updated if updated[k] != original[k]], [key])
+                self.assertEqual(updated[key]["result"], "LINK QUALITY")
+                self.assertIn("key count rose 5 to 6", lines[-2])
+                self.assertIn(updated[key]["cause"], table.with_suffix(".md").read_text())
+                refused = {"key_used": 6, "payloads": {"0e5a14222c3d": "refused"}}
+                self.assertIsNone(pl.air_miss(result, watch(Probe(window=win, ale=[{"key_used": 5}, {}, refused]))))
+
     def test_unverified_bytes_are_not_deliveries(self):
         with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as home:
             d = os.path.join(home, "greybeard-ale", "local", "live-110a", "radio1")
@@ -198,6 +423,16 @@ class StationSide(unittest.TestCase):
             for verdict in (None, "accepted"):
                 self.assertIsNone(judge(dict(burst, waveform="110A", modem_verdict=verdict),
                                         dict(feed, why="the feed queue is full")))
+
+    def test_arq_key_completions_in_the_exchange(self):
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as home:
+            log = Path(home) / ".local/share/greybeard-ale/private/rx-sched/gale-rx.log"
+            log.parent.mkdir(parents=True)
+            log.write_text("".join(json.dumps({"event": "arq-frame-done", "ok": ok,
+                                              "t": f"1970-01-01T00:01:{sec}Z"}) + "\n"
+                                   for sec, ok in [(30, True), (40, True), (41, False)]))
+            events = self.run_py(home, "arq", "99", "102")
+            self.assertEqual([(e["at"], e["ok"]) for e in events], [(100, True), (101, False)])
 
     def test_no_decoder_dir_reads_as_unreadable(self):
         with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as home:

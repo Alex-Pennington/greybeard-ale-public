@@ -1,0 +1,10 @@
+--- modem/src/m110d/appd_rx.h	2026-12-14 13:29:41.657723142 +0000
++++ modemA/src/m110d/appd_rx.h	2026-12-14 13:33:30.084516934 +0000
+@@ -1701,6 +1701,7 @@
+                 break;
+             }
+         }
++        eq.nprobes = M;  // VARIANT A: no probe-fit end rule
+         if (wp.wid == 1) {
+             // Resume on the existing symbol grid when two ultra-short blocks'
+             // worth of consecutive probes support it beyond a candidate cutoff.

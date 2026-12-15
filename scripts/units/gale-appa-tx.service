@@ -21,6 +21,7 @@ UMask=0077
 Environment=HOME=/home/rayven
 ExecStart=/usr/bin/python3 -I /home/rayven/greybeard-ale/tools/appa_tx.py serve \
   --modem /home/rayven/greybeard-ale/build/rx-bin/m110_lan \
+  --activity-feed /run/gale-rx/live.sock draws857 \
   --port 3400 --spool /run/greybeard/tx/appa-tx/spool.wav
 Restart=on-failure
 RestartSec=5

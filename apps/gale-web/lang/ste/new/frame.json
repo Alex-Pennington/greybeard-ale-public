@@ -41,6 +41,10 @@
         "help": "New message (COMPOSE).",
         "label": "New message"
       },
+      "emcon": {
+        "help": "Turn on radio silence (EMCON) now. Press again and confirm with y to turn it off.",
+        "label": "EMCON"
+      },
       "guide": {
         "help": "The guide page for this screen.",
         "label": "Guide"
@@ -68,10 +72,6 @@
       "pending": {
         "help": "Needs action (PENDING).",
         "label": "Needs action"
-      },
-      "resends": {
-        "help": "Parts asked for again (RESENDS).",
-        "label": "Parts asked for again"
       },
       "routes": {
         "help": "Pass traffic on (ROUTING).",
@@ -381,6 +381,11 @@
     "others.unread-window": "the window's channel labels (the scanner's status)",
     "placeholder.key-esc": "Esc",
     "placeholder.step": "This screen's contents arrive in build step {step}.",
+    "power.battery": "POWER: BATTERY {charge} %, {minutes} MIN",
+    "power.mains": "POWER: MAINS",
+    "power.none": "POWER: NO UPS",
+    "power.shutdown": "POWER: SHUTDOWN IN {time}, NO NEW KEY",
+    "power.unknown": "POWER: UNKNOWN",
     "rail-foot-first-start": "Give this box its call sign first.",
     "rail-foot-operate": "F8: station setup",
     "rail-head-first-start": "First start",

@@ -268,4 +268,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    import leg_stop
+    leg_stop.install()
     sys.exit(main())

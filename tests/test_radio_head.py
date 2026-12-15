@@ -531,6 +531,21 @@ class HeldOpen(unittest.TestCase):
         self.assertEqual(run(os.path.join(self.d, "no", "m.ssh")), ["-T", "pi", "true"])
         self.assertEqual(run(""), ["-T", "pi", "true"])
 
+    def test_copy_end(self):
+        write(self.f.ssh, '#!/bin/sh\ncat > "$FAKE_UNIT_LOG"\n', 0o755)
+        write(self.f.send, '''#!/bin/bash
+"$DRAWS_SSH" -T pi 'cat > .x.part' < "$2" || exit 10
+echo '{"event":"tx"}'
+''', 0o755)
+        wav = os.path.join(self.d, "b.wav")
+        pathlib.Path(wav).write_bytes(b"RIFF burst")
+        out = self.unit.send(wav, 10, ale_answer=True)
+        self.assertTrue(out.keyed)
+        self.assertEqual(pathlib.Path(self.f.unit_log).read_bytes(), b"RIFF burst")
+        times = gale_rx.unit_times(out.started, None, out)
+        self.assertLessEqual(times["send_start"], times["copy_end"])
+        self.assertLessEqual(times["copy_end"], times["send_end"])
+
     def test_every_order_rides_the_master(self):
         self.unit.tune(DIAL, "DIG")
         self.assertIn(f"ControlPath={self.hold.control}", self.f.calls(self.f.unit_log)[-1]["argv"])

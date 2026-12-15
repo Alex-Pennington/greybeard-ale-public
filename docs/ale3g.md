@@ -887,6 +887,45 @@ The controller uses the RLSU endpoint when that field is set. The map
 must contain the station's service address and use unique values. Keep
 the numeric addresses in the station file.
 
+### Sharing the radio with 2G ALE (Refs #237)
+
+With both `ale-link` and `ale-rlsu-addresses` configured, gale-rx runs both
+modems for the tuned service. One `live_110a.py cat` reads the radio's RTP
+stream and writes the same 48 kHz PCM blocks, including gap fill, to both
+decoders throughout each dwell. This implements simultaneous listening
+under MIL-STD-188-141B C.4.4, C.4.6.3 and C.5.2 `ListenForCalls(chan)`.
+The existing scheduler controls the dwell. This change leaves scan timing
+(C.4.4.2), 2G measurements and the fixed RLSU traffic index unchanged.
+The station and peer names still use the configured address map (C.4.5).
+
+Channel table rows accept independent boolean `ale_2g` and `ale_3g` flags
+(C.4.11.3). False prevents link establishment in that generation, including
+answers. Both decoders still hear the channel. Omission permits the configured
+modem, preserving older tables. Existing traffic policy still applies.
+
+For an operator call, send the controller a claim such as
+
+```json
+{"cmd":"claim","service":"test-svc","channel":"C1","to":"TESTB2","kind":"operator","generation":"2g","confirmed":true}
+```
+
+Use `"generation":"3g"` for RLSU. An explicit unavailable generation is
+refused. For compatibility, an omitted generation selects RLSU when its
+map is configured and 2G otherwise. BOOK uses that default. The port choice
+is local too. A single modem keeps `ale-port`. With both configured, RLSU
+keeps that port and ale-link uses `ale-2g-port`, defaulting to `ale-port`
+plus 10000 (minus 10000 if the sum would exceed 65535).
+
+The first granted call owns the existing radio claim until release. A
+competing answer cannot queue or key. Each modem has its own call records
+and control socket, so identical peers and frame numbers cannot transfer
+a grant. Both use the same standing-grant and EMCON checks. The pair restarts
+together if either modem loses its control connection. Check
+`status.ale.generations` for connected modems and `status.ale.last` for
+the generation of each call.
+
+### RLSU settings
+
 Set `ale-rlsu-generator` and `ale-rlsu-decoder` to the modem binaries and
 `ale-rlsu-channel` to the common Appendix C traffic channel index. Set
 `ale-rlsu-busy-dbfs` to the receiver's measured occupancy threshold and
@@ -896,12 +935,15 @@ playback. Those two are station settings. The reply window comes from
 measured at the responder. The caller's receive check includes up to two
 80 ms propagation legs, using Appendix C Table C-XLII.
 
-The threshold serves two listens. The caller listens before its call
-(§C.5.2.4.2.1: "before sending a scanning call or a sound") and does not
-call over a busy channel. The called station's traffic listen never holds
-its reply:
+The caller listens for two quiet seconds before a scanning call
+(§C.5.2.4.2.1). Its threshold starts at `ale-rlsu-busy-dbfs`. While idle
+it tracks the median of the last second of live BW0 levels plus ale-link's
+default 4 dB margin, rising at most 0.5 dB/s. LINK freezes the threshold
+so a busy signal cannot raise it during the attempt
+(`tools/ale_rlsu.py:219-234`). The responder keeps the configured
+threshold for its traffic listen.
 
-- **The reply keys in its slot whatever the listen reads.** §C.5.2.4.2.3
+- **The standard schedules a reply for either verdict.** §C.5.2.4.2.3
   has the responder "Listen on a traffic channel for approximately 800 ms
   to determine occupancy, and Key its transmitter for its response, in
   accordance with C.5.2.4.2.10.2". §C.5.2.4.2.10.2 puts the reply's start
@@ -920,8 +962,21 @@ its reply:
   verdict, fixed once the listen has run to 760 ms. The go waits for it (not
   past the reply's target) and gale-key plays the alternative when it says
   busy. A caller that hears CONTINUE, NO_TRAF_CHAN with its link id records
-  the call as failed (ListenForResponse's other-command branch). A radio head
-  does not take the alternative yet: its reply stays COMMENCE.
+  the call as failed (ListenForResponse's other-command branch). With no
+  blocks after the call, local policy declares VACANT at 760 ms on the
+  wall clock. With samples, quiet must
+  begin within 50 ms of the call end and last through the listen
+  (`tools/ale_rlsu.py:45-48,287-298`).
+- **Radio head.** The controller requests prepared replies on a head too
+  (`tools/ale_ctl.py:604`). It records the announced alternative but binds
+  it only for gale-key (`tools/ale_ctl.py:895,1049-1054`). A vacant verdict
+  releases COMMENCE. A busy verdict with no bound alternative cancels the
+  go (`tools/ale_ctl.py:1082-1088`, `tools/gale_rx.py:5464-5477`). That
+  leaves a gap against Table C-XXXII AsyncTrafCheck on the head.
+  Har logged “CONTINUE, NO_TRAF_CHAN sent” at 2026-12-11 04:09:33Z
+  (#211). The endpoint emits that message on TXDONE from its saved busy
+  verdict (`tools/ale_rlsu.py:205-207,319-322`). The log alone cannot
+  identify the waveform played.
 - **The listen is logged.** For each prepared reply, `ale_rlsu.py` sends
   `RLSU_CLEAR` lines. Each line gives `until`, the time the channel reads
   clear to (0 while it does not), the quiet run's `quiet_since` and
@@ -960,8 +1015,8 @@ before anything changes, and exits 2 naming the source it could not read.
 - **Channel.** Both transmitters must be on one channel now (each
   controller's status). Its index is its place in the service's channel
   table in the bare files, and that place must match at both stations.
-- **`ale-rlsu-busy-dbfs`.** The threshold for the caller's listen before
-  its call and for the logged traffic listen (above). It is the station's
+- **`ale-rlsu-busy-dbfs`.** The initial caller threshold and the
+  responder's traffic threshold (above). It is the station's
   receive noise, measured with
   the same measure `ale_rlsu.py` compares against the threshold. The
   step runs the RLSU decoder (`ale3g-decode --bw0-stream 48000
@@ -1001,6 +1056,12 @@ not bare files. The step pushes its values to each station itself, the deploy
 ships none of them, and `--fresh` refuses any bare file the station map gives
 no place.
 
+The station preflight checks that both deployment maps supply ale-link,
+ale3g-gen and ale3g-decode. Before changing grants or configuration the
+leg checks for connected 2G modems, usable addresses and a common channel
+index permitting both generations. Run `st:rlsu` after the ALE leg with
+both stations connected to dummy loads.
+
 The switch is one change on each station. The step copies `gale-rx.conf` to
 `gale-rx.conf.pre-rlsu` (an earlier run's copy is kept as the original),
 merges in the six keys, writes the address map beside it and restarts
@@ -1010,7 +1071,11 @@ Then, in each direction (Gangleri calls Har, then Har calls Gangleri):
 
 1. The called station's ALE answers go off, and STEPS grants ALE ANSWER
    again from its kiosk.
-2. The call is placed from the caller's BOOK and must link.
+2. On the first direction, Gangleri places an explicit 2G operator claim
+   into the dummy loads. Har must record a new 2G answer. Both must link
+   and clear after release. With both modems still connected and the same
+   grant on Har, Gangleri then places the RLSU call from BOOK. A missed
+   call fails this proof. The reverse direction uses BOOK for RLSU.
 3. Both controllers need a new linked outcome with `protocol` `rlsu`, and
    the responder's `reply_ms` must lie in 828–1,012 ms. A missing outcome
    or timing value fails.

@@ -44,6 +44,22 @@ describe('WsTransport', () => {
     expect(await p2).toEqual({ ok: true, messages: [] });
   });
 
+  it('reads the core UPS endpoint even while the socket is connecting', async () => {
+    const t = new WsTransport(undefined, factory);
+    const power = { state: 'on-battery', charge_pct: 84 };
+    const read = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => power })
+      .mockResolvedValueOnce({ ok: false }).mockRejectedValueOnce(new Error('offline'));
+    vi.stubGlobal('fetch', read);
+    try {
+      expect(await t.powerStatus()).toEqual(power);
+      expect(read).toHaveBeenCalledWith('/power/status.json', expect.objectContaining({ cache: 'no-store' }));
+      expect(await t.powerStatus()).toBeUndefined();
+      expect(await t.powerStatus()).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('treats a frame without rid as a push, never as a reply', async () => {
     const t = new WsTransport(undefined, factory);
     sockets[0].open();

@@ -18,7 +18,8 @@
 #
 # Everything is under OUT (default .t/pi-scan in this checkout; TMPDIR there too), never /tmp: OUT/sysroot,
 # OUT/debs (downloads, kept), OUT/build, and OUT/ale-scan, the binary station_char's record scan copies to a
-# station. Nothing here is committed. Needs: g++-aarch64-linux-gnu, qemu-user, cmake, gpgv, dpkg-deb,
+# station, and OUT/ale-rx beside it, the decoder station_char's receive-only walk copies (issue #172).
+# Nothing here is committed. Needs: g++-aarch64-linux-gnu, qemu-user, cmake, gpgv, dpkg-deb,
 # debian-archive-keyring.
 #
 # Environment: GALE_PI_OUT (OUT), GALE_PHOENIX (the phoenix_nest_mars checkout, default ~/phoenix_nest_mars),
@@ -57,31 +58,42 @@ export TMPDIR=$OUT/tmp
 
 fail() { echo "build_pi_scan: $*" >&2; exit 1; }
 
-check() {
-    [ -f "$BIN" ] || fail "no $BIN: build it first"
+check_one() {
+    local bin=$1
+    [ -f "$bin" ] || fail "no $bin: build it first"
     [ -e "$LOADER" ] || fail "no target loader in $SYSROOT"
     local machine libs
-    machine=$(readelf -h "$BIN" | sed -n 's/^ *Machine: *//p')
-    echo "build_pi_scan: readelf -h: Machine: $machine"
-    [ "$machine" = "AArch64" ] || fail "$BIN is not AArch64"
+    machine=$(readelf -h "$bin" | sed -n 's/^ *Machine: *//p')
+    echo "build_pi_scan: $(basename "$bin"): readelf -h: Machine: $machine"
+    [ "$machine" = "AArch64" ] || fail "$bin is not AArch64"
     command -v qemu-aarch64 >/dev/null || fail "no qemu-aarch64 (apt install qemu-user)"
     # The target's own loader lists what it binds: every library from the sysroot, every version found.
-    if ! libs=$(qemu-aarch64 -L "$SYSROOT" "$LOADER" --list "$BIN" 2>&1); then
+    if ! libs=$(qemu-aarch64 -L "$SYSROOT" "$LOADER" --list "$bin" 2>&1); then
         echo "$libs" >&2
-        fail "the target loader could not resolve $BIN's libraries in the sysroot"
+        fail "the target loader could not resolve $bin's libraries in the sysroot"
     fi
     echo "$libs" | sed 's/^/build_pi_scan: loader: /'
     if echo "$libs" | grep -q -e "not found" -e "version .* not found"; then
         fail "a library or symbol version is missing from the sysroot"
     fi
-    echo "$libs" | grep -q "librtlsdr\.so" || fail "$BIN does not link librtlsdr"
+    if [ "$bin" = "$BIN" ]; then
+        echo "$libs" | grep -q "librtlsdr\.so" || fail "$bin does not link librtlsdr"
+    fi
     local need
-    need=$(readelf -d "$BIN" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | tr '\n' ' ')
+    need=$(readelf -d "$bin" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | tr '\n' ' ')
     echo "build_pi_scan: NEEDED: $need"
     for n in $need; do
         echo "$libs" | grep -q "$n" || fail "the loader did not list $n"
     done
-    echo "build_pi_scan: ok: $BIN is AArch64 and its libraries resolve in the trixie sysroot"
+    echo "build_pi_scan: ok: $bin is AArch64 and its libraries resolve in the trixie sysroot"
+}
+
+# ale-scan, and ale-rx when it was built beside it (the receive-only walk copies both, issue #172).
+check() {
+    check_one "$BIN"
+    if [ -f "$OUT/ale-rx" ]; then
+        check_one "$OUT/ale-rx"
+    fi
 }
 
 if [ "$check_only" = 1 ]; then
@@ -104,6 +116,7 @@ cmake -S "$REPO" -B "$BUILD" \
     -DCMAKE_TOOLCHAIN_FILE="$OUT/linux-aarch64.cmake" -DCMAKE_SYSROOT="$SYSROOT" \
     -DCMAKE_BUILD_TYPE=Release -DGALE_SDRPLAY=OFF -DGALE_REQUIRE_RTLSDR=ON -DBUILD_TESTING=OFF \
     || fail "configure failed"
-cmake --build "$BUILD" --parallel "$(nproc)" --target ale-scan || fail "the build failed"
+cmake --build "$BUILD" --parallel "$(nproc)" --target ale-scan ale-rx || fail "the build failed"
 /bin/cp -f "$BUILD/ale-scan" "$BIN"
+/bin/cp -f "$BUILD/ale-rx" "$OUT/ale-rx"  # the receive-only walk's decoder (issue #172)
 check

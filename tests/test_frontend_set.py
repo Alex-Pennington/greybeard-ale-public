@@ -15,7 +15,9 @@ import socket
 import subprocess
 import sys
 import threading
+import tempfile
 import types
+from unittest.mock import Mock
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -23,6 +25,7 @@ REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "tools"))
 sys.path.insert(0, HERE)
 
+import ft897_fake  # noqa: E402
 import frontend_set  # noqa: E402
 import radio_drivers  # noqa: E402
 import radio_frontend as rf  # noqa: E402
@@ -103,6 +106,77 @@ class FakeRW:
         self.writes.append((a, d1, d2))
         if not self.stuck:
             self.img[a], self.img[a + 1] = d1, d2
+
+
+class DigGain(unittest.TestCase):
+    def test_gain_pair_only_and_verified(self):
+        rw = FakeRW(image({0x7C: 42, 0x7D: 0x80 | 50}))
+        self.assertEqual(frontend_set.dig_gain(rw), 50)
+        frontend_set.dig_gain(rw, 50)
+        frontend_set.dig_gain(rw, 49)
+        self.assertEqual(rw.writes, [(0x7C, 42, 0x80 | 49)])
+        for limit in (0, 47, 48):
+            with self.assertRaises(Refused):
+                frontend_set.dig_gain(rw, step_from=limit)
+        self.assertEqual(len(rw.writes), 1)
+        rw.stuck = True
+        with self.assertRaises(frontend_set.NotApplied):
+            frontend_set.dig_gain(rw, 48)
+        for n in (-1, 101, True):
+            with self.assertRaises(Refused):
+                frontend_set.dig_gain(rw, n)
+
+    def test_step_refuses_zero_and_forbidden_bytes(self):
+        for first, second in ((42, 0), (42, 9), (42, 0xBF), (0xBE, 15), (8, 15)):
+            rw = FakeRW(image({0x7C: first, 0x7D: second}))
+            with self.assertRaises(Refused):
+                frontend_set.dig_gain(rw, step_from=100)
+            self.assertEqual(rw.writes, [])
+
+    def test_step_checks_whole_pair_on_readback(self):
+        for pair in ((43, 14), (42, 0x80 | 14)):
+            rw = Mock()
+            rw.read.side_effect = [{0x7C: (42, 15)}, {0x7C: pair}]
+            with self.assertRaises(frontend_set.NotApplied):
+                frontend_set.dig_gain(rw, step_from=15)
+            rw.write.assert_called_once_with(0x7C, 42, 14)
+
+    def test_allow_list_preserves_other_bits(self):
+        d = driver(SimPort(image({0x7C: 42, 0x7D: 50})))
+        for a, x, y in ((0x7B, 42, 49), (0x7D, 42, 49), (0x7E, 42, 49),
+                        (0x7C, 43, 49), (0x7C, 42, 177), (0x7C, 42, 101), (0x7C, 42, 8)):
+            d.read_eeprom(0x7C)
+            with self.assertRaises(Refused):
+                d.write_eeprom(a, x, y)
+
+    def floor(self, cat, rw):
+        with tempfile.TemporaryDirectory() as path:
+            runner = types.SimpleNamespace(cat=cat, cat_stopped=False, conf={"terminal": "a"},
+                                           log=Mock(), pdir=path)
+            loop = T.gale_rx.AlcFeedback(runner)
+            loop.dig_start(rw)
+            loop.gains["110a"]["N1"] = T.gale_rx.ALC_FLOOR_DB
+            cat.read_tx_meter = Mock(side_effect=[{"ptt_tx": False}, {"ptt_tx": True, "alc": 4,
+                                      "sample_at": 102}, {"ptt_tx": False}])
+            loop.begin(1, "110a", {"channel": "N1"})
+            loop.poll(loop.due)
+            loop.finish(1, dict(exit=0, keyed=True, played_end=104, seconds=4, payload_s=4))
+            return loop.gains["110a"]["N1"]
+
+    def test_floor_on_ft897(self):
+        fake = ft897_fake.FakeFT897D(dig_pair=bytes([42, 50]))
+        self.addCleanup(fake.close)
+        d = radio_drivers.open_driver(T.FT897D, path=fake.path)
+        self.addCleanup(d.close)
+        self.assertEqual(self.floor(d, frontend_set.Cat(d)), -6)
+        self.assertEqual(d.read_eeprom(0x7C), bytes([42, 49]))
+
+    def test_floor_on_unit_and_stuck_write(self):
+        for stuck in (False, True):
+            mem = FakeRW(image({0x7C: 42, 0x7D: 50}), stuck=stuck)
+            unit = types.SimpleNamespace(offers_tx_meter=True, read_eeprom=mem.read, write_eeprom=mem.write)
+            self.assertEqual(self.floor(unit, frontend_set.Unit(unit)), -12 if stuck else -6)
+            self.assertEqual(mem.writes, [(0x7C, 42, 49)])
 
 
 class AllowList(unittest.TestCase):
@@ -476,7 +550,7 @@ class UnitWrite(unittest.TestCase):
         srv, got = self.fake_rigctld()
         try:
             with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as d:
-                for line in ("0068 00 00\n", "0000 00 00\n", "0149 00 00\n", "0148 BE 41\n", "0148 08 41\n", "0148 20 BE\n",
+                for line in ("007C 00 65\n", "007D 00 32\n", "0068 00 00\n", "0000 00 00\n", "0149 00 00\n", "0148 BE 41\n", "0148 08 41\n", "0148 20 BE\n",
                              "00BE 00 00\n", "0148 20\n", "0148 20 41 00\n", "zzzz 00 00\n", "0148 2 41\n", "", "1FFE 00 00\n"):
                     r = self.run_prog(line, srv.getsockname()[1], d)
                     self.assertEqual(r.returncode, 2, repr(line))

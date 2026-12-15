@@ -159,11 +159,16 @@ describe('screens and the frame make changes only through ask()', () => {
 
   // One program over every guarded file, so the checker resolves the calls between them.
   const g = guardProgram(files);
-  it.each(files.map((f) => [relative(SRC, f), f]))('%s', (_name, file) => {
-    const sf = g.program.getSourceFile(file);
-    expect(sf, file).toBeDefined();
-    expect(checkSourceFile(g, sf!, file)).toEqual([]);
-  });
+  for (const file of files) {
+    const name = relative(SRC, file);
+    // With three busy processes on one CPU, Compose's 1,000 lines still took 6.1s
+    // after sharing checker setup (down from 8.1s). Keep the default for other files.
+    it(name, () => {
+      const sf = g.program.getSourceFile(file);
+      expect(sf, file).toBeDefined();
+      expect(checkSourceFile(g, sf!, file)).toEqual([]);
+    }, name === 'screens/Compose.tsx' ? 8_000 : undefined);
+  }
 
   it('finds the W1 screens and the asks they make', () => {
     expect(files.map((f) => relative(SRC, f))).toEqual(expect.arrayContaining([

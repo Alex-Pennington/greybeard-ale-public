@@ -3,7 +3,7 @@
 // sending order from `queue`. Hold and cancel ask one question; release and requeue put it back
 // on the air, so they are traffic: the pinned route, never in training, asked again after the y.
 
-import { OUTBOX_KEYS } from './keys';
+import { OUTBOX_KEYS, rowState } from './keys';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useActions, useFrame, type Action, type Keypress } from '../../state/context';
 import { t, tt } from '../../sheet';
@@ -68,14 +68,17 @@ export function Outbox() {
     setPlace(q.ok ? Object.fromEntries(rowsOf<MsgRow>(q, 'messages').map((m, i) => [m.id, i + 1])) : {});
   }, [api]);
 
-  const key = refreshKey(state);
+  // A linked transfer may finish between status polls without changing the
+  // aggregate counts. Follow active rows on each successful status read.
+  const active = rows?.some((m) => ['queued', 'sending'].includes(rowState(m)));
+  const key = active ? state.status : refreshKey(state);
   useEffect(() => {
     live.current = true;
     void load();
     return () => {
       live.current = false;
     };
-  }, [load, key]);
+  }, [load, key, state.link]);
 
   const columns: Column<MsgRow>[] = [
     { head: t('msg-col-record'), cell: (m, n) => String(m.record ?? n + 1), right: true },

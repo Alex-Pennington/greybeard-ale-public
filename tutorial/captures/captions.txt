@@ -1,0 +1,13 @@
+01-main.png: The start screen: the keys down the left open each part of the station.
+02-inbox.png: The inbox: messages that came in, newest first.
+03-compose.png: A new message: To, Subject and Text, with the rest filled in for the operator.
+04-outbox.png: The outbox: messages waiting to go, on the air, sent or failed.
+08-heard.png: Stations heard: the most recent first, with favourites starred.
+10-settings.png: Settings: what the operator may change, and what is locked.
+11-msg-view.png: Read a received message.
+12-keys.png: Compare the keys held with the keys in use.
+13-training.png: Check the practice store before you start.
+14-first-run.png: First start asks for the station call.
+15-guide.png: The first seven steps in GUIDE.
+16-ask.png: Ask a question about MAIN.
+17-receipt.png: Check the station receipt on a sent message.

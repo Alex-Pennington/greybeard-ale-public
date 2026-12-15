@@ -1,33 +1,29 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""power_primitive: the station's power primitive (#129), the primitive only.
+"""UPS providers and status records for gale-power (#129).
 
-One small interface, one provider per kind of UPS, the shape of the tuner primitive (#111):
-
-  PowerProvider.read()      one reading: source (mains, battery or unknown), charge_pct, runtime_s,
-                            low_battery, faults (words), at (the time read)
-  PowerProvider.describe()  the provider's model or family in words; never a serial
-
-Providers built here: SimProvider (a JSON file the test writes: T0 and T1) and NoneProvider (no UPS
-fitted: source unknown, and the status says so). Not built: a NUT provider, the controlled shutdown, the
-gale-power service and any unit on a station. Those wait for Alex's approval of the plan (docs/proposals,
-#129), as do the UPS choice and every threshold: nothing here shuts anything down, and no threshold is
-set. The low-battery state comes from the UPS's own low flag, or from a runtime floor the caller passes.
-
-PowerMonitor turns readings into the station's one power block (state, source, charge, minutes left,
-faults, a line of words) that the station's status reads; write_status() puts it in a file.
-
-  python3 -I tools/power_primitive.py walk [--dir DIR]
-      T1's power step: the simulator goes mains, battery, low, mains; every reading, state and line is
-      checked, and the status file is read back. Exit 0 pass, 1 fail.
-  python3 -I tools/power_primitive.py status --sim FILE | --none
-      one reading as the status block, in JSON.
+The standalone walk exercises readings only. agent_walk t1 --power also runs the service.
 """
 import json
+import math
 import os
+import re
+import shlex
+import socket
 import sys
 import tempfile
 import time
+
+# Run locally for a reboot rehearsal or over station_read for first-send.
+# Follow the root device through LVM and other mappings to the backing disk.
+ROOT_DISK = """root=$(findmnt -nro MAJ:MIN /) || exit 1
+test -n "$root" || exit 1
+types=$(lsblk -snro TYPE "/dev/block/$root") || exit 1
+test -n "$types" || exit 1
+case "$types" in
+  *crypt*) echo encrypted ;;
+  *) echo plain ;;
+esac"""
 
 SOURCES = ('mains', 'battery', 'unknown')
 STATES = ('mains', 'on-battery', 'low-battery', 'unknown', 'no-ups')
@@ -48,7 +44,8 @@ class Reading:
         for name, v, hi in (('charge_pct', charge_pct, 100), ('runtime_s', runtime_s, None)):
             if v is None:
                 continue
-            if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 or (hi is not None and v > hi):
+            if (isinstance(v, bool) or not isinstance(v, (int, float)) or
+                    (isinstance(v, float) and not math.isfinite(v)) or v < 0 or (hi is not None and v > hi)):
                 raise PowerReadError(f'{name} {v!r} is not a number in range')
         if not isinstance(low_battery, bool):
             raise PowerReadError('low_battery is not true or false')
@@ -72,6 +69,9 @@ class PowerProvider:
     def describe(self):
         raise NotImplementedError
 
+    def arm_restart(self, delay_s):
+        raise NotImplementedError
+
 
 class NoneProvider(PowerProvider):
     """No UPS fitted: the source is unknown, and the station's power line says no UPS."""
@@ -85,6 +85,9 @@ class NoneProvider(PowerProvider):
 
     def describe(self):
         return 'no UPS fitted'
+
+    def arm_restart(self, delay_s):
+        pass
 
 
 class SimProvider(PowerProvider):
@@ -126,6 +129,81 @@ class SimProvider(PowerProvider):
     def describe(self):
         return 'simulated UPS'
 
+    def arm_restart(self, delay_s):
+        self.write(os.fspath(self.path) + '.restart', delay_s=delay_s)
+
+
+class NutProvider(PowerProvider):
+    """Local upsd only. Never request a serial or propagate server replies into logs."""
+    name = 'nut'
+
+    def __init__(self, ups, credentials, port=3493):
+        if not re.fullmatch(r'[a-zA-Z0-9_.-]+', ups):
+            raise ValueError('invalid UPS name')
+        self.ups, self.credentials, self.port = ups, credentials, port
+
+    def describe(self):
+        return 'Network UPS Tools (NUT)'
+
+    def _exchange(self, commands, budget):
+        deadline = time.monotonic() + budget
+        try:
+            with socket.create_connection(('127.0.0.1', self.port), timeout=budget) as sock:
+                result = {}
+                for command, var in commands:
+                    sock.settimeout(max(0.001, deadline - time.monotonic()))
+                    sock.sendall((command + '\n').encode())
+                    line = bytearray()
+                    while not line.endswith(b'\n'):
+                        left = deadline - time.monotonic()
+                        if left <= 0 or len(line) >= 4096:
+                            raise PowerReadError('NUT response limit')
+                        sock.settimeout(left)
+                        part = sock.recv(4096)
+                        if not part:
+                            raise PowerReadError('NUT disconnected')
+                        line.extend(part)
+                    fields = shlex.split(line.decode())
+                    if var is None:
+                        if fields[:1] != ['OK']:
+                            raise PowerReadError('NUT restart refused')
+                    elif fields == ['ERR', 'VAR-NOT-SUPPORTED'] and var != 'ups.status':
+                        continue
+                    elif len(fields) == 4 and fields[:3] == ['VAR', self.ups, var]:
+                        result[var] = fields[3]
+                    else:
+                        raise PowerReadError('NUT read failed')
+                return result
+        except (OSError, ValueError):
+            raise PowerReadError('NUT communication failed') from None
+
+    def read(self):
+        data = self._exchange([(f'GET VAR {self.ups} {var}', var)
+                               for var in ('ups.status', 'battery.charge', 'battery.runtime')], 1.8)
+        flags = set(data['ups.status'].split())
+        supply = flags & {'OL', 'OB'}
+        source = 'mains' if supply == {'OL'} else 'battery' if supply == {'OB'} else 'unknown'
+        faults = [word for code, word in [('OVER', 'overload'), ('RB', 'battery replace'),
+                                          ('ALARM', 'alarm'), ('OFF', 'output off')] if code in flags]
+        try:
+            charge, runtime = [float(data[k]) if k in data else None for k in ('battery.charge', 'battery.runtime')]
+        except ValueError:
+            raise PowerReadError('invalid NUT measurement') from None
+        return Reading(source, charge, runtime, 'LB' in flags, faults)
+
+    def arm_restart(self, delay_s):
+        try:
+            with open(self.credentials, encoding='utf-8') as stream:
+                user, password = stream.read().splitlines()
+            if not user or not password:
+                raise ValueError
+        except (ValueError, OSError):
+            raise PowerReadError('NUT credentials unavailable') from None
+        self._exchange([(command, None) for command in (
+            'USERNAME ' + json.dumps(user), 'PASSWORD ' + json.dumps(password),
+            f'SET VAR {self.ups} ups.delay.shutdown "{int(delay_s)}"',
+            f'INSTCMD {self.ups} shutdown.return')], 5)
+
 
 def _minutes(runtime_s):
     return None if runtime_s is None else int(runtime_s // 60)
@@ -153,7 +231,7 @@ class PowerMonitor:
     """Reads a provider and keeps the station's power state. It never acts on the state: no shutdown.
 
     low_runtime_s: a runtime floor below which on-battery becomes low-battery; None sets no floor, so only
-    the UPS's own low flag does. Alex sets the figure; the primitive carries none.
+    the UPS's own low flag does. The service supplies the configured floor.
     """
 
     def __init__(self, provider, low_runtime_s=None, clock=time.time):
@@ -163,6 +241,10 @@ class PowerMonitor:
         self._fails = 0
         self._last = None
         self._last_error = None
+
+    @property
+    def fresh(self):
+        return self._fails == 0
 
     def poll(self):
         """One read, then the status block. A failed read keeps the last good one until the third in a row."""
@@ -175,7 +257,7 @@ class PowerMonitor:
             self._fails += 1
             self._last_error = str(e)
             if self._fails >= FAIL_READS_TO_UNKNOWN or self._last is None:
-                return self._block('unknown', self._last or Reading('unknown', at=self._clock()),
+                return self._block('unknown', Reading('unknown', at=self._clock()),
                                    f'{self._fails} failed read(s): {self._last_error}')
             return self._block(self._state(self._last), self._last, None)
         self._fails = 0
@@ -197,7 +279,7 @@ class PowerMonitor:
         if problem:
             faults.append('communication lost')
         return {'state': state, 'provider': self.provider.name, 'source': r.source, 'charge_pct': r.charge_pct,
-                'minutes_left': _minutes(r.runtime_s), 'low_battery': r.low_battery, 'faults': faults,
+                'runtime_s': r.runtime_s, 'minutes_left': _minutes(r.runtime_s), 'low_battery': r.low_battery, 'faults': faults,
                 'at': r.at, 'line': _line(state, r)}
 
 
@@ -208,6 +290,7 @@ def write_status(path, block):
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as f:
             json.dump(block, f, sort_keys=True)
+            os.fchmod(f.fileno(), 0o644)
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
@@ -221,7 +304,7 @@ def read_status(path):
 
 
 def walk(workdir, out=print):
-    """T1's power step: mains, battery, low, mains, through the simulator, the monitor and the status file.
+    """T1 reading checks: mains, battery, low, mains, through the simulator, the monitor and the status file.
     Returns the list of failed checks (empty on a pass)."""
     sim = os.path.join(workdir, 'sim-ups.json')
     status = os.path.join(workdir, 'power-status.json')

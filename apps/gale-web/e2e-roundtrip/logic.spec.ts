@@ -559,6 +559,15 @@ test('keepLink: A sends, B receipts each, and every frame is reported at both st
   expect(r.frames.map((f) => f.at_ms)).toEqual([...r.frames.map((f) => f.at_ms)].sort((x, y) => x - y));
 });
 
+test('keepLink reports a receipt rejected by the receiving core', async () => {
+  const [a, b] = fakePair('QQ9AAA', 'QQ9BBB', { outState: 'sent', unmatched: true });
+  const r = await keepLink(a, b, opts({ waitMs: 3_000 }), Date.now() + 300, { waits: QUICK });
+  const error = r.steps.find((s) => s.name === 'the receipt for message 1 came in at A')!.error;
+  expect(r.ok).toBe(false);
+  expect(error).toContain('a receipt for no message of ours');
+  expect(error).not.toContain('lost on the air');
+});
+
 test('keepLink: a receipt in a final state fails the run at once, naming it', async () => {
   const [a, b] = fakePair('QQ9AAA', 'QQ9BBB', { outState: 'sent', receiptState: 'failed', receiptErr: 'no channel' });
   const t0 = Date.now();
@@ -836,7 +845,7 @@ test('keepLink reads every row every time: a failed receipt row is noted, and ev
 
 interface ArqCore { name: string; out: Map<string, Row & { events: string[] }>; in: Map<string, Row> }
 
-function arqPair(o: { plainReceipt?: boolean; inboxAfterMs?: number; deliverAfterMs?: number | null; outState?: string; garble?: (t: string) => string } = {}): [Station, Station, Record<string, string>] {
+function arqPair(o: { plainReceipt?: boolean; staleReceipt?: boolean; inboxAfterMs?: number; deliverAfterMs?: number | null; outState?: string; garble?: (t: string) => string } = {}): [Station, Station, Record<string, string>] {
   const cores: Record<string, ArqCore> = {};
   const typedText: Record<string, string> = {};
   for (const n of ['QQ9AAA', 'QQ9BBB']) cores[n] = { name: n, out: new Map(), in: new Map() };
@@ -907,6 +916,9 @@ function arqPair(o: { plainReceipt?: boolean; inboxAfterMs?: number; deliverAfte
           if (!m) return;
           const dir = screen === 'MSG-OUTBOX' ? 'out' : 'in';
           viewing = { id: m.id, dir, events: [...((m as { events?: string[] }).events ?? [])] };  // read once, on opening
+          if (o.staleReceipt && dir === 'out' && m.core_state === 'delivered') {
+            c.out.get(m.id)!.events.push(ARQ_CONFIRMED); // arrives after the view snapshot
+          }
           screen = 'MSG-VIEW';
           tab = 0;
           return;
@@ -919,7 +931,9 @@ function arqPair(o: { plainReceipt?: boolean; inboxAfterMs?: number; deliverAfte
             c.out.set(out, { id: out, core_state: 'queued', receipted: false, events: [] });
             c.in.get(id)!.receipt_id = out;
             if (o.plainReceipt) c.out.get(out)!.core_state = 'sent';
-            else deliver(c, out);
+            else if (o.staleReceipt) {
+              c.out.get(out)!.core_state = 'delivered';
+            } else deliver(c, out);
             Object.assign(p.out.get(id)!, { receipted: true });
           } };
         }
@@ -967,12 +981,19 @@ test('6c: a message and its receipt by ARQ, each read from MSG-VIEW\'s EVENTS, o
   expect(r.steps.find((s) => s.name === "B's MSG-VIEW: ARQ confirmed the receipt's link transfer")!.note).toBe(`EVENTS: "${ARQ_CONFIRMED}", after "${ARQ_GOES}"`);
 });
 
-test('6c: a locally sent receipt without ARQ ends the wait before the slow air cap', async () => {
+test('6c: a delivered row with stale EVENTS still needs the visible confirmation', async () => {
+  const [a, b] = arqPair({ staleReceipt: true, deliverAfterMs: 0 });
+  const r = await arqTrip(a, b, opts({ send: 'ui', receipt: 'ui', waitMs: 4_000 }));
+  expect(r.steps.filter((s) => !s.ok)).toEqual([]);
+});
+
+test('6c: a local receipt without ARQ events fails the screen proof without inferring the air route', async () => {
   const [a, b] = arqPair({ plainReceipt: true });
   const r = await arqTrip(a, b, opts({ send: 'ui', receipt: 'ui', waitMs: 4_000, arqAirFactor: 2 }));
   const bad = r.steps.find((s) => !s.ok)!;
   expect(bad.name).toBe("B's MSG-VIEW: ARQ confirmed the receipt's link transfer");
-  expect(bad.error).toContain('sent without ARQ');
+  expect(bad.error).toContain('Core reports Sent');
+  expect(bad.error).not.toContain('sent without ARQ');
 });
 
 test('6c: a text that reaches B out of order fails on B\'s TEXT, before A waits for the confirm', async () => {

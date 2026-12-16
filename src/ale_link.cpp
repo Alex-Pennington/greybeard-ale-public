@@ -17,6 +17,8 @@
 // of a transmission is the pipe's content at the last write, played out at the audio rate.
 //
 // Control: a TCP server (default 127.0.0.1:4790). One line per message, either way:
+//   LINK LIST [SCAN MS] [TWAS | AMD TEXT]  comma-separated individual addresses or
+//     A.5.2.4.7-.8 selectors. TWAS ends the AllCall or the slotted ACK.
 //   LINK ADDR [SCAN MS] [AMD TEXT]  ask for a link to ADDR; SCAN: ADDR may be scanning, so the call
 //                         opens with a scanning call MS long (Tsc, MIL-STD-188-141B A.5.5.3.1; at most
 //                         Ts max, 50 s) and waits Twr + Tt for the response; AMD: a message in the call
@@ -162,6 +164,7 @@ void usage() {
                  "                [--channel-hz HZ] [--offsets LIST] [--soft] [--max-fec N] [--twr-ms MS] [--tt-ms MS] [--twt-ms MS]\n"
                  "                [--twa-ms MS] [--tries N] [--retry-jitter-ms MS] [--busy-max-ms MS]\n"
                  "                [--busy-db DB] [--out-latency-ms MS] [--no-lqa|--lqa-poll]\n"
+                 "                [--ignore-allcall] [--ignore-anycall]\n"
                  "                [--aqc-resource N]... [--no-phase] [--tx-dir DIR [--tx-wait-ms MS]] [-v]\n"
                  "2G ALE link controller on raw s16le audio: receive on stdin, transmit on stdout\n"
                  "(docs/ale-link.md).\n");
@@ -250,6 +253,8 @@ int main(int argc, char** argv) {
             cfg.aqc_enabled = true;
             cfg.aqc_resources |= 1u << *resource;
         } else if (a == "--no-lqa") cfg.lqa = false;
+        else if (a == "--ignore-allcall") cfg.accept_all = false;
+        else if (a == "--ignore-anycall") cfg.accept_any = false;
         else if (a == "--lqa-poll") cfg.poll_lqa = true;
         else if (a == "--no-phase") cfg.phase = false;
         else if (a == "-v") verbose = true;
@@ -396,6 +401,7 @@ int main(int argc, char** argv) {
                              r.fec ? ", the demodulator's lag on a corrected word" : "",
                              r.first_lost ? ", and the response's first word was not decoded (late by Trw a word)" : "");
                     }
+                    if (lk != ctl.links().end() && lk->second.broadcast) reply += " call=allcall";
                     if (lk != ctl.links().end() && lk->second.aqc)
                         reply += " aqc_resource=" + std::to_string(lk->second.aqc_resource);
                     logf("LINKED %s %s rx=%s tx=%s%s", e.peer.c_str(), e.text.c_str(), lqa_text(e.rx).c_str(),
@@ -419,6 +425,7 @@ int main(int argc, char** argv) {
                 }
                 case al::Event::FAILED:
                 case al::Event::UNLINKED:
+                case al::Event::SILENT:
                 case al::Event::AMD:
                 case al::Event::CHANNEL_RESULT:
                     if (e.kind == al::Event::CHANNEL_RESULT)
@@ -560,7 +567,8 @@ int main(int argc, char** argv) {
             }
             return;
         }
-        if (!al::valid_address(addr)) {
+        const bool many = (verb == "LINK" || verb == "RELEASE") && addr.find_first_of(",@") != std::string::npos;
+        if (!many && !al::valid_address(addr)) {
             c.out += "ERROR bad address '" + addr + "'\n";
             return;
         }
@@ -587,7 +595,14 @@ int main(int argc, char** argv) {
                 return;
             }
             std::optional<unsigned> resource;
-            if (rest == "AMD") {
+            const bool return_scan = many && rest == "TWAS";
+            if (return_scan) {
+                std::string extra;
+                if (is >> extra) {
+                    c.out += "ERROR trailing TWAS arguments\n";
+                    return;
+                }
+            } else if (rest == "AMD") {
                 std::getline(is, amd);
                 if (!amd.empty() && amd[0] == ' ') amd.erase(0, 1);
             } else if (rest == "AQC") {
@@ -600,6 +615,11 @@ int main(int argc, char** argv) {
                 }
             } else if (!rest.empty()) {
                 c.out += "ERROR LINK expects SCAN, AMD or AQC\n";
+                return;
+            }
+            if (many) {
+                if (resource || !ctl.link_many(addr, now, scan_ms, amd, return_scan))
+                    c.out += "ERROR invalid collective call\n";
                 return;
             }
             logf("command %s %s%s%s", verb.c_str(), addr.c_str(), scan_ms > 0 ? " (scanning call)" : "", amd.empty() ? "" : " (with AMD)");
@@ -751,6 +771,12 @@ int main(int argc, char** argv) {
         }
         ctl.tick(now);
         const std::string tx_state = al::Controller::hs_name(ctl.state()), tx_peer = ctl.hs_peer();
+        // Never present a slotted reply as an individual answer under the standing grant.
+        std::string order_peer = tx_peer;
+        if (ctl.slotted_reply()) {
+            const double end = wall_s() - (mono_ms() - ctl.response_epoch()) / 1000.0;
+            order_peer = "slotted/" + tx_peer + "/" + ctl.response_order() + "/" + std::to_string(end);
+        }
         if (auto w = ctl.take_tx(now)) {
             const auto audio = al::modulate(*w, rate, amplitude, tx_phase);
             if (!tx_dir.empty()) {
@@ -767,7 +793,7 @@ int main(int argc, char** argv) {
                     tx_wait_until = now + ms + tx_wait_ms;
                     char b[64];
                     std::snprintf(b, sizeof b, " %.0f at=%.3f", ms, wall_s());
-                    broadcast("TX " + std::to_string(n) + " " + tx_state + " " + (tx_peer.empty() ? "-" : tx_peer) +
+                    broadcast("TX " + std::to_string(n) + " " + tx_state + " " + (order_peer.empty() ? "-" : order_peer) +
                               " " + tx_file + b);
                 }
             } else {

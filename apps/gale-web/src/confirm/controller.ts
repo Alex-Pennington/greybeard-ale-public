@@ -70,6 +70,7 @@ import { namesIn, otherLines, otherNames, privateOthers } from './other-names';
 import { withWrite, withYes } from '../core/yes';
 import { keyingOf, standingText, coreText } from '../core/scanner';
 import { KEYING, prepared, STEP_ID_PREFIX, stepResult, type StepName } from '../core/steps';
+import { aleKind } from '../core/ale-address';
 import { ALE_ID_PREFIX, aleLines, aleResult, type FollowOnRole } from '../core/ale';
 import { sheet, t } from '../sheet';
 
@@ -480,6 +481,11 @@ export class Confirmer {
         // address, the service and the channel the call goes on.
         const { done: _done, followOn, ...rest } = spec.ale;
         const request: AleCallPrepare = { ...rest, ...(followOn ? { follow_on: followOn } : {}) };
+        const kind = aleKind(request.to);
+        if (kind !== 'individual' && (followOn || request.lqa_poll || request.lqa_select)) {
+          this.d.say(t('ale.options'), true);
+          return;
+        }
         const p = await this.d.api.ale_call_prepare(request);
         if (!p.ok || typeof p.prepare_id !== 'string' || !p.prepare_id.startsWith(ALE_ID_PREFIX)) {
           if (p.ok && typeof p.prepare_id === 'string') this.keyCancel(p.prepare_id);
@@ -487,6 +493,11 @@ export class Confirmer {
           return;
         }
         const summary = p.confirm as Record<string, unknown> | undefined;
+        if (kind !== 'individual' && (summary?.call !== kind || summary?.to !== request.to)) {
+          this.keyCancel(p.prepare_id);
+          this.d.say(t('confirm.refused', { refused, why: t('confirm.no-ale-dialog') }), true);
+          return;
+        }
         if (followOn && summary?.follow_on !== followOn) {
           this.keyCancel(p.prepare_id);
           this.d.say(t('confirm.refused', { refused, why: t('ale.follow-on.unconfirmed') }), true);

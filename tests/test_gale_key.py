@@ -338,6 +338,38 @@ def hashed(order):
     return order
 
 
+class CollectiveGrant(unittest.TestCase):
+    def test_ptt_lead_must_fit_inside_response_slot(self):
+        answer = dict(to="ABC", peer="XYZ", call="anycall", addresses="@@?", slot=1, lqa=True, end=100)
+        duration = 4 * .392
+        remaining = duration + gale_key.PTT_SETTLE_S / 2
+        now = answer["end"] + 46 * .392 / 3 - remaining
+        self.assertTrue(gale_key.services.ale_slot_fits(answer, now, duration))
+        self.assertFalse(gale_key.services.ale_slot_fits(answer, now, duration + gale_key.PTT_SETTLE_S))
+
+    def test_selected_response_in_slot_only(self):
+        service = types.SimpleNamespace(hc=None)
+        identity = {"to": "ABC", "peer": "XYZ"}
+        def check(**fields):
+            req = {"ale_answer": dict(identity, **fields)}
+            gale_key.Service.ale_answer_check(service, req, "ale", {"service": "test"})
+
+        with unittest.mock.patch.object(gale_key, "service_call", return_value=("ABC", None)), \
+                unittest.mock.patch.object(time, "time", return_value=100):
+            check()
+            for kind, addresses, slot, ticks in (("group", "ABC,DEF", 2, 28), ("group", "DEF,ABC", 1, 14),
+                                                 ("anycall", "@@?", 16, 320), ("anycall", "@BC", 5, 100),
+                                                 ("anycall", "@@C", 1, 20)):
+                valid = dict(call=kind, addresses=addresses, slot=slot, end=100 - ticks * .392 / 3 - .01, lqa=False)
+                check(**valid)
+                for bad in (dict(end=100), dict(end=1), dict(slot=0), dict(slot=17), dict(slot=True),
+                            dict(call="allcall", addresses="@?@"), dict(call="allcall", addresses="@C@"),
+                            dict(addresses="DEF,GHI"), dict(addresses="@@X"), dict(addresses="@AB"),
+                            dict(peer="ABCDEFGHI")):
+                    with self.assertRaises(gale_key.Refused, msg=(kind, bad)):
+                        check(**dict(valid, **bad))
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         # Every test stands in for a host gale-key is installed on: host_name is a fixed test name
@@ -619,7 +651,7 @@ class Fixture(unittest.TestCase):
         # cat-port is a retired key: an older installer writes it, and gale-key accepts and ignores it.
         kv = {"ptt-port": self.ptt, "cat-port": self.radio.path if self.radio else "/dev/pts/999",
               "audio-card": "FAKECARD", "station-dir": self.station, "state-dir": self.state, "socket": self.sock,
-              "unkey-socket": self.usock, "max-key-s": "10", "ptt-line": "rts", "cat-ptt": "off",
+              "unkey-socket": self.usock, "ptt-line": "rts", "cat-ptt": "off",
               "core-api": f"127.0.0.1:{self.core_port or 1}",
               "rx-socket": self.rx_sock, "approver-socket": self.asock,
               "radio-table": self.radios, "channels-dir": self.chdir}
@@ -858,6 +890,14 @@ class Identity(Fixture):
 
 
 class HostFile(Fixture):
+    def test_retired_caps_are_ignored_but_unknown_keys_are_refused(self):
+        self.write_conf(key_per_hour="unused", max_key_s="unused")
+        hc = gale_key.HostConf(self.conf)
+        self.assertEqual(hc.retired, ["cat-port", "key-per-hour", "max-key-s"])
+        self.write_conf(key_per_hour="off", max_key_s="120", keys_per_hour="1")
+        with self.assertRaisesRegex(gale_key.Refused, "unknown key 'keys-per-hour'"):
+            gale_key.HostConf(self.conf)
+
     def test_retired_keys_are_accepted_and_listed(self):
         """A host file an older installer wrote still loads; gale-key reads none of these."""
         self.write_conf(cat_backend="hamlib", amateur_plan="/x/hfn", dig_sideband="lsb", identity="/x/own",
@@ -869,7 +909,7 @@ class HostFile(Fixture):
             self.assertFalse(hasattr(hc, attr), attr)
 
     def test_bad_values(self):
-        for kw in ({"ptt_line": "cts"}, {"cat_ptt": "maybe"}, {"max_key_s": "121"}, {"key_per_hour": "500"},
+        for kw in ({"ptt_line": "cts"}, {"cat_ptt": "maybe"},
                    {"bogus": "1"}, {"core_api": "10.0.0.1:4100"}, {"core_api": "127.0.0.1:x"},
                    {"controller_unit": "gale-rx"}, {"controller_unit": "../x.service"}):
             self.write_conf(**kw)
@@ -884,7 +924,6 @@ class HostFile(Fixture):
                          ("/dev/scu17-ptt", "/run/gale-key/key.sock", "/run/gale-key/unkey.sock",
                           "/var/lib/gale-key", ("127.0.0.1", 4100), "/run/gale-rx/control.sock"))
         self.assertEqual(hc.controller_unit, "gale-rx.service")
-        self.assertEqual((hc.max_key_s, hc.key_per_hour), (gale_key.MAX_KEY_CAP_S, gale_key.MAX_KEY_PER_HOUR))
         self.assertEqual(hc.keying, os.path.join(hc.station_dir, "local", "keying.json"))
         self.assertIsNone(hc.outbox)
         self.assertFalse(hc.cat_ptt)
@@ -1281,7 +1320,6 @@ class NoTransmitWorld(Fixture):
                   "ID_TONE_HZ", "ID_DBFS", "ID_GAP_S", "ID_KINDS", "CALLSIGN_RE", "DEFAULT_KEY_PER_HOUR",
                   "DEFAULT_MAX_KEY_S", "auto_control_ok", "in_amateur_band", "in_data_segment", "passband"):
             self.assertFalse(hasattr(gale_key, n), n)
-        self.assertEqual((gale_key.MAX_KEY_CAP_S, gale_key.MAX_KEY_PER_HOUR), (120.0, 120))  # the hard caps stay
 
     def test_status_names_no_world(self):
         with unittest.mock.patch.object(gale_key, "FAKES", True):
@@ -1294,7 +1332,7 @@ class NoTransmitWorld(Fixture):
 
 
 class TableGates(InProcess):
-    """Band, segment, automatic-control, mode, ID and caps come from the service's table through
+    """Band, segment, automatic-control, mode, and ID come from the service's table through
     tools/services.py: the amateur fixture table and the fictional test-svc."""
 
     def setUp(self):
@@ -1417,37 +1455,6 @@ class TableGates(InProcess):
         self.s = self.service()
         self.assertIn("not service test-svc's mode", self.refused(service="test-svc", channel="TEST1",
                                                                    control="local"))
-
-    def test_the_maximum_key_time_is_the_tables_inside_the_caps(self):
-        self.assertEqual(self.plan()["max_key_s"], 10.0)  # the host file's max-key-s, under amateur's 30
-        self.write_conf(max_key_s="120", core_api=f"127.0.0.1:{self.core_port or 1}")
-        self.s.hc = gale_key.HostConf(self.conf)
-        self.assertEqual(self.plan()["max_key_s"], 30.0)
-        self.assertEqual(self.plan(service="test-svc", channel="TEST1", control="local")["max_key_s"], 20.0)
-        t = fixture_table("test-svc")
-        t["keying"]["max_key_s"] = 500
-        self.put_table(t)
-        self.s = self.service()
-        self.assertEqual(self.plan(service="test-svc", channel="TEST1", control="local")["max_key_s"],
-                         gale_key.MAX_KEY_CAP_S)
-
-    def test_the_hourly_cap_is_the_services_inside_gale_keys(self):
-        now = time.time()
-        self.s.key_times = [(now - 10, "test-svc")] * 6  # test-svc's keys_per_hour
-        self.assertIn("hourly key cap of service test-svc", self.refused(service="test-svc", channel="TEST1",
-                                                                         control="local"))
-        self.plan()  # amateur's own count is 0
-        # amateur's keys_per_hour is gale-key's own ceiling (Alex, 2026-12-01: "increase the cap to the max value"),
-        # so its count meets both caps at once, and gale-key's own speaks first
-        self.s.key_times = [(now - 10, "amateur")] * fixture_table("amateur")["keying"]["keys_per_hour"]
-        self.assertIn("hourly key cap", self.refused())
-        self.s.hc.key_per_hour = 3  # gale-key's own, over every service
-        self.s.key_times = [(now - 10, "auto-svc")] * 3
-        self.assertIn("the hourly key cap is reached (3 of 3", self.refused())
-        t = fixture_table("test-svc")
-        t["keying"]["keys_per_hour"] = 1000
-        self.assertEqual(gale_key.Service.service_cap(t), gale_key.MAX_KEY_PER_HOUR)
-
 
 class PttPortCheck(unittest.TestCase):
     def test_defaults_are_the_fixed_names(self):
@@ -1627,23 +1634,6 @@ class Gates(InProcess):
         self.assertIn("EMCON", self.refused(kind="bench", tone=1000))
         self.core = None
         self.assertIn("core does not answer", self.refused())
-
-    def test_hourly_cap(self):
-        self.s.hc.key_per_hour = 2
-        self.s.key_times = [(time.time() - 10, "amateur"), (time.time() - 3000, "test-svc")]
-        self.assertIn("hourly key cap", self.refused())
-        self.s.key_times = [(time.time() - 10, "amateur"), (time.time() - 3700, "amateur")]  # one is over an hour old
-        self.plan()
-        self.s.hc.key_per_hour = 0
-        self.assertIn("hourly key cap", self.refused())
-
-    def test_key_room_reports_the_expiry_that_actually_opens_room(self):
-        self.s.hc.key_per_hour = 2
-        now = time.time()
-        self.s.key_times = [(now - 11, "a"), (now - 50, "b"), (now - 30, "a"), (now - 3800, "b")]
-        reply = self.s.handle({"cmd": "key_room"}, os.getuid())
-        self.assertEqual(reply, {"ok": True, "cap": {
-            "per_hour": 2, "used": 3, "resets_at": now - 30 + 3600}})
 
     def test_the_claim_comes_with_the_key(self):
         self.assertIn("names no claim", self.refused(claim=None))
@@ -2067,28 +2057,6 @@ class Forging(InProcess):
 class IdDue(InProcess):
     SID = fixture_table("amateur")["keying"]["station_id"]
 
-    def p(self, **kw):
-        return dict({"call": CALL, "final": False, "service": "amateur", "station_id": self.SID, "id_due": False,
-                     "max_key_s": 10.0}, **kw)
-
-    def test_due_counts_this_key_and_the_longest_next(self):
-        now = time.monotonic()
-        mk = 10.0
-        due = self.SID["interval_s"] - self.SID["margin_s"]
-        self.s.last_id = {}
-        self.assertTrue(self.s.id_due(self.p(), 5.0, now))
-        self.s.last_id = {"amateur": now - 60}
-        self.assertFalse(self.s.id_due(self.p(), 5.0, now))
-        self.assertTrue(self.s.id_due(self.p(final=True), 5.0, now))
-        self.assertTrue(self.s.id_due(self.p(id_due=True), 5.0, now))  # the order says due
-        edge = due - 5.0 - mk - gale_key.KEY_MARGIN_S
-        self.s.last_id = {"amateur": now - edge}
-        self.assertTrue(self.s.id_due(self.p(), 5.0, now))
-        self.s.last_id = {"amateur": now - edge + 1}
-        self.assertFalse(self.s.id_due(self.p(), 5.0, now))
-        self.assertTrue(self.s.id_due(self.p(service="auto-svc"), 5.0, now))  # each service counts its own
-        self.assertFalse(self.s.id_due(self.p(call=None), 5.0, now))
-        self.assertFalse(self.s.id_due(self.p(station_id=None, id_due=True), 5.0, now))  # no ID in the table
 
     def logged(self, *records):
         with open(os.path.join(self.state, gale_key.LOG_NAME), "a") as f:
@@ -2108,8 +2076,6 @@ class IdDue(InProcess):
         self.logged({"utc": t, "event": "key-down", "kind": "air", "id_sent": True, "exit": 0, "service": "amateur"})
         s = self.service()
         self.assertAlmostEqual(time.monotonic() - s.last_id["amateur"], 100, delta=5)
-        with unittest.mock.patch.object(gale_key.time, "time", return_value=time.time() + 86400):
-            self.assertFalse(s.id_due(self.p(), 1.0, time.monotonic()))
 
 
 class StepTimesUnit(unittest.TestCase):
@@ -2336,9 +2302,6 @@ class LeanSis(InProcess):
         self.core["emcon"] = True
         self.assertIn("EMCON", self.h(self.order())["reason"])
         self.core["emcon"] = False
-        self.s.key_times = [(time.time() - 10, "amateur")] * fixture_table("amateur")["keying"]["keys_per_hour"]
-        self.assertIn("hourly key cap", self.h(self.order())["reason"])  # amateur's, at gale-key's own ceiling
-        self.s.key_times = []
         self.assertIn("no table for service `nosuch`", self.h(self.order(service="nosuch"))["reason"])
         self.assertIn("TEST1 is a test-svc channel", self.h(self.order(channel="TEST1"))["reason"])
         self.assertIn("bands of service amateur", self.h(self.order(channel="TESTX"))["reason"])
@@ -2510,8 +2473,8 @@ class WavSha256(InProcess):
 
 class Standing(InProcess):
     """Standing y per service and mode (Alex, 2026-11-26): a grant made through prepare and the
-    operator's y, for a mode the service's table lists, held in memory, revoked on mode off, EMCON
-    or the hourly cap. A key under it still passes every other gate. auto-svc is a fictional
+    operator's y, for a mode the service's table lists, held in memory, revoked on mode off or EMCON.
+    A key under it still passes every other gate. auto-svc is a fictional
     service whose table allows machine and routing over its whole range."""
 
     def setUp(self):
@@ -2680,14 +2643,18 @@ class Standing(InProcess):
                              "claim": CLAIM, "token": prep["token"]}))
         self.assertIn("another item", rep["reason"])
 
+    def test_standing_ignores_core_room(self):
+        self.core["cap"]["room"] = 0
+        self.grant("machine")
+        self.passed_grant(self.key())
+        del self.core["cap"]
+        self.passed_grant(self.key())
+
+
     def test_grant_refused_when_a_gate_refuses(self):
         self.core["emcon"] = True
         self.assertFalse(self.h({"cmd": "prepare", "kind": "standing:machine", "service": "auto-svc"})["ok"])
         self.core["emcon"] = False
-        self.core["cap"]["room"] = 0
-        self.assertIn("hourly cap", self.h({"cmd": "prepare", "kind": "standing:machine",
-                                            "service": "auto-svc"})["reason"])
-        self.core["cap"]["room"] = 12
         os.unlink(os.path.join(self.state, gale_key.ON_AIR_NAME))
         self.assertEqual(self.h({"cmd": "prepare", "kind": "standing:machine", "service": "auto-svc"})["exit"], 3)
         self.enable_air()
@@ -2708,6 +2675,12 @@ class Standing(InProcess):
         self.h({"cmd": "revoke", "mode": "all"})
         self.assertEqual(self.s.grants, {})
 
+    def test_removed_service_loses_its_grant(self):
+        self.grant("machine")
+        del self.s.tables["auto-svc"]
+        self.s.refresh_grants()
+        self.assertEqual(self.s.grants, {})
+
     def test_emcon_revokes(self):
         self.grant("machine")
         self.grant("routing")
@@ -2717,24 +2690,6 @@ class Standing(InProcess):
         self.core["emcon"] = False  # EMCON off again does not bring the grant back
         self.assertIn("no standing grant", self.key()["reason"])
         self.assertIn("EMCON on", [r.get("reason") for r in self.keylog() if r["event"] == "grant-revoked"])
-
-    def test_hourly_cap_revokes(self):
-        self.grant("machine")
-        self.core["cap"]["room"] = 0  # the core's cap over its automatic sources
-        self.assertIn("no standing grant", self.key()["reason"])
-        self.core["cap"]["room"] = 12
-        self.grant("machine")
-        self.s.hc.key_per_hour = 2  # gale-key's own
-        self.s.key_times = [(time.time() - 10, "amateur"), (time.time() - 20, "amateur")]
-        self.assertIn("no standing grant", self.key()["reason"])
-        self.assertEqual(self.s.grants, {})
-
-    def test_the_services_cap_revokes_its_grants_only(self):
-        self.grant("machine")
-        self.grant("routing", "test-svc")
-        self.s.key_times = [(time.time() - 10, "test-svc")] * 6  # test-svc's keys_per_hour
-        self.s.refresh_grants()
-        self.assertEqual(sorted(self.s.grants), [("auto-svc", "machine")])
 
     def test_every_other_gate_still_applies(self):
         self.grant("machine")
@@ -3389,7 +3344,7 @@ class Service(Fixture):
         self.assertIn("already recorded", rep["reason"])
         code, rep, err = self.key()
         self.assertEqual(code, 0, (rep, err))
-        self.assertFalse(rep["id_sent"])  # the first on-air key's ID went out seconds ago
+        self.assertTrue(rep["id_sent"])  # the next key has no known length
         self.assertNotIn(0x08, self.radio.ops())
         self.assert_lines_low()
         self.assertEqual(self.events().count("key-up"), 3)
@@ -3483,27 +3438,13 @@ class Service(Fixture):
         o.update(kw)
         return hashed(o)
 
-    def test_max_key_s_unset(self):
+    def test_long_audio_plays_in_full(self):
         self.put_table(shipped_table("amateur"))
         self.enable_air()
         self.radio = FakeFT897()
         self.rx_channel = "TEST1A"
-        write_wav(self.wav, 34)
-        self.write_conf(max_key_s=None)
         self.start()
-        rep = gale_key.ask(self.sock, self.sis_order(), 60)
-        self.assertEqual(rep["exit"], gale_key.EXIT_REFUSED, rep)
-        self.assertIn("the audio lasts 34.0 s; with the 1 s margin that is over the maximum key time 30 s",
-                      rep["reason"])
-
-    def test_max_key_s_off(self):
-        self.put_table(shipped_table("amateur"))
-        self.enable_air()
-        self.radio = FakeFT897()
-        self.rx_channel = "TEST1A"
-        self.write_conf(max_key_s="off")
-        self.start()
-        for seconds in (34, 121):  # over the table, then over MAX_KEY_CAP_S too
+        for seconds in (34, 121):
             write_wav(self.wav, seconds)
             rep = gale_key.ask(self.sock, self.sis_order(), 60)
             self.assertEqual(rep["exit"], 0, rep)
@@ -3816,9 +3757,6 @@ class Service(Fixture):
         loud = os.path.join(self.d, "loud.wav")
         write_wav(loud, 0.5, amp=32000)
         self.assertIn("dBFS", gale_key.ask(self.sock, self.sis_order(wav=loud), 60)["reason"])
-        long_ = os.path.join(self.d, "long.wav")
-        write_wav(long_, 12.0)  # over max-key-s 10
-        self.assertIn("maximum key time", gale_key.ask(self.sock, self.sis_order(wav=long_), 60)["reason"])
         # Last: a silent fake controller holds its one thread past gale-key's timeout.
         self.rx_replies = [None, "silent"]
         rep = gale_key.ask(self.sock, self.sis_order(), 60)
@@ -3845,7 +3783,7 @@ class Service(Fixture):
 
     def test_the_controllers_order_without_id_due_keys(self):
         """feat/station-controller's keyer_order: the send's fields, the claim and the token, with a
-        `to` and no id_due. A missing id_due is false; gale-key's own count from the table decides."""
+        `to` and no id_due. A missing id_due is false; the table still requires an ID."""
         self.enable_air()
         self.start()
         order = hashed({"kind": "air", "wav": self.wav, "service": "amateur", "channel": "TEST1A",
@@ -3855,11 +3793,11 @@ class Service(Fixture):
         self.assertTrue(prep["ok"], prep)
         rep = gale_key.ask(self.sock, dict(order, cmd="key", claim=CLAIM, token=prep["token"]), 60)
         self.assertEqual(rep["exit"], 0, rep)
-        self.assertTrue(rep["id_sent"])  # no ID yet: gale-key's own count sends it
+        self.assertTrue(rep["id_sent"])
         prep = gale_key.ask(self.sock, dict(order, cmd="prepare"), 10)
         rep = gale_key.ask(self.sock, dict(order, cmd="key", claim=CLAIM, token=prep["token"]), 60)
         self.assertEqual(rep["exit"], 0, rep)
-        self.assertFalse(rep["id_sent"])  # seconds after the last ID, and the order did not say due
+        self.assertTrue(rep["id_sent"])
 
     def test_an_order_not_from_the_controller_is_refused_on_the_socket(self):
         self.enable_air()
@@ -3874,21 +3812,22 @@ class Service(Fixture):
         self.assertEqual(self.aplay_records(), [])
         self.assertFalse([r for r in self.ptt_log()[1:] if r["rts"] or r["dtr"]], "PTT asserted")
 
-    def test_maximum_key_time_cuts(self):
+    def test_stalled_playback_unkeys(self):
         self.enable_air()
         self.radio = FakeFT897()
-        self.write_conf(max_key_s="6.5")  # room for the 0.3 s burst and the first ID (5.2 s) and the margin
         pcm = os.path.join(self.asound, "FAKECARD", "pcm0p", "sub0")
         os.makedirs(pcm)
-        # The card starts 1.9 s after the player: its audio ends after the maximum key time, which cuts it.
+        # The card starts 1.9 s after the player: its audio ends after the playback deadline, which cuts it.
         self.start(FAKE_APLAY_SLEEP=30, FAKE_APLAY_PCM=os.path.join(pcm, "status"), FAKE_APLAY_START_S="1.9")
         write_wav(self.wav, 0.3)
         t0 = time.time()
         code, rep, err = self.key()
         self.assertEqual(code, 4, (rep, err))
-        self.assertIn("maximum key time", rep["reason"])
+        self.assertIn("playback deadline", rep["reason"])
         self.assertLess(time.time() - t0, 14)
-        self.assertGreaterEqual(rep["keyed_s"], 6.5)
+        up = next(r for r in self.keylog() if r["event"] == "key-up")
+        self.assertAlmostEqual(up["playback_s"], up["seconds"] + gale_key.KEY_MARGIN_S, places=3)
+        self.assertGreaterEqual(rep["keyed_s"] + 0.001, up["playback_s"])
         self.assert_lines_low()
 
     def test_emcon_while_keyed_cuts(self):
@@ -4091,17 +4030,18 @@ class Service(Fixture):
         self.assertEqual(self.client("--status")[0], 0)
         self.assertEqual(os.stat(self.sock).st_mode & 0o777, 0o600)
 
-    def test_cap_survives_a_restart(self):
+    def test_many_recent_keys_do_not_refuse_after_restart(self):
         self.enable_air()
         self.radio = FakeFT897()
-        self.write_conf(key_per_hour="1")
         self.start()
         self.assertEqual(self.key()[0], 0)
         self.stop_service()
+        with open(os.path.join(self.state, gale_key.LOG_NAME), "a") as log:
+            record = {"utc": utc_now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "event": "key-up", "service": "amateur"}
+            log.write((json.dumps(record) + "\n") * 150)
         self.start()
         code, rep, err = self.key()
-        self.assertEqual(code, 2, rep)
-        self.assertIn("hourly key cap", rep["reason"])
+        self.assertEqual(code, 0, rep)
 
     # -- the core's outbox (appliance-core docs/api.md, "Transmit: written, then sent") --
     def outbox_wav(self, stem):
@@ -4173,7 +4113,7 @@ class Service(Fixture):
                                            control="automatic"), 30)
         self.assertIn("no standing grant", self.result("A-2")["why"])
         wav = self.outbox_wav("A-3")  # S9a: refused at prepare writes no result, so a passing
-        self.core["emcon"] = True       # refusal (EMCON, the cap) does not fail the message
+        self.core["emcon"] = True       # refusal (EMCON) does not fail the message
         rep = gale_key.ask(self.sock, dict(self.outbox_req(wav), cmd="prepare"), 10)
         self.core["emcon"] = False
         self.assertEqual(rep["exit"], 2, rep)
@@ -4358,7 +4298,7 @@ class KeyLogFile(Fixture):
 
 class EngKeys(InProcess):
     """The engineering kiosk's keys in gale-key's keylog (tools/eng_gates.py; design v2, section B): key-up and
-    key-down, kind eng, by eng-gates. gale-key's hourly cap counts them when it starts again after the take-over;
+    key-down, kind eng, by eng-gates.
     no step takes one for a bench key or a first on-air key."""
 
     def setUp(self):
@@ -4370,7 +4310,7 @@ class EngKeys(InProcess):
     def eng_key(self, service="amateur", ptt="rts"):
         log = gale_key.KeyLog(self.log_path, who=self.eng.ENG_WHO)
         f = {"kind": self.eng.ENG_KIND, "service": service, "channel": "TEST2B"}
-        log.write("key-up", ptt=ptt, seconds=0.5, max_key_s=10.0, **f)
+        log.write("key-up", ptt=ptt, seconds=0.5, playback_s=1.5, **f)
         log.write("key-down", reason="played", keyed_s=0.6, unkey="sent", exit=0, ptt=ptt, **f)
 
     def service_key(self, kind, ptt="rts"):
@@ -4398,29 +4338,6 @@ class EngKeys(InProcess):
         self.service_key("first")
         self.eng_key()
         self.assertIsNone(gale_key.first_fact(self.log_path))
-
-    def test_the_cap_reload_counts_eng_keys(self):
-        self.eng_key()
-        self.eng_key(service="test-svc")
-        s = self.service()
-        self.assertEqual(s.cap_used(time.time()), 2)
-        self.assertEqual(s.cap_used(time.time(), "amateur"), 1)
-        self.write_conf(key_per_hour="2")
-        s = self.service()
-        with self.assertRaises(gale_key.Refused) as cm:
-            s.cap_check(time.time(), fixture_table("amateur"))
-        self.assertIn("hourly key cap is reached (2 of 2", str(cm.exception))
-
-    def test_the_cap_reload_counts_eng_keys_in_the_service_cap(self):
-        table = fixture_table("amateur")
-        table["keying"]["keys_per_hour"] = 1
-        self.eng_key(service="test-svc")
-        self.service().cap_check(time.time(), table)
-        self.eng_key()
-        with self.assertRaises(gale_key.Refused) as cm:
-            self.service().cap_check(time.time(), table)
-        self.assertIn("hourly key cap of service amateur", str(cm.exception))
-
 
 class OperatorSaysNo(Fixture):
     def setUp(self):
@@ -4459,7 +4376,7 @@ class Interfaces(unittest.TestCase):
 
     def test_names_kept(self):
         for n in ("INTERLOCK_NAME", "interlock_state", "host_allowed", "sig_name", "Failed", "HostConf", "HOST_CONF",
-                  "DEFAULT_SOCKET", "DEFAULT_UNKEY_SOCKET", "MAX_KEY_CAP_S", "Refused", "CONFIRM_MIN_S",
+                  "DEFAULT_SOCKET", "DEFAULT_UNKEY_SOCKET", "Refused", "CONFIRM_MIN_S",
                   "CONFIRM_TTL_S", "EXIT_UNKEY"):
             self.assertTrue(hasattr(gale_key, n), n)
         self.assertEqual(gale_key.WATCHDOG_NAME, "gale-key-watchdog")

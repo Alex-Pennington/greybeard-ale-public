@@ -648,14 +648,14 @@ class Pair(unittest.TestCase):
         self.assertEqual(len(s["link_quality"]), 1)
         got = s["link_quality"][0]
         self.assertTrue(got.startswith("LINK QUALITY (to test on air, #190): har to gangleri: T3 leg 1: the receipt "), got)
-        self.assertIn("har keyed (gale-key's key count rose 5 to 6)", got)
+        self.assertIn("har keyed (gale-key's last key timestamp rose 5 to 6)", got)
         self.assertIn("below the quality gate (block quality 2.5 dB, threshold 2.75 dB)", got)
         self.assertIn(got, said)
         with open(os.path.join(self.tmp.name, "last.txt"), encoding="utf-8") as f:
             self.assertIn(got, f.read())
 
     def test_t3_a_receipt_miss_where_the_sender_did_not_key_still_fails(self):
-        self.receipt_miss(used=5)                 # the key count did not move
+        self.receipt_miss(used=5)                 # the last key timestamp did not move
         FakeProbe.windows = {"gangleri": self.REJECTED}
         rc, s = self.t3()
         self.assertEqual((rc, s["result"]), (1, "fail"))

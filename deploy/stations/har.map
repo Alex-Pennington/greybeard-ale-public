@@ -51,6 +51,7 @@ clear ~/greybeard-ale/local/*/peer_5066_addresses.txt
 
 # ---- gale-rx.service: tools/gale_rx.py in place, the modules it imports and runs ---------------
 run   greybeard-ale:tools/gale_rx.py
+run   greybeard-ale:tools/burst_meta.py
 run   greybeard-ale:tools/gale_tx.py
 run   greybeard-ale:tools/gale_voice.py
 run   greybeard-ale:tools/gale_melpe.py
@@ -73,6 +74,7 @@ run   greybeard-ale:tools/eng_direct.py
 run   greybeard-ale:tools/t1_inputs.py
 run   greybeard-ale:tools/standing_leg.py
 run   greybeard-ale:tools/rlsu_leg.py
+run   greybeard-ale:tools/ale_off.py
 run   greybeard-ale:tools/power_primitive.py
 run   greybeard-ale:tools/ldg_tuner_walk.py
 run   greybeard-ale:tools/ldg_tuner_sim.py
@@ -85,6 +87,7 @@ run   greybeard-ale:tools/ldg_tune_target.py
 run   greybeard-ale:tools/ldg_tuner.py
 run   greybeard-ale:tools/fresh_station.py
 run   greybeard-ale:tools/agent_walk.py
+run   greybeard-ale:tools/load_guard.py
 run   greybeard-ale:tools/harness_preflight.py
 run   greybeard-ale:tools/station_read.py
 run   greybeard-ale:tools/prekey_check.py
@@ -93,10 +96,10 @@ run   greybeard-ale:tools/test_slot.py
 run   greybeard-ale:tools/leg_stop.py
 run   greybeard-ale:tools/link_quality.py
 run   greybeard-ale:tools/mode_table.py
+run   greybeard-ale:tools/harness_paths.py
 run   greybeard-ale:tools/payload_modes_leg.py
 run   greybeard-ale:tools/voice_leg.py
 run   greybeard-ale:tools/ldg_tune_walk.py
-run   greybeard-ale:tools/key_room.py
 run   greybeard-ale:tools/iq_floor.py
 run   greybeard-ale:tools/tx_passband.py
 run   greybeard-ale:tools/step0_keyed.py
@@ -163,10 +166,6 @@ key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  defer-lag-s  3
 key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  scanner-lag-file  %t/ale-scan.lag.json
 {{har_recording}}
 key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  draws-ssh-hold  yes
-# no hourly or per-key cap on the dev station (Alex, 2026-12-07: "during dev there is no key limit on dummy loads"): the
-# controller skips keys_per_hour and max_key_s. The Pi keeps TX_MAX_SECONDS.
-key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  key-per-hour  off
-key   ~/.local/share/greybeard-ale/private/rx-sched/gale-rx.conf  max-key-s  off
 
 # ---- outgoing audio in RAM (issue #98; docs/gale-tx.md, "Outgoing audio in RAM"; Alex, 2026-12-02: "Outgoing audio
 # only"): every outgoing burst is written and read in /run/greybeard/tx, a tmpfs, so no burst for the Pi touches Har's
@@ -304,7 +303,7 @@ enable user greybeard-health.timer
 # ---- the long-running units and the mapped files each runs from (#35) --------------------------
 # verify refuses when one of these files changed after its unit started. Programs a unit starts
 # fresh for each job (gale-tx, the decoder's binaries, the verdict hook) are not listed.
-unit system gale-rx.service  greybeard-ale:tools/gale_rx.py greybeard-ale:tools/ale_ctl.py greybeard-ale:tools/ale_rlsu.py greybeard-ale:tools/arq_ctl.py greybeard-ale:tools/ale_schedule.py greybeard-ale:tools/cat_guard.py greybeard-ale:tools/channels.py greybeard-ale:tools/content_check.py greybeard-ale:tools/daylog.py
+unit system gale-rx.service  greybeard-ale:tools/gale_rx.py greybeard-ale:tools/burst_meta.py greybeard-ale:tools/ale_ctl.py greybeard-ale:tools/ale_rlsu.py greybeard-ale:tools/arq_ctl.py greybeard-ale:tools/ale_schedule.py greybeard-ale:tools/cat_guard.py greybeard-ale:tools/channels.py greybeard-ale:tools/content_check.py greybeard-ale:tools/daylog.py
 unit system gale-rx.service  greybeard-ale:tools/alsa_inventory.py greybeard-ale:tools/audio_setup.py greybeard-ale:tools/eng_direct.py greybeard-ale:tools/frontend_set.py greybeard-ale:tools/gale_flac.py greybeard-ale:tools/m110a_check.py greybeard-ale:tools/merge_plan.py greybeard-ale:tools/qrg_plan.py greybeard-ale:tools/radio_drivers.py greybeard-ale:tools/radio_frontend.py greybeard-ale:tools/radio_head.py
 unit system gale-rx.service  greybeard-ale:tools/appa_tx.py greybeard-ale:tools/live_110a.py
 unit system gale-rx.service  greybeard-ale:tools/gale_voice.py greybeard-ale:tools/gale_melpe.py
@@ -314,7 +313,7 @@ unit system gale-rx.service  ~/{{har_bin}}/ale3g-gen ~/{{har_bin}}/ale3g-decode
 unit system gale-rx.service  /etc/systemd/system/gale-rx.service.d/greybeard-tx.conf /etc/systemd/system/gale-rx.service.d/60-greybeard-payload-tx.conf
 # live-110a imports content_check.py once, for its content check; the check's tools run anew for each burst
 unit system gale-live-110a.service  greybeard-ale:tools/live_110a.py greybeard-ale:tools/content_check.py ~/{{har_bin}}/m110_lan /etc/systemd/system/gale-live-110a.service
-unit system gale-live-110d.service  greybeard-ale:tools/live_110d.py greybeard-ale:tools/live_110a.py greybeard-ale:tools/gale_rx.py ~/{{har_bin}}/m110d_rx /etc/systemd/system/gale-live-110d.service
+unit system gale-live-110d.service  greybeard-ale:tools/live_110d.py greybeard-ale:tools/live_110a.py greybeard-ale:tools/gale_rx.py greybeard-ale:tools/burst_meta.py ~/{{har_bin}}/m110d_rx /etc/systemd/system/gale-live-110d.service
 unit system gale-appa-tx.service  greybeard-ale:tools/appa_tx.py greybeard-ale:tools/live_110a.py ~/{{har_bin}}/m110_lan /etc/systemd/system/gale-appa-tx.service
 unit system draws-rtprecv.service   /usr/local/bin/draws-rtp /etc/systemd/system/draws-rtprecv.service /etc/draws-station/rtp.env
 # on the Pi: draws-txwav and draws-ptt start for each job, so they are in no unit line

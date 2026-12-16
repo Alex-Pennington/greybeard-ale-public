@@ -68,6 +68,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+from test_service import LEG_SCAN_PY  # noqa: E402
+import ale_off  # noqa: E402
 import mode_table  # noqa: E402
 
 PAIR = ("gangleri", "har")
@@ -288,7 +290,7 @@ def write_state(state, station, values, amap):
 # ---- the switch, on the station -----------------------------------------------------------------------------------
 
 # Run on the station (python3 -I -), with its data in the script's own text, never in a process's arguments.
-SWITCH_PY = r'''
+SWITCH_PY = LEG_SCAN_PY + r'''
 import base64, hashlib, json, os, re, shutil, subprocess, sys, time
 ARGS = json.loads(base64.b64decode("__ARGS__"))
 X = os.path.expanduser
@@ -299,15 +301,9 @@ def say(**k):
 def running(pat):
     return subprocess.run(["pgrep", "-f", pat], capture_output=True).returncode == 0
 def restart_wait(want):
-    # The scanner restarts with gale-rx: its start skips the opening WWV block (the one-shot the launcher takes), unless
-    # a wwv-off hold is in place (that start has no WWV block, and the hold is left as found).
-    scan = X(ARGS["scan_dir"])
-    if not os.path.lexists(os.path.join(scan, "wwv-off")) and os.path.isdir(scan):
-        try:
-            with open(os.path.join(scan, "wwv-defer-once"), "w") as f:
-                f.write("30\n")
-        except OSError:
-            pass
+    why = leg_scan(X(ARGS["scan_dir"]))
+    if why:
+        return why
     # reset-failed first: the run's earlier restarts of gale-rx must not trip its start limit (#202)
     subprocess.run(["sudo", "-n", "systemctl", "reset-failed", "gale-rx"], capture_output=True, text=True, timeout=60)
     r = subprocess.run(["sudo", "-n", "systemctl", "restart", "gale-rx"], capture_output=True, text=True, timeout=60)
@@ -510,16 +506,8 @@ def step_line(value):
 
 def ale_off_verify(io):
     """ALE answers off through the core (standing_off ale), read back from steps' ALE ANSWER row: (ok, words)."""
-    r = io.api({"cmd": "standing_off", "mode": "ale"})
-    if not (r.get("ok") is True and r.get("on") is False):
-        return False, f"not turned off: {r.get('error')}"
-    s = io.api({"cmd": "steps"})
-    row = (s.get("steps") or {}).get("ale_answer") if s.get("ok") is True else None
-    if not isinstance(row, dict):
-        return False, "steps gave no ALE ANSWER row"
-    if row.get("applies") is False or row.get("ok") is not True:
-        return True, "ALE answers OFF"
-    return False, "ALE answers still granted after standing_off"
+    code, words = ale_off.verify(io.api)
+    return code == 0, words
 
 
 def links_clear(ios, stations, cap_s=CLEAR_S, sleep=time.sleep):
@@ -784,6 +772,8 @@ def walk(ios, addrs, values, amap, base, out=print, switcher=switch, way=None):
                 rc = 1
         if not rc:
             for caller, called in (PAIR, PAIR[::-1]):
+                if not mode_table.selected(PROTOCOL, caller):
+                    continue
                 out(f"== {caller} calls {called} by RLSU")
                 verdict = SetupVerdict(out, caller)
                 result = 1

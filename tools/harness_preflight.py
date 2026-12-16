@@ -140,6 +140,7 @@ def unit(tier, files):
         'test_gale_term.py': [program('ale-scan', gale), program('ale-engine', gale)],
         'test_s5066_modem.py': [program('m110_lan', modem, 'M110_LAN', 'modem')],
         'test_ale_scan_source.py': [scan],
+        'test_openale.py': [program('ale_stage1_test', test_build)],
         'test_radio_walk.py': [scan],
         'test_cat_audio.py': [program('cat_audio_test', test_build), scan, program('ale-rx', test_build)],
         'test_amateur_world.py': [program('ale-scan'), program('ale-engine')],

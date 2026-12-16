@@ -16,9 +16,7 @@
     "station_id": null,
     "identity_file": "mars/own_address.txt",
     "call_pattern": "^[A-Z0-9]{4,8}$",
-    "listen_only_without_call": false,
-    "max_key_s": 30,
-    "keys_per_hour": 12
+    "listen_only_without_call": false
   },
   "priority": {"radio": 20, "operator": 65, "automatic": 25},
   "messages": {

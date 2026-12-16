@@ -104,7 +104,6 @@ E7_MODE = "600S"
 E11_BODY = "STEP 0 TRANSMIT CHAIN {mode} "
 QUALITY_CEIL_DB = 40.0  # m110a_rx's quality is 10 log10((1-p)/max(p, 1e-4)): 40 dB is its ceiling, not a reading
 CHRONY = ("chronyc", "-c", "tracking")
-PI_STATION_ENV = "/etc/draws-station/station.env"
 
 
 class Refused(Exception):
@@ -696,19 +695,7 @@ def make_station(session, conf=None):
     if session.station == "gangleri":
         return eng_gates.Gangleri(session, **tables)
     unit = draws_unit(conf)
-    return eng_gates.Har(session, unit, pi_tx_max(unit), **tables)
-
-
-def pi_tx_max(unit, run=subprocess.run):
-    """The Pi's TX_MAX_SECONDS from its station.env, over the unit's ssh, read only."""
-    import radio_head
-    remote = f"exec awk -F= '$1 == \"TX_MAX_SECONDS\" {{print $2}}' {shlex.quote(PI_STATION_ENV)}"
-    try:
-        p = run(["bash", "-c", radio_head.SSH_SCRIPT, "draws-unit", unit.upstream_env, remote],
-                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15, env=unit.child_env())
-        return float(p.stdout.strip().strip("'\"").splitlines()[-1])
-    except (OSError, subprocess.TimeoutExpired, IndexError, ValueError):
-        raise Refused("the unit's TX_MAX_SECONDS could not be read: nothing was keyed")
+    return eng_gates.Har(session, unit, **tables)
 
 
 def cmd_key(a, env=None):
@@ -1324,18 +1311,9 @@ def walk_session():
 E15_OWN = "e15 own leak (#133)"
 
 
-def e15_limits(st, label):
-    """The #133 sweep's length for this keyer: SWEEP's, or less, inside the station's key time less gale_key's
-    margin. Refused when no 5 s fit."""
-    table, _row = eng_gates.bench_gate(label, st.services_dir, st.channels_dir, st.owner_uid)
-    import gale_key
-    max_key_s = st.max_key_s(table)
-    if max_key_s is None:
-        return SWEEP["seconds"], SWEEP["seconds"] + gale_key.KEY_MARGIN_S
-    secs = min(SWEEP["seconds"], max_key_s - gale_key.KEY_MARGIN_S - 1.0)
-    if secs < 5:
-        raise Refused("the maximum key time leaves no room for a sweep of 5 s")
-    return secs, max_key_s
+def e15_seconds(st, label):
+    eng_gates.bench_gate(label, st.services_dir, st.channels_dir, st.owner_uid)
+    return SWEEP["seconds"]
 
 
 def e15_sweep(scratch, secs):
@@ -1373,12 +1351,12 @@ def e15_leak(cs16, f0, f1, seconds, on, start, out_json):
 
 def c_e15(s, a, **kw):
     """#133 on one station: its own SDR records, LEAD_S unkeyed, then the sweep keyed once through eng_gates (every
-    gate: the dummy load, the key cap, the one keyer, PTT read back), the capture's end; iq_leak round the key."""
+    gate: the dummy load, the one keyer, PTT read back), the capture's end; iq_leak round the key."""
     def body(r):
         need_own_sdr(s)
         r.channel()
         st = make_station(s, r.conf)
-        secs, _max_key_s = e15_limits(st, r.label)
+        secs = e15_seconds(st, r.label)
         wav = e15_sweep(r.scratch, secs)
         rec, info = r.key(wav)
         side = rec.sidecar()
@@ -1418,9 +1396,9 @@ E15_KEYERS = ("har", "gangleri")
 
 
 def c_e15_send(s, a, stdin=None, station=None):
-    """The keyer (Har, or Gangleri for the cross-station coupling): ready (the label, the sweep, the longest key,
+    """The keyer (Har, or Gangleri for the cross-station coupling): ready (the label, the sweep,
     the clock), wait for "go", key the sweep through eng_gates (Har: draws-send; Gangleri: its held port), report
-    its result. tx_max_s is Har's Pi TX_MAX_SECONDS; a station with none gives its maximum key time."""
+    its result."""
     stdin = stdin or sys.stdin
     try:
         if s.station not in E15_KEYERS:
@@ -1428,8 +1406,7 @@ def c_e15_send(s, a, stdin=None, station=None):
         conf, _r, _n, row = station_cat()
         label, _dial = channel_at(conf, read_dial(conf, row))
         st = station or make_station(s, conf)
-        secs, max_key_s = e15_limits(st, label)
-        tx_max_s = getattr(st, "tx_max_s", None) or max_key_s
+        secs = e15_seconds(st, label)
         scratch = job_scratch()
         wav = e15_sweep(scratch, secs)
         code, why = eng_gates.check(st, wav, label)
@@ -1440,7 +1417,7 @@ def c_e15_send(s, a, stdin=None, station=None):
         say(json.dumps({"event": "refused", "why": str(e)}))
         return EXIT_REFUSED
     say(json.dumps({"event": "ready", "label": label, "seconds": secs, "f0": SWEEP["f0"], "f1": SWEEP["f1"],
-                    "tx_max_s": tx_max_s, "clock_s": chrony_offset()}))
+                    "clock_s": chrony_offset()}))
     ln = read_line(stdin, s, 600)
     if (ln or "").strip() != "go":
         say(json.dumps({"event": "not-sent", "why": "no go came: nothing was keyed"}))
@@ -1464,7 +1441,7 @@ def parse_pi_utc(v):
 
 def c_e15_record(s, a, stdin=None, recorder_cls=None):
     """The recording station (Gangleri, or Har when Gangleri keys): its SDR on the shared label from LEAD_S before
-    the keyer's order to TX_MAX_SECONDS + 5 s after it; then iq_leak, searching round the key's on time (the Pi's
+    the keyer's order to the sweep length + 5 s after it; then iq_leak, searching round the key's on time (the Pi's
     PTT times, else gale-key's t_on)."""
     recorder_cls = recorder_cls or Recorder
     stdin = stdin or sys.stdin
@@ -1477,12 +1454,12 @@ def c_e15_record(s, a, stdin=None, recorder_cls=None):
         need_own_sdr(s)
         conf, _x, _n, _row = station_cat()
         dial = label_dial(conf, a.label)
-        rec = recorder_cls(r.scratch, dial, LEAD_S + a.tx_max_s + 5 + 30)
+        rec = recorder_cls(r.scratch, dial, LEAD_S + a.seconds + 5 + 30)
         rec.start(s)
         r.trash.extend(rec.files())
         sleep_beating(s, LEAD_S)
         say(json.dumps({"event": "recording", "clock_s": chrony_offset()}))
-        ln = read_line(stdin, s, a.tx_max_s + 40)
+        ln = read_line(stdin, s, a.seconds + 40)
         try:
             sent = json.loads(ln) if ln else {}
         except ValueError:
@@ -1532,7 +1509,6 @@ def parse_args(argv):
     sub.add_parser("own-sdr")
     r = sub.add_parser("e15-record")
     r.add_argument("--label", required=True)
-    r.add_argument("--tx-max-s", type=float, required=True)
     r.add_argument("--seconds", type=float, required=True)
     r.add_argument("--f0", type=float, default=SWEEP["f0"])
     r.add_argument("--f1", type=float, default=SWEEP["f1"])

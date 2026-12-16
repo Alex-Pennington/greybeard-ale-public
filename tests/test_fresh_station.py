@@ -33,6 +33,20 @@ import fresh_station as fs  # noqa: E402
 
 
 class Guard(unittest.TestCase):
+    def test_scan_waits_for_first_controller_poll(self):
+        sx = mock.Mock()
+        sx.show.return_value = {"ActiveState": "active"}
+        sx.clock.return_value = 0
+        station = fs.Station(dict(utc="", files={}, wwv=sys.executable), ds, sx, io.StringIO())
+        station.scanner_unit = lambda: ({"unit": "ale-scan.service", "scope": "user"}, None)
+        station.wait_unit = mock.Mock()
+        ready = ("scan", "plan", ["svc"], "2099-01-01T00:00:00Z")
+        station.scan_read = mock.Mock(side_effect=[(None, "", [], None), ready, ready])
+        with mock.patch.object(fs, "restart_unit") as restart:
+            station.ensure_scanning(False)
+            restart.assert_not_called()
+
+
     def test_a_running_round_trip_refuses(self):
         # `systemctl is-active` prints one state per unit, in ROUNDTRIP_UNITS' order
         self.assertEqual(fs.roundtrip_busy("active\ninactive\n"), ["gale-roundtrip.service"])
@@ -146,6 +160,17 @@ class DeployCommit(GitPair):
         self.assertEqual(ds.station_config(self.st), CONFIG)
         with open(os.path.join(self.tmp, "run", "gale-roundtrip.conf")) as f:
             self.assertEqual(f.read(), "d /run/x 0770 stationa stationa -\n")
+
+    def test_pending_summary_blocks_fresh_and_pin_before_fetch(self):
+        pending = os.path.join(self.st, "local/test-results/modes/pending")
+        os.makedirs(pending)
+        summary = os.path.join(pending, "run.json")
+        put(summary, "w", '{"results":{"PASS":[["1200L","A>B"]]}}')
+        for pinned in (False, True):
+            with self.assertRaisesRegex(fs.Refused, "unpublished.*1200L A>B"):
+                fs.take_commit(self.st, dict(self.commit(), pinned=pinned), "fresh-test.bundle")
+            self.assertTrue(os.path.isfile(summary))
+            self.assertEqual(git(self.st, "rev-parse", "HEAD"), self.a)
 
     def test_a_station_already_at_the_commit_gets_no_bundle(self):
         self.assertEqual(fs.deploy_commit(self.saga, self.b, "deploy/stations/fake.map"), (self.b, None))
@@ -491,6 +516,45 @@ class StationFixture(CorePair):
         put(self.unit_file, "w", "[Service]\n")
         return FakeHost(self.tmp, self.CALL, self.argv, self.db, self.unit_file)
 
+
+
+class Comparison(GitPair):
+    def test_only_reviewed_branch_can_leave_and_return_to_main(self):
+        import station_read as sr
+
+        git(self.saga, "update-ref", "refs/remotes/saga/main", self.b)
+        git(self.saga, "checkout", "-qb", sr.DEV_BRANCH)
+        self.put_tracked({"tools/gale_rx.py": "# reviewed revert"})
+        git(self.saga, "commit", "-qam", "control")
+        tip = git(self.saga, "rev-parse", "HEAD")
+        remote = "refs/remotes/saga/" + sr.DEV_BRANCH
+        git(self.saga, "update-ref", remote, tip)
+        with mock.patch.multiple(sr, DEV_BASE=self.b, DEV_PIN=tip), mock.patch.dict(os.environ):
+            os.environ.pop("GALE_DEV_BRANCH", None)
+            with self.assertRaisesRegex(ValueError, "ancestor"):
+                sr.deploy_pin(tip, self.saga)
+            self.assertIsNotNone(fs.saga_main_refusal(self.saga, saga=self.saga))
+            os.environ["GALE_DEV_BRANCH"] = sr.DEV_BRANCH
+            self.assertEqual(sr.deploy_pin(tip, self.saga), tip)
+            self.assertIsNone(fs.saga_main_refusal(self.saga, saga=self.saga, comparison=True))
+            path = "deploy/stations/fake.map"
+            sha, bundle = fs.deploy_commit(self.saga, self.b, path, pin=tip, dev_head=tip)
+            self.assertEqual(sha, tip)
+            self.assertTrue(bundle)
+            git(self.saga, "checkout", "-q", "main")
+            self.assertEqual(sr.deploy_pin(self.b, self.saga), self.b)
+            with self.assertRaises(fs.Refused):
+                fs.deploy_commit(self.saga, tip, path, pin=self.b)
+            self.assertEqual(fs.deploy_commit(self.saga, tip, path, pin=self.b, dev_head=tip), (self.b, None))
+            self.put_tracked({"tools/migrate_store.py": "# migration"})
+            git(self.saga, "add", "tools/migrate_store.py")
+            git(self.saga, "commit", "-qm", "migration")
+            git(self.saga, "update-ref", "refs/remotes/saga/main", "HEAD")
+            with self.assertRaisesRegex(ValueError, "migration"):
+                sr.deploy_pin(tip, self.saga)
+            git(self.saga, "update-ref", remote, "HEAD")
+            with self.assertRaisesRegex(ValueError, "unreviewed"):
+                sr.deploy_pin(tip, self.saga)
 
 
 class PinnedRun(StationFixture):
@@ -1199,7 +1263,7 @@ class RemoteKeyLines(StationRun):
 
     UTC = "20261201T000002Z"
     ENV = ("# the unit's own settings\nDRAWS_PORT=left\nRIG_MODEL=1022\nTX_ENABLE_FILE=/etc/draws-station/tx-enabled\n"
-           "PTT_LEAD_MS=150\nPTT_TAIL_MS=100\nTX_MAX_SECONDS=120\n")
+           "PTT_LEAD_MS=150\nPTT_TAIL_MS=100\n")
 
     def setUp(self):
         super().setUp()
@@ -1829,7 +1893,7 @@ class StaleUnits(StationRun):
                         out.index("scanner ale-scan.service: restarted: its build or launcher changed"), "on before the restart")
         # Alex, 2026-12-01: "Skip WWV on --fresh restart": the one-shot file the launcher takes at that start
         with open(os.path.join(self.st, "local", "scan", "wwv-defer-once")) as fh:
-            self.assertEqual(fh.read(), f"{fs.WWV_DEFER_MINS}\n")
+            self.assertEqual(fh.read(), f"{fs.WWV_DEFER_MINS} fresh\n")
         self.assertIn("build/ale-scan)", out)
         self.assertIn("PASS scanner ale-scan.service: scan_status reads state scan", out)
         self.assertNotIn("WARNING ale-scan.service", out)
@@ -2025,7 +2089,7 @@ class ScannerLauncher(ScannerLauncherRun):
         self.assertIn("build/ale-scan)", out)
         self.assertNotIn("ale_scan_gangleri.sh)", out, "the launcher did not change")
         with open(os.path.join(self.st, "local", "scan", "wwv-defer-once")) as fh:
-            self.assertEqual(fh.read(), f"{fs.WWV_DEFER_MINS}\n")
+            self.assertEqual(fh.read(), f"{fs.WWV_DEFER_MINS} fresh\n")
         self.assertIn("RECORDS held", out)
 
 
@@ -2047,7 +2111,7 @@ class ScannerLauncherChanged(ScannerLauncherRun):
         self.assertIn("scripts/ale_scan_gangleri.sh)", out)
         self.assertNotIn("build/ale-scan)", out, "the build did not change")
         with open(os.path.join(self.st, "local", "scan", "wwv-defer-once")) as fh:
-            self.assertEqual(fh.read(), f"{fs.WWV_DEFER_MINS}\n")
+            self.assertEqual(fh.read(), f"{fs.WWV_DEFER_MINS} fresh\n")
         self.assertIn("scanner ale-scan.service: this start skips its opening WWV block", out)
         self.assertNotIn("scanner ale-scan.service: left running", out, "8d takes 8c's restart as done")
         self.assertNotIn("WARNING ale-scan.service", out)
@@ -2304,8 +2368,8 @@ class FakeSaga:
             me.calls.append(("head", host, repo_name))
             return "1" * 40
         fs.checkout_head = checkout_head
-        fs.saga_main_refusal = lambda repo, ref="HEAD": None
-        fs.deploy_commit = lambda repo, head, map_name, *, pin=None: ("2" * 40, b"bundle")
+        fs.saga_main_refusal = lambda repo, ref="HEAD", *, comparison=False: None
+        fs.deploy_commit = lambda repo, head, map_name, *, pin=None, dev_head=None: ("2" * 40, b"bundle")
 
         def branch_commit(saga_git, head, branch=fs.CORE_BRANCH, repo=fs.CORE_REPO):
             digit = {fs.CORE_REPO: "3", fs.DRAWS_REPO: "4", fs.GUIDE_REPO: "5", fs.SUITE_REPO: "6"}[repo]

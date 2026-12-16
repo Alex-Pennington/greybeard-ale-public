@@ -8,7 +8,7 @@ MAIN bar-end main
 BBS-GUARD bbs-guard a-add a-edit a-remove a-tab again back close g-add g-edit g-remove g-tab save
 BBS-ROUTES bbs-routes add again back broadcast close down edit remove rerun routing-off routing-on save-rule set-it up
 BBS-SETUP bbs-setup again back change close count-ask flip purge save set-it
-BOOK book add add-heard ale-call back close edit end-link export import import-save pick-ask pick-close remove reread save
+BOOK book add add-heard ale-call back close edit end-link export import import-save pick-ask pick-close pick-to remove reread save
 CHANNELS channels add back close edit reload remove reread save
 CHAT chat back read-again send
 MSG-SENDING compose send

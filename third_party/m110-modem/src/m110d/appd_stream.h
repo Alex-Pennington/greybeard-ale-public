@@ -205,10 +205,11 @@ private:
         return sum;
     }
 
-    void failure(const RxResult& r, double power) {
+    void failure(const RxResult& r, double power, long long first, long long last) {
         const char* reason = !r.acquired ? "no-preamble" :
                              r.wid_votes && !r.wid.checksum_ok ? "wrong-wid" : "lost-sync";
         std::fprintf(stderr, "failed_burst=%d\nend_reason=%s\n", ++failed_, reason);
+        std::fprintf(stderr, "stream_start_s=%.6f\nstream_end_s=%.6f\n", double(first) / fs_, double(last) / fs_);
         if (power > 0) std::fprintf(stderr, "input_level_dbfs=%.2f\n", 10 * std::log10(power));
         if (r.acquired) std::fprintf(stderr, "freq_offset_hz=%.2f\n", r.freq_offset_hz);
         if (r.wid_votes)
@@ -248,12 +249,14 @@ private:
                 quiet_ += n;
             }
             if (quiet_ >= 3 * step && active_) {
-                if (active_ >= 2 * step || rejected_.acquired) failure(rejected_, energy_ / active_);
+                if (active_ >= 2 * step || rejected_.acquired) failure(rejected_, energy_ / active_,
+                    observed_ - quiet_ - active_, observed_ - quiet_);
                 reset_activity(observed_);
             }
         }
         if (eof && (active_ >= 2 * step || rejected_.acquired)) {
-            failure(rejected_, active_ ? energy_ / active_ : 0);
+            failure(rejected_, active_ ? energy_ / active_ : 0,
+                    observed_ - quiet_ - active_, observed_ - quiet_);
             reset_activity(observed_);
         }
     }
@@ -323,7 +326,7 @@ private:
             if (eof || cut || end() - t_det_ > max_pre_ + guard_) {
                 if (opt_.verbose) std::fprintf(stderr, "stream: detection at %.2f s dropped\n", (double)t_det_ / fs_);
                 if (opt_.verbose) {
-                    failure(r, energy(t_det_, end()) / (end() - t_det_));
+                    failure(r, energy(t_det_, end()) / (end() - t_det_), t_det_, end());
                     reset_activity(end());
                 }
                 floor_ = scan_ = end();

@@ -1,0 +1,91 @@
+{
+  "run_id": "9297cb6c205f423e8ab3d80f1c9b794e",
+  "kind": "payload_modes_leg",
+  "start_utc": "2026-12-15T14:30:48.047406Z",
+  "end_utc": "2026-12-15T14:39:39.067592Z",
+  "commits": [
+    "3d17d37c731d8b71a8b25effdddaedfb9051215a"
+  ],
+  "counts": {
+    "Payload": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 1,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 1,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "ARQ": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "Voice": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "Link setup": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    }
+  },
+  "results": {
+    "PASS": [],
+    "FAIL": [
+      [
+        "D8M BW3kHz",
+        "A>B"
+      ],
+      [
+        "D8M BW3kHz",
+        "B>A"
+      ]
+    ],
+    "LINK QUALITY": [],
+    "NOT RUN": [],
+    "NOT APPLICABLE": []
+  }
+}

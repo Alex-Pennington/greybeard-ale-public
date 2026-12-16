@@ -13,21 +13,13 @@ key(station, wav, label, scratch) applies every gate, in this order, then keys o
   bench service the label is a USB row of the opted-in service in the channel table of record, and the
                 service's table (services.key_refusal) allows a data key there; on Har the Pi's
                 authorised list as well, at the send
-  max key time  min(the table's max_key_s, gale-key's host-file max-key-s, MAX_KEY_CAP_S); on Har also
-                the Pi's TX_MAX_SECONDS. With max-key-s = off only the Pi's limit remains.
-  hourly cap    Gangleri: key-up records in gale-key's own keylog, gale-key's cap and the service's;
-                Har: gale-rx's UNIT_KEYS_FILE, the table's keys_per_hour. None on Gangleri with gale-key's
-                key-per-hour = off, none on Har with gale-rx.conf's key-per-hour = off (the dev stations)
   level         a peak above MAX_PEAK_DBFS + PEAK_TOLERANCE_DB is refused, never scaled
 
-Every refusal comes before any key, exit 2 (the one-keyer lock, exit 6). The hourly-cap record is
-written before PTT on: on Gangleri a key-up and a key-down (kind "eng", by "eng-gates") in gale-key's
-keylog through gale_key.KeyLog, so gale-key's cap counts them after the session and no step takes them
-for a bench or a first key; on Har gale-rx's own writer (gale_rx.write_unit_keys), each key line naming its service; the cap counts the service's own keys, an old line with none counts for no service.
+Every refusal comes before any key, exit 2 (the one-keyer lock, exit 6). Gangleri logs engineering keys as kind eng.
 
 Gangleri keys on the guard's held PTT descriptor (Session.ptt_port()), never opening the port, with a
 gale_key.start_watchdog per key; PTT off is gale_key.unkey and a read-back of both lines low. Har sends
-through radio_head.DrawsUnit.send; the Pi holds its own interlock, list, TX_MAX_SECONDS and watchdog,
+through radio_head.DrawsUnit.send; the Pi holds its own interlock, list, and watchdog,
 lock and PTT-low check. PTT off not confirmed (Gangleri), or no PTT-off time in draws-send's result
 (Har): exit 5, and the take-over's leave is blocked.
 
@@ -166,12 +158,6 @@ def level_gate(x):
     return peak
 
 
-def time_gate(seconds, max_key_s):
-    if seconds + gale_key.KEY_MARGIN_S > max_key_s:
-        raise Refused(f"the audio lasts {seconds:.1f} s; with the {gale_key.KEY_MARGIN_S:g} s margin that is over "
-                      f"the maximum key time {max_key_s:g} s")
-
-
 def scratch_file(scratch_dir, x, rate):
     """The samples that passed the gates, written once into the job's scratch (0600); its path."""
     real = os.path.realpath(scratch_dir)
@@ -189,19 +175,15 @@ def scratch_file(scratch_dir, x, rate):
 
 def _gates(station, wav, label):
     """Every gate after the take-over gate and the lock, in key()'s order: (table, rate, samples, seconds,
-    max_key_s, peak). Raises Refused."""
+    playback_s, peak). Raises Refused."""
     station.dummy_load()
     table, _row = bench_gate(label, station.services_dir, station.channels_dir, station.owner_uid)
     rate, x = read_audio(wav)
     rate, x = station.samples(rate, x)
     seconds = x.size / rate
-    max_key_s = station.max_key_s(table)
-    if max_key_s is None:
-        max_key_s = seconds + gale_key.KEY_MARGIN_S  # playback deadline with max-key-s = off
-    time_gate(seconds, max_key_s)
+    playback_s = seconds + gale_key.KEY_MARGIN_S
     peak = level_gate(x)
-    station.cap(table, time.time())
-    return table, rate, x, seconds, max_key_s, peak
+    return table, rate, x, seconds, playback_s, peak
 
 
 def check(station, wav, label):
@@ -224,11 +206,11 @@ def key(station, wav, label, scratch_dir):
     try:
         takeover_gate(station.session, station.state_of)
         lock = take_lock(station.session.state_dir)
-        table, rate, x, seconds, max_key_s, peak = _gates(station, wav, label)
+        table, rate, x, seconds, playback_s, peak = _gates(station, wav, label)
         path = scratch_file(scratch_dir, x, rate)
         try:
             return station.send(types.SimpleNamespace(service=table["service"], label=label, path=path,
-                                                      seconds=seconds, max_key_s=max_key_s, peak=peak))
+                                                      seconds=seconds, playback_s=playback_s, peak=peak))
         finally:
             try:
                 os.unlink(path)
@@ -289,28 +271,15 @@ class Gangleri(Station):
     def samples(rate, x):
         return gale_key.OUT_RATE, gale_key.to_out_rate(rate, x)
 
-    def max_key_s(self, table):
-        return gale_key.Service.max_key_s(self.hc, table)
 
-    def cap(self, table, now):
+    def send(self, k):
         why = gale_key.keylog_refusal(self.log_path)
         if why:
             raise Refused(why)
-        if self.hc.key_per_hour is None:
-            return  # gale-key's host file: key-per-hour = off
-        ups = [(gale_key.parse_utc(r.get("utc")), r.get("service")) for r in gale_key.read_keylog(self.log_path)
-               if r.get("event") == "key-up"]
-        ups = [s for t, s in ups if t is not None and now - t < 3600]
-        if len(ups) >= self.hc.key_per_hour:
-            raise Refused(f"the hourly key cap is reached ({len(ups)} of {self.hc.key_per_hour} in the last hour)")
-        if ups.count(table["service"]) >= gale_key.Service.service_cap(table):
-            raise Refused(f"the hourly key cap of service {table['service']} is reached")
-
-    def send(self, k):
         ptt, log, fields = gale_key.LinePtt(self.port, self.line), self.log, {"kind": ENG_KIND, "service": k.service,
                                                                            "channel": k.label}
         try:
-            wd, wd_fd = gale_key.start_watchdog(types.SimpleNamespace(max_key_s=k.max_key_s, tx_dir=self.hc.state_dir),
+            wd, wd_fd = gale_key.start_watchdog(types.SimpleNamespace(playback_s=k.playback_s, tx_dir=self.hc.state_dir),
                                                 self.port)
         except gale_key.Failed as e:
             return EXIT_FAILED, str(e)
@@ -320,7 +289,7 @@ class Gangleri(Station):
             why = ptt.ready() or self.recheck() or (wd.poll() is not None and "the watchdog is not running")
             if why:
                 raise Refused(f"{why}; not keyed", EXIT_FAILED)
-            log.write("key-up", ptt=ptt.method, seconds=round(k.seconds, 3), max_key_s=k.max_key_s,
+            log.write("key-up", ptt=ptt.method, seconds=round(k.seconds, 3), playback_s=k.playback_s,
                       peak_dbfs=k.peak, watchdog_pid=wd.pid, **fields)
             t_on = time.time()
             ptt_started = time.monotonic()
@@ -331,7 +300,7 @@ class Gangleri(Station):
                                       stderr=subprocess.DEVNULL)
             next_check = time.monotonic() + CHECK_S
             while player.poll() is None:
-                bad = ((time.monotonic() - ptt_started >= k.max_key_s and f"maximum key time {k.max_key_s:g} s")
+                bad = ((time.monotonic() - ptt_started >= k.playback_s and f"playback deadline {k.playback_s:g} s")
                        or (wd.poll() is not None and "the watchdog died") or ptt.check())
                 if not bad and time.monotonic() >= next_check:
                     next_check, bad = time.monotonic() + CHECK_S, self.recheck()
@@ -396,15 +365,11 @@ def txwav_check(unit, txwav=DEFAULT_TXWAV, timeout_s=TXWAV_CHECK_TIMEOUT_S):
 
 
 class Har(Station):
-    """The 857Draws unit: draws-send, the Pi keys. tx_max_s: the Pi's TX_MAX_SECONDS, as the session read it."""
+    """The 857Draws unit: draws-send, the Pi keys."""
 
-    def __init__(self, session, unit, tx_max_s, pdir=None, pi_check=None, hc=None, **kw):
+    def __init__(self, session, unit, pi_check=None, **kw):
         super().__init__(session, **kw)
-        import gale_rx
-        self.rx = gale_rx
-        self.unit, self.tx_max_s, self.hc = unit, float(tx_max_s), hc
-        self.pdir = pdir or gale_rx.private_dir()
-        self.keys_path = os.path.join(self.pdir, gale_rx.UNIT_KEYS_FILE)
+        self.unit = unit
         self.pi_check = pi_check or (lambda: txwav_check(unit))
 
     def dummy_load(self):
@@ -418,29 +383,9 @@ class Har(Station):
     def samples(rate, x):
         return rate, x
 
-    def max_key_s(self, table):
-        if self.rx.load_conf(self.pdir).get("max-key-s") == "off":
-            return self.tx_max_s
-        m = min(float(table["keying"]["max_key_s"]), gale_key.MAX_KEY_CAP_S, self.tx_max_s)
-        return min(m, self.hc.max_key_s) if self.hc is not None and self.hc.max_key_s is not None else m
-
-    def times(self, now):
-        return [(t, s) for t, s in self.rx.read_unit_keys(self.keys_path) if 0 <= now - t < 3600]
-
-    def cap(self, table, now):
-        if self.rx.unit_keys_per_hour(self.rx.load_conf(self.pdir), table) is None:
-            return  # gale-rx.conf: key-per-hour = off
-        per = min(table["keying"]["keys_per_hour"], gale_key.MAX_KEY_PER_HOUR)
-        if self.rx.unit_keys_used(self.times(now), table["service"]) >= per:
-            raise Refused(f"the {table['service']} table's keys_per_hour ({per}) is used up for this hour")
-
     def send(self, k):
-        now = time.time()
-        self.rx.ensure_private(self.pdir)
-        if not self.rx.write_unit_keys(self.keys_path, self.times(now) + [(now, k.service)]):
-            return EXIT_REFUSED, "the hourly count could not be written: nothing was keyed"
         done = []
-        t = threading.Thread(target=lambda: done.append(self.unit.send(k.path, k.max_key_s + SEND_MARGIN_S)),
+        t = threading.Thread(target=lambda: done.append(self.unit.send(k.path, k.playback_s + SEND_MARGIN_S)),
                              daemon=True)
         t.start()
         while t.is_alive():  # the Pi keys; the guard hears from this session throughout

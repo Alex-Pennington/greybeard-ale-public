@@ -47,7 +47,7 @@ QUIET = {1: 1, 2: 6}  # S-meter nibble by antenna port: the dummy load, and the 
 
 def limits(**kw):
     return tp.Limits(**dict(dict(baseline_s=0.3, window_s=0.25, read_every_s=0.05, claim_wait_s=1.0,
-                                 ant1_retry_s=0.5, tone_s=twt.TONE_S, read_at_s=(0.45, 1.0), cap_s=10.0,
+                                 ant1_retry_s=0.5, tone_s=twt.TONE_S, read_at_s=(0.45, 1.0),
                                  abort_wait_s=0.8, status_timeout_s=0.3), **kw))
 
 

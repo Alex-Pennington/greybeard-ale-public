@@ -27,6 +27,9 @@ utc
 alias
 slot
 slots
+allcall
+anycall
+anycalls
 # Product terms that end in -ing or read as a verb form: the keying service, a routing rule, a standing grant,
 # a sounding (an ALE call that names no one), the missing stations of a net, a pending message, an incoming
 # call, a setting, a recording.

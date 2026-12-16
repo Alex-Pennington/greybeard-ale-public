@@ -68,10 +68,6 @@ SERVICE_FILES = {sv: (os.path.join(FIX, "plans", "services", f"{sv}.json"), os.p
                  for sv in SERVICES}
 SERVICE_TABLE, CHANNEL_TABLE = SERVICE_FILES[SERVICE][:2]
 RADIO = "ft897d"           # plans/radios.json's name for the FT-897D
-# No hourly key cap on the stand: its keying goes into no transmitter, as the dev stations' into dummy loads (Alex,
-# 2026-12-07: "during dev there is no key limit on dummy loads"; gale-key's host file and gale-rx.conf, 18aac7ff).
-# max-key-s and every other gate stay.
-KEY_PER_HOUR = "off"
 UNIT_PREFIX = "gale-rt-"
 UNIT_MAX_S = 3600          # a unit outlives a killed runner by at most this
 
@@ -587,6 +583,14 @@ class Station:
                 service_table = json.loads(service_path.read_text())
                 service_table["messages"]["encryption"] = True
                 service_path.write_text(json.dumps(service_table))
+            if sv == SERVICE and self.peer is self.s:
+                # Only the self-receive stand needs the uncoded 4800S Compose case.
+                service_path = pathlib.Path(p("etc/services", f"{sv}.json"))
+                service_table = json.loads(service_path.read_text())
+                modes = service_table["radio"]["payload_modes"]
+                if "4800S" not in modes:
+                    modes.append("4800S")
+                service_path.write_text(json.dumps(service_table))
             if sv == SERVICE and self.voice_modes:
                 service_path = pathlib.Path(p("etc/services", f"{sv}.json"))
                 service_table = json.loads(service_path.read_text())
@@ -630,7 +634,7 @@ class Station:
         self.plan = p("db", f"{self.call}.channels")
         write(p("gk/gale-key.conf"), "".join(f"{k} = {v}\n" for k, v in {
             "ptt-port": p("gk/ptt.fake"), "ptt-line": "rts", "cat-ptt": "off", "audio-card": "FAKECARD",
-            "max-key-s": "30", "key-per-hour": KEY_PER_HOUR, "station-dir": p("st"), "state-dir": p("gk/state"), "socket": self.key_sock,
+            "station-dir": p("st"), "state-dir": p("gk/state"), "socket": self.key_sock,
             "unkey-socket": os.path.join(self.key_dir, "unkey.sock"), "channel-plan": self.plan, "outbox": p("spool"),
             "core-api": f"127.0.0.1:{self.s['api']}", "rx-socket": self.ctl_sock,
             "controller-unit": self.units.name(self.kind("rx")), "approver-socket": os.path.join(self.key_dir, "approve.sock")}.items()), 0o644)
@@ -650,7 +654,6 @@ class Station:
             **head, **rlsu, "scu17-serial": "TEST0000", "audio-card": "CODEC",
             "decode": "no", "decode-unit": "none", "schedule-host": "local", "schedule-path": p("sched"),
             "store": p("store"), "terminal": f"rt-{self.k}", "min-free-gb": "0", "host-conf": p("gk/gale-key.conf"),
-            "key-per-hour": KEY_PER_HOUR,
             "claim-max-s": str(CLAIM_MAX_S),
             "gale-key-socket": self.key_sock, "services-dir": p("etc/services"), "radio-table": p("etc/radios.json"),
             "control-socket": self.ctl_sock, "live-socket": self.live_sock,
@@ -755,7 +758,7 @@ class Station:
         write(p("bin/pi-ssh"), FAKE_PI_SSH, 0o755)
         write(p("bin/draws-send"), FAKE_DRAWS_SEND, 0o755)
         write(p("pi/bin/sudo"), FAKE_PI_SUDO, 0o755)
-        write(p("pi/station.env"), f"TX_ENABLE_FILE={p('pi/etc/tx-enabled')}\nTX_MAX_SECONDS=120\n", 0o644)
+        write(p("pi/station.env"), f"TX_ENABLE_FILE={p('pi/etc/tx-enabled')}\n", 0o644)
         write(p("pi/upstream.env"), 'DRAWS_PI_HOST=stand@pi\n', 0o644)
 
     def keep_dial(self):

@@ -44,24 +44,6 @@ export interface Transport {
   close(): void;
 }
 
-export interface CapSource {
-  source: string;
-  active: boolean;
-  per_hour: number;
-  used: number;
-  room: number;
-  resets_at: number;
-}
-
-export interface Cap {
-  per_hour: number;
-  used: number;
-  /** -1: no cap. */
-  room: number;
-  resets_at: number;
-  sources?: CapSource[];
-}
-
 export interface LinkStation {
   station: string;
   state: string;
@@ -107,8 +89,7 @@ export interface Status extends CoreReply {
   /** Modem decodes in the inbox, flagged UNVERIFIED (80f5721, Modem decodes). */
   unverified?: number;
   emcon?: boolean;
-  cap?: Cap;
-  keying?: { key_cap?: Cap; [key: string]: unknown };
+  keying?: { [key: string]: unknown };
   /** The open net's id, with the station book on; empty or absent when none is open. */
   net?: string;
   /** The scheduled net that matters now, or null (docs/api.md, status). */

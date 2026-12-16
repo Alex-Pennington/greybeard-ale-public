@@ -365,6 +365,8 @@ public:
         } else {
             if (opt_.eq && r.wid.waveform == 10 && r.wid.interleaver == 1)
                 decode_payload_with_phase_retry(r);
+            else if (opt_.eq && r.wid.interleaver == 3 && r.wid.waveform >= 6)
+                decode_long_payload(r);
             else
                 decode_payload(r);
         }
@@ -863,18 +865,37 @@ private:
 
     bool read_preamble(RxResult& r, bool rake = false) {
         fit_clock(r);
-        // Walk super-frames backwards and forwards from the acquired one while the fixed
-        // subsection correlates; decode count and WID in each.
+        // Estimate each fixed section independently so a reversal inside the
+        // preamble is harmless. Keep the lock in fades or without clear motion.
+        constexpr int max_count = 31;
+        const double lock = fo_;
+        double local[2 * max_count + 1] = {}, lo = lock, hi = lock;
+        int strong = 0, present = 0;
+        for (int m = -max_count; m <= max_count; ++m) {
+            local[m + max_count] = lock;
+            double t = spos(m * sf_len_);
+            if (rake || nfixed_ != 9 || corr_at(t, fixed_chips_) < gate(nfixed_)) continue;
+            ++present;
+            double z = estimate_freq(std::lround(t), fixed_chips_, lock);
+            double q = corr_at(t, fixed_chips_);
+            fo_ = lock;
+            if (q < .94) continue;
+            local[m + max_count] = z;
+            lo = std::min(lo, z);
+            hi = std::max(hi, z);
+            ++strong;
+        }
+        const bool moving = strong >= 2 && 10 * strong >= 9 * present && hi - lo > 1.1;
         double wid_sc[kWidSyms][4] = {};
         int first_c = -1, last_c = -1;
         long last_sf = 0;
         bool parity_all = true;
         std::vector<std::pair<long, int>> seen;
-        constexpr int max_count = 31;
         for (long m = -max_count; m <= max_count; m++) {
             long sf = m * (long)sf_len_;
             double t = spos((double)sf);
             if (t < 0 || spos((double)(sf + sf_len_)) >= (double)y_.size()) continue;
+            if (moving) fo_ = local[m + max_count];
             double q = corr_at(t, fixed_chips_);
             if (q < gate(nfixed_)) continue;
             cplx h = fixed_gain(sf);
@@ -902,6 +923,7 @@ private:
             h_last_ = h;
             if (m == 0) { h0_ = h; count_bits0_ = b; }
         }
+        fo_ = lock;
         r.superframes_seen = (int)seen.size();
         for (auto& p : seen) r.counts.push_back(p.second);
         r.count_parity_ok = parity_all && !seen.empty();
@@ -913,8 +935,8 @@ private:
         // The super-frame with down-count c is followed by c more super-frames (D.5.2.1.3);
         // the mini-probe that ends the preamble follows the last (D.5.2.2).
         data_start_sym_ = last_sf + (long)(last_c + 1) * sf_len_;
-        if (r.wid.waveform <= 1 && r.wid.checksum_ok) {
-            // A frequency sweep can leave a late count parity-valid but put
+        if ((r.wid.waveform <= 1 || r.wid.interleaver == 3) && r.wid.checksum_ok) {
+            // A fade can leave a late count parity-valid but put
             // its proposed final super-frame at odds with the earlier ones.
             std::array<int, 3 * max_count + 1> votes{};
             for (const auto& [sf, count] : seen)
@@ -924,6 +946,10 @@ private:
                 const long final_frame = best - votes.begin() - max_count;
                 data_start_sym_ = (final_frame + 1) * sf_len_;
             }
+        }
+        if (moving) {
+            const long j = data_start_sym_ / sf_len_ - 1;
+            if (j >= -max_count && j <= max_count) fo_ = local[j + max_count];
         }
         (void)first_c;
         check_chips(r);
@@ -1115,7 +1141,37 @@ private:
         phase_offset_ = 0;
     }
 
-    void decode_payload(RxResult& r, bool forward_dfe = false) {
+    void decode_long_payload(RxResult& r) {
+        const RxResult acquired = r;
+        decode_payload(r);
+        if (!r.eq_used || !r.blocks_decoded || r.end_by_input || r.reencode_agree == 1) return;
+        if (r.eom && r.blocks_decoded > 1) return;
+        // Compare the slow, block-wide estimate with the faster local
+        // tracker on the same blocks. Neither may change the Long grid.
+        RxResult local = acquired;
+        decode_payload(local, false, true);
+        if (!local.eq_used || local.blocks_decoded != r.blocks_decoded) return;
+        auto improves = [&](const RxResult& t) {
+            return t.reencode_agree > r.reencode_agree &&
+                   t.retry_weighted_agree > r.retry_weighted_agree;
+        };
+        if (!r.eom) {
+            if (improves(local)) r = std::move(local);
+            return;
+        }
+        // D.5.4.3 and D.5.4.5.1: preserve the detected EOM. Agreement
+        // over the block can be dominated by padding. Require the opposite
+        // decision direction to corroborate a change to the user bits.
+        if (!local.eom || local.eom_bit != r.eom_bit || local.bytes == r.bytes) return;
+        RxResult forward = acquired;
+        decode_payload(forward, true);
+        if (forward.eom && forward.eom_bit == r.eom_bit && forward.bytes == local.bytes) {
+            if (improves(local)) r = std::move(local);
+            else if (improves(forward)) r = std::move(forward);
+        }
+    }
+
+    void decode_payload(RxResult& r, bool forward_dfe = false, bool local = false) {
         const WidField& w = r.wid;
         if (!w.checksum_ok) { r.payload_skip_reason = "WID checksum failed"; return; }
         if (w.constraint != 7) { r.payload_skip_reason = "K=9 not implemented"; return; }
@@ -1136,7 +1192,7 @@ private:
 
         // Pass 1: frequency and timing tracking on the mini-probes; every probe is recorded.
         std::vector<ProbeRec> recs;
-        track_probes(U, K, probe, probe_b, recs, w, ip->frames);
+        track_probes(U, K, probe, probe_b, recs, w, ip->frames, local);
         if (opt_.verbose) {
             std::fprintf(stderr, "probes tracked: %zu, one-tap quality:", recs.size());
             for (const ProbeRec& p : recs) std::fprintf(stderr, " %.2f", p.q);
@@ -1147,7 +1203,7 @@ private:
         // signal ends where the equaliser's CIR fit stops explaining the probes; for the one-tap
         // estimate, at the first probe whose correlation is below the noise cutoff (probe_q_end).
         EqState eqs;
-        const bool use_eq = opt_.eq != 0 && setup_eq(*wp, K, probe, probe_b, recs, eqs, r);
+        const bool use_eq = opt_.eq != 0 && setup_eq(*wp, K, probe, probe_b, recs, eqs, r, local);
         size_t nprobes = recs.size();
         bool lost_b = false;  // the one-tap path lists a boundary probe at the loss position too
         if (use_eq) nprobes = (size_t)eqs.nprobes;
@@ -1160,7 +1216,8 @@ private:
         r.end_sym = recs.back().pos + K;
 
         int code_rev = opt_.code_reversed;
-        const bool score_retry = opt_.eq && w.waveform == 10 && w.interleaver == 1;
+        const bool score_retry = opt_.eq && ((w.waveform == 10 && w.interleaver == 1) ||
+                                             (w.waveform >= 6 && w.interleaver == 3));
         double agree_sum = 0, weighted_sum = 0;
         double qsum = recs[0].q;
         int qn = 1;
@@ -1270,7 +1327,7 @@ private:
     // +-1000 ppm.
     // Every probe position up to the end of the input is recorded.
     void track_probes(int U, int K, const std::vector<cplx>& probe, const std::vector<cplx>& probe_b,
-                      std::vector<ProbeRec>& recs, const WidField& w, int frames_per_block) const {
+                      std::vector<ProbeRec>& recs, const WidField& w, int frames_per_block, bool local) const {
         const bool wid10_long = w.waveform == 10 && w.interleaver == 3;
         const bool hold_freq_on_fade = (w.waveform >= 1 && w.waveform <= 4) || wid10_long;
         ProbeRec p0;
@@ -1307,6 +1364,43 @@ private:
             if (fr == 0 && frames_per_block >= fade_probes)
                 fr = initial_frequency(fade_probes);
         }
+        // Unwrap successive steps around the previous step. Resolve the
+        // common integer ambiguity by coherent energy within each probe.
+        auto moving_carrier = [&]() {
+            const double dt = Tf/kSymbolRate;
+            const int n = (int)std::ceil(2.0/dt);
+            double last = 0, low = 0, high = 0, first = 0;
+            double score[3] = {};
+            cplx prev = 0;
+            for (int j = 0; j <= n; ++j) {
+                long p = p0.pos + (long)(j*Tf);
+                if (spos(p+K) >= (double)y_.size()) return false;
+                double a, b;
+                cplx ha = probe_gain(p, probe, &a, last/Tf);
+                cplx hb = probe_gain(p, probe_b, &b, last/Tf);
+                if (std::max(a, b) < .90) return false;
+                cplx h = a > b ? ha : hb;
+                if (j) {
+                    double x = std::arg(h*std::conj(prev))/(2*M_PI);
+                    x += std::round(last-x);
+                    if (j == 1) first = low = high = x;
+                    low = std::min(low, x);
+                    high = std::max(high, x);
+                    last = x;
+                    for (int k = -1; k <= 1; ++k) {
+                        double q;
+                        probe_gain(p, a > b ? probe : probe_b, &q, (x+k)/Tf);
+                        score[k+1] += q;
+                    }
+                }
+                prev = h;
+            }
+            if ((high - low)/dt < .85) return false;
+            int alias = int(std::max_element(score, score + 3) - score)-1;
+            fr = (first + alias)/Tf;
+            return true;
+        };
+        const bool tracking = moving_carrier();
         p0.fr = fr;
         p0.h = probe_gain(p0.pos, probe, &p0.q, fr);
         recs.push_back(p0);
@@ -1314,10 +1408,10 @@ private:
         cplx h_prev = p0.h;
         // WID 1's 40 ms probe spacing makes rapid loop updates follow path
         // rotation in a fade instead of the residual carrier. Keep a slower loop.
-        // WID 10 Long also needs the slower loop to hold lock over sustained fading.
-        const bool slow_frequency_loop = w.waveform == 1 || wid10_long;
-        const double kFrA = slow_frequency_loop ? 0.15 : 0.5;
-        const double kFrB = slow_frequency_loop ? 0.01 : 0.15;
+        // Long blocks also need this bandwidth to hold lock through sustained fading.
+        const bool slow_frequency_loop = w.waveform == 1 || (w.interleaver == 3 && !local);
+        const double kFrA = tracking ? .75 : slow_frequency_loop ? 0.15 : 0.5;
+        const double kFrB = tracking ? .35 : slow_frequency_loop ? 0.01 : 0.15;
         double tau = 0, dtau = 0;
         // Low gains: the preamble fit carries the clock ratio, the loop only trims it. Gains of
         // 0.5 / 0.1 cost seeds on the fading channels, where multipath moves the probe peak
@@ -1334,10 +1428,13 @@ private:
             double qa, qb;
             cplx ha = probe_gain(next_probe, probe, &qa, fr_pred, tau_pred);
             cplx hb = probe_gain(next_probe, probe_b, &qb, fr_pred, tau_pred);
-            const bool use_b = qb > qa;
+            // D.5.2.2 fixes the shifted probe after the penultimate frame.
+            // Use that grid on Long so a fade cannot introduce a false path.
+            const bool use_b = w.interleaver == 3
+                ? (recs.size() + 1) % frames_per_block == 0 : qb > qa;
             const std::vector<cplx>& pr = use_b ? probe_b : probe;
             double tau_next = tau_pred;
-            if (std::max(qa, qb) >= probe_q_track(K)) {
+            if ((use_b ? qb : qa) >= probe_q_track(K)) {
                 double vl = std::abs(probe_gain(next_probe, pr, nullptr, fr_pred, tau_pred - dl));
                 double vc = std::abs(use_b ? hb : ha);
                 double vr = std::abs(probe_gain(next_probe, pr, nullptr, fr_pred, tau_pred + dl));
@@ -1354,9 +1451,9 @@ private:
             pr_.pos = next_probe;
             pr_.tau = tau_next;
             pr_.fr = fr_pred;
-            pr_.b = qb > qa;
-            pr_.h = qa >= qb ? ha : hb;
-            pr_.q = std::max(qa, qb);
+            pr_.b = w.interleaver == 3 ? use_b : qb > qa;
+            pr_.h = pr_.b ? hb : ha;
+            pr_.q = pr_.b ? qb : qa;
             // unwrapped rotation from the previous probe centre to this one
             double th = th_pred + std::arg(pr_.h * std::conj(h_prev) * std::polar(1.0, -th_pred));
             pr_.th = th;
@@ -1458,7 +1555,7 @@ private:
     }
 
     bool setup_eq(const WaveformParams& wp, int K, const std::vector<cplx>& probe, const std::vector<cplx>& probe_b,
-                  std::vector<ProbeRec>& recs, EqState& eq, RxResult& r) const {
+                  std::vector<ProbeRec>& recs, EqState& eq, RxResult& r, bool local) const {
         const int L = probe_base_len(K);
         const int M = (int)recs.size();
         if (!L || M < 2) return false;
@@ -1472,7 +1569,11 @@ private:
         // 10, 13, measured). Where the signal ends is decided below on the CIR fit, which
         // counts every path.
         const double q_end = probe_q_end(K);
-        const int kMinSupport = 4;
+        // A fade can span the first four probes and hide a path. A Long
+        // transmission supplies at least one block to measure the delay profile.
+        const bool is_long = r.wid.interleaver == 3;
+        const int block_frames = is_long ? interleaver_params(wp.wid, 3)->frames : 0;
+        const int kMinSupport = is_long && !local ? block_frames : 4;
         int Ms = M;
         for (int j = 1; j + 1 < M; j++)
             if (recs[j].q < q_end && recs[j + 1].q < q_end) { Ms = j; break; }
@@ -1642,7 +1743,7 @@ private:
         eq.fit_b = fb;
         eq.sigma2 = v;
         // Per-probe CIR, the fraction of probe energy it explains, and the CIR-based rotation
-        // between probe centres. The signal ends at the first two probes in a row where the
+        // between probe centres. The end check looks for a sustained run where the
         // explained fraction, less what a fit to noise alone explains (taps / observations),
         // is below the noise cutoff probe_fit_end of the possible.
         const double fit_end = probe_fit_end((int)taps.size(), eq.fit_a.nobs());
@@ -1691,22 +1792,40 @@ private:
         eq.nprobes = M;
         // WIDs 1–4 place probes 40–53 ms apart. At the Poor test SNR a
         // short fade can suppress several consecutive fits inside valid data.
-        // Keep the original cutoff position once low fits persist for 200 ms.
-        const int low_fits = wp.wid >= 1 && wp.wid <= 4
+        // On Long, wait for half a second of loss before declaring the end.
+        const int low_fits = is_long ? (int)std::ceil(0.5 * kSymbolRate / (wp.U + K))
+            : wp.wid >= 1 && wp.wid <= 4
             ? (int)std::ceil(0.2 * kSymbolRate / (wp.U + K)) : 2;
+        // D.5.4.3–4: without EOM a transmission can end at a complete
+        // block. Isolated noise peaks can reset the loss counter throughout
+        // the next preamble. Check a full second of mean fit on that grid.
+        bool boundary_loss = false;
         int first_low = 0;
         for (int j = 1; j < M; ++j) {
+            if (is_long && j > 1 && (j - 1) % block_frames == 0 && j + 2 * low_fits <= M) {
+                double sum = 0;
+                for (int i = j; i < j + 2 * low_fits; ++i) sum += qfit[i];
+                if (sum < low_fits * fit_end) {
+                    eq.nprobes = j;
+                    boundary_loss = true;
+                    break;
+                }
+            }
             if (!(qfit[j] < fit_end)) {
                 first_low = 0;
                 continue;
             }
             if (first_low == 0) first_low = j;
-            if (j - first_low + 1 >= low_fits || j + 1 == M) {
-                eq.nprobes = first_low;
+            if (j - first_low + 1 >= low_fits || (!is_long && j + 1 == M)) {
+                // A fade can include the final mini-probe (D.5.4.4). Allow
+                // a weak tail to complete a Long block before checking EOM.
+                eq.nprobes = first_low + (is_long ? low_fits / 2 : 0);
                 break;
             }
         }
-        if (wp.wid == 1) {
+        if (wp.wid == 1 && !boundary_loss) {
+            // A confirmed Long block end (D.5.4.4) is not a fade. A new
+            // preamble can put the next transmission on the same grid.
             // Resume on the existing symbol grid when two ultra-short blocks'
             // worth of consecutive probes support it beyond a candidate cutoff.
             const int resume_fits = 2 * interleaver_params(1, 0)->frames;

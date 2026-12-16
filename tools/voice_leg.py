@@ -87,7 +87,6 @@ PAIR = ("gangleri", "har")
 # "too long for one burst: N bytes, the station controller takes 2048"; tools/sis.py MTU, STANAG 5066 Annex A's 2048).
 # COMPOSE takes up to 8192 (Compose.tsx sendVoice), which the controller route never sends.
 CLIP_MAX = 2048
-MAX_AIR_S = 45           # the far kiosk's wait for playback is held to 60 s (ROADMAP 4.1 rule 5)
 MAX_PAD = 64             # frames of silence tried, at most, to make a clip new to both stations
 VOICE_TEST = "T3 voice: both kiosks through their relays"
 RESULT = "voice-t3"
@@ -157,9 +156,9 @@ def frame_bytes(profile):
 
 def max_seconds(profile):
     """The longest speech the profile carries in one clip: whole frames within the kiosk's CLIP_MAX bytes and within
-    MAX_AIR_S on the air at its modem rate."""
+    the transport MTU."""
     header, size = frame_bytes(profile)
-    most = min(CLIP_MAX, int(MAX_AIR_S * PROFILES[profile]["bps"] / 8))
+    most = CLIP_MAX
     return (most - header) // size * frame_samples(profile) / gale_voice.RATE
 
 
@@ -246,7 +245,7 @@ def encode_profile(source, profile, work, pad_frames=0):
         os.remove(speech)
     with open(out, "rb") as f:
         data = f.read()
-    if len(data) > CLIP_MAX or air_seconds(profile, len(data)) > MAX_AIR_S:
+    if len(data) > CLIP_MAX:
         raise RuntimeError(f"{PROFILES[profile]['name']}: the trimmed clip encoded to {len(data)} bytes, over one burst")
     return data, seconds, trimmed
 
@@ -631,6 +630,7 @@ def walk(clips, ios, addrs, service, scratch, out=print, web=None, rundir=None, 
         enabled[st] = profiles_of(r, service)
         out(f"{st}: voice profiles enabled in {service}: {', '.join(enabled[st]) or 'none'}")
     cases, fails = plan_cases(enabled)
+    cases = [c for c in cases if mode_table.selected(c["profile"], c["from"])]
     for f in fails:
         out(f"FAIL {f}")
     if not cases:

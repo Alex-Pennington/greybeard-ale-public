@@ -52,6 +52,10 @@
         "help": "Close the pick. The core asks nothing.",
         "label": "Close"
       },
+      "pick-to": {
+        "help": "Type an ALE address, a group, AllCall or AnyCall. Use commas between group addresses. Press Enter to go back to the channel list.",
+        "label": "Address"
+      },
       "remove": {
         "help": "Remove the picked entry: one question.",
         "label": "Remove"
@@ -227,8 +231,8 @@
     "act.ale.off.what": "turn ALE answers off",
     "act.ale.on.ask": "Turn ALE answers ON?",
     "act.ale.on.done": "ALE answers ON: the station answers a call to this station",
-    "act.ale.on.l1": "The station answers an ALE call to its own address by itself, inside the reply window, as MIL-STD-188-141B Appendix A requires: one response frame, and nothing else.",
-    "act.ale.on.l2": "Never a group, net or all-station call. Each answer obeys radio silence (EMCON), the hourly cap and the automatic-control segments, and shows on the radio as keyed.",
+    "act.ale.on.l1": "The station answers individual calls to its own address. It answers group calls in its assigned slot and eligible AnyCalls in a randomly chosen response slot.",
+    "act.ale.on.l2": "It never answers AllCall. Each answer obeys radio silence (EMCON) and the automatic-control segments, and shows on the radio as keyed.",
     "act.ale.on.l3": "It stays ON until you press a to turn it OFF, radio silence (EMCON) goes ON, or the keying service restarts.",
     "act.ale.on.refused": "ALE answers not turned on",
     "act.ale.on.standing": "ALE answers",
@@ -803,7 +807,7 @@
     "steps-head.holds": " The dummy-load interlock {holds}.",
     "steps-head.next": " Next: {step}.",
     "steps-held": "Held: the {step} step has the radio on {channel} ({service}), {state}, {left} left.",
-    "steps-hint": "Each step is one question with its own typed answer, then y. An agent attests the steps by walk (Alex, 2026-11-29). DUMMY LOAD needs Alex's word that the radio feeds the dummy load. ON AIR needs his word that the radio is on its antenna. ALE ANSWER grants ALE answers in one service until the run ends or you turn it off. EMCON, the caps and the maximum key time still apply. PTT is the hardware line.",
+    "steps-hint": "Each step is one question with its own typed answer, then y. An agent attests the steps by walk (Alex, 2026-11-29). DUMMY LOAD needs Alex's word that the radio feeds the dummy load. ON AIR needs his word that the radio is on its antenna. ALE ANSWER grants ALE answers in one service until the run ends or you turn it off. EMCON still applies. PTT is the hardware line.",
     "steps-next.air": "On air: the core records the first on-air key. ",
     "steps-next.all-done": "All steps are complete.",
     "steps-next.bench": " For bench work only: {steps}.",

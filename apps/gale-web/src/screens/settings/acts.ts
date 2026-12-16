@@ -558,7 +558,7 @@ export function askEmcon(ask: Ask, api: Api, on: boolean, after: () => void): vo
  * ON is a standing grant of `ale` (Alex, 2026-11-30): the traffic gate, then standing_prepare and,
  * after the y, key_confirm, for the one worked service whose table lists ale. It covers one frame
  * only: the answer to an individual ALE call to this station's own address, inside the reply
- * window, under EMCON, the hourly cap and the automatic-control segments. OFF is standing_off
+ * window, under EMCON and the automatic-control segments. OFF is standing_off
  * {mode: ale}, asked with a plain y; the core revokes the grant.
  */
 export const aleAnswersOnLines = () => [t('act.ale.on.l1'), t('act.ale.on.l2'), t('act.ale.on.l3')];

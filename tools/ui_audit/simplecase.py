@@ -229,7 +229,6 @@ STRIP_ALWAYS = [
     ("st-failed", "FAILED 0", "failed sends"),
     ("st-link", "no link", "stations linked now: the new profile reads ale_calls (the station controller's view), classic reads status.link (ale-scan's socket)"),
     ("st-emcon", "EMCON off", "radio silence state, from status.emcon"),
-    ("st-cap", "auto room 6 of 6 this hour", "automatic-send room this hour"),
     ("st-counts", "in 3  acked 0  no frame ACK 0", "traffic counts"),
     ("st-core", "core up", "the connection to the core"),
 ]
@@ -603,7 +602,7 @@ def send_question(src: Source) -> list[dict]:
         el(src, "screens/msg/text.ts", "return replyTo ? `Reply to ${replyTo}: send", "question title", "row", 1,
            'send "NET CHECK" to AAM492', 1, "names subject and addressee", STD["acp127_lines"]),
         el(src, "confirm/gate.ts", "return `This will key the radio on ${modem}.`", "keying line", "row", 1,
-           "On your y the core hands it to the station controller over STANAG 5066 SIS, and the controller has gale-key key the radio (EMCON, the caps and the approvals still apply). Nothing is keyed before the y.",
+           "On your y the core hands it to the station controller over STANAG 5066 SIS, and the controller has gale-key key the radio (EMCON and the approvals still apply). Nothing is keyed before the y.",
            1, "says the y keys the radio (core spec section 4)", STD["none"]),
         el(src, R, "pinned by the core`", "route line", "row", 1, "Route: controller, pinned by the core", False,
            "the route the core pinned", STD["none"]),

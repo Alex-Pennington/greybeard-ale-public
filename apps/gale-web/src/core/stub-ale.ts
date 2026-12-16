@@ -1,9 +1,10 @@
 // The stub core's ALE calls (the core's docs/api.md, "ALE calls"): ale_call_prepare,
 // ale_call_confirm, ale_call_cancel, ale_calls and ale_call_release, with the core's rules (an
-// individual address only, EMCON, the y's connection, its 0.5 s and 120 s, training) and a practice
+// address check, EMCON, the y's connection, its 0.5 s and 120 s, training) and a practice
 // controller behind them: a call links after linkMs, or fails with `answer`'s why. Practice values
 // only: nothing here keys anything.
 
+import { aleKind } from './ale-address';
 import type { CoreReply } from './types';
 
 export const ALE_TRAINING = 'training: no ALE call is placed in practice';
@@ -11,10 +12,8 @@ export const ALE_TRAINING = 'training: no ALE call is placed in practice';
 export const STUB_REPLY_MS = 1043.5;
 export const STUB_TWR_MS = 1306.7;
 export const STUB_EARLY_MS = 4.0;
-const INDIVIDUAL = /^[A-Z0-9]{1,15}$/;
 /** The answer's phases an answers row carries (the core's AleAnswer), each null when the controller gave none. */
 const ANSWER_KEYS = ['answer_tx_ms', 'answer_order_ms', 'answer_gate_ms', 'answer_send_ms', 'answer_ptt_ms', 'answer_play_ms', 'answer_sum_ms', 'answer_rx_ms'] as const;
-const NOT_INDIVIDUAL = 'to is an individual ALE address: 1 to 15 of A-Z and 0-9; group calls, AllCall and AnyCall are not placed';
 
 export interface AleHost {
   service: string;
@@ -28,7 +27,7 @@ export interface AleHost {
   channelOf?(service: string, channel: string): string | null;
 }
 
-interface Dialog { followOn: string; to: string; service: string; channel: string; conn: number; at: number; state: 'prepared' | 'spent' }
+interface Dialog { fields: { call?: string; amd?: string }; followOn: string; to: string; service: string; channel: string; conn: number; at: number; state: 'prepared' | 'spent' }
 interface Call { claim: string; to: string; service: string; channel: string; placed: number; state: 'calling' | 'linked' | 'failed' | 'ended'; why: string; since: number; at: number }
 
 export class StubAle {
@@ -54,10 +53,10 @@ export class StubAle {
 
   constructor(private readonly h: AleHost) {}
 
-  handle(cmd: string, s: (k: string) => string): CoreReply {
+  handle(cmd: string, s: (k: string) => string, req: Record<string, unknown> = {}): CoreReply {
     if (this.h.training()) return { ok: false, error: ALE_TRAINING };
     switch (cmd) {
-      case 'ale_call_prepare': return this.prepare(s('service'), s('to'), s('channel'), s('follow_on'));
+      case 'ale_call_prepare': return this.prepare(s('service'), 'to' in req ? req.to : s('to'), s('channel'), s('follow_on'), req);
       case 'ale_call_confirm': return this.confirm(s('prepare_id'), s('confirm'));
       case 'ale_call_cancel': return this.cancel(s('prepare_id'));
       case 'ale_call_release': return this.release(s('claim'));
@@ -66,9 +65,18 @@ export class StubAle {
     }
   }
 
-  private prepare(service: string, to: string, pick = '', followOn = ''): CoreReply {
+  private prepare(service: string, to: unknown, pick: string, followOn: string, req: Record<string, unknown>): CoreReply {
     if (!service) return { ok: false, error: 'give the service the ALE call is in (service)' };
-    if (!INDIVIDUAL.test(to)) return { ok: false, error: NOT_INDIVIDUAL };
+    const kind = aleKind(to);
+    if (!kind || typeof to !== 'string') return { ok: false, error: 'Invalid ALE address or list. Use one kind, unique addresses, at most 12 words and 5 different first words.' };
+    const poll = req.lqa_poll === true || req.lqa_poll === 'Y';
+    const select = req.lqa_select === true || req.lqa_select === 'Y';
+    if (kind !== 'individual' && (followOn || 'follow_on' in req || poll || select))
+      return { ok: false, error: 'follow_on, lqa_poll and lqa_select require an individual ALE call' };
+    const amd = req.amd;
+    if ('amd' in req && (typeof amd !== 'string' || !/^[ -_]{1,90}$/.test(amd) || poll || followOn))
+      return { ok: false, error: 'AMD requires 1 to 90 Expanded-64 characters without polling or follow-on' };
+    const fields = { ...(typeof amd === 'string' ? { amd } : {}), ...(kind === 'individual' ? {} : { call: kind }) };
     if (this.h.emcon()) return { ok: false, error: 'EMCON is on: no ALE call is placed until it is off; nothing sent' };
     const send = this.h.sendChannel(service);
     if (send === null) return { ok: false, error: `refused: no table for service \`${service}\`` };
@@ -80,8 +88,8 @@ export class StubAle {
     if (!channel) return { ok: false, error: `the station controller names no send channel for ${service}: no ALE call in it; not prepared` };
     for (const d of this.dialogs.values()) if (d.conn === this.h.conn()) d.state = 'spent';
     const id = `AC-${(++this.seq).toString(16).padStart(16, '0')}`;
-    this.dialogs.set(id, { to, service, channel, followOn, conn: this.h.conn(), at: this.h.now(), state: 'prepared' });
-    return { ok: true, prepare_id: id, expires_s: 120, confirm: { kind: 'ale_call', to, service, channel, control: 'local', ...(followOn ? { follow_on: followOn } : {}) } };
+    this.dialogs.set(id, { fields, to, service, channel, followOn, conn: this.h.conn(), at: this.h.now(), state: 'prepared' });
+    return { ok: true, prepare_id: id, expires_s: 120, confirm: { kind: 'ale_call', to, service, channel, control: 'local', ...fields, ...(fields.amd ? { text: 'AMD: ' + fields.amd } : {}), ...(followOn ? { follow_on: followOn } : {}) } };
   }
 
   private confirm(id: string, y: string): CoreReply {
@@ -93,10 +101,10 @@ export class StubAle {
     if (this.h.now() - d.at < 500) return { ok: false, error: 'too soon after the prompt (under 0.5 s): gale-key would refuse it; still held' };
     d.state = 'spent';
     const claim = `C-${(this.seq * 4099).toString(16)}`;
-    this.sent.push({ cmd: 'claim', owner: 'core', service: d.service, kind: 'operator', to: d.to, channel: d.channel, ...(d.followOn ? { follow_on: d.followOn } : {}) });
+    this.sent.push({ cmd: 'claim', owner: 'core', service: d.service, kind: 'operator', to: d.to, channel: d.channel, ...(d.fields.call ? { confirmed: true } : {}), ...d.fields, ...(d.followOn ? { follow_on: d.followOn } : {}) });
     this.calls.unshift({ claim, to: d.to, service: d.service, channel: d.channel, placed: this.h.now(), state: 'calling', why: '', since: 0, at: 0 });
     this.calls.splice(8);
-    return { ok: true, kind: 'ale_call', claim, to: d.to, service: d.service, channel: d.channel, granted: true };
+    return { ok: true, kind: 'ale_call', claim, to: d.to, service: d.service, channel: d.channel, granted: true, ...(d.fields.call ? { call: d.fields.call } : {}) };
   }
 
   private cancel(id: string): CoreReply {
@@ -112,7 +120,8 @@ export class StubAle {
     const now = this.h.now();
     for (const c of this.calls) {
       if (c.state !== 'calling' || now - c.placed < this.linkMs) continue;
-      if (this.answer === 'linked') Object.assign(c, { state: 'linked', since: now });
+      if (aleKind(c.to) === 'allcall') Object.assign(c, { state: 'ended', why: 'AllCall sent', at: now });
+      else if (this.answer === 'linked') Object.assign(c, { state: 'linked', since: now });
       else Object.assign(c, { state: 'failed', why: this.answer, at: now });
     }
   }

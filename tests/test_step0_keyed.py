@@ -4,7 +4,7 @@ the engineering kiosk's bench and PTT line steps, tools/bench_steps.py.
   python3 -I tests/test_step0_keyed.py
 
 No station, no socket, no radio and no sound device: the station is a fake (FakeIO) with a fake core, gale-key and
-key room, a fake clock, and audio made here, synthetic, in a scratch directory under the checkout's .t/.
+a fake clock, and audio made here, synthetic, in a scratch directory under the checkout's .t/.
 """
 import json
 import os
@@ -183,8 +183,6 @@ class FakeIO:
         self.dummy_ok = True
         self.gk = dict(GOOD_GK)
         self.gk_after_unkey = dict(GOOD_GK)
-        self.room = {"ok": True, "now": T0, "controllers": [{"name": "gale-key", "per_hour": 120, "used": 10,
-                                                               "times": None}]}
         self.keyed_at = None
         self.bench_prepare = {"ok": True, "prepare_id": "SP-1",
                               "confirm": {"kind": "bench", "service": "amateur", "channel": "CH1", "tone_hz": 1000,
@@ -204,9 +202,6 @@ class FakeIO:
     def unkey(self):
         self.unkeys += 1
         return {"ok": True}
-
-    def key_room(self, service):
-        return self.room
 
     def now(self):
         return self.t
@@ -309,14 +304,14 @@ class StationFiles(unittest.TestCase):
 # ---- preconditions ---------------------------------------------------------------------------
 
 class Preconditions(unittest.TestCase):
-    def run_pre(self, io, need=1):
+    def run_pre(self, io):
         out = Out()
-        s0.preconditions(io, facts()(), need, out)
+        s0.preconditions(io, facts()(), out)
         return out
 
     def test_all_hold(self):
         out = self.run_pre(FakeIO())
-        self.assertEqual(sum(ln.startswith("PASS pre ") for ln in out), 6)
+        self.assertEqual(sum(ln.startswith("PASS pre ") for ln in out), 5)
 
     def test_dummy_load_not_confirmed(self):
         io = FakeIO()
@@ -335,15 +330,6 @@ class Preconditions(unittest.TestCase):
         io = FakeIO()
         io.gk = dict(GOOD_GK, interlock={"dummy_load": {"ok": False, "why": "cleared"}})
         with self.assertRaisesRegex(s0.Refused, "interlock"):
-            self.run_pre(io)
-
-    def test_key_room(self):
-        io = FakeIO()
-        io.room["controllers"][0]["used"] = 119
-        with self.assertRaisesRegex(s0.Refused, "key room: 1 of 120"):
-            self.run_pre(io, need=5)
-        io.room = {"ok": False, "why": "no answer"}
-        with self.assertRaisesRegex(s0.Refused, "cannot be read"):
             self.run_pre(io)
 
 

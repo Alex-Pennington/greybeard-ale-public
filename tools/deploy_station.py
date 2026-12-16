@@ -1964,6 +1964,12 @@ def publish_builds(m, checkouts, builds):
         src = os.path.join(builds[name].path, rel)
         dst = os.path.join(checkouts[name].path, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
+        # unit_check uses mtime to detect stale processes. Rebuilding in a
+        # fresh checkout alone must not interrupt the scanner or its engine.
+        if (rel in ("build/ale-scan", "build/ale-engine") and os.path.isfile(dst)
+                and not os.path.islink(dst) and os.stat(src).st_mode == os.stat(dst).st_mode
+                and (digest := sha256_file(src)) and digest == sha256_file(dst)):
+            continue
         if os.path.isdir(src) and os.path.lexists(dst):
             old = os.path.join(os.path.dirname(builds[name].path), "old", rel)
             os.makedirs(os.path.dirname(old), exist_ok=True)

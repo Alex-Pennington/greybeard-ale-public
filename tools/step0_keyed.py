@@ -7,10 +7,9 @@ tools/ptt_timing.py and tools/drive_level.py. Not run by itself.
 
 bench_steps runs on the station, from its checkout, as the station user. Everything it reads is the
 station's own: the radio table and the service table under /etc/greybeard-ale, the core's local API
-(127.0.0.1:4100), gale-key's status socket and the key room (tools/key_room.py's station read, run
-here). Nothing here keys. The bench key is made only through the core's step_prepare and
+(127.0.0.1:4100), gale-key's status socket. Nothing here keys. The bench key is made only through the core's step_prepare and
 step_confirm, which hand it to the station controller and gale-key, and every gate they keep (the
-dummy-load interlock, EMCON, the hourly caps, the service's table) applies to it.
+dummy-load interlock, EMCON, the service's table) applies to it.
 
 The preconditions (preconditions(), exit 2 before anything keys):
   service      exactly one station service table opts in and transmits
@@ -21,8 +20,6 @@ The preconditions (preconditions(), exit 2 before anything keys):
   dummy load   the core's steps: dummy_load.ok
   gale-key     status ok, "keyed": false, PTT port held, lines low, EMCON off
                (ldg_tune_walk.gale_key_healthy), and its interlock.dummy_load.ok
-  key room     tools/key_room.py's read of this station's controller: room this hour for the keys
-               the script makes
 
 Exit codes, shared: 0 pass; 1 failed (the key ran; the measurement did not pass); 2 refused before
 anything keyed; 3 driver error (a socket, a file, a tool); 5 PTT off not confirmed.
@@ -44,7 +41,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import services  # noqa: E402
-import key_room  # noqa: E402
 import ldg_tune_walk as walk  # noqa: E402
 
 EXIT_OK, EXIT_FAIL, EXIT_REFUSED, EXIT_DRIVER, EXIT_PTT = 0, 1, 2, 3, 5
@@ -177,15 +173,6 @@ class StationIO:
     def unkey(self):
         return self.gk.unkey()
 
-    def key_room(self, service):
-        """key_room.py's station read (READ_PY), run here: its JSON answer."""
-        try:
-            p = self.run(["python3", "-I", "-"], input=key_room.read_script(service), capture_output=True,
-                         text=True, timeout=60)
-            return json.loads((p.stdout or "").strip().splitlines()[-1])
-        except (subprocess.TimeoutExpired, ValueError, IndexError, OSError):
-            return {"ok": False, "why": "no answer"}
-
     @staticmethod
     def now():
         return time.time()
@@ -197,7 +184,7 @@ class StationIO:
 
 # ---- preconditions ------------------------------------------------------------------------------
 
-def preconditions(io, facts, need, out=print):
+def preconditions(io, facts, out=print):
     """Every precondition, in order; one PASS line each. Raises Refused at the first that fails."""
     out(f"PASS pre service: {facts['service']}, transmits on this station")
     out("PASS pre transmitter: keyed by gale-key")
@@ -219,20 +206,6 @@ def preconditions(io, facts, need, out=print):
     if not (isinstance(il, dict) and il.get("ok") is True):
         raise Refused("gale-key's dummy-load interlock does not hold")
     out(f"PASS pre gale-key: {detail}; its dummy-load interlock holds")
-    rep = io.key_room(facts["service"])
-    if not isinstance(rep, dict) or rep.get("ok") is not True:
-        raise Refused(f"the key room cannot be read: {(rep or {}).get('why') or 'no answer'}")
-    host = socket.gethostname().split(".")[0]
-    j = key_room.judge(host, rep, need)
-    if j["never"]:
-        raise Refused(j["never"])
-    if j["per_hour"] is None:  # key-per-hour = off on the station: no hourly key cap (the dev stations)
-        out(f"PASS pre key room: no hourly key cap ({j['name']}), this needs {need}")
-        return
-    if not key_room.has_room(j, need):
-        raise Refused(f"the key room: {max(0, j['room'])} of {j['per_hour']} this hour ({j['name']}), "
-                      f"and this needs {need}")
-    out(f"PASS pre key room: {j['room']} of {j['per_hour']} this hour ({j['name']}), this needs {need}")
 
 
 # ---- the abort path ---------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 // The RESENDS gates (W2), on a real Confirmer and the stub's pooled resend queue: s and A are
 // traffic (the pinned gale-tx WAV route or loopback, never in training, the route asked again
 // after the y), refused NOW under EMCON, and reach the core only after the yes. A names exactly
-// the rows it sends and this hour's room, and sends each of them by its request id. d asks and
+// the rows it sends, and sends each of them by its request id. d asks and
 // is not traffic.
 import { t as expectedSheetText } from '../../sheet';
 import { withYes } from '../../core/yes';
@@ -11,7 +11,7 @@ import { STUB_ROUTE, StubCore, StubTransport } from '../../core/stub';
 import { Confirmer, type ConfirmSpec } from '../../confirm/controller';
 import { t } from '../../sheet';
 import { trainingRefused, wavQueued } from '../../confirm/gate';
-import { askDrop, askResend as askResendOf, askResendAll as askResendAllOf, emconNow, resetsText, sendsFor, type Ask, type ResendRow, type ServiceOf, type When } from './acts';
+import { askDrop, askResend as askResendOf, askResendAll as askResendAllOf, emconNow, sendsFor, type Ask, type ResendRow, type ServiceOf, type When } from './acts';
 import { t as sheetT } from '../../sheet';
 
 function rig() {
@@ -86,7 +86,7 @@ describe.each(SENDS)('RESENDS traffic gate: %s', (_name, run) => {
 
   // gale-key (Alex's ruling, 2026-11-26): a NOW resend writes before the question and keys nothing;
   // only key_confirm, which keys, goes after the keyboard y.
-  it('says audio is queued and the radio is not keyed, names the room; it writes first, and keys only after the yes', async () => {
+  it('says audio is queued and the radio is not keyed; it writes first, and keys only after the yes', async () => {
     const r = rig();
     await run(r, NOW);
     await r.asked();
@@ -94,7 +94,6 @@ describe.each(SENDS)('RESENDS traffic gate: %s', (_name, run) => {
     expect(q.spec.gate).toBe('traffic');
     expect(q.modem).toBe(STUB_ROUTE);
     expect(q.lines[0]).toBe(wavQueued());
-    expect(q.lines.join('\n')).toMatch(/Room this hour: 12 of 12/);
     expect(r.calls('parts_queue_send').length).toBeGreaterThan(0);
     expect(r.calls('key_confirm')).toHaveLength(0);
     await r.c.yes(q);
@@ -229,13 +228,21 @@ describe('RESENDS: a resend carries its service (the core\'s docs/api.md, "Servi
   });
 });
 
-describe('RESENDS A: exactly the rows it names, and the cap room', () => {
-  it('names the waiting requests, not the flagged one, the pooled send count and the room', async () => {
+describe('RESENDS A: exactly the rows it names', () => {
+  it('sends all thirteen distinct parts in the same hour', async () => {
+    const r = rig();
+    const first = r.core.partAsks.find((a) => a.state === 'waiting')!;
+    r.core.partAsks = Array.from({ length: 13 }, (_, i) => ({ ...first, part: i + 1 }));
+    askResendAll(r.ask, r.api, NOW, noop);
+    await r.asked();
+    expect(r.core.partAsks.filter((a) => a.state === 'sent')).toHaveLength(13);
+  });
+
+  it('names the waiting requests and pooled sends and leaves flagged requests out', async () => {
     const r = rig();
     askResendAll(r.ask, r.api, NOW, noop);
     await r.asked();
     expect(r.c.open!.lines).toContain(t('resends-acts.all-head-all', { sends: 2, named: bothRequests() }));
-    expect(r.c.open!.lines).toContain(t('resends-acts.all-room', { room: t('resends-acts.room', { room: 12, per: 12 }) }));
     expect(r.c.open!.lines).toContain(t('resends-acts.all-left', { list: flaggedRequest('AAM494-8') }));
     expect(r.c.open!.spec.question).toBe(sheetT('resends-acts.all-question'));
   });
@@ -319,43 +326,6 @@ describe('RESENDS A: exactly the rows it names, and the cap room', () => {
     expect(r.core.partAsks.find((a) => a.request === 'AAM494-8')!.state).toBe('flagged');
   });
 
-  it('W3 minor: with no flagged list, s counts only the parts still to go: a part already sent or held is not counted', async () => {
-    for (const done of ['sent', 'held'] as const) {
-      const r = rig();
-      const handle = r.core.handle.bind(r.core);
-      r.core.handle = (req) => {
-        const out = handle(req);
-        if (req.cmd === 'parts_queue') delete out.flagged;
-        return out;
-      };
-      // Part 3 of AAM492-41 went already (outside this hour); part 2 waits. Room for 1 this hour.
-      const p3 = r.core.partAsks.find((a) => a.request === 'AAM492-41' && a.part === 3)!;
-      Object.assign(p3, { state: done, sentId: 'AAM491-77', at: p3.asked - 7200 });
-      r.core.partsPerHour = 2;
-      r.core.partAsks.find((a) => a.request === 'AAM495-30')!.at = r.core.partAsks[0].asked + 2000;
-      askResend(r.ask, r.api, await r.row('AAM492-41'), NOW, noop);
-      await r.asked();
-      const text = r.c.open!.lines.join('\n');
-      expect(r.c.open!.lines, done).toContain(t('resends-acts.send-cap', { cap: t('resends-acts.room', { room: 1, per: 2 }), when: t('resends-acts.when-now') }));
-      expect(text, done).not.toMatch(/waits?:/);
-      expect(r.calls('parts_list'), done).toHaveLength(1);
-    }
-  });
-  it('W3 N5: s takes the reset time from the core\'s status cap (parts_resend), and says nothing goes by itself', async () => {
-    const r = rig();
-    r.core.partsPerHour = 1;
-    const at = r.core.partAsks.find((a) => a.request === 'AAM495-30')!;
-    at.at = r.core.partAsks[0].asked + 2000;
-    const st = await r.api.status();
-    expect(resetsText((st.cap as { resets_at: number }).resets_at)).toBe(resetsText(at.at + 3600));
-    askResend(r.ask, r.api, await r.row('AAM492-41'), NOW, noop);
-    await r.asked();
-    // No room: nothing is written to key, so nothing is asked; the line says what waits.
-    expect(r.c.open).toBeNull();
-    // The time is the core's own, from the send's reply (room_at), now that the send comes first.
-    expect(r.notes.at(-1)).toMatch(/2 wait: press s or A again after \d\d:\d\dZ/);
-    expect(r.notes.at(-1)).not.toMatch(/until|by itself/);
-  });
   it('a request that comes in after the question is not sent by it', async () => {
     const r = rig();
     askResendAll(r.ask, r.api, NOW, noop);
@@ -365,27 +335,6 @@ describe('RESENDS A: exactly the rows it names, and the cap room', () => {
     expect(r.calls('parts_queue_send').map((x) => x.request)).toEqual(['AAM492-41']);
     expect(r.calls('parts_queue_send').every((x) => x.request !== undefined)).toBe(true);
     expect(r.core.partAsks.find((a) => a.request === 'AAM495-31')!.state).toBe('waiting');
-  });
-
-  it('with room for 1 this hour, it says 1 goes now and the rest wait for the cap', async () => {
-    const r = rig();
-    r.core.partsPerHour = 2; // AAM495-30's send an hour ago aged out; give it one inside the hour
-    r.core.partAsks.find((a) => a.request === 'AAM495-30')!.at = r.core.partAsks[0].asked + 2000;
-    const q = await r.queue();
-    expect(q.room).toBe(1);
-    askResendAll(r.ask, r.api, NOW, noop);
-    await r.asked();
-    // W3 review N5: what waits doesn't go by itself; the operator presses again after the reset.
-    const at = resetsText(r.core.partAsks.find((a) => a.request === 'AAM495-30')!.at + 3600);
-    const wait = t('resends-acts.wait', { n: 1, verb: t('resends-acts.waits'), at });
-    expect(r.c.open!.lines).toContain(t('resends-acts.all-head-some', { room: 1, wait, named: bothRequests() }));
-    expect(r.c.open!.lines).toContain(t('resends-acts.all-room', { room: t('resends-acts.room', { room: 1, per: 2 }) }));
-    const done = t('resends-acts.all-done', { sent: 1, held: '' });
-    const wrote = r.c.open!.lines.find((l) => l.startsWith(done))!;
-    const replyAt = wrote.match(/\b\d{2}:\d{2}Z\b/)?.[0];
-    expect(replyAt).toBeDefined();
-    expect(wrote).toBe([done, t('resends-acts.all-answered', { n: 1 }), t('resends-acts.wait', { n: 1, verb: t('resends-acts.waits'), at: replyAt ?? '' })].join('; '));
-    expect(wrote).not.toMatch(/until|by itself/);
   });
 
   it('nothing waiting: nothing is asked', async () => {
@@ -439,51 +388,6 @@ describe('RESENDS d', () => {
 });
 
 describe('W2 review leftovers (N2, N3, N6, N7)', () => {
-  const capFull = (r: ReturnType<typeof rig>) => {
-    // A cap of 1 this hour, used by AAM495-30's send inside the hour: room 0.
-    r.core.partsPerHour = 1;
-    r.core.partAsks.find((a) => a.request === 'AAM495-30')!.at = r.core.partAsks[0].asked + 2000;
-  };
-  it('N2: with no room this hour, s says nothing goes now and it will wait for the cap', async () => {
-    const r = rig();
-    capFull(r);
-    expect((await r.queue()).room).toBe(0);
-    askResend(r.ask, r.api, await r.row('AAM492-41'), NOW, noop);
-    await r.asked();
-    // No room: nothing is written to key, so nothing is asked; the line says what waits.
-    expect(r.c.open).toBeNull();
-    const at = r.notes.at(-1)?.match(/\b\d{2}:\d{2}Z\b/)?.[0];
-    expect(at).toBeDefined();
-    expect(r.notes.at(-1)).toBe([
-      t('resends-acts.result', { what: t('resends-acts.what-request', { request: 'AAM492-41' }), sends: 0, stations: 0 }),
-      t('resends-acts.wait', { n: 2, verb: t('resends-acts.wait-pl'), at: at ?? '' }),
-    ].join('; '));
-  });
-  it('N2: with no room this hour, A\'s headline says nothing goes now and all wait', async () => {
-    const r = rig();
-    capFull(r);
-    askResendAll(r.ask, r.api, NOW, noop);
-    await r.asked();
-    // No room: nothing is written to key, so nothing is asked; the line says what waits.
-    expect(r.c.open).toBeNull();
-    expect(r.notes.at(-1)).toMatch(/resend all: 0 send\(s\).*wait: press s or A again after \d\d:\d\dZ/);
-    expect(r.notes.at(-1)).not.toMatch(/are sent/);
-  });
-  it('N2: s with room for 1 of its 2 parts says 1 goes now and 1 waits', async () => {
-    const r = rig();
-    r.core.partsPerHour = 2;
-    r.core.partAsks.find((a) => a.request === 'AAM495-30')!.at = r.core.partAsks[0].asked + 2000;
-    askResend(r.ask, r.api, await r.row('AAM492-41'), NOW, noop);
-    await r.asked();
-    const at = resetsText(r.core.partAsks.find((a) => a.request === 'AAM495-30')!.at + 3600);
-    expect(r.c.open!.lines).toContain(t('resends-acts.send-cap', {
-      cap: t('resends-acts.cap-some', {
-        base: t('resends-acts.room', { room: 1, per: 2 }), room: 1,
-        wait: t('resends-acts.wait', { n: 1, verb: t('resends-acts.waits'), at }),
-      }),
-      when: t('resends-acts.when-now'),
-    }));
-  });
   it('N3: s reads the queue in its own check: a row answered since the screen read it is refused, not asked', async () => {
     const r = rig();
     const stale = await r.row('AAM493-12');

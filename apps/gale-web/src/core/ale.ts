@@ -5,9 +5,9 @@
 //
 // A call is an operator transmission: one question, the keyboard y, then the core's claim with `to`;
 // the controller keys each frame through gale-key under control local, never under the standing
-// grant `ale` (which covers only the answer to a call to this station). Only an individual address
-// is called: a collective is a group call, and group calls, AllCall and AnyCall are not placed.
+// grant `ale` (which covers only the answer to a call to this station). Collective calls use the same confirmation.
 
+import { aleKind } from './ale-address';
 import type { CoreReply } from './types';
 import { coreText } from './scanner';
 import { fmt, t as say } from '../sheet';
@@ -37,6 +37,7 @@ export interface Callable {
   kind: string;
   call: string;
   ale: string;
+  members?: string;
 }
 
 /**
@@ -45,9 +46,14 @@ export interface Callable {
  * why it cannot be called.
  */
 export function aleAddress(e: Callable): { to: string } | { why: string } {
+  if (e.kind === 'collective' && e.members) {
+    const to = e.members.replace(/;/g, ',');
+    if (aleKind(to) === 'group') return { to };
+  }
   if (e.kind === 'collective') return { why: say('ale.collective', { name: e.name, note: noGroupCalls() }) };
   if (e.ale) {
-    if (/[@?]/.test(e.ale)) return { why: say('ale.group-address', { ale: e.ale, note: noGroupCalls() }) };
+    if (aleKind(e.ale)) return { to: e.ale };
+    if (/[@?,]/.test(e.ale)) return { why: say('ale.group-address', { ale: e.ale, note: noGroupCalls() }) };
     return INDIVIDUAL.test(e.ale) ? { to: e.ale } : { why: say('ale.not-individual', { ale: e.ale, rule: individualRule() }) };
   }
   if (INDIVIDUAL.test(e.call)) return { to: e.call };
@@ -58,6 +64,7 @@ export function aleAddress(e: Callable): { to: string } | { why: string } {
 export function aleLines(p: CoreReply): string[] {
   const c = obj(p.confirm) ?? {};
   const lines = [say('ale.confirm-line', { channel: t(c.channel) || say('ale.unknown'), service: t(c.service) || say('ale.unknown'), control: t(c.control) || say('ale.local') })];
+  if (c.call === 'group' || c.call === 'allcall' || c.call === 'anycall') lines.push(say('ale.' + c.call));
   if (isFollowOnRole(c.follow_on)) lines.push(followOnWords(c.follow_on));
   if (c.lqa_poll === true) lines.push(say('ale.confirm-poll'));
   if (c.lqa_select === true) lines.push(say(c.lqa_ranked === true ? 'ale.confirm-ranked' : 'ale.confirm-lqa-default'));

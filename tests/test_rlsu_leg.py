@@ -490,7 +490,8 @@ class StationSwitch(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.home, True)
         b = os.path.join(self.home, "bin")
         os.makedirs(b)
-        for n, t in (("sudo", FAKE_SUDO), ("pgrep", FAKE_PGREP)):
+        systemctl = FAKE_SUDO.replace("exit 0", 'cat "$HOME/unit"')
+        for n, t in (("sudo", FAKE_SUDO), ("pgrep", FAKE_PGREP), ("systemctl", systemctl)):
             with open(os.path.join(b, n), "w") as f:
                 f.write(t)
             os.chmod(os.path.join(b, n), 0o755)
@@ -501,6 +502,11 @@ class StationSwitch(unittest.TestCase):
         with open(self.conf, "wb") as f:
             f.write(self.original)
         self.running([])
+        self.unit("inactive")
+
+    def unit(self, state, start=1):
+        with open(os.path.join(self.home, "unit"), "w") as f:
+            f.write(f"ActiveState={state}\nActiveEnterTimestampMonotonic={start}\n")
 
     def running(self, pats):
         with open(os.path.join(self.home, "running"), "w") as f:
@@ -512,6 +518,11 @@ class StationSwitch(unittest.TestCase):
         args["wait_s"] = 2
         script = input.replace(input.split('b64decode("', 1)[1].split('"', 1)[0],
                                __import__("base64").b64encode(json.dumps(args).encode()).decode())
+        if hasattr(self, "scan_state"):
+            script = """from unittest.mock import patch
+mock = patch("socket.socket").start().return_value.__enter__.return_value
+mock.makefile.return_value.readline.return_value = %r
+""" % json.dumps({"ok": True, "receivers": [{"reachable": True, "scanner": {"state": self.scan_state}}]}) + script
         return subprocess.run([sys.executable, "-I", "-"], input=script, capture_output=True, text=True, env=env, timeout=30)
 
     def scan_dir(self):
@@ -529,16 +540,43 @@ class StationSwitch(unittest.TestCase):
         self.assertTrue(self.switch_on()["ok"])
         with open(os.path.join(self.home, "sudo.calls")) as f:
             calls = [ln.strip() for ln in f]
-        self.assertEqual(calls, ["-n systemctl reset-failed gale-rx", "-n systemctl restart gale-rx"])
+        self.assertIn("--user restart ale-scan.service", calls)
+        self.assertEqual(calls[-2:], ["-n systemctl reset-failed gale-rx", "-n systemctl restart gale-rx"])
         with open(os.path.join(d, "wwv-defer-once")) as f:
-            self.assertEqual(f.read(), "30\n")
+            self.assertEqual(f.read(), "30 leg\n")
+
+    def test_scanning_defers_without_restarting_the_scanner(self):
+        self.unit("active")
+        self.scan_state = "scan"
+        d = self.scan_dir()
+        self.assertTrue(self.switch_on()["ok"])
+        with open(os.path.join(self.home, "sudo.calls")) as f:
+            calls = f.read()
+        self.assertNotIn("restart ale-scan.service", calls)
+        self.assertIn("restart gale-rx", calls)
+        self.assertTrue(os.path.isfile(os.path.join(d, "wwv-defer-leg")))
+        self.assertFalse(os.path.exists(os.path.join(d, "wwv-defer-once")))
+
+    def test_changed_launcher_restarts_even_while_scanning(self):
+        self.unit("active")
+        self.scan_state = "scan"
+        self.scan_dir()
+        scripts = os.path.join(self.home, "greybeard-ale", "scripts")
+        os.makedirs(scripts)
+        open(os.path.join(scripts, "ale_scan_gangleri.sh"), "w").close()
+        self.assertTrue(self.switch_on()["ok"])
+        with open(os.path.join(self.home, "sudo.calls")) as f:
+            self.assertIn("--user restart ale-scan.service", f.read())
 
     def test_a_wwv_off_hold_is_left_alone_and_no_skip_is_written(self):
+        self.unit("active")
+        self.scan_state = "scan"
         d = self.scan_dir()
         with open(os.path.join(d, "wwv-off"), "w") as f:
             f.write("hold\n")
         self.assertTrue(self.switch_on()["ok"])
         self.assertFalse(os.path.exists(os.path.join(d, "wwv-defer-once")))
+        self.assertFalse(os.path.exists(os.path.join(d, "wwv-defer-leg")))
         with open(os.path.join(d, "wwv-off")) as f:
             self.assertEqual(f.read(), "hold\n")
 
@@ -700,7 +738,22 @@ class Walk(unittest.TestCase):
             self.asked.append(req.get("mode") or req["cmd"])
             if req["cmd"] == "standing_off":
                 return {"ok": True, "on": False}
-            return {"ok": True, "steps": {"ale_answer": {"ok": not self.off_ok, "applies": True}}}
+            row = {"ok": not self.off_ok, "applies": True, "granted": [] if self.off_ok else ["svc"]}
+            return {"ok": True, "steps": {"ale_answer": row}}
+
+    def test_off_waits_for_last_service_even_when_row_is_not_ok(self):
+        io = mock.Mock()
+        io.api.side_effect = [{"ok": True, "on": False},
+                              {"ok": True, "steps": {"ale_answer": {"ok": False, "applies": True, "granted": ["svc"]}}},
+                              {"ok": True, "steps": {"ale_answer": {"ok": False, "applies": True, "granted": []}}}]
+        self.assertEqual(rl.ale_off_verify(io), (True, "ALE answers OFF"))
+        self.assertEqual(io.api.call_count, 3)
+
+    def test_missing_grant_list_does_not_confirm_off(self):
+        io = mock.Mock()
+        io.api.side_effect = [{"ok": True, "on": False},
+                              {"ok": True, "steps": {"ale_answer": {"ok": False, "applies": True}}}]
+        self.assertFalse(rl.ale_off_verify(io)[0])
 
     def setUp(self):
         import ale_leg

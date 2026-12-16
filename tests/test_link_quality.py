@@ -5,6 +5,7 @@ probe is replaced, and the station side runs here against scratch files.
 
   python3 -I tests/test_link_quality.py
 """
+import hashlib
 import json
 import os
 import subprocess
@@ -50,7 +51,7 @@ class Judge(unittest.TestCase):
     def test_the_12_10_miss_is_link_quality_with_its_evidence_line(self):
         got = watch(Probe(window=REJECTED)).judge("T3 leg 1: the receipt did not arrive")
         self.assertTrue(got.startswith("LINK QUALITY (to test on air, #190): har to gangleri: T3 leg 1: the receipt did not "
-                                       "arrive: har keyed (gale-key's key count rose 5 to 6); gangleri: its 110A decoder "
+                                       "arrive: har keyed (gale-key's last key timestamp rose 5 to 6); gangleri: its 110A decoder "
                                        "logged burst 306 (600 bps) synced and delivered no bytes: burst 306 block 0 below the "
                                        "quality gate"), got)
         self.assertTrue(lq.is_line(got))
@@ -191,8 +192,9 @@ class StationSide(unittest.TestCase):
             win = self.run_py(home, "window", "1797031690", "1797031880")
 
         def mark(last):
-            status = {"ok": True, "key_cap": {"used": 14}, "last": last}
+            status = {"ok": True, "last": last}
             script = lq.STATION_PY.replace("st = ctl_status()", f"st = {status!r}")
+            script = script.replace('ctl_status("/run/gale-key/key.sock")', '{"last_key_ns": 14}')
             return json.loads(subprocess.check_output([sys.executable, "-I", "-", "mark"], input=script, text=True))
 
         def miss(before, after):
@@ -208,6 +210,66 @@ class StationSide(unittest.TestCase):
         self.assertIsNone(miss(mark([dict(send, result="unknown")]), end))
         for other in (dict(send, result="refused"), dict(send, result="unknown"), dict(send, sha256="a" * 64)):
             self.assertIsNone(miss(start, mark([other])))
+
+    def test_appd_byte_diff(self):
+        sent = b"PAYLOAD STEP D6U 1 TABC123"
+        expected = hashlib.sha256(sent).hexdigest()[:12]
+        got = bytearray(sent)
+        for i, mask in ((0, 0x03), (1, 0xc0), (25, 0x05)):
+            got[i] ^= mask
+        digest = hashlib.sha256(got).hexdigest()[:16]
+        error = (f"har: its core holds the D6U decode of the bytes sent, DEC-{expected}: "
+                 'not within 180000 ms; last seen {"row":"none"}')
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as tmp:
+            root = Path(tmp)
+            log = root / ".local/share/greybeard-ale/private/rx-sched/gale-rx.log"
+            log.parent.mkdir(parents=True)
+            rec = dict(event="live-burst", t="1970-01-01T00:01:40Z", waveform="110D", mode="D6U",
+                       burst=5, bytes=26, eom=True, delivered=1, sha256=digest, carrier_sample_utc=98)
+            meta = dict(event="appd-meta", t=rec["t"], mode="D6U", carrier_sample_utc=98, floor_dbfs=-42)
+            for extra in ({"snr_db": 12.5, "evm_db": -8}, {}, {"sha256": expected + "0000"}):
+                log.write_text("\n".join(map(json.dumps, [dict(rec, **extra), meta,
+                                                         dict(meta, carrier_sample_utc=97, snr_db=99)])))
+                w = watch(Probe(window=self.run_py(tmp, "window", "90", "110")))
+                io = mock.Mock()
+                body = "".join(chr(x) if 32 <= x < 127 else f"\\x{x:02x}" for x in got)
+                io.api.return_value = {"ok": True, "messages": [{"body": body}]}
+                step = dict(name="D6U", mode="D6U", ok=False, error=error, tag="ABC123")
+                lines = []
+                path = root / "diff.json"
+                rc = pl.report(dict(ok=False, steps=[step]), 1, "log", "har", "gangleri", lines.append,
+                               w, io, path)
+                self.assertEqual(rc, 1)
+                if "sha256" in extra:
+                    io.api.assert_not_called()
+                    self.assertFalse(path.exists())
+                    self.assertNotIn("diff", lines[0])
+                    continue
+                io.api.assert_called_once_with({"cmd": "get", "id": "DEC-" + digest[:12]})
+                diff = json.loads(path.read_text())
+                path.unlink()
+                self.assertEqual((diff["sent_bytes"], diff["decoded_bytes"]), (26, 26))
+                self.assertEqual(diff["xor"], {"0": "03", "1": "c0", "25": "05"})
+                self.assertEqual(diff["bits_msb0"], [6, 7, 8, 9, 205, 207])
+                self.assertEqual(diff["bit_count"], 6)
+                self.assertEqual(diff["run_lengths"], [4, 1, 1])
+                self.assertEqual(diff["burst_meta"], {"floor_dbfs": -42})
+                self.assertEqual(diff["snr_db"], extra.get("snr_db", "SNR not recorded"))
+                if extra:
+                    self.assertEqual(diff["evm_db"], -8)
+                self.assertIn(json.dumps(diff), lines[0])
+                self.assertNotIn("PAYLOAD STEP", lines[0])
+                self.assertNotIn(body, lines[0])
+            io.api.return_value = {"ok": False}
+            missing = pl.mismatch_evidence(step, 1, rec, io)
+            self.assertIn("unavailable", missing)
+            self.assertNotIn("xor", missing)
+            io.reset_mock()
+            passed = dict(ok=True, steps=[dict(name="D6U", mode="D6U", ok=True)])
+            self.assertEqual(pl.report(passed, 0, "log", "har", "gangleri", lines.append, w, io, path), 0)
+            self.assertEqual(lines[-1], "PASS D6U")
+            io.api.assert_not_called()
+            self.assertFalse(path.exists())
 
     def test_payload_timeout_requires_a_key_and_a_logged_miss(self):
         with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as home:
@@ -239,7 +301,7 @@ class StationSide(unittest.TestCase):
             after = dict(before, burst=357, mode="C4800VS", wall=120, modem_verdict="decode-failed")
             self.assertEqual(report("C4800US", [before, after]), (0,
                 lq.PREFIX + "gangleri to har: C4800US: the far station's core never held the decode: "
-                "gangleri keyed (gale-key's key count rose 21 to 22); har: its 110B-AppC decoder logged "
+                "gangleri keyed (gale-key's last key timestamp rose 21 to 22); har: its 110B-AppC decoder logged "
                 "no burst in the send window between burst 356 (C3200VL) and burst 357 (C4800VS)"))
             for events, keys in (([], (21, 22)), ([before], (21, 22)), ([after], (21, 22)),
                                  ([before, after], (21, 21)),
@@ -252,7 +314,7 @@ class StationSide(unittest.TestCase):
             burst = {"event": "burst", "wall": 100, "waveform": "110D", "rate": 3200, "burst": 100,
                      "mode": "D6U", "bytes": 192, "modem_verdict": "no-eom"}
             prefix = (lq.PREFIX + "gangleri to har: {mode}: the far station's core never held the decode: "
-                      "gangleri keyed (gale-key's key count rose 21 to 22); har: its 110D decoder logged burst ")
+                      "gangleri keyed (gale-key's last key timestamp rose 21 to 22); har: its 110D decoder logged burst ")
             self.assertEqual(report("D6U", [burst]), (0, prefix.format(mode="D6U") +
                              "100 (3200 bps) synced, decoded 192 bytes, no EOM: not verified"))
             eom = dict(burst, burst=25, mode="D8M", rate=6400, bytes=26, eom=True,
@@ -278,6 +340,7 @@ class StationSide(unittest.TestCase):
             self.assertIn("decoded 26 bytes with EOM, payload mismatch", detail)
             self.assertIn("DEC-136b3631dee0", detail)
             self.assertIn("SIS delivered 1", detail)
+            self.assertNotIn("byte diff", detail)  # no core reader in this legacy report
             self.assertNotIn('"row":"none"', detail)
             rc, detail = report("D8U", [], [dict(decoded, ok=False, delivered=0)])
             self.assertEqual(rc, 1, detail)
@@ -392,7 +455,7 @@ class StationSide(unittest.TestCase):
                 key = ("C4800US", "A>B")
                 self.assertEqual([k for k in updated if updated[k] != original[k]], [key])
                 self.assertEqual(updated[key]["result"], "LINK QUALITY")
-                self.assertIn("key count rose 5 to 6", lines[-2])
+                self.assertIn("last key timestamp rose 5 to 6", lines[-2])
                 self.assertIn(updated[key]["cause"], table.with_suffix(".md").read_text())
                 refused = {"key_used": 6, "payloads": {"0e5a14222c3d": "refused"}}
                 self.assertIsNone(pl.air_miss(result, watch(Probe(window=win, ale=[{"key_used": 5}, {}, refused]))))

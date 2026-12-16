@@ -39,8 +39,7 @@ at 600S, `link_idle_ms` 5000 and `ale_release_ms` 0 [3, "Timers on this path"].
 
 Three things differ from exit test 2 [1, 3]:
 
-- The U_PDU is 300 bytes, not 2048. This keeps every key under the 30 s maximum key time,
-  and the run short.
+- The U_PDU is 300 bytes to keep the run short.
 - ale-link runs with `--no-lqa` [4]. A frame then does not carry the channel the station
   measured, so a station's answers are the same whatever the path did to the audio it
   heard. Without it the replays could not match the keyed bursts.
@@ -86,7 +85,6 @@ The table is from the run rendered on 2026-11-25. A new render gives the same le
 offsets. Its keys are the files to key, and `s5066_6a.py keys` prints them. `manifest.json`
 in the run folder holds each key's SHA-256. gale-key's own limits are met:
 
-- Each key is under the 30 s maximum key time less gale-key's 1 s margin [2, §5].
 - The peaks are under its -6 dBFS cap [2, §5].
 - The longest key is under the radio's 1 min time-out timer (menu 084) [2, §5, §7 step 4].
 

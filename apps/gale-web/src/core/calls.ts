@@ -165,7 +165,7 @@ export const RADIO_CHANGES = {
  *  - requeue: an unacked, failed, cancelled or held message goes back in the queue to be sent (unacked:
  *    the operator's own message that went out with no ack; the core leaves it until it is requeued).
  *  - parts_queue_send (W2, RESENDS s and A): parts other stations asked for go out again, now or
- *    held for a net slot. The core obeys EMCON (a NOW send is refused) and the hourly cap, and
+ *    held for a net slot. The core obeys EMCON (a NOW send is refused), and
  *    keeps the pinned route; the traffic gate refuses it in training as well.
  * parts_queue_drop (RESENDS d) is CHANGING and asked, not traffic: it drops a station's request
  * so those parts are not resent, and sends nothing.

@@ -619,10 +619,10 @@ export async function waitEvents(s: Station, screen: string, id: string, phrase:
     failOn(out);
     last = await viewEvents(s, screen, id, Math.max(1000, end - Date.now()));
     if (last?.includes(phrase)) return last;
-    // A completed local send has no pending node confirmation. Keep the full
-    // slow-air budget for queued requests and transfers already using ARQ.
-    if (phrase === ARQ_CONFIRMED && out && wentOut(out) && last !== null && !last.includes(ARQ_GOES)) {
-      throw new Error('Message sent without ARQ, no link transfer confirmation pending');
+    // A local SIS submission can ride established ARQ. Only the node knows
+    // the air route. A delivered row can also precede the view's refresh.
+    if (phrase === ARQ_CONFIRMED && out && rowState(out) === 'sent' && last !== null && !last.includes(ARQ_GOES)) {
+      throw new Error('Core reports Sent and MSG-VIEW lacks the ARQ events. Check the controller route and node confirmation.');
     }
     await new Promise((r) => setTimeout(r, 1500));
     return null;
@@ -809,8 +809,8 @@ export interface KeepHooks {
  * The bounds of one exchange (A's message k, B's receipt for it). A sends message k+1 once the receipt for message k
  * is in at A, or once the exchange is known lost, or at receiptMs after message k went out, whichever comes first, so
  * the link never waits on a loss and the worst gap between frames stays under Twa (30 s): lostAtBMs, message k not in
- * at B this long after it went out (lost on the air); receiptAirMs, B's receipt went out this long ago and is not in
- * at A (lost on the air); and a receipt row of B's in a final state.
+ * at B this long after it went out (lost on the air); receiptAirMs, B's receipt went out this long ago and A has not
+ * matched it to the message; and a receipt row of B's in a final state.
  */
 export interface KeepWaits {
   receiptMs: number;
@@ -921,7 +921,9 @@ export async function keepLink(a: Station, b: Station, o: RoundTripOptions, unti
       if (rid && r && wentOut(r)) {
         if (!firstSeen.has(rid)) firstSeen.set(rid, Date.now());
         if (Date.now() - firstSeen.get(rid)! > waits.receiptAirMs) {
-          throw new Error(`${b.name}'s receipt ${rid} went out ${waits.receiptAirMs} ms ago and is not in at ${a.name}: lost on the air`);
+          const why = await receiptLog(a, rid);
+          throw new Error(`${b.name}'s receipt ${rid} went out ${waits.receiptAirMs} ms ago but ${a.name} has not matched it to ${ex.id}`
+            + (why ? `; ${a.name}'s core on the receipt: ${why}` : ''));
         }
       }
       return null;

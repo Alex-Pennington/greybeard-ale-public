@@ -39,7 +39,7 @@ const OPTIONS_POLL_MS = 200;
 
 type HeardLookup = (sha: string) => Promise<Record<string, unknown> | undefined>;
 
-export interface PayloadStep { name: string; mode: string; ok: boolean; id?: string; note?: string; error?: string }
+export interface PayloadStep { name: string; mode: string; ok: boolean; id?: string; note?: string; error?: string; tag?: string }
 export interface PayloadResult { ok: boolean; steps: PayloadStep[]; ids: string[] }
 
 export const ACTIVE_EXPR = 'document.activeElement?.getAttribute(\'data-testid\') ?? null';
@@ -115,7 +115,7 @@ async function choose(ui: StationUI, id: string, value: string, W: number): Prom
 
 /** One send: A to B in mode, keyed into the dummy load; B's core holds its decode in that mode, byte for byte. */
 export async function sendInMode(a: Station, b: Station, mode: string, n: number, W: number, rxWaitMs = RX_WAIT_MS,
-  tag = runTag(), heard?: HeardLookup): Promise<{ id: string; note: string }> {
+  tag = runTag(), heard?: HeardLookup, checkChannel?: () => Promise<void>): Promise<{ id: string; note: string }> {
   const sent = body(mode, n, tag);
   const dec = decodedId(sent);
   const lookup = usesHeard(mode) ? heard : undefined;
@@ -139,6 +139,7 @@ export async function sendInMode(a: Station, b: Station, mode: string, n: number
     asked = (await text(a.ui, 'confirm')) ?? '';
     // No y on a question that keys another mode: the question stays open, and the runner brings the kiosk home.
     if (!modeAsked(asked, mode)) throw new Error(`${a.name}: the y question does not name payload mode ${mode}: ${asked}`);
+    await checkChannel?.();
   });
   const id = await until(`${a.name}: the help line names the queued message`, async () => {
     const m = (await text(a.ui, 'help-line'))?.match(queued);
@@ -160,7 +161,7 @@ export async function sendInMode(a: Station, b: Station, mode: string, n: number
 
 /** Every mode in turn, A to B; it stops at the first that fails. The result names each mode's step and the ids sent. */
 export async function payloadModes(a: Station, b: Station, modes: string[], W: number, dir?: string,
-  tag = runTag(), heard?: HeardLookup): Promise<PayloadResult> {
+  tag = runTag(), heard?: HeardLookup, checkChannel?: () => Promise<void>): Promise<PayloadResult> {
   const r: PayloadResult = { ok: false, steps: [], ids: [] };
   if (!modes.length) {
     r.steps.push({ name: `${a.name} to ${b.name}: the service's payload modes`, mode: '', ok: false, error: 'the table lists no payload mode' });
@@ -169,11 +170,11 @@ export async function payloadModes(a: Station, b: Station, modes: string[], W: n
   for (const [n, mode] of modes.entries()) {
     const name = `${a.name} to ${b.name} in ${mode}`;
     try {
-      const got = await sendInMode(a, b, mode, n + 1, W, RX_WAIT_MS, tag, heard);
+      const got = await sendInMode(a, b, mode, n + 1, W, RX_WAIT_MS, tag, heard, checkChannel);
       r.ids.push(got.id);
       r.steps.push({ name, mode, ok: true, id: got.id, note: got.note });
     } catch (e) {
-      r.steps.push({ name, mode, ok: false, error: String((e as Error).message ?? e).slice(0, 600) });
+      r.steps.push({ name, mode, tag, ok: false, error: String((e as Error).message ?? e).slice(0, 600) });
       if (dir) await Promise.all([a.ui.capture(dir, `A-${mode}`), b.ui.capture(dir, `B-${mode}`)]).catch(() => undefined);
       for (const later of modes.slice(n + 1)) r.steps.push({ name: `${a.name} to ${b.name} in ${later}`, mode: later, ok: false, error: 'not run: an earlier mode failed' });
       return r;

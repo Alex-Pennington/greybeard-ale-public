@@ -509,8 +509,24 @@ class TestService(unittest.TestCase):
     def _scan_file(self, io, name):
         return os.path.join(io.station_dir, "local", "scan", name)
 
+    def test_unblock_preserves_a_scanner_already_back_in_scan(self):
+        from unittest.mock import patch
+        import json
+        import subprocess
+        io = FakeStation(self.home)
+        args = sl.test_args("unblock", local_home=self.home, units_live=True, restart_user=["ale-scan.service"])
+        with patch("socket.socket") as sock, patch("subprocess.run") as run:
+            sock.return_value.__enter__.return_value.makefile.return_value.readline.return_value = json.dumps(
+                {"ok": True, "receivers": [{"reachable": True, "scanner": {"state": "scan"}}]})
+            run.return_value = subprocess.CompletedProcess([], 0, "ActiveState=active\n", "")
+            with patch("builtins.print") as answer, self.assertRaises(SystemExit):
+                exec(sl.station_script(args), {})
+            self.assertTrue(json.loads(answer.call_args.args[0])["ok"])
+            self.assertFalse(any("restart" in c.args[0] for c in run.call_args_list))
+        self.assertTrue(os.path.isfile(self._scan_file(io, "wwv-defer-leg")))
+
     def test_the_removal_restarts_the_scanner_past_its_opening_wwv_block(self):
-        """The removal's scanner restart must start with the one-shot wwv-defer-once (30 min), as --fresh leaves it."""
+        """The stopped scanner gets a one-shot leg marker before its restart."""
         io = FakeStation(self.home)
         self.assertTrue(io.test_service("install", candidates=sl.test_candidates()).get("ok"))
         self.assertEqual(getattr(io, "skips", []), [], "the install restarts no scanner")

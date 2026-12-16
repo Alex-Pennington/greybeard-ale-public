@@ -241,7 +241,7 @@ class Rehearsal(unittest.TestCase):
         cls.plan = p("db", f"{CALL}.channels")
         write(p("gk/gale-key.conf"), "".join(f"{k} = {v}\n" for k, v in {
             "ptt-port": p("gk/ptt.fake"), "ptt-line": "rts", "cat-ptt": "off", "audio-card": "FAKECARD",
-            "max-key-s": "30", "station-dir": p("st"), "state-dir": p("gk/state"), "socket": cls.key_sock,
+            "station-dir": p("st"), "state-dir": p("gk/state"), "socket": cls.key_sock,
             "unkey-socket": p("gk/unkey.sock"), "channel-plan": cls.plan, "outbox": p("spool"),
             "core-api": f"127.0.0.1:{cls.port}", "rx-socket": cls.ctl_sock, "controller-unit": cls.unit["ctl"]}.items()),
               0o644)

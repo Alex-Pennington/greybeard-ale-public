@@ -253,20 +253,31 @@ class Launcher(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("refusing: the radio table's SDR input: the radio table's sdrInput is not one of", r.stderr)
 
+    def test_leg_wwv_deferral_names_the_leg(self):
+        once = os.path.join(self.repo, "local", "scan", "wwv-defer-once")
+        os.makedirs(os.path.dirname(once), exist_ok=True)
+        with open(once, "w") as f:
+            f.write("30 leg\n")
+        r = self.run_launcher()
+        self.assertIn("none for 30 min (leg WWV deferral)", r.stderr)
+        self.assertNotIn("--fresh", r.stderr)
+
     def test_a_one_shot_wwv_defer_is_taken_once(self):
         """Alex, 2026-12-01: "Skip WWV on --fresh restart". --fresh leaves local/scan/wwv-defer-once when it restarts
         the scanner for a new build: that start passes --wwv-defer-mins and removes the file; the next start does not."""
         once = os.path.join(self.repo, "local", "scan", "wwv-defer-once")
         os.makedirs(os.path.dirname(once), exist_ok=True)
         with open(once, "w") as f:
-            f.write("30\n")
+            f.write("30 fresh\n")
         self.run_launcher()
-        log = open(os.path.join(self.repo, "local", "ale-scan.log")).read()
+        with open(os.path.join(self.repo, "local", "ale-scan.log")) as f:
+            log = f.read()
         self.assertIn("--wwv-defer-mins 30", log)
-        self.assertIn("this start skips its opening WWV block: none for 30 min", log)
+        self.assertIn("this start skips its opening WWV block: none for 30 min (--fresh restarted it for a new build or launcher)", log)
         self.assertFalse(os.path.exists(once), "taken once")
         self.run_launcher()
-        log = open(os.path.join(self.repo, "local", "ale-scan.log")).read()
+        with open(os.path.join(self.repo, "local", "ale-scan.log")) as f:
+            log = f.read()
         self.assertEqual(log.count("--wwv-defer-mins"), 1, "the next start carries nothing")
 
     def test_wwv_off_holds_on_every_start_while_its_file_is_there(self):

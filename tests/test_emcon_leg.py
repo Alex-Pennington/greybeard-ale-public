@@ -94,7 +94,7 @@ class Station:
 
     def gk_read(self):
         return {"ok": True, "grants": list(self.gk), "keyed": self.keyed,
-                "cap": {"used": self.used if "ale_call_prepare" in self.asked else 3}}
+                "last_key_ns": self.used if "ale_call_prepare" in self.asked else 3}
 
 
 class Walks:

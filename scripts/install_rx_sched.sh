@@ -443,7 +443,7 @@ if [ -z "$NO_BUILD" ]; then
 fi
 
 mkdir -p "$LIB"
-install -m 644 "$SRC/tools/gale_rx.py" "$SRC/tools/gale_flac.py" "$SRC/tools/m110a_check.py" \
+install -m 644 "$SRC/tools/gale_rx.py" "$SRC/tools/burst_meta.py" "$SRC/tools/gale_flac.py" "$SRC/tools/m110a_check.py" \
   "$SRC/tools/content_check.py" "$SRC/tools/rx_events.py" "$SRC/tools/daylog.py" \
   "$SRC/tools/cat_guard.py" "$SRC/tools/radio_mode.py" "$SRC/tools/radio_drivers.py" "$SRC/tools/frontend_set.py" "$SRC/tools/radio_frontend.py" \
   "$SRC/tools/services.py" "$SRC/tools/sis.py" "$SRC/tools/gale_tx.py" "$LIB/"

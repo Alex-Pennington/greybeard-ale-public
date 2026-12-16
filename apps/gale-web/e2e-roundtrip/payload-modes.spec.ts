@@ -44,7 +44,7 @@ test('T1 payload modes through the controller and its own live receiver', async 
   const list = await api.call('services_list');
   const modes = (list.services as { service: string; payload_modes?: string[] }[])
     .find((row) => row.service === service)?.payload_modes ?? [];
-  expect(modes).toEqual(expect.arrayContaining(['75S', '75L']));
+  expect(modes).toEqual(expect.arrayContaining(['75S', '75L', '4800S']));
   const added = await api.call('book_put', { name: recipient, call: recipient, kind: 'station', service });
   expect(added.ok).toBe(true);
 

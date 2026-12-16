@@ -17,7 +17,6 @@ const CORE: Record<string, [string[], string[]]> = {
   duty_s: [['5', '3600'], ['0', '4', '3601']],
   purge_days: [['1', '3650'], ['0', '3651']],
   auto_mark_days: [['0', '3650'], ['3651']],
-  auto_per_hour: [['0', '120'], ['121', '1000']],
 };
 
 describe('W3 N6: BBS-SETUP takes exactly the core\'s ranges', () => {

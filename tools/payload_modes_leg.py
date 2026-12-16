@@ -14,7 +14,8 @@ the two-station walk, e2e-roundtrip/payload-air.spec.ts's T3 test, Gangleri to H
      opted in, more than one, one that does not transmit, the two stations opting in different services, or a table
      or a core's services_list with no payload mode for it: refused, exit 2. The code names no service: the tables
      choose it (docs/services.md).
-  2. Both stations idle (tools/standing_leg.py wait_idle), and the sender's queued and written messages read.
+  2. Both stations idle (tools/standing_leg.py wait_idle), LQA polled before the first walk and after a failed
+     walk, both idle parks confirmed on the ranked channel, and the sender's queued and written messages read.
   3. The walk, through both kiosks' relays: for each mode in the table's order, the sender's COMPOSE takes the PLAIN
      template, the far station's address, a short body and the mode, each by keys; the y question must name the mode,
      or no y is given. The body carries the run's tag, and the far core must not hold its decode before the send.
@@ -22,23 +23,26 @@ the two-station walk, e2e-roundtrip/payload-air.spec.ts's T3 test, Gangleri to H
      full sha256 and byte count, and its reception in that waveform and mode, once the controller's report is in (a live
      row reads report "none" until then): the content check is every byte against the bytes sent. The receive path decodes live (ROADMAP §3); its rx_log lines for a far station's burst (decoded,
      then the re-encode check's verdict, docs/rx-events.md) are not this step's check, and neither the modem's
-     quality nor a recording decoded later stands for it. A FAIL stops the direction. After LINK QUALITY the walk resumes at the next mode.
+     quality nor a recording decoded later stands for it. After a decode FAIL or LINK QUALITY,
+     clean up and poll again for the next mode. A harness fault or refusal stops the set.
      Each key goes into the dummy load its station's DUMMY
-     LOAD step confirmed, as every send of choice 6 does. No key-room wait (Alex, 2026-12-07: "during dev there is no
-     key limit on dummy loads").
+     LOAD step confirmed, as every send of choice 6 does.
   4. Whatever happened: both kiosks brought home, and a message of this walk's still waiting to go on the sender (one
      not there before step 2, its body the walk's) cancelled through the sender's kiosk (MSG-OUTBOX, x, y), logged.
-Exit 0 pass, 1 fail, 2 refused before anything keyed, 3 driver error. It asks nothing (ROADMAP 4.1 rule 13); every
+Exit 0 pass, 1 fail, 2 refused before the affected walk, 3 driver error. It asks nothing (ROADMAP 4.1 rule 13); every
 address is masked.
 """
 import argparse
+import codecs
 import datetime
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -59,7 +63,7 @@ LEFT_STATES = ("queued", "written")
 
 
 class Refused(Exception):
-    """Refused before anything keyed (exit 2)."""
+    """Refused before the affected walk (exit 2)."""
 
 
 class DriverError(Exception):
@@ -154,27 +158,82 @@ def air_miss(result, watch):
                        row_missing=bool(ROW_NONE.search(err)))
 
 
-def report(result, code, log, sender, receiver, out, watch=None):
+def mismatch_evidence(step, number, rec, io):
+    """Compare only digest-verified bytes. Bit offsets start at the MSB of byte zero."""
+    meta = rec.get("burst_meta", {})
+    evidence = dict(mode=step["mode"], decoded_bytes=rec["bytes"], decoded_sha256_prefix=rec["sha256"],
+                    burst_meta=meta, snr_db=meta.get("snr_db", "SNR not recorded"))
+    for field in ("burst", "delivered", "lag_s", "snr_db", "evm_db", "input_level_dbfs", "wid",
+                  "modem_lines_skipped", "rate", "bf"):
+        if type(rec.get(field)) in (int, float):
+            evidence[field] = rec[field]
+    # Mirror payload-air.ts body(), including the walk-local (possibly resumed) ordinal.
+    sent = f"{MARK}{step['mode']} {number} T{step.get('tag', '')}".encode()
+    if f"DEC-{hashlib.sha256(sent).hexdigest()[:12]}:" not in step["error"]:
+        return dict(evidence, unavailable="sent digest mismatch")
+    evidence["sent_bytes"] = len(sent)
+    try:
+        row = io.api({"cmd": "get", "id": "DEC-" + rec["sha256"][:12]})
+        # Core escapes backslash, tab, CR and non-printable bytes (\xNN).
+        decoded = codecs.escape_decode(row["messages"][0]["body"].encode("ascii"))[0]
+        if (row.get("ok") is not True or len(decoded) != rec["bytes"]
+                or not hashlib.sha256(decoded).hexdigest().startswith(rec["sha256"])):
+            return dict(evidence, unavailable="decoded row does not match reception")
+    except Exception:  # A missing row or failed diagnostic read must leave the original FAIL intact.
+        return dict(evidence, unavailable="decoded bytes unavailable")
+
+    xor, bits, runs = {}, [], []
+    for i, (a, b) in enumerate(zip(sent, decoded)):
+        mask = a ^ b
+        if mask:
+            xor[str(i)] = f"{mask:02x}"
+        for j in range(8):
+            if mask & (128 >> j):
+                bit = 8 * i + j
+                if not bits or bit != bits[-1] + 1:
+                    runs.append(0)
+                runs[-1] += 1
+                bits.append(bit)
+    # A missing or extra byte has no XOR partner.
+    if len(sent) != len(decoded):
+        evidence["unpaired_from_byte"] = min(len(sent), len(decoded))
+    return dict(evidence, xor=xor, bits_msb0=bits, bit_count=len(bits), run_lengths=runs)
+
+
+def report(result, code, log, sender, receiver, out, watch=None, io=None, evidence_path=None):
     """The walk's steps as PASS and FAIL lines. 0 or 1. watch: this direction's link_quality.Watch."""
     if result is None:
         out(f"FAIL {sender} to {receiver}: the walk gave no result "
             f"({'it did not end in time' if code is None else f'exit {code}'}; log: {log})")
         return 1
     miss = air_miss(result, watch) if code == 1 else None
-    for s in result.get("steps") or []:
+    for number, s in enumerate(result.get("steps") or [], 1):
+        if s.get("error") == NOT_RUN:
+            continue
+        diagnostic = ""  # Keep private measurements out of the mode table's cause.
         detail = getattr(watch, "payload_detail", None)
-        if detail and not miss and not s.get("ok") and s.get("error") != NOT_RUN:
+        if detail and not miss and not s.get("ok"):
+            rec = getattr(watch, "payload_record", None)
+            if rec and io and ROW_NONE.search(s["error"]):
+                diff = mismatch_evidence(s, number, rec, io)
+                diagnostic = " byte diff " + json.dumps(diff)
+                if evidence_path:
+                    try:
+                        fd = os.open(evidence_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                        with os.fdopen(fd, "w") as f:
+                            f.write(json.dumps(diff, indent=2) + "\n")
+                    except OSError:
+                        diagnostic += " (could not save byte diff)"
             s = dict(s, error=ROW_NONE.sub(detail, s["error"]))
         words = f"{s.get('name')}{': ' + s['note'] if s.get('note') else ''}{': ' + s['error'] if s.get('error') else ''}"
-        if s.get("mode") and s.get("error") != NOT_RUN:
+        if s.get("mode"):
             mode_table.record(mode_table.payload(s["mode"]), sender, s.get("ok"), s.get("error") or words,
                               miss if not s.get("ok") else None,
                               silent=getattr(watch, "silent_proof", None) if code == 1 and not s.get("ok") else None)
         if miss and not s.get("ok"):
-            if s.get("error") != NOT_RUN:
-                out(miss)
+            out(miss)
             continue
-        out(f"{'PASS' if s.get('ok') else 'FAIL'} {words}")
+        out(f"{'PASS' if s.get('ok') else 'FAIL'} {words}{diagnostic}")
     if miss:
         return 0
     if result.get("ok") is True and code == 0:
@@ -184,8 +243,34 @@ def report(result, code, log, sender, receiver, out, watch=None):
     return 1
 
 
-def direction(sender, receiver, ios, spec, out, cancel=None, home=None, watch=None):
-    """One direction: idle, the walk, then the kiosks home and this walk's messages left waiting cancelled. 0 or 1.
+def attempted_modes(result, code, modes):
+    """Return the attempted prefix length only for a complete walk or a far decode failure."""
+    if not result:
+        return None
+    steps = result.get("steps") or []
+    if [step.get("mode") for step in steps] != list(modes):
+        return None
+    for n, step in enumerate(steps, 1):
+        if step.get("ok") is True:
+            continue
+        if (code != 1 or result.get("ok") is not False or step.get("ok") is not False
+                or any(s.get("ok") is not False or s.get("error") != NOT_RUN for s in steps[n:])):
+            return None
+        # Only sendInMode's receive timeout and byte/mode check are mode outcomes.
+        # In particular, never resume on a failed confirmation or controller read.
+        mode = step["mode"]
+        error = step.get("error") or ""
+        wait = re.escape(AIR_WAIT.format(mode=mode))
+        if (re.match(rf"^[^:]+: {wait}, DEC-\w+: not within \d+ ms", error)
+                or re.match(rf"^[^:]+: the {re.escape(mode)} decode DEC-\w+ fails the content check:", error)):
+            return n
+        return None
+    return len(steps) if code == 0 and result.get("ok") is True else None
+
+
+def direction(sender, receiver, ios, spec, modes, out, cancel=None, home=None, watch=None, prepare=None):
+    """One direction: idle, the walk, then the kiosks home and this walk's messages left waiting cancelled.
+    Return status, attempted count (None stops the set), and whether to poll again.
     spec(sender, receiver): (the walk's result or None, its exit code or None, its log)."""
     import standing_leg
     cancel = cancel or standing_leg.cancel_test_rows
@@ -193,29 +278,43 @@ def direction(sender, receiver, ios, spec, out, cancel=None, home=None, watch=No
     if not standing_leg.wait_idle(ios, (sender, receiver), f"both stations idle before {sender} keys", out):
         if sender == PAIR[1]:
             defer_idle(out)
-        return 1
+        return 1, None, True
     prior = set(walk_rows_left(tx))
-    rc = 0
-    w = watch(sender, receiver).begin() if watch else None
+    cleanup_ok = True
     try:
+        if prepare:
+            prepare()
+        # Count only payload keys, never the poll or its reply.
+        w = watch(sender, receiver).begin() if watch else None
         result, code, log = spec(sender, receiver)
-        rc = report(result, code, log, sender, receiver, out, w)
+        count = attempted_modes(result, code, modes)
+        rc = report(result, code, log, sender, receiver, out, w, ios[receiver],
+                    Path(log).with_name("payload-diff.json") if log else None)
+        for step in (result or {}).get("steps") or []:
+            if step.get("mode") and step.get("error") != NOT_RUN:
+                verdict = "PASS" if step.get("ok") else "FAIL" if rc else "LINK QUALITY (#190)"
+                out(f"Payload {step['mode']} {sender} to {receiver}: {verdict}")
     finally:
         for st in (sender, receiver):
             try:
                 (home or (lambda io: None))(ios[st])
             except Exception as e:  # noqa: BLE001 - named; the cancel still runs
+                cleanup_ok = False
                 out(f"{st}: the kiosk did not go home: {type(e).__name__}")
         try:
             mine = [m for m in walk_rows_left(tx) if m not in prior]
         except Exception as e:  # noqa: BLE001
             out(f"FAIL {sender}: its queue could not be read for this walk's messages: {type(e).__name__}: {e}")
-            mine, rc = [], 1
-        rc = cancel(tx, mine, "this walk's message left waiting to go:", out) or rc
+            mine, cleanup_ok = [], False
+        if cancel(tx, mine, "this walk's message left waiting to go:", out):
+            cleanup_ok = False
+    if not cleanup_ok or count is None:
+        rc, count = 1, None
     # The reverse walk already waits after the forward one.
     if rc and sender == PAIR[1] and not settle(ios, out):
         defer_idle(out)
-    return rc
+        count = None
+    return rc, count, not result or not result.get("ok")
 
 
 def pending_idle():
@@ -259,9 +358,9 @@ def finish_cleanup(out):
                 io.close()
 
 
-def run(ios, reports, spec, out=print, cancel=None, home=None, watch=None, selected=DEFAULT_MODES):
+def run(ios, reports, spec, out=print, cancel=None, home=None, watch=None, selected=DEFAULT_MODES, prepare=None):
     """Both directions in the service the stations' tables opt in for Step 0 (reports: step0_side per station); the
-    exit code. Refused (exit 2) before anything keyed. spec(sender, receiver, service, selected) runs one direction's walk."""
+    exit code. Refused (exit 2) before the affected walk. spec(sender, receiver, service, selected) runs one direction's walk."""
     service, table_modes = opted_in(reports)
     for st in PAIR:
         modes = payload_modes(ios[st].api({"cmd": "services_list"}), service)
@@ -274,44 +373,97 @@ def run(ios, reports, spec, out=print, cancel=None, home=None, watch=None, selec
                 raise Refused(f"{st}: its core's services_list does not list payload mode {mode} for {service}")
         out(f"{st}: {service} payload modes: {', '.join(modes)} (its table: {', '.join(table_modes[st])})")
     rc = 0
+    repoll = True
     for sender, receiver in (PAIR, PAIR[::-1]):
-        out(f"== {sender} keys each payload mode to {receiver}, {receiver} decodes each")
-        misses = []
-
-        def emit(line):
-            if lq.is_line(line):
-                misses.append(line)
-            out(line)
-
         remaining = selected
+        if os.getenv("GALE_MODE_KEYS"):
+            remaining = tuple(m for m in selected if mode_table.selected(mode_table.payload(m), sender))
+        if not remaining:
+            continue
+        out(f"== {sender} keys each payload mode to {receiver}, {receiver} decodes each")
 
         def walk(s, r):
-            nonlocal remaining
-            response = spec(s, r, service, remaining)
-            # The browser stops at the first unsuccessful mode. Only resume after
-            # report confirms LINK QUALITY and direction finishes cleanup.
-            steps = (response[0] or {}).get("steps") or []
-            for index, step in enumerate(steps):
-                if not step.get("ok"):
-                    remaining = remaining[index + 1:]
-                    break
-            return response
+            return spec(s, r, service, remaining)
 
-        while True:
-            misses.clear()
-            result = direction(sender, receiver, ios, walk, emit, cancel, home, watch)
-            if result or not misses or not remaining:
-                break
-        if len(selected) == 1:
-            verdict = "FAIL" if result else "LINK QUALITY (#190)" if misses else "PASS"
-            out(f"Payload {selected[0]} {sender} to {receiver}: {verdict}")
-        rc = result or rc
+        def before_walk():
+            if prepare:
+                prepare(sender, receiver, service, remaining, repoll)
+
+        while remaining:
+            result, count, repoll = direction(sender, receiver, ios, walk, remaining, out,
+                                              cancel, home, watch, before_walk)
+            if count is None:
+                return 1
+            rc = result or rc
+            remaining = remaining[count:]
     return rc
 
 
 def step_line(value):
     """The menu's step line for this step's exit (scripts/test-menu.sh leg_step reads the same words)."""
     return {0: "exit 0", 1: "exit 1", 2: "refused (exit 2)", 3: "driver error (exit 3)"}.get(value, f"exit {value}")
+
+
+def poll_channel(ios, addrs, service):
+    """Use the menu's ALE poll, including its opt-in and undo, without a follow-up link."""
+    import ale_leg
+    import agent_walk as aw
+    selection = {}
+    caller = os.getenv("GALE_ALE_CALLER") or PAIR[1]
+    called = os.getenv("GALE_ALE_CALLED") or PAIR[0]
+    if {caller, called} != set(PAIR):
+        raise Refused("LQA poll requires both payload stations")
+
+    refusal = None
+
+    def report(line):
+        nonlocal refusal
+        if line.startswith("refused: GALE_LQA_REUSE_S"):
+            refusal = line.removeprefix("refused: ")
+        elif line.startswith(("REUSE LQA ", "FAIL GALE_LQA_REUSE_S")):
+            print(aw.mask(line))
+
+    rc = ale_leg.lqa_leg(caller, called, ios, addrs, out=report, selection=selection)
+    if rc == ale_leg.EXIT_HARNESS:
+        raise DriverError("LQA poll could not set or restore controller settings")
+    if refusal:
+        raise Refused(refusal)
+    return selection.get(service) if rc == 0 else None
+
+
+def park_pair(ios, service, label):
+    """Plain SIS uses the current channel. Check both CAT readbacks before the browser starts."""
+    for io in ios.values():
+        if not io.ctl_call({"cmd": "payload_test_park", "service": service, "channel": label}).get("ok"):
+            raise Refused(f"{io.station}: cannot use the LQA poll choice")
+
+    def parked(io):
+        status = io.ctl_status()
+        return (status.get("send_channel", {}).get(service) == label
+                and any(r.get("transmit") and r.get("service") == service and r.get("radioChannel") == label
+                        and r.get("source") == "park" and not r.get("claim") for r in status.get("radios", [])))
+
+    deadline = time.monotonic() + 60
+    while True:
+        if all(parked(io) for io in ios.values()):
+            return
+        if time.monotonic() >= deadline:
+            raise Refused("both stations did not settle on the LQA poll choice")
+        time.sleep(1)
+
+
+def clear_park(ios):
+    import agent_walk as aw
+    failed = []
+    for io in ios.values():
+        try:
+            if io.ctl_call({"cmd": "payload_test_park", "channel": None}).get("ok"):
+                continue
+        except (aw.DriverError, OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+            pass
+        failed.append(io.station)
+    if failed:
+        raise DriverError(f"could not clear the payload park on {', '.join(failed)}")
 
 
 def main(argv=None):
@@ -348,7 +500,7 @@ def main(argv=None):
         for st in PAIR:
             d = os.path.join(base, st)
             os.makedirs(d, exist_ok=True)
-            ios[st] = aw.StationIO(st, d, ctl=any(m.startswith(("C", "D")) for m in selected))
+            ios[st] = aw.StationIO(st, d, ctl=True)
         names = {}
         for st in PAIR:
             ios[st].open()
@@ -357,29 +509,79 @@ def main(argv=None):
                 raise aw.DriverError(f"{st}: the core's status names no station call")
         reports = {st: step0_on(st) for st in PAIR}
 
-        def spec(sender, receiver, service, modes):
-            rundir = os.path.join(base, f"{sender}-to-{receiver}")
+        polls = []
+
+        def result_path(sender, receiver, modes):
+            rundir = Path(base) / f"{sender}-to-{receiver}"
             if len(modes) < len(selected):
-                rundir += f"-from-{len(selected) - len(modes) + 1}"
-            os.makedirs(rundir, exist_ok=True)
+                rundir = rundir.with_name(f"{rundir.name}-from-{len(selected) - len(modes) + 1}")
+            return rundir / "roundtrip" / f"{RESULT}.json"
+
+        def prepare(sender, receiver, service, modes, repoll):
+            path = result_path(sender, receiver, modes)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if not repoll:
+                park_pair(ios, service, polls[-1]["channel"])
+                return
+            if polls:
+                clear_park(ios)
+            poll = {"utc": mode_table.utc(), "outcome": "error"}
+            polls.append(poll)
+            out("== LQA poll before the payload walk")
+            try:
+                label = poll_channel(ios, addrs, service)
+                if not label:
+                    raise Refused("LQA poll found no usable channel for the Step 0 service")
+                poll["channel"] = label
+                park_pair(ios, service, label)
+                poll["outcome"] = "selected"
+            except Refused:
+                poll["outcome"] = "refused"
+                raise
+            finally:
+                # Preserve the poll even if the browser never starts or exits without a result.
+                path.write_text(json.dumps({"ok": False, "polls": polls, "steps": []}))
+
+        def spec(sender, receiver, service, modes):
+            path = result_path(sender, receiver, modes)
+            rundir = str(path.parent.parent)
             for st in (sender, receiver):
                 aw.kiosk_home(ios[st], out=lambda s: None)
             e = aw.t3_env(ios, names, service, rundir, addrs, pair=(sender, receiver))
-            if any(m.startswith(("C", "D")) for m in modes):
-                e["GALE_RT_PAYLOAD_RX_CTL"] = ios[receiver].ctl
+            e["GALE_RT_PAYLOAD_RX_CTL"] = ios[receiver].ctl
+            e["GALE_RT_PAYLOAD_TX_CTL"] = ios[sender].ctl
+            e["GALE_RT_PAYLOAD_CHANNEL"] = polls[-1]["channel"]
             e["GALE_RT_PAYLOAD_STEP"] = "1"
             e["GALE_RT_PAYLOAD_MODES"] = ",".join(modes)
             code, log = standing_leg.run_spec(e, aw.GALE_WEB, rundir, SPEC_T3, timeout_s=30 * 60)
-            res = standing_leg.read_result(os.path.join(rundir, "roundtrip", f"{RESULT}.json"))
+            res = standing_leg.read_result(path)
             aw.mask_tree(rundir)
+            if not res or "polls" in res:  # only the pre-walk record remains
+                return None, code, log
+            # Annotate only the local, masked copy. A browser diagnostic can
+            # also quote a reception label, so strip it before report().
+            record = json.loads(path.read_text())
+            record["polls"] = polls
+            for step in record.get("steps", []):
+                if step.get("mode") and step.get("error") != NOT_RUN:
+                    step["channel"] = polls[-1]["channel"]
+            path.write_text(json.dumps(record, indent=2))
+            for step in res.get("steps", []):
+                if step.get("error") and step["error"] != NOT_RUN:
+                    for poll in polls:
+                        step["error"] = step["error"].replace(poll["channel"], "<masked>")
             return res, code, log
 
         out(f"== payload modes on the air: {PAIR[0]} to {PAIR[1]}, then back, in the Step 0 service, into the dummy loads")
         def watch(sender, receiver):
             return lq.Watch(sender, receiver, matrix_start=a.matrix_start if len(selected) == 1 else None)
 
-        rc = run(ios, reports, spec, out=out, home=lambda io: aw.kiosk_home(io, out=lambda s: None), watch=watch,
-                 selected=selected)
+        try:
+            rc = run(ios, reports, spec, out=out, home=lambda io: aw.kiosk_home(io, out=lambda s: None),
+                     watch=watch, selected=selected, prepare=prepare)
+        finally:
+            if any("channel" in poll for poll in polls):
+                clear_park(ios)
     except Refused as e:
         out(f"refused: {e}")
         rc = 2

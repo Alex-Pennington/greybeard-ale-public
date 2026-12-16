@@ -11,7 +11,6 @@ const rowWords = (what: string, parts: string, station: string) =>
   words('resends-acts.row', { what, word: words(parts.includes(' ') ? 'resends-acts.parts' : 'resends-acts.part'), parts, station });
 /** A request's state in the list: the sheet's word for the core's state, and the state. */
 const stateWords = (state: string) => words('resends.state-text', { word: words(`resends.state.${state}`), state });
-const ROOM = () => words('resends-acts.room', { room: 12, per: 12 });
 
 type Stub = { __galeStub: { core: { calls: Record<string, unknown>[]; partAsks: { request: string; state: string }[] } } };
 const sent = (page: Page) => page.evaluate(() => (window as unknown as Stub).__galeStub.core.calls.filter((c) => c.cmd === 'parts_queue_send'));
@@ -21,7 +20,6 @@ test('RESENDS: s by keyboard with a trusted y sends one request; a click on Yes 
   await page.keyboard.press('F8');
   await page.keyboard.press('e');
   await expect(page.getByTestId('resends-row-3')).toBeVisible();
-  await expectEntry(page.getByTestId('resends-room'), 'resends-acts.room', { room: 12, per: 12 });
   await expectFrame(page);
   // Each row's service shows once the address book and the services list have answered.
   await expect(page.locator('[data-id="AAM492-41"]')).toContainText('MARS');
@@ -51,7 +49,7 @@ test('RESENDS: s by keyboard with a trusted y sends one request; a click on Yes 
   await expect(page.locator('[data-id="AAM493-12"]')).toContainText(stateWords('SENT'));
 });
 
-test('RESENDS: A names exactly which requests and the room; the y sends those by id and no other', async ({ page }) => {
+test('RESENDS: A names exactly which requests; the y sends those by id and no other', async ({ page }) => {
   await openStub(page, '&resends=1');
   await page.keyboard.press('F8');
   await page.keyboard.press('e');
@@ -60,7 +58,6 @@ test('RESENDS: A names exactly which requests and the room; the y sends those by
   await page.keyboard.press('A');
   await yes(page, new RegExp([
     literal(words('resends-acts.all-head-all', { sends: 2, named: upTo(words('resends-acts.all-named', { n: 2 }), '{list}') })), 'AAM492-41 ', 'AAM493-12 ',
-    literal(words('resends-acts.all-room', { room: ROOM() })),
     literal(upTo(words('resends-acts.all-left'), '{list}')),
     literal(words('resends-acts.left-head', { request: 'AAM494-8', what: words('resends-acts.part-state', { part: 4, state: words('resends-acts.waits-for-you') }) })),
   ].join('[^]*')));
@@ -91,7 +88,6 @@ test('RESENDS by mouse: d drops after a y; w and the net box hold s for the slot
   await page.getByTestId('action-w').click();
   await page.getByTestId('resends-net').fill('PRACTICE NET');
   await page.getByTestId('action-s').click();
-  // The when words sit inside the room line (resends-acts.send-cap), so they are checked as words.
   await yes(page, words('resends-acts.when-net', { net: 'PRACTICE NET' }));
   await expect(page.getByTestId('help-line')).toContainText(`${words('resends-acts.result', { what: words('resends-acts.what-request', { request: 'AAM492-41' }), sends: 2, stations: 2 })}; ${words('resends-acts.result-held', { net: words('resends-acts.result-net', { net: 'PRACTICE NET' }) })}`);
   expect(await sent(page)).toEqual([{ cmd: 'parts_queue_send', request: 'AAM492-41', when: 'NET', net: 'PRACTICE NET', service: 'mars' }]);

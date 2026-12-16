@@ -20,7 +20,7 @@ the gale-key service answers its status does Send offer the stage 6a action (k),
 key of the newest queued WAV into the dummy load on the radio's channel (the core's
 radio_channel). k asks the service to prepare it, shows the service's summary in its y
 question, and sends the key with the service's one-shot token on the operator's y alone.
-gale-key holds every guard (the interlock, the maximum key time, PTT off on every exit);
+gale-key holds every guard (the interlock, the playback watchdog, PTT off on every exit);
 gale-term never keys and shows the service's result or refusal.
 
   python3 -I tools/gale_term.py [--dir DIR] [source options] [--once [--size 80x25] [--view V]]
@@ -4099,7 +4099,7 @@ def draw_forms(a, m, w, h):
 # gale-term-mm-bbs-screens.md at 3bb2370) is authoritative here. Each screen has the spec's
 # frame on 80x25: line 1 the screen id, the station call and the UTC clock; line 2 the
 # TRAINING banner while training is on; line 23 the message or action bar; line 24 the help
-# line; line 25 the status strip (queued, on air, failed, link, EMCON, the hourly cap). Up and
+# line; line 25 the status strip (queued, on air, failed, link, EMCON). Up and
 # Down move, PgUp and PgDn page, Enter opens, / filters, ? opens the guide on this screen's id,
 # Esc goes back, q or F10 goes to the main screen. Every question defaults to No.
 #
@@ -4815,7 +4815,7 @@ def put_key_rows(c, rows, width):
 
 
 def status_strip(a, m):
-    """Line 25: queued, on air, failed, link, EMCON and the hourly airtime cap."""
+    """Line 25: queued, on air, failed, link, EMCON."""
     st = ((m or {}).get("core") or {}).get("st") or {}
     if not st.get("ok"):
         return [("core " + core_note({"st": st}).replace("core ", ""), "error")]
@@ -4825,27 +4825,8 @@ def status_strip(a, m):
             (f"on air {printable(st.get('sending') or '-')}", "calling" if st.get("sending") else "normal"),
             (f"failed {st.get('failed', 0)}", "error" if st.get("failed") else "normal"),
             (("link " + ", ".join(printable(x.get("station", "?")) for x in up)) if up else "link -", "normal"),
-            ("EMCON ON" if st.get("emcon") else "EMCON off", "error" if st.get("emcon") else "normal"),
-            cap_seg(st.get("cap"))]
+            ("EMCON ON" if st.get("emcon") else "EMCON off", "error" if st.get("emcon") else "normal")]
     return segs
-
-
-def cap_seg(cap):
-    """status.cap, the one airtime cap over every automatic source: used of per_hour, or no
-    cap (room -1); when full, when room opens again."""
-    if not isinstance(cap, dict):
-        return ("cap ?", "dim")
-    room = cap.get("room")
-    if room == -1:
-        return ("cap none", "dim")
-    text = f"cap {printable(cap.get('used', '?'))}/{printable(cap.get('per_hour', '?'))}"
-    if room == 0:
-        try:
-            at = float(cap.get("resets_at") or 0)
-        except (TypeError, ValueError):
-            at = 0
-        return (text + (" full until " + time.strftime("%H:%MZ", time.gmtime(at)) if at else " full"), "error")
-    return (text, "normal")
 
 
 MM_HELP = {}  # sid: function(a) -> [(key, text)]
@@ -5501,7 +5482,6 @@ BBS_FIELDS = (
     ("duplicates", "Duplicates", "fixed", None),
     ("purge_days", "Purge processed/discarded after days", "num", None),
     ("auto_mark_days", "Auto-mark old processed after days", "num", None),
-    ("auto_per_hour", "Automatic sends an hour (0: none)", "num", None),
 )
 BBS_EDITABLE = tuple(k for k, _, kind, _ in BBS_FIELDS if kind != "fixed")
 
@@ -5572,8 +5552,7 @@ def bbs_save(a):
         mm_ask(a, "Save", ["Save these machine mode settings (only these):"] + shown, "Save them?",
                lambda: bbs_commit(a, changes, protected))
     if bbs_turns_on(changes, b["held"], "machine_mode"):
-        mm_ask(a, "Machine mode ON", [MACHINE_ON_TEXT, "Its answers, auto QSLs and routed sends obey EMCON and the "
-                                      "hourly cap, and show in MSG-OUTBOX and IN/OUT."],
+        mm_ask(a, "Machine mode ON", [MACHINE_ON_TEXT, "Its answers, auto QSLs and routed sends obey EMCON and show in MSG-OUTBOX and IN/OUT."],
                "Turn Machine mode ON?", lambda: ask_save(True), traffic=True, refused="machine mode not turned on")
         return
     ask_save()
@@ -5918,7 +5897,7 @@ def routes_switch(a):
         mm_say(a, "routing ON" if r.get("ok") else f"not changed: {mm_err(r)}", not r.get("ok"))
         routes_fetch(a)
     mm_ask(a, "Routing ON", ["Messages that match a rule are sent on their route by themselves, in rule order.",
-                             "They obey EMCON and the hourly cap, and show in MSG-OUTBOX and IN/OUT."],
+                             "They obey EMCON and show in MSG-OUTBOX and IN/OUT."],
            "Turn routing ON?", go, traffic=True, refused="routing not turned on")
 
 
@@ -5962,8 +5941,8 @@ MM_SELECT.update({"BBS-SETUP": lambda a, n: a._mm["bbs"].update(fsel=n), "BBS-GU
 # ---- RESENDS (e, spec v1.2): the pooled resend queue of parts other stations asked for ------
 # parts_queue / parts_queue_send / parts_queue_drop (the core's docs/api.md, parts). Every
 # send is traffic: the route check and its own question first (No by default, keyboard y
-# only), the route and training again after the y; the core obeys EMCON and the cap and keeps
-# it pooled. Send all (A) is protected and shows the send count and this hour's room first.
+# only), the route and training again after the y; the core obeys EMCON and keeps
+# it pooled. Send all (A) is protected and shows the send count first.
 
 RESEND_COLS = " MESSAGE              STATION      PARTS        AGE    STATE"
 
@@ -5983,13 +5962,6 @@ def resends_fetch(a):
     rs["sel"] = max(0, min(rs["sel"], len(rs["rows"]) - 1))
 
 
-def room_text(q):
-    room, per = (q or {}).get("room"), (q or {}).get("per_hour")
-    if room == -1:
-        return "Room this hour: no cap"
-    return f"Room this hour: {printable(room if room is not None else '?')} of {printable(per if per is not None else '?')}"
-
-
 def age_text(s):
     try:
         s = int(s)
@@ -6005,10 +5977,6 @@ def resend_result(r, what):
     if r.get("held"):
         parts.append(f"{printable(r['held'])} held for the net slot" + (f" ({printable(r.get('net'))})"
                                                                          if r.get("net") else ""))
-    if r.get("left_for_cap"):
-        at = r.get("room_at")
-        parts.append(f"{printable(r['left_for_cap'])} wait for the cap" + (
-            " until " + time.strftime("%H:%MZ", time.gmtime(float(at))) if isinstance(at, (int, float)) and at else ""))
     if r.get("failed"):
         parts.append(f"{len(r['failed']) if isinstance(r['failed'], list) else printable(r['failed'])} failed")
     return "; ".join(parts), False
@@ -6035,17 +6003,17 @@ def resends_send(a, ask, all_=False):
         return
     when, net = resends_when(a, ask)
     if all_:
-        resends_fetch(a)  # the count and the room as they are now
+        resends_fetch(a)  # the count as it is now
         q = rs["q"] or {}
         lines = [f"Send every eligible resend: {printable(q.get('sends', '?'))} send(s) for "
-                 f"{printable(q.get('stations', '?'))} station(s).", room_text(q) + ".",
+                 f"{printable(q.get('stations', '?'))} station(s).",
                  "Each send is pooled: it answers every station that asked for that part."]
         args = {"when": when, "net": net}
         question, what = "Send them all?", "send all"
     else:
         lines = [f"Resend {printable(row.get('title') or row.get('tag'))} parts {printable(row.get('parts'))} "
                  f"asked by {printable(row.get('station'))}.",
-                 "Pooled: it answers every station that asked for the same part.", room_text(rs["q"]) + "."]
+                 "Pooled: it answers every station that asked for the same part."]
         args = {"request": row["request"], "when": when, "net": net}
         question, what = "Send it?", f"request {printable(row['request'])}"
     lines.append("When: now." if when == "NOW" else f"When: the net slot ({printable(net or 'the next to sit')}).")
@@ -6098,7 +6066,7 @@ def draw_resends(a, c, w, h):
     if rs["error"]:
         c.put(2, 1, rs["error"], "error", iw)
     else:
-        c.segs(2, 1, [(printable(q.get("summary") or "Resend queue"), "accent"), ("   " + room_text(q), "dim")]
+        c.segs(2, 1, [(printable(q.get("summary") or "Resend queue"), "accent")]
                + ([("   EMCON", "error")] if q.get("emcon") else []), iw)
     c.put(3, 0, RESEND_COLS, "title", w)
     rows = rs["rows"]
@@ -7917,7 +7885,7 @@ KEY6A_STOP_S = 5.0
 KEY6A_UNKEY_S = 15.0
 KEY6A_ASK_S = 60.0         # the y question's timeout: no answer is No, well inside the token's 120 s
 KEY6A_PREPARE_S = 30.0     # the service runs every gate before it answers prepare
-KEY6A_KEY_S = gale_key.MAX_KEY_CAP_S + 60  # the key's reply comes when the key has ended
+KEY6A_KEY_S = None  # the key's reply comes when the key has ended
 KEY6A_STATUS_S = 2.0       # the service's status is asked at most this often
 KEY6A_STATUS_TIMEOUT_S = 0.5
 KEY6A_WARN = "6a: RADIO MAY BE KEYED"
@@ -7998,9 +7966,6 @@ def key6a_bench_why(st):
         why.append("the core does not answer: EMCON cannot be checked")
     elif st.get("emcon") is not False:
         why.append("EMCON is on")
-    cap = st.get("cap") if isinstance(st.get("cap"), dict) else {}
-    if isinstance(cap.get("used"), int) and isinstance(cap.get("per_hour"), int) and cap["used"] >= cap["per_hour"]:
-        why.append("the hourly key cap is reached")
     if st.get("id_call_set") is not True:
         why.append("no ID call: listen only")
     return why

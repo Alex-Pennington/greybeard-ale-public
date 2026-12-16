@@ -1151,7 +1151,211 @@ static void test_lqa_poll() {
           unchanged.b.ctl.links().empty(), "an incomplete poll cannot establish a link");
 }
 
+// Inject decoded words at their on-air ends (Table A-XV), through the
+// same on_word, tick, take_tx and on_tx_done paths as the audio simulator.
+using Words = std::vector<uint32_t>;
+using P = al::PreambleType;
+
+static void deliver(al::Controller& c, const Words& w, double start, unsigned votes = 48) {
+    for (auto raw : w) {
+        start += al::TRW;
+        c.on_word({P(raw >> 21), raw & 0x1fffff, true, false, votes, 0, 20, start}, start);
+    }
+    c.tick(start + al::TLWW + c.config().end_ms);
+}
+
+static Words transmit(al::Controller& c, double t) {
+    c.tick(t);
+    auto w = c.take_tx(t);
+    CHECK(w, "expected a frame at %.2f ms", t);
+    if (!w) return {};
+    c.on_tx_done(t + w->size()*al::TRW);
+    return *w;
+}
+
+static void test_star_group() {
+    // A.5.5.4.3.1-.2 and Annex B Tsc: distinct rotating prefixes,
+    // complete address list twice, REP only for adjacent TOs.
+    auto cfg = config("XXX");
+    cfg.lqa = false;
+    al::Controller caller(cfg);
+    CHECK(!caller.link_many("AAA,BBB,CCC,DDD,EEE,FFF", 0), "five prefixes maximum");
+    CHECK(!caller.link_many("AAAAAAAAAAAAAAA,BBBBBBBBBBBBBBB,CCCCCCCCC", 0), "12 words maximum");
+    CHECK(caller.link_many("AAA,BBBBB,CCCCCC", 0, 4*al::TRW), "star group accepted");
+    // A.5.4.7.1: no key while busy or before Twt.
+    caller.set_busy(true, 2000);
+    caller.tick(2100);
+    CHECK(!caller.take_tx(2100), "busy");
+    caller.set_busy(false, 2100);
+    caller.tick(4099);
+    CHECK(!caller.take_tx(4099), "quiet interval incomplete");
+    auto call = transmit(caller, 4100);
+    const double end = 4100 + call.size()*al::TRW;
+    if (call.size() < 15) { CHECK(false, "short group call"); return; }
+    CHECK(P(call[0]>>21) == P::THRU && P(call[1]>>21) == P::REP &&
+          P(call[2]>>21) == P::THRU && P(call[3]>>21) == P::REP, "scan rotation");
+    const auto lead = call.end()-11;
+    CHECK(P(lead[0]>>21) == P::TO && P(lead[1]>>21) == P::REP && P(lead[2]>>21) == P::DATA &&
+          P(lead[3]>>21) == P::TO && std::equal(lead, lead+5, lead+5), "leading call twice");
+    // A.5.5.4.3.4: stop after a repeated miss, stay for a match.
+    al::Controller miss(config("DDD")), match(config("BBB"));
+    for (size_t i = 0; i < 4; ++i) {
+        al::RxWord word{P(call[i]>>21), call[i]&0x1fffff, true};
+        word.t_end = (i+1)*al::TRW;
+        for (auto* r : {&miss,&match}) r->on_word(word, word.t_end);
+        CHECK(match.scan_paused() && miss.scan_paused() == (i<3), "scan decision");
+    }
+    CHECK(call.size()==17, "Annex B Tsc rounds up to whole rotations");
+    // A.5.5.4.3.4-.7 worked example. Reverse slots and unequal lengths.
+    al::Controller a(config("AAA")), b(config("BBBBB")), c(config("CCCCCC"));
+    for (auto* r : {&a,&b,&c}) deliver(*r, call, 4100);
+    for (auto [r, ticks] : std::vector<std::pair<al::Controller*,int>>{{&c,14},{&b,31},{&a,48}}) {
+        double t = end + ticks*al::TW;
+        CHECK(r->response_epoch() == end && r->response_order() ==
+              "group/" + std::to_string(r == &c ? 1 : r == &b ? 2 : 3) + "/0/AAA,BBBBB,CCCCCC",
+              "standing answer order preserves reverse slot and decoded list");
+        CHECK(!r->take_tx(t-0.1), "no early reply");
+        auto reply = transmit(*r, t);
+        if (r != &b) deliver(caller, reply, t);  // one response lost
+    }
+    double t = end + 62*al::TW;
+    caller.tick(t-0.1);
+    CHECK(!caller.take_tx(t-0.1), "wait through Twrn");
+    auto ack = transmit(caller, t);
+    for (auto* r : {&a,&b,&c}) deliver(*r, ack, t);
+    CHECK(a.linked("XXX") && c.linked("XXX") && !b.linked("XXX") &&
+          b.state() == al::Controller::Hs::NONE, "only acknowledged members link");
+    // A.5.5.4.3.4: late entry in the second list, Twan max (Annex B).
+    al::Controller late(config("BBBBB"));
+    deliver(late, Words(call.end()-5,call.end()), end-5*al::TRW);
+    CHECK(!late.take_tx(end+31*al::TW-1), "late entry keeps slot");
+    transmit(late,end+31*al::TW);
+    late.tick(end+187*al::TW);
+    CHECK(late.state()==al::Controller::Hs::WAIT_ACK, "wait through Twan max");
+    late.tick(end+188*al::TW);
+    CHECK(!late.scan_paused(), "resume scanning at Twan max");
+    CHECK(caller.linked("AAA") && caller.linked("CCCCCC") && caller.links().size()==2, "caller links");
+}
+
+static void test_allcall() {
+    // A.5.2.4.7 and A.5.5.4.4: global and last-character matches,
+    // TIS listens until Twa, TWAS resumes scan, neither ever keys.
+    for (auto target : {"@?@", "@A@", "@B@", "@B@,@A@"}) {
+        for (bool twas : {false,true}) {
+            al::Controller caller(config("XXX")), r(config("AAA"));
+            CHECK(caller.link_many(target, 0, 2*al::TRW, "", twas), "valid selector");
+            auto w = transmit(caller, 2000);
+            deliver(r, w, 2000);
+            CHECK(r.linked("XXX") == (!twas && std::string(target)!="@B@"), "AllCall %s", target);
+            CHECK(!r.take_tx(12000) && caller.state()==al::Controller::Hs::NONE, "no reply or wait");
+            r.tick(50000);
+            CHECK(!r.linked("XXX") && !r.take_tx(50000), "silent expiry");
+        }
+    }
+    al::Controller caller(config("XXX"));
+    // A.5.5.4.4: quick ID without CMD, and operator inhibit.
+    auto bad = al::calling_cycle({"@?@"});
+    bad.push_back(al::word24(P::FROM, al::chars21("XXX")));
+    bad.push_back(al::word24(P::TIS, al::chars21("XXX")));
+    al::Controller r(config("AAA"));
+    deliver(r,bad,0);
+    CHECK(!r.scan_paused(), "no command after quick ID");
+    auto cfg = config("AAA");
+    cfg.accept_all = false;
+    al::Controller disabled(cfg);
+    bad.erase(bad.begin()+2);
+    deliver(disabled,bad,0);
+    CHECK(!disabled.scan_paused(), "AllCall inhibited");
+    CHECK(!caller.link_many("@?@,@B@",0) && !caller.link_many("@B@,AAA",0), "exclusive selectors");
+}
+
+static void test_anycall() {
+    // A.5.2.4.8 and A.5.5.4.5: selector, responder address budget,
+    // tuning slot zero, PRN slots 1..16, LQA adds 3 Tw.
+    for (bool lqa : {false,true}) {
+        auto cfg = config("XXX");
+        cfg.lqa = lqa;
+        al::Controller caller(cfg);
+        CHECK(caller.link_many("@@?", 0), "AnyCall");
+        auto w = transmit(caller, 2000);
+        const double end = 2000 + w.size()*al::TRW;
+        const double width = (lqa ? 23 : 20)*al::TW;
+        al::Controller r(config("AAA"));
+        deliver(r, w, 2000);
+        const auto due = r.next_deadline();
+        if (!due) { CHECK(false, "PRN response expected"); return; }
+        const int slot = int(std::lround((*due-end)/width));
+        CHECK(slot>=1 && slot<=16 && std::abs(*due-end-slot*width)<0.001, "random slot");
+        auto reply = transmit(r, *due);
+        CHECK(reply.size()==size_t(3+lqa), "response width");
+        // Two decoded candidates in one slot, a second distinct slot,
+        // and a lost collision. The best candidate wins, one ACK after all slots.
+        if (reply.empty()) return;
+        Words other = reply;
+        other.back() = al::word24(P::TIS, al::chars21("BBB"));
+        deliver(caller, other, *due, 40);
+        deliver(caller, reply, *due);
+        other.back() = al::word24(P::TIS, al::chars21("CCC"));
+        deliver(caller, other, end + (slot==16 ? 15 : 16)*width);
+        double t = end+17*width;
+        caller.tick(t-1);
+        CHECK(!caller.take_tx(t-1), "wait for all 16 slots");
+        auto ack = transmit(caller,t);
+        deliver(r,ack,t);
+        CHECK(r.linked("XXX") && caller.linked("AAA") && caller.linked("CCC") &&
+              !caller.linked("BBB"), "best decode and multiple responders");
+    }
+    // A.5.5.4.5: a TWAS ACK returns everyone to scan. An undecodable
+    // collision yields no addresses to acknowledge.
+    for (bool lost : {false, true}) {
+        al::Controller caller(config("XXX")), r(config("AAA"));
+        CHECK(caller.link_many("@@?", 0, 0, "", true), "return to scan requested");
+        auto w = transmit(caller, 2000);
+        deliver(r,w,2000);
+        const double t = 2000 + w.size()*al::TRW + 17*23*al::TW;
+        auto due = r.next_deadline();
+        if (!due) { CHECK(false, "expected response"); return; }
+        auto reply = transmit(r,*due);
+        if (lost) {
+            caller.tick(t);
+            CHECK(!caller.take_tx(t), "nothing decoded, no ACK");
+            r.tick(t+al::TDRW+1);
+        } else {
+            deliver(caller, reply, *due);
+            auto ack = transmit(caller,t);
+            CHECK(!ack.empty() && P(ack.back()>>21)==P::TWAS, "return to scan");
+            deliver(r,ack,t);
+        }
+        CHECK(!caller.scan_paused() && !r.scan_paused(), "both resume scan");
+    }
+    for (auto target : {"@@A","@AA","@BA","@@B","@@B,@@A"}) {
+        al::Controller caller(config("XXX")), r(config("AAA")), long_addr(config("AAAAAAAAAA"));
+        CHECK(caller.link_many(target, 0), "selective AnyCall");
+        auto w = transmit(caller, 2000);
+        deliver(r,w,2000);
+        deliver(long_addr,w,2000);
+        CHECK(r.slotted_reply() == (std::string(target)!="@BA" && std::string(target)!="@@B"),
+              "suffix %s", target);
+        CHECK(!long_addr.slotted_reply(), "five-word budget");
+    }
+}
+
+// A.5.5.4.3-.5: exercise the complete modulator and receiver, including
+// acquisition during Tsc. One group member is silent.
+static void test_collective_audio() {
+    for (std::string target : {"AAA,BBB", "@?@", "@@?"}) {
+        Sim sim(config("XXX"), config("AAA"), 24, 61);
+        sim.a.ctl.link(target, 0, "", 4*al::TRW);
+        const bool all = target == "@?@";
+        CHECK(sim.run_until(70000, [&] {
+            return sim.b.ctl.linked("XXX") && (all || sim.a.ctl.linked("AAA"));
+        }), "audio link %s", target.c_str());
+        CHECK(sim.b.tx_spans.size() == (all ? 0u : 1u), "response count %s", target.c_str());
+    }
+}
+
 int main(int argc, char** argv) {
+
     if (argc > 1 && !std::strcmp(argv[1], "--aqc")) {
         test_aqc_handshake();
         test_aqc_resource();
@@ -1163,6 +1367,11 @@ int main(int argc, char** argv) {
         test_lqa_poll();
         return failures != 0;
     }
+    test_star_group();
+    test_allcall();
+    test_anycall();
+    test_collective_audio();
+    if (argc > 1 && !std::strcmp(argv[1], "--collective")) return failures != 0;
     const bool quick = argc > 1 && !std::strcmp(argv[1], "--quick");
     test_handshake();
     test_absent();

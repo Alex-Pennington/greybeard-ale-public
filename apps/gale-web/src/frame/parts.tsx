@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useFrame, type Action } from '../state/context';
 import { fkeyBar, inLayer, screenDef } from '../screens';
 import { trainingOn } from '../state/frame';
-import type { Cap, NextNet } from '../core/types';
+import type { NextNet } from '../core/types';
 import css from './frame.module.css';
 import { radioState, stateWordText, stripParts, type StateWord } from './radio-state';
 import { keyingOf, coreText } from '../core/scanner';
@@ -178,20 +178,6 @@ export function HelpLine() {
   );
 }
 
-export function capText(core: Cap | undefined, controller?: Cap): { text: string; full: boolean } {
-  let cap = core;
-  if (controller && (!core || core.room === -1 || controller.room <= core.room)) cap = controller;
-  if (!cap) return { text: t('strip.cap-unknown'), full: false };
-  const label = t(controller ? 'strip.cap-label-controller' : 'strip.cap-label-auto');
-  if (cap.room === -1) return { text: t('strip.cap-no-cap', { label }), full: false };
-  const text = t('strip.cap', { label, room: cap.room, per_hour: cap.per_hour });
-  const resets = controller?.room === 0 && core?.room === 0
-    ? (controller.resets_at && core.resets_at ? Math.max(controller.resets_at, core.resets_at) : 0)
-    : cap.resets_at;
-  if (cap.room === 0 && resets) return { text: t('strip.cap-full', { text, at: utcHm(new Date(resets * 1000)) }), full: true };
-  return { text, full: cap.room === 0 };
-}
-
 /**
  * The net, as gale-term's header says it (tools/gale_term.py, the core's `net` and `next_net`):
  * `net NET-3 open`, or a scheduled one `due NAME HH:MMZ` / `next NAME HH:MMZ`; null when the
@@ -340,7 +326,6 @@ export function StatusStrip() {
   const linked = fromAle ? aleLinked ?? [] : (st?.link?.stations ?? []).filter((x) => x.state === 'linked').map((x) => x.station);
   // Before the first good ale_calls read the strip says it has not read the link, never "no link".
   const linkText = fromAle && aleLinked === null ? t('strip.link-not-read') : linked.length ? t('strip.linked', { stations: linked.join(', ') }) : t('strip.no-link');
-  const cap = capText(st?.cap, st?.keying?.key_cap);
   // The services worked and LISTEN ONLY, from the core's services list (core/services.ts).
   const services = serviceStrip(stationServices(state.radio.services));
   const openNet = useOpenNet(st?.net);
@@ -366,9 +351,6 @@ export function StatusStrip() {
         help={keying.why ? t('strip.gale-key-why.help', { state: keying.state, why: keying.why, grants: keying.standing.join(', ') || t('strip.grants-none') }) : t('strip.gale-key.help', { state: keying.state, grants: keying.standing.join(', ') || t('strip.grants-none') })} />}
       {services && <Counter testid="st-services" text={services.text} cls={services.bad ? css.failed : undefined}
         help={t('strip.services.help')} screen={state.layer === 'station' ? 'SETTINGS' : undefined} />}
-      <Counter testid="st-cap" text={cap.text} cls={cap.full ? css.failed : undefined}
-        help={t(st?.keying?.key_cap ? 'strip.cap.help' : 'strip.cap-auto.help')}
-        screen={state.layer === 'station' ? 'RESENDS' : undefined} />
       <Counter testid="st-counts" text={countsText(st)} help={t('strip.counts.help')} screen="MSG-INBOX" />
       {netText(st?.net, st?.next_net) && <Counter testid="st-net" text={`${netText(st?.net, st?.next_net)!}${netWhere(openNet)}`} cls={st?.next_net?.state === 'due' ? css.failed : undefined}
         help={t('strip.net.help')} />}

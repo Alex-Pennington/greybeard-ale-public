@@ -27,9 +27,7 @@
     "station_id": null,
     "identity_file": "ars/own_address.txt",
     "call_pattern": "^QQR[A-Z]{2}[0-9]$",
-    "listen_only_without_call": true,
-    "max_key_s": 25,
-    "keys_per_hour": 6
+    "listen_only_without_call": true
   },
   "priority": {
     "radio": 15,

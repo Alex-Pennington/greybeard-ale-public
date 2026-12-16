@@ -10,8 +10,8 @@
 // ALE address (else its call, when that is an individual address): one question naming the address,
 // the service and the channel, then the keyboard y, and the core sends the station controller an
 // operator claim with to. Its frames key through gale-key under the operator's control, the same gate
-// as any send, never under ALE answers. A collective is a group call, and group calls, AllCall and
-// AnyCall are not placed. The panel below the book reads ale_calls: each call placed here (calling,
+// as any send, never under ALE answers. The address editor also accepts collective calls.
+// The panel below the book reads ale_calls: each call placed here (calling,
 // linked, or failed and why), with where the called station's reply started beside Twr once the core
 // gives it, the links now, and the calls to this station it answered or did not answer and why. r ends
 // the call placed here that is up (its TWAS), after one question.
@@ -41,6 +41,7 @@ import { askBookImport, askBookPut, askBookRemove, askSet, type Entry } from './
 import { RecordPanel, SETTINGS_POLL_MS, useSettingsList, type FieldDef } from './parts';
 import { availability, canonKey, lockedWhy, otherChoice, settingsOf, valueText } from './rows';
 import { itemService, sendable, serviceKey, serviceName, stationServices, type ServiceRow } from '../../core/services';
+import { aleKind } from '../../core/ale-address';
 import { aleAddress, aleView, answerLine, callLine, clockText, followOnWords, liveCall, lqaText, type AleCall, type AleLqaStored, type FollowOnChoice, type FollowOnRole } from '../../core/ale';
 import type { Api } from '../../core/api';
 import type { ConfirmSpec } from '../../confirm/controller';
@@ -142,10 +143,15 @@ export function aleCallSpec(e: Entry, name: (service: string) => string, done: (
   const lqa = typeof pick === 'string' ? { followOn: pick } : pick;
   const a = aleAddress(e);
   if ('why' in a) return t('book-ale-call.refused-why', { why: a.why });
+  const kind = aleKind(a.to);
+  const where = channel ? t('book-ale-call.on-channel', { channel }) : '';
+  if (kind !== 'individual' && (lqa.followOn || lqa.lqaPoll || lqa.lqaSelect)) return t('ale.options');
   if (!e.service) return t('book-ale-call.no-service', { to: a.to, name: e.name });
   return {
     title: t('book-ale-call.title', { to: a.to }),
-    lines: [t('book-ale-call.line', { name: e.name, to: a.to, service: name(e.service), channel: channel ? t('book-ale-call.on-channel', { channel }) : '' })],
+    lines: [kind !== 'individual'
+      ? t('ale.collective-line', { kind: kind === 'group' ? t('ale.group') : kind === 'allcall' ? t('ale.allcall') : t('ale.anycall'), to: a.to, service: name(e.service), channel: where })
+      : t('book-ale-call.line', { name: e.name, to: a.to, service: name(e.service), channel: where })],
     question: t('book-ale-call.ask', { to: a.to }),
     refused: t('book-ale-call.not-placed', { to: a.to }),
     ale: { to: a.to, service: e.service, ...(channel ? { channel } : {}), ...(lqa.followOn ? { followOn: lqa.followOn } : {}), ...(lqa.lqaPoll ? { lqa_poll: true } : {}), ...(lqa.lqaSelect ? { lqa_select: true } : {}), done },
@@ -176,6 +182,7 @@ function storedText(lqa: LqaStore, service: string, channel: string): string {
  * LQA with the station there, so the choice by LQA can be seen.
  */
 export function pickRows(r: { ok: boolean; channels?: unknown } | null, service: string, lqa: LqaChoice & LqaStore = {}): PickRow[] {
+  if (lqa.to !== undefined && aleKind(lqa.to) !== 'individual') lqa = {};
   const shown = lqa.lqaSelect || lqa.lqaPoll;
   const out: PickRow[] = [{ id: '', channel: '', text: pickDefault(), stored: '' }];
   const named: PickRow[] = [];
@@ -245,7 +252,7 @@ export function Book() {
   const sel = selId === null ? -1 : rows.findIndex((r) => r.id === selId);
   const [edit, setEdit] = useState<{ isNew: boolean; values: Record<string, string> } | null>(null);
   /** BOOK l's pick of channel: its rows and the picked one, while it is open. */
-  const [pick, setPick] = useState<{ rows: ReturnType<typeof pickRows>; sel: number } | null>(null);
+  const [pick, setPick] = useState<{ rows: ReturnType<typeof pickRows>; sel: number; to: string; editing?: boolean; channels: Awaited<ReturnType<Api["channels_list"]>> } | null>(null);
   /** BOOK X and I (18d33ed): the book as CSV, shown read only; or CSV typed or pasted to import. */
   const [csvPane, setCsvPane] = useState<{ kind: 'export' | 'import'; text: string } | null>(null);
   useEffect(() => {
@@ -261,14 +268,21 @@ export function Book() {
   const cur = sel >= 0 ? rows[sel] : undefined;
   const aleCall = async () => {
     if (!cur) return none();
-    const spec = aleCallSpec(cur, (k) => serviceName(sv, k), () => void aleRead.load());
+    // Resolve the names of book members in order and in this service.
+    const members = cur.members.split(';').map(member => {
+      const station = rows.find(row => row.name === member && row.service === cur.service && row.kind === 'station');
+      const address = station && aleAddress(station);
+      return address && 'to' in address && aleKind(address.to) === 'individual' ? address.to : '';
+    });
+    const spec = aleCallSpec(cur.kind === 'collective' ? { ...cur, members: members.join(';') } : cur, (k) => serviceName(sv, k), () => void aleRead.load());
     if (typeof spec === 'string') return say(spec, true);
     const r = await api.channels_list();
-    setPick({ rows: pickRows(r, cur.service, { lqaSelect: ale.lqaSelect, lqaPoll: ale.lqaPoll, store: ale.store, to: spec.ale?.to, choices: ale.followOn }), sel: 0 });
+    setPick({ channels: r, to: spec.ale!.to, rows: pickRows(r, cur.service, { lqaSelect: ale.lqaSelect, lqaPoll: ale.lqaPoll, store: ale.store, to: spec.ale?.to, choices: ale.followOn }), sel: 0 });
   };
   const pickAsk = () => {
     if (!pick || !cur) return setPick(null);
-    const spec = aleCallSpec(cur, (k) => serviceName(sv, k), () => void aleRead.load(), pick.rows[pick.sel]?.channel ?? '', pick.rows[pick.sel]);
+    if (!aleKind(pick.to)) return say(t('ale.no-group-calls'), true);
+    const spec = aleCallSpec({ ...cur, kind: 'station', ale: pick.to }, (k) => serviceName(sv, k), () => void aleRead.load(), pick.rows[pick.sel]?.channel ?? '', pick.rows[pick.sel]);
     setPick(null);
     if (typeof spec === 'string') return say(spec, true);
     ask(spec);
@@ -309,6 +323,7 @@ export function Book() {
   };
   const back: Action = act('book', edit || csvPane ? 'close' : 'back', () => (edit ? setEdit(null) : csvPane ? setCsvPane(null) : dispatch({ type: 'back' })), edit || csvPane ? { closesBox: true as const } : {});
   const actions: Action[] = pick ? [
+    act('book', 'pick-to', () => setPick({ ...pick, editing: true })),
     act('book', 'pick-ask', pickAsk, { changes: true }),
     act('book', 'pick-close', () => setPick(null), { closesBox: true as const }),
     ...moveActions(pick.sel, pick.rows.length, (i) => setPick({ ...pick, sel: i })),
@@ -354,7 +369,21 @@ export function Book() {
       {pick && (
         <div className={css.panel} data-testid="book-ale-pick">
           <div data-testid="book-ale-pick-title" className={css.panelTitle} {...tt('book-ale-pick-title')} />
-          <MsgList testid="book-ale-pick-list" rows={pick.rows} columns={PICK_COLS(ale.lqaSelect || ale.lqaPoll)} sel={pick.sel} onSelect={(i) => setPick({ ...pick, sel: i })}
+          {pick.editing ? <label>
+            <span data-testid="book-to-label" {...tt('ale.destination')} />
+            <input autoFocus data-testid="book-to" value={pick.to}
+            onFocus={e => e.target.select()} onChange={e => {
+              const to = e.target.value.toUpperCase();
+              setPick({ ...pick, to, sel: 0, rows: pickRows(pick.channels, cur?.service ?? '', {
+                to, lqaSelect: ale.lqaSelect, lqaPoll: ale.lqaPoll, store: ale.store, choices: ale.followOn }) });
+            }} onKeyDown={e => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                e.stopPropagation();
+                setPick({ ...pick, editing: false });
+              }
+            }} /></label> : <div data-testid="book-ale-destination">{pick.to}</div>}
+          <MsgList testid="book-ale-pick-list" rows={pick.rows} columns={PICK_COLS(aleKind(pick.to) === 'individual' && (ale.lqaSelect || ale.lqaPoll))} sel={pick.sel} onSelect={(i) => setPick({ ...pick, sel: i })}
             onOpen={(i) => setPick({ ...pick, sel: i })} empty={t('book-ale-pick-list.empty')} />
         </div>
       )}

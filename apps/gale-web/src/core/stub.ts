@@ -653,8 +653,6 @@ export class StubCore {
   outbox: Row[] = [];
   /** The resend queue (parts_queue): empty until a test or ?resends=1 fills it (practiceResends). */
   partAsks: PartAsk[] = [];
-  /** --parts-resend-per-hour: 0 is no cap. */
-  partsPerHour = 12;
   /** Net schedules a NET send may name; the first is the next to sit. */
   nets: string[] = ['PRACTICE NET'];
   /** The core's log, oldest first: no id is an APP line, an id a message line, a dir an IN/OUT line. */
@@ -735,32 +733,6 @@ export class StubCore {
     return [...g.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, r]) => r).sort((a, b) => a.first - b.first);
   }
 
-  /**
-   * status.cap as the real core builds it (api_server.cpp, the per-hour airtime cap): the resend
-   * queue's source, with resets_at when its oldest counted send ages out (0 when nothing counts).
-   * Machine mode's source is not active in the stub.
-   */
-  private capBlock(): Status['cap'] {
-    const cap = this.partsPerHour;
-    const counted = this.partAsks.filter((a) => (a.state === 'sent' || a.state === 'held') && a.sentId && a.at > STUB_NOW - 3600 && a.at <= STUB_NOW);
-    const used = new Set(counted.map((a) => a.sentId)).size;
-    const oldest = counted.length ? Math.min(...counted.map((a) => a.at)) : 0;
-    const resets = used > 0 && oldest > 0 ? oldest + 3600 : 0;
-    const room = cap > 0 ? Math.max(0, cap - used) : -1;
-    return {
-      per_hour: cap > 0 ? cap : 0, used, room, resets_at: resets,
-      sources: [
-        { source: 'parts_resend', active: true, per_hour: cap > 0 ? cap : 0, used, room, resets_at: resets },
-        { source: 'bbs_auto', active: false, per_hour: 12, used: 0, room: 12, resets_at: 0 },
-      ],
-    };
-  }
-
-  /** Resends counted against the cap in the hour before t (each send once). */
-  private sentNear(t: number): number {
-    return new Set(this.partAsks.filter((a) => (a.state === 'sent' || a.state === 'held') && a.sentId && a.at > t - 3600 && a.at <= t).map((a) => a.sentId)).size;
-  }
-
   private queueSummary(gs: ResendGroup[]): string {
     if (!gs.length) return 'Resend queue: empty';
     const who = new Set(gs.flatMap((g) => g.stations));
@@ -775,18 +747,14 @@ export class StubCore {
     return `Resend queue: ${gs.length} ${gs.length === 1 ? 'send' : 'sends'} for ${who.size} ${who.size === 1 ? 'station' : 'stations'} (${list})`;
   }
 
-  /** parts_queue as the real core: the summary, the pooled sends, the cap, and one row per request. */
+  /** parts_queue as the real core: the summary, the pooled sends, and one row per request. */
   private partsQueue(req: CoreRequest): CoreReply {
     const gs = this.resendGroups();
-    const cap = this.partsPerHour;
-    const used = this.sentNear(STUB_NOW);
-    const room = cap > 0 ? Math.max(0, cap - used) : -1;
-    const inRoom = new Set(gs.flatMap((g, i) => (room < 0 || i < room ? g.rows.map(([r, n]) => `${r}|${n}`) : [])));
     const byReq = new Map<string, PartAsk[]>();
     for (const a of this.partAsks) byReq.set(a.request, [...(byReq.get(a.request) ?? []), a]);
     const label = (as: PartAsk[]) => {
       const st = new Set(as.map((a) => a.state));
-      if (st.has('waiting')) return this.emcon ? 'HELD-EMCON' : as.some((a) => a.state === 'waiting' && inRoom.has(`${a.request}|${a.part}`)) ? 'WAIT' : 'HELD-CAP';
+      if (st.has('waiting')) return this.emcon ? 'HELD-EMCON' : 'WAIT';
       if (st.has('flagged')) return 'FLAGGED';
       if (st.has('held')) return 'HELD-NET';
       if (st.has('sent')) return 'SENT';
@@ -809,7 +777,7 @@ export class StubCore {
       ok: true, summary: this.queueSummary(gs), sends: gs.length, stations: new Set(gs.flatMap((g) => g.stations)).size,
       items: gs.map((g) => ({ kind: g.kind === 'TAPE' ? 'tape' : 'bundle', tag: g.tag, part: g.part, to: g.stations.length === 1 ? g.stations[0] : 'ALL', asked_by: [...g.stations] })),
       flagged: this.partAsks.filter((a) => a.state === 'flagged').map((a) => ({ station: a.station, tag: a.tag, part: a.part, request: a.request })),
-      held: [], unchecked: 0, not_ours: 0, per_hour: cap, sent_last_hour: used, room, emcon: this.emcon, rows,
+      held: [], unchecked: 0, not_ours: 0, emcon: this.emcon, rows,
     };
   }
 
@@ -838,8 +806,6 @@ export class StubCore {
     } else if (this.emcon) {
       return { ok: false, error: 'EMCON is on, so nothing was sent. Send at the next net slot (when=NET), or when EMCON is lifted.' };
     }
-    const cap = this.partsPerHour;
-    const room = cap > 0 ? Math.max(0, cap - this.sentNear(goAt)) : gs.length;
     const held = goAt > STUB_NOW;
     const sent: Record<string, unknown>[] = [];
     const left: ResendGroup[] = [];
@@ -850,10 +816,6 @@ export class StubCore {
     const named = this.requestService(req);
     if ('error' in named) return { ok: false, error: named.error };
     for (const g of gs) {
-      if (sent.length >= room) {
-        left.push(g);
-        continue;
-      }
       const to = g.stations.length === 1 ? g.stations[0] : 'ALL';
       const rt = this.block(named.service, to);
       if ('error' in rt) {
@@ -873,9 +835,8 @@ export class StubCore {
     }
     const reply: CoreReply = {
       ok: true, when, ...(only ? { request: only } : {}), ...(slot ? { net: slot } : {}), goes_at: timeText(goAt), sent,
-      sends: sent.length, stations: who.size, held, left_for_cap: left.length - failed.length, failed, left: this.queueSummary(left),
+      sends: sent.length, stations: who.size, held, failed, left: this.queueSummary(left),
     };
-    if (left.length && cap > 0 && room === sent.length) reply.room_at = timeText(STUB_NOW + 3600);
     this.addLog(`${sent.length} part(s) from the resend queue ${held ? `held for the net slot at ${timeText(goAt)}` : 'sent'} for ${who.size} station(s)`);
     return reply;
   }
@@ -1166,7 +1127,7 @@ export class StubCore {
       case 'steps': case 'step_prepare': case 'step_confirm': case 'step_cancel':
         return this.steps.handle(req.cmd, s);
       case 'ale_calls': case 'ale_call_prepare': case 'ale_call_confirm': case 'ale_call_cancel': case 'ale_call_release':
-        return this.ale.handle(req.cmd, s);
+        return this.ale.handle(req.cmd, s, req);
       case 'roundtrip_status': case 'roundtrip_start':
         return this.roundtrip.handle(req.cmd);
       case 'status':
@@ -1773,7 +1734,6 @@ export class StubCore {
       received: this.inbox.filter((r) => !r.unverified).length,
       unverified: this.inbox.filter((r) => r.unverified).length,
       emcon: this.emcon,
-      cap: this.capBlock(),
       net: this.net,
       next_net: this.nextNet ? { ...this.nextNet } : null,
       link: {
@@ -1906,7 +1866,7 @@ export class StubCore {
   bbs = {
     machine_mode: false, accept: 'calls', ack: 'auto', ack_delay_ms: 2000, ack_to: '', commands_ct_only: true, max_errors: 3,
     accept_malformed: false, zee_multi: false, zee_max_bytes: 0, data_rate_bps: 600, duty_s: 120, remote_sync: false,
-    purge_days: 30, auto_mark_days: 0, auto_per_hour: 12, routing: false, broadcast_ri: '',
+    purge_days: 30, auto_mark_days: 0, routing: false, broadcast_ri: '',
   };
   guard: string[] = [STUB_STATION];
   aliases: { ri: string; members: string[] }[] = [];
@@ -2079,7 +2039,6 @@ export class StubCore {
           case 'duty_s': next[k] = num(k, v, 5, 3600); break;
           case 'purge_days': next[k] = num(k, v, 1, 3650); break;
           case 'auto_mark_days': next[k] = num(k, v, 0, 3650); break;
-          case 'auto_per_hour': next[k] = num(k, v, 0, 120); break;
           default:
             throw new Error(`unknown setting ${k}`);
         }

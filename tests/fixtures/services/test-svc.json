@@ -16,9 +16,7 @@
     "station_id": null,
     "identity_file": "test-svc/own_address.txt",
     "call_pattern": "^TEST[0-9]$",
-    "listen_only_without_call": true,
-    "max_key_s": 20,
-    "keys_per_hour": 6
+    "listen_only_without_call": true
   },
   "priority": {"radio": 30, "operator": 70, "automatic": 40},
   "messages": {

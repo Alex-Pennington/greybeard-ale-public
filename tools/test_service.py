@@ -38,8 +38,7 @@ RESTART_UNITS = ("gale-rx.service", "appliance-core.service")   # the readers th
 # The scanner, the station user's own unit: ale-scan scans only the services it was started with (its launcher passes
 # --services, the worked services' folders made at its start; src/ale_scan.cpp load_plan refuses a plan naming any
 # other). After the install it is not restarted: turning the test service on at the kiosk must reach the scanner
-# through the product (the controller restarts the scanner, tools/scan_driver.py). After the removal it is restarted,
-# so that it runs with the station's own services again.
+# through the product (the controller restarts the scanner, tools/scan_driver.py). On removal leg_scan checks its state.
 SCANNER_UNITS = ("ale-scan.service",)
 RESTART_S = 60            # the core and the controller back after a restart, and the kiosk home
 TAKE_LABEL_PREFIX = "Q"    # a taken row's label in the test service's channel table: Q is never issued
@@ -106,12 +105,82 @@ def test_candidates(fixtures=None):
 #            --check-services on the directory (anything refused: taken out again, nothing restarted), then the
 #            readers (gale-rx and the core) restarted and waited for; the scanner is not (see SCANNER_UNITS).
 #   remove   each file the install put in place taken out (only while it is byte for byte what was installed), and
-#            the readers restarted when the install had restarted them, and the scanner with them.
+#            the readers restarted when the install had restarted them, and the scanner checked.
 #   settle   the built plans put back as the snapshot held them (the test's own builds taken away, a plan they pruned
 #            put back from its copy), every file compared with the snapshot; only when all match is the step's folder
 #            removed.
 # No reply carries a value from a table or a plan: names of files and services, and counts.
-TESTSVC_PY = r'''
+# Sent verbatim in the three isolated station scripts. Read before restarting gale-rx,
+# while its scanner poll is still available (the scanner may restrict its socket to gale-rx).
+LEG_SCAN_PY = r'''
+import json, os, socket, subprocess, time
+
+def leg_scan_state():
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(3)
+            sock.connect("/run/gale-rx/control.sock")
+            sock.sendall(b'{"cmd":"scan_status"}\n')
+            reply = json.loads(sock.makefile("rb").readline(1 << 20))
+        for rx in reply.get("receivers", []):
+            sc = rx.get("scanner") or {}
+            if rx.get("reachable") and not sc.get("stale"):
+                return sc.get("state")
+    except (OSError, ValueError):
+        pass
+    return None
+
+def leg_scan(scan, live=True):
+    root = os.path.dirname(os.path.dirname(scan))
+    if not os.path.isdir(scan):
+        if not os.path.isfile(os.path.join(root, "scripts/ale_scan_gangleri.sh")):
+            return ""
+        os.makedirs(scan, mode=0o700, exist_ok=True)
+    unit = "ale-scan.service"
+    base = ["systemctl", "--user"]
+    restart = True
+    if live:
+        show = subprocess.run(base + ["show", "-p", "ActiveState", "-p",
+                              "ActiveEnterTimestampMonotonic", unit], capture_output=True, text=True, timeout=5)
+        props = dict(line.split("=", 1) for line in show.stdout.splitlines() if "=" in line)
+        if show.returncode or not props.get("ActiveState"):
+            return "cannot read ale-scan.service state"
+        if props.get("ActiveState") in ("active", "activating", "reloading"):
+            state = leg_scan_state()
+            if not state:
+                time.sleep(2)  # scan_driver.POLL_S, as in --fresh
+                state = leg_scan_state()
+            # An unknown poll alone is no reason to interrupt an active unit.
+            restart = bool(state and state != "scan")
+            # Match deploy_station.unit_start even if the clock was set after boot.
+            mono = props.get("ActiveEnterTimestampMonotonic", "0")
+            if mono.isdigit() and int(mono):
+                start = time.time() - (time.monotonic() - int(mono) / 1e6)
+                for rel in ("build/ale-scan", "scripts/ale_scan_gangleri.sh"):
+                    path = os.path.join(root, rel)
+                    if os.path.isfile(path) and os.path.getmtime(path) > start:
+                        restart = True
+    if not os.path.lexists(os.path.join(scan, "wwv-off")):
+        try:
+            if restart:
+                with open(os.path.join(scan, "wwv-defer-once"), "w") as f:
+                    f.write("30 leg\n")
+            else:
+                # The scanner measures the 30 minutes from this request's mtime.
+                with open(os.path.join(scan, "wwv-defer-leg"), "w"):
+                    pass
+        except OSError:
+            return "cannot defer WWV"
+    if restart and live:
+        subprocess.run(base + ["reset-failed", unit], capture_output=True, timeout=5)
+        if subprocess.run(base + ["restart", unit], capture_output=True, timeout=60).returncode:
+            held = subprocess.run(base + ["show", "-p", "Result", "-p", "ActiveState", unit],
+                                  capture_output=True, text=True, timeout=5)
+            return "ale-scan.service did not restart: " + " ".join(held.stdout.split())
+    return ""
+'''
+
+TESTSVC_PY = LEG_SCAN_PY + r'''
 import base64, hashlib, json, os, shutil, socket, subprocess, sys, time
 A = json.loads(base64.b64decode("__ARGS__"))
 X = os.path.expanduser
@@ -140,7 +209,7 @@ def sha(p):
         return w[0] if r.returncode == 0 and w else "unreadable"
 # Run switches in the scan folder, owned by the run (tools/wwv_hold.py writes wwv-off, --fresh and the deploy leave
 # wwv-defer-once, the scanner's start takes it): never station state, so neither the snapshot nor its comparison counts them.
-SWITCHES = ("wwv-off", "wwv-defer-once")
+SWITCHES = ("wwv-off", "wwv-defer-once", "wwv-defer-leg")
 def listing(d):
     if not os.path.isdir(d):
         return None
@@ -201,19 +270,6 @@ def user_units(extra=()):
     if not A.get("units_live", True):
         return list(A["restart_user"])
     return list(A["restart_user"]) + [u for u in extra if u not in A["restart_user"]]
-def defer_wwv():
-    """The one-shot file (minutes) that has the scanner's next start skip its opening WWV block, as --fresh, the deploy
-    and wwv_hold.py release leave it (the launcher takes it at that start). Not written while a wwv-off hold is in
-    place (that start has no WWV block anyway, and the hold is left as found); a file that cannot be written is no
-    failure: the restart then opens with a WWV block, which the readiness wait outlasts."""
-    if not A.get("defer_wwv") or os.path.lexists(os.path.join(SCAN, "wwv-off")):
-        return
-    try:
-        os.makedirs(SCAN, exist_ok=True)
-        with open(os.path.join(SCAN, "wwv-defer-once"), "w") as f:
-            f.write("30\n")
-    except OSError:
-        pass
 def restart_unit(u, user=False):
     """One restart of u (a user unit when user). "" or why not. The harness's restarts must not be able to trip the
     unit's start limit (#202: choice 6's late steps restarted gale-rx more than its StartLimitBurst=5 in 10 min allows,
@@ -228,12 +284,17 @@ def restart_unit(u, user=False):
     _, held = run(base + ["show", "-p", "Result", "-p", "ActiveState", u])
     return f"{u} did not restart: {err}; systemd holds " + (" ".join(held.split()) or "nothing readable")
 def restart(extra=()):
-    defer_wwv()
+    if A.get("defer_wwv"):
+        w = leg_scan(SCAN, A.get("units_live", True))
+        if w:
+            return w
     for u in A["restart"]:
         w = restart_unit(u)
         if w:
             return w
     for u in user_units(extra):
+        if A.get("defer_wwv") and u == "ale-scan.service":
+            continue
         w = restart_unit(u, user=True)
         if w:
             return w
@@ -440,7 +501,7 @@ if op == "remove":
 if op == "unblock":
     # a scanner found inside a WWV block by a step that does not test WWV: restarted past the block (one-shot skip)
     w = restart()
-    say(ok=not w, why=w or "the scanner restarted past its WWV block")
+    say(ok=not w, why=w or "scanner checked and WWV deferred")
 
 if op == "settle":
     st = load_state() if os.path.lexists(MARK) else None
@@ -494,7 +555,7 @@ def test_args(op, local_home=None, **extra):
              "services_dir": os.path.join(local_home, "services"), "channels_dir": os.path.join(local_home, "channels"),
              "sudo": [], "owner": [], "restart": [], "restart_user": [], "core_check": False, "wait_s": 1,
              "ready": {}, "units_live": False}
-    # the removal restarts the scanner outside a WWV hold: that start skips its opening WWV block (up to 25 min)
+    # Check the scanner before restarting the controller that reports its state.
     a.update(op=op, test_dir=TEST_DIR, candidates=[], label_prefix=TAKE_LABEL_PREFIX, defer_wwv=(op in ("remove", "unblock")))
     a.update(extra)
     return a

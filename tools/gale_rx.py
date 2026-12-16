@@ -151,6 +151,7 @@ from content_check import (  # noqa: E402,F401
     CONTENT_UNVERIFIABLE, OTHER_BYTES, bin_path, block_bytes, content_check, errno_name, is_real,
     run_content_check)
 import content_check as _cc  # noqa: E402  (RESULTS, burst_result: the result words of every burst)
+import burst_meta  # noqa: E402
 # gale-key's 0xBE guard: every CAT frame gale-rx writes passes cat_guard.check_frame.
 import cat_guard  # noqa: E402
 # The radio drivers (D16): the protocol families, the one port write, and the data file parser.
@@ -356,12 +357,6 @@ DEFAULTS = {
     # map's key line puts it in the RAM outbox, /run/greybeard/tx/unit-tx (issue #98; docs/gale-tx.md, "Outgoing
     # audio in RAM"), so a burst is written and read without touching a disk.
     "unit-spool": "",
-    # A radio head's hourly key count against its service table's keys_per_hour: off turns it off (the dev stations,
-    # keying into dummy loads; Alex, 2026-12-07: "during dev there is no key limit on dummy loads"), as gale-key's
-    # host file's key-per-hour = off does where gale-key keys. Any other value: the table's keys_per_hour holds.
-    # Independently, max-key-s = off lifts the table's max_key_s. The Pi keeps TX_MAX_SECONDS.
-    "max-key-s": "",
-    "key-per-hour": "",
     # The unit's RTP settings on this host (draws-rtp recv's own file): its ale-link reads that stream
     # when neither ale-audio-source nor audio-source names one (ale_ctl.Manager.source).
     "draws-rtp-env": "/etc/draws-station/rtp.env",
@@ -752,65 +747,6 @@ def ensure_private(d):
     os.chmod(d, 0o700)
 
 
-def read_unit_keys(path, log=None):
-    """The orders to draws-send in UNIT_KEYS_FILE at path, every line's (wall-clock time, service) (the caller
-    keeps the last hour). A line from before the file named services has no service: its service is None, and
-    unit_keys_used counts it against no service's cap. A line that cannot be read is skipped; a file that cannot
-    be read counts as no keys, and is logged (log, when given). Shared by gale-rx and the engineering kiosk
-    (tools/eng_gates.py), so both count the one file."""
-    keys = []
-    try:
-        with open(path, encoding="utf-8") as f:
-            for ln in f:
-                try:
-                    row = json.loads(ln)
-                    t, svc = row.get("t"), row.get("service")
-                except (ValueError, AttributeError):
-                    continue
-                if isinstance(t, (int, float)) and not isinstance(t, bool):
-                    keys.append((float(t), svc if isinstance(svc, str) and svc else None))
-    except FileNotFoundError:
-        pass
-    except (OSError, UnicodeDecodeError) as e:
-        if log is not None:
-            log("unit-keys-unreadable", error=type(e).__name__)
-    return keys
-
-
-def unit_keys_used(keys, service):
-    """How many of keys, (time, service) pairs, are in service. A key with no service (an old line) is in none."""
-    return sum(1 for _, s in keys if s is not None and s == service)
-
-
-def write_unit_keys(path, keys, log=None):
-    """UNIT_KEYS_FILE at path, rewritten whole: one line per (time, service) in keys, each naming its service
-    (none for an old line that had none). Mode 0600, written to PATH.tmp and renamed over it; the directory is
-    the caller's (ensure_private). True when written; False, logged (log, when given), when not."""
-    tmp = path + ".tmp"
-    try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            os.fchmod(f.fileno(), 0o600)
-            for t, service in keys:
-                f.write(json.dumps({"t": round(t, 3), "utc": utc_text(datetime.datetime.fromtimestamp(
-                    t, datetime.timezone.utc)), **({"service": service} if service else {})}) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    except OSError as e:
-        if log is not None:
-            log("unit-keys-unwritten", error=type(e).__name__)
-        return False
-    return True
-
-
-def unit_keys_per_hour(conf, table):
-    """The hourly key cap of a radio head in this table's service: the table's keys_per_hour, or None (no cap)
-    when gale-rx.conf sets key-per-hour = off."""
-    if (conf or {}).get("key-per-hour") == "off":
-        return None
-    return (table or {}).get("keying", {}).get("keys_per_hour")
-
-
 def load_conf(pdir):
     conf = dict(DEFAULTS)
     path = os.path.join(pdir, "gale-rx.conf")
@@ -910,7 +846,6 @@ EVENT_WRITER_S = 30
 # held), a due mover is not started and a running one is stopped (SIGSTOP) and continued (SIGCONT) once the
 # frame is over. One mover run is held for at most this many seconds in all (its deferred start and its
 # pauses); past it, the run goes on unheld to its end, so a busy radio never keeps the buffer from draining.
-# Longer than one key at the PTT gate's own cap (120 s, its MAX_KEY_CAP_S), so a single frame never reaches it.
 MOVER_HOLD_MAX_S = 180.0
 
 
@@ -1928,17 +1863,14 @@ def keyer_guard(path):
 # priority (Data link), and the order to gale-key (Physical). Only gale-rx writes CAT; only
 # gale-key asserts PTT, on gale-rx's order.
 
-# gale-key's hard key cap (its MAX_KEY_CAP_S): no claim is held longer, but a claim that holds an ALE link,
-# whose lifetime is the link's (tools/ale_ctl.py LINK_STATES: Twa, the end key, the peer's TWAS, or ale-link's liveness).
+# An ALE link claim lasts for the link's lifetime (tools/ale_ctl.py LINK_STATES: Twa, the end key, the peer's TWAS, or ale-link's liveness).
 CLAIM_MAX_CAP_S = 120
 SEND_WAIT_CAP_S = 600
-ORDER_TIMEOUT_S = CLAIM_MAX_CAP_S + 30  # gale-key answers a key when it ends, and serves one at a time
+ORDER_TIMEOUT_S = 150  # transport recovery and stale spool cleanup only
 # A claim is never released while a key under it is under way: the release waits for the key to end, so the radio is
 # never retuned to the schedule under a burst (choice 6, 2026-12-01: Har's courtesy TWAS after Twa was keying through
 # draws-send when the claim was released at UNLINKED, the 857Draws unit was tuned to its park under it, draws-send
-# exited 1, and every send to the unit stopped until a restart). A key that never reports its end (each order is
-# bounded by ORDER_TIMEOUT_S) is released anyway after this long, and logged.
-KEYED_RELEASE_BOUND_S = ORDER_TIMEOUT_S + 15
+# exited 1, and every send to the unit stopped until a restart).
 KEY_STARTUP_KEEP = 5  # the start-ups (order to audio) a radio's own-transmission window is taken from: the least
 CLAIM_KINDS = ("operator", "automatic")  # the service table's priority columns for a send
 # A receive claim (a station tool's, or the controller's own) competes at the table's receive
@@ -2028,7 +1960,6 @@ UNIT_PTT = "draws-send"
 UNIT_GO_PTT_S = 0.030
 UNIT_GO_LEAD_SET_MS = 100
 UNIT_GO_POLL_S = 0.005
-UNIT_KEYS_FILE = "unit-keys.jsonl"  # in the private store: one line per order to draws-send (keys_per_hour)
 DEFAULT_CORE_API = "127.0.0.1:4100"  # the core's local API, for EMCON, as gale-key's core-api
 CORE_STATUS_TIMEOUT_S = 0.5  # gale-key's CORE_TIMEOUT_S
 DRIVEN = (RADIO_DRIVER, UNIT_DRIVER)  # the rows this program drives
@@ -2335,13 +2266,13 @@ def ask_socket(path, req, timeout):
     sent, buf = False, b""
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
-            c.settimeout(min(timeout, 5.0))
+            c.settimeout(5.0 if timeout is None else min(timeout, 5.0))
             c.connect(path)
             c.sendall(json.dumps(req).encode() + b"\n")
             sent = True
-            end = time.monotonic() + timeout
+            end = None if timeout is None else time.monotonic() + timeout
             while b"\n" not in buf and len(buf) < 65536:
-                c.settimeout(max(0.01, end - time.monotonic()))
+                c.settimeout(None if end is None else max(0.01, end - time.monotonic()))
                 chunk = c.recv(4096)
                 if not chunk:
                     break
@@ -2539,7 +2470,14 @@ class AlcFeedback:
         if self.active is None or self.why or mono < self.due:
             return
         self.due = mono + ALC_POLL_S
+        meta = getattr(self.r, "metadata", None)
+        job = meta.active.get(("data", self.active)) if meta else None
         row = self.read()
+        if job is not None:
+            if self.why:
+                job["reason"] = self.why
+            elif row.get("ptt_tx"):
+                job["samples"].append(row)
         if self.why:
             return
         if row["ptt_tx"] and row.get("hi_swr") is True:
@@ -3303,10 +3241,6 @@ class Runner:
         # until a restart (draws-send's README: never retried; a person checks the radio first).
         self.unit_halt = None
         self.emcon_busy, self.emcon_next = False, 0.0  # a radio head's ale grant: its EMCON watch (unit_grant_watch)
-        # The orders to draws-send in the last hour, for the table's keys_per_hour: wall-clock times,
-        # kept in the private store (UNIT_KEYS_FILE) so that a restart does not reset the count, as
-        # gale-key's own count survives one (it reads its key log at start). None until first read.
-        self.unit_keys = None
         # A radio head's transmit gate, the Pi's tx-enabled file (docs/station-controller.md, "The
         # dummy-load interlock"): as last read back (a radio_head.Gate, or None before the first
         # read), the read's error, and when (monotonic). One gate order runs at a time.
@@ -3363,8 +3297,6 @@ class Runner:
         self.dropped_builds = set()  # keep each send id until its builder returns
         self.last = []  # status.last: the last LAST_SENDS sends, newest first
         self.grants = {}  # service: the standing modes gale-key granted it, as the grant and revoke replies say
-        self.key_cap = None
-        self.key_cap_due = 0.0
         self.grants_due = 0.0  # when gale-key's grants are next read (poll_grants)
         self.cue = None      # a call to this station heard on the scanner, while the transceiver is on its channel
         self.cue_last = []   # the last cues and what became of each, newest first (status.scan_cue.last)
@@ -3381,6 +3313,7 @@ class Runner:
         self.seq = 0
         self.guard_retry_next = 0.0  # monotonic time of the next question to a gale-key that did not answer
         self.sched_deferred = None  # why a schedule tune point fell during a claim, until it is applied
+        self.payload_test_park = None
         self.at = None  # where the FT-897D is: {"channel", "service", "since", "source", "mode"}, or None
         self.park_override_logged = False
         self.refused_logged = None  # the slot key a CHANNEL-REFUSED line was last written for
@@ -3554,6 +3487,17 @@ class Runner:
             return park_target(None, None, None, "a park file is refused: nothing is tuned")
         t = park_target(self.park, None, None, "no schedule") if self.sched is None else self.sched.target(now, self.park)
         if t["kind"] != "net":
+            # Choice 6 temporarily changes only the idle park. Scheduled nets,
+            # scan cues, claims and the normal tune/readback guards still win.
+            if self.payload_test_park:
+                svc, label, until = self.payload_test_park
+                row, why = self.channel_of(svc, label)
+                if (time.monotonic() < until and not why and row["mode"] == DEFAULT_MODE
+                        and self.scan is not None and self.scan.service_on(svc)):
+                    t.update(key=("payload", svc, label), hz=row["dial_hz"], mode=DEFAULT_MODE,
+                             designator=label, service=svc, why="payload mode walk")
+                    return t
+                self.payload_test_park = None
             return self.named_park(t)
         row, bad = channel_refusal(t, self.chans, self.tables)
         if bad is None and self.scan is not None and not self.scan.service_on(row["service"]):
@@ -3745,6 +3689,9 @@ class Runner:
     def poll_status(self, mono):
         if mono < self.status_next or self.cat is None or self.seg is None or not self.cat.offers_rx_status:
             return
+        lock = getattr(self.cat, "cat_lock", None)
+        if lock and not lock.acquire(blocking=False):
+            return  # sampler owns this exchange, try again on the next pass
         self.status_next = mono + float(self.conf["rx-status-every-s"])
         try:
             b = self.cat.read_rx_status()
@@ -3752,6 +3699,9 @@ class Runner:
             self.log("rx-status", ok=False, error=str(e))
             self.cat_drop()
             return
+        finally:
+            if lock:
+                lock.release()
         self.seg.meta["rx_status"].append({"s": round(self.seg.frames / RATE, 1), "smeter": b & 0x0F,
                                            "squelch_open": not b >> 7})
 
@@ -4270,6 +4220,7 @@ class Runner:
                 handlers[c] = self.req_scan
         handlers["services_on"] = self.req_services_on
         handlers["arq_tx_mode"] = self.req_arq_tx_mode
+        handlers["payload_test_park"] = self.req_payload_test_park
         handlers["arq_test_drop"] = self.req_arq_test_drop
         if FAKES:  # the T1 stand only: a burst of D_PDUs heard on the air, as a third station would send it
             handlers["arq_air_inject"] = self.req_arq_air_inject
@@ -4761,7 +4712,7 @@ class Runner:
 
     @staticmethod
     def order_timeout():
-        return ORDER_TIMEOUT_S
+        return None  # key completion follows playback
 
     def now_text(self):
         return utc_text(self.clock.now())
@@ -4817,6 +4768,8 @@ class Runner:
             # ALE frame on the link: no claim is named for it, so gale-key's check before PTT on refuses it. While it
             # is held the claim is keyed, so no other frame is ordered under it: an ALE frame waits for its answer.
             claim = None
+        if getattr(self, "metadata", None):
+            self.metadata.radio_report(claim)
         return {"ok": True, "dial_hz": int(hz), "mode": name, "radio": radio, "channel": at.get("channel"),
                 "service": at.get("service"), "claim": claim}
 
@@ -4980,7 +4933,10 @@ class Runner:
     def claim_view(self, c):
         if c is None:
             return None
-        return {k: c.get(k) for k in ("claim", "owner", "service", "kind", "priority", "since", "keyed", "to")}
+        view = {k: c.get(k) for k in ("claim", "owner", "service", "kind", "priority", "since", "keyed", "to")}
+        if c.get("call"):
+            view["call"] = c["call"]
+        return view
 
     def account_mover_cpu(self, seconds):
         if seconds is None:
@@ -5075,11 +5031,6 @@ class Runner:
         out["scan_cue"] = self.cue_view()
         if self.unit():
             out["unit_ssh"] = self.unit_ssh_view()
-            cap = self.unit_key_room()
-            if cap is not None:
-                out["key_cap"] = cap
-        elif getattr(self, "key_cap", None) is not None:
-            out["key_cap"] = self.key_cap
         if self.radios_why:
             out["why"] = self.radios_why
         return out
@@ -5100,6 +5051,8 @@ class Runner:
         svc, peer = table["service"], req.get("to")
         if self.ale is None or not self.ale.lqa_max_age():
             raise Refused("LQA channel selection is not enabled")
+        if ale_ctl.call_kind(peer) != "individual":
+            raise Refused("LQA selection requires an individual address")
         why = self.ale.claim_refusal(svc, "operator", peer)
         if why:
             raise Refused(why)
@@ -5140,11 +5093,22 @@ class Runner:
         generation = req.get("generation", "3g" if self.conf.get("ale-rlsu-addresses") else "2g")
         if "generation" in req and (not req.get("to") or self.ale is None or generation not in self.ale.generations()):
             raise Refused("generation must name a configured ALE modem (2g or 3g) for a link")
+        call = None
+        if "call" in req and not req.get("to"):
+            raise Refused("call requires to")
         if req.get("to") is not None:  # a link to a station: ALE link control (docs/station-controller.md)
             why = "this controller has no ALE link control (tools/ale_ctl.py)" if self.ale is None else \
                 self.ale.claim_refusal(svc, kind, req.get("to"))
             if why:
                 raise Refused(why)
+            address = ale_ctl.call_kind(req["to"])
+            call = None if address == "individual" else address
+            if call and "generation" not in req and self.ale.has_2g():
+                generation = "2g"
+            if "call" in req and (not call or req["call"] != call):
+                raise Refused("call does not match the ALE address")
+            if call and (generation != "2g" or "follow_on" in req or req.get("lqa_poll") or req.get("lqa_select")):
+                raise Refused("collective calls require 2G without follow_on, lqa_poll or lqa_select")
             if row:
                 why = self.ale.channel_refusal(row, generation)
                 if why:
@@ -5155,7 +5119,7 @@ class Runner:
         if "amd" in req:
             if (not req.get("to") or kind != "operator" or generation != "2g"
                     or req.get("lqa_poll") or req.get("follow_on") is not None):
-                raise Refused("AMD requires an individual operator 2G call without polling or follow-on")
+                raise Refused("AMD requires an operator 2G call without polling or follow-on")
             # MIL-STD-188-141B A.5.7.2.3, Table A-XV: Expanded-64, at most 30 three-character words.
             if not isinstance(req["amd"], str) or not re.fullmatch(r"[ -_]{1,90}", req["amd"]):
                 raise Refused("AMD requires 1 to 90 Expanded-64 characters (141B A.5.7.2.3)")
@@ -5177,6 +5141,8 @@ class Runner:
                            channel=row["label"] if row else None, to=req.get("to"))
         if req.get("to"):
             c["generation"] = generation
+        if call:
+            c["call"] = call
         if "amd" in req:
             c["amd"] = req["amd"]
         if follow_on_role is not None:
@@ -5207,11 +5173,11 @@ class Runner:
         self.release(c, "released")
         return {"ok": True, "released": True}
 
-    def release(self, c, why, force=False):
+    def release(self, c, why):
         """The claim ends: the radio returns to the schedule (send sequence, steps 9 and 10). A claim with a key under
         way under it is not released yet: the release is kept (release_after_key) and made once the key is over
-        (release_deferred), so nothing retunes the radio under a burst. force: release it anyway (the bound)."""
-        if c.get("keyed") and not force and self.claims.get(c["radio"]) is c:
+        (release_deferred), so nothing retunes the radio under a burst."""
+        if c.get("keyed") and self.claims.get(c["radio"]) is c:
             if c.get("release_after_key") is None:
                 c["release_after_key"], c["release_asked_mono"] = why, time.monotonic()
                 self.log("claim-release-deferred", kind=c["kind"], why=f"a key under it is under way: {why}"[:200])
@@ -5245,18 +5211,13 @@ class Runner:
                 self.release(c, "held past hold_s")
 
     def release_deferred(self, mono):
-        """Each pass: a release kept while a key was under way is made once the key is over, or after
-        KEYED_RELEASE_BOUND_S however the key stands (logged)."""
+        """Each pass: a release kept while a key was under way is made once the key is over."""
         for c in list(self.claims.values()):
             why = c.get("release_after_key")
             if why is None:
                 continue
             if not c.get("keyed"):
                 self.release(c, why)
-            elif mono - c.get("release_asked_mono", mono) > KEYED_RELEASE_BOUND_S:
-                self.log("claim-release-forced", kind=c["kind"],
-                         why=f"the key under it did not end within {KEYED_RELEASE_BOUND_S:g} s: {why}"[:200])
-                self.release(c, why, force=True)
 
     def req_tune(self, req):
         """A local request (station tools, bench steps): move the radio under a claim."""
@@ -5339,7 +5300,7 @@ class Runner:
                 raise Refused("request carries `service` and `world` with different values")
         if self.unit():
             return self.unit_keyer(fwd)
-        return ("ask", fwd, ORDER_TIMEOUT_S, self.note_grants if fwd.get("cmd") in ("grant", "revoke") else None)
+        return ("ask", fwd, None if fwd.get("cmd") == "key" else ORDER_TIMEOUT_S, self.note_grants if fwd.get("cmd") in ("grant", "revoke") else None)
 
     def note_grants(self, rep):
         """From a thread: a grant reply names the mode and service granted; a revoke reply (and
@@ -5518,7 +5479,7 @@ class Runner:
     def unit_ale_gate(self, svc, seconds=None, read=True, attest=True, mode=ANSWER_MODE):
         """None when a standing mode may be granted on a radio head, or an answer frame of `seconds` keyed;
         else why not. The gates: the held-open path configured; the table transmits and lists the mode; EMCON
-        off; max_key_s and keys_per_hour; no send halted; and, with attest (the grant), the operator's DUMMY
+        off; no send halted; and, with attest (the grant), the operator's DUMMY
         LOAD attestation, read back from the Pi's marker (read, on the loop; else the last read). An answer
         frame passes attest False: it reads nothing back (Alex, 2026-12-01: "Drop the DUMMY LOAD Attestetion
         READBACK and see if that works. Its a gimic anyway")."""
@@ -5532,13 +5493,8 @@ class Runner:
             why = f"service {svc} allows no {mode} sends (its table's automatic_modes)"
         if why is None and self.unit_halt:
             why = f"no send to the 857Draws unit until gale-rx is restarted: {self.unit_halt}"
-        if why is None:
-            k = table["keying"]
-            if seconds is not None:
-                why = self.unit_key_refusal(table, seconds)
-            elif (unit_keys_per_hour(self.conf, table) is not None
-                  and unit_keys_used(self.unit_key_times(), svc) >= k["keys_per_hour"]):
-                why = f"the {svc} table's keys_per_hour ({k['keys_per_hour']}) is used up for this hour"
+        if why is None and seconds is not None:
+            why = self.unit_key_refusal(table, seconds)
         if why is None:
             why = self.emcon_refusal()
         if why is None and attest and self.conf.get("draws-dry-run") != "yes":
@@ -5683,7 +5639,7 @@ class Runner:
     def unit_call_gate(self, svc, seconds):
         """None when a frame of an operator's ALE call (the call, its acknowledgment, its TWAS), `seconds` long,
         may key on a radio head, else why not: the held-open path configured, the table transmits, no send
-        halted, max_key_s and keys_per_hour, EMCON off. The operator's y is the claim's; no ale grant is asked,
+        halted, EMCON off. The operator's y is the claim's; no ale grant is asked,
         and no DUMMY LOAD attestation (Alex, 2026-12-01: "it is a dev only hook")."""
         why = self.unit_ale_refusal()
         table = self.tables.get(svc)
@@ -5718,7 +5674,7 @@ class Runner:
         # follow-on channel; the called station's reply keys under the follow-on reply grant alone
         call = (order.get("standing") is None and order.get("control") == "local" and c.get("kind") == "operator"
                 and c.get("owner") != "ale" and isinstance(c.get("to"), str)
-                and ale_ctl.INDIVIDUAL_RE.fullmatch(c["to"]) is not None
+                and ale_ctl.call_kind(c["to"]) is not None
                 and (state in ("calling", "acknowledging", "terminating")
                      or (state == "channel-offer" and c.get("follow_on_role") is not None)))
         mode = services.ALE_FOLLOW_ON_MODE if order.get("standing") == services.ALE_FOLLOW_ON_MODE else ANSWER_MODE
@@ -5755,6 +5711,8 @@ class Runner:
             except (OSError, EOFError, wave.Error):
                 seconds = None
             why = self.unit_ale_gate(svc, seconds, attest=False, mode=mode)
+            if "call" in a and not services.ale_slot_fits(a, time.time(), seconds):
+                why = "invalid or missed ALE response slot"
             if why and "EMCON" in why:
                 self.unit_revoke(why, mode)
         if why is None:
@@ -5775,8 +5733,6 @@ class Runner:
             self.log("ale-frame-refused", ok=False, why=why[:200], state=state or "responding")
             self.ale.order_done(n, True, {"ok": False, "exit": EXIT_REFUSED, "keyed": False, "reason": why}, None)
             return
-        if not dry:
-            self.unit_key_note(svc)
         self.unit_ale_t[n] = (t_order, t_gate)
         self.unit_ale_call[n] = call
         if isinstance(self.ale, ale_ctl.Manager):
@@ -5790,13 +5746,13 @@ class Runner:
             if go:
                 # A prepared RLSU reply: draws-send holds draws-txwav's go? until the release says go or stop.
                 threading.Thread(target=self.unit_rlsu_release, args=(sched, c["claim"], go), daemon=True).start()
-                out = drv.send(path, ORDER_TIMEOUT_S, dry=dry, ale_answer=True, go=go, go_wait=True)
+                out = drv.send(path, None, dry=dry, ale_answer=True, go=go, go_wait=True)
                 try:
                     os.unlink(go)
                 except OSError:
                     pass
             else:
-                out = drv.send(path, ORDER_TIMEOUT_S, dry=dry, ale_answer=True)
+                out = drv.send(path, None, dry=dry, ale_answer=True)
             out.held = drv.hold_refusal() is None
             if not dry:
                 drv.hold_check()
@@ -5909,6 +5865,10 @@ class Runner:
                 self.arq_go = {}
             self.arq_go[n] = go
         self.ale.key(c, True)
+        if getattr(self, "metadata", None):
+            entry = (self.arq.air.busy or {}).get("entry", {})
+            self.metadata.start(("data", n), entry.get("mode") or "110A", c["service"], wav,
+                                channel=c["ale_channel"])
         # The claim is keyed for the order, as for an ALE frame, but this frame is only held by the PTT owner: until
         # its answer, an ALE frame on the link withdraws it and goes first (ale_ctl on_tx, arq_withdraw).
         c["arq_held"] = n
@@ -5916,14 +5876,12 @@ class Runner:
                  to=UNIT_PTT if self.unit() else "gale-key")
         if self.unit():
             dry = self.conf.get("draws-dry-run") == "yes"
-            if not dry:
-                self.unit_key_note(c["service"])
             drv = self.cat
             t_order = time.time()
 
             def run():
                 meter = None if dry else self.alc.unit_start(n, "110a", drv, order["channel"])
-                out = drv.send(wav, ORDER_TIMEOUT_S, dry=dry, ale_answer=True, go=go)
+                out = drv.send(wav, None, dry=dry, ale_answer=True, go=go)
                 if meter:
                     meter.set_result(out)
                 out.held = drv.hold_refusal() is None
@@ -6019,6 +5977,9 @@ class Runner:
             start = ale_ctl.Manager.audio_start(rep, None)
             lead = ale_ctl.key_lead(rep, None, "arq") if keyed else None
             key_at = start
+        if getattr(self, "metadata", None):
+            self.metadata.finish(("data", n), {"keyed": keyed} if tag == "arq-unit" else rep,
+                                 times if tag == "arq-unit" else None)
         if c is not None and self.ale is not None:
             self.ale.key(c, False, start)
         if c is not None and c.get("arq_held") == n:
@@ -6333,7 +6294,7 @@ class Runner:
         h["state"] = "ordered"
         self.key_on(c)
         self.log("step-ordered", step=step)
-        return ("step", dict(h["fields"], cmd="key", token=token, confirm=phrase), ORDER_TIMEOUT_S,
+        return ("step", dict(h["fields"], cmd="key", token=token, confirm=phrase), None,
                 lambda rep: (rep, c))
 
     def req_step_cancel(self, req):
@@ -6463,7 +6424,12 @@ class Runner:
                 if m.get("appa_activity") in ("tx", "rx"):
                     self.appa_activity(m.get("radio"), m["appa_activity"])
                     ok, why = True, None
+                elif m.get("metadata_only") is True:
+                    self.observe_rx(m, m.get("decoded") is True)
+                    ok, why = True, None
                 elif type(m.get("carrier")) is bool:
+                    if m.get("failed") and not m["carrier"]:
+                        self.observe_rx(m, False)
                     self.live_carrier(m)
                     ok, why = True, None
                 elif "check" in m:
@@ -6657,6 +6623,14 @@ class Runner:
             "start": time.time(), "events": {},
         }
 
+    def observe_rx(self, m, decoded):
+        radio = m.get("radio")
+        if getattr(self, "metadata", None) and isinstance(radio, str) and radio in self.radios:
+            at, keyed = self.radio_at(radio)
+            if not self.own_transmission(radio, m, keyed):
+                dial = self.tuned[0] if radio == self.cat_radio() and self.tuned else None
+                self.metadata.heard(m, decoded, (at or {}).get("service"), (at or {}).get("channel"), dial)
+
     def live_burst(self, m):
         """One burst from a live decoder: up to the core as one S_UNIDATA_INDICATION on the SIS
         socket of the service the radio is on now; a burst over the MTU is not sent up. (ok, why)."""
@@ -6670,7 +6644,12 @@ class Runner:
                 "sha256": digest[:16], "lag_s": lag}
         if m.get("waveform") == "110D":
             info.update(mode=m.get("mode"), eom=m.get("complete") is True)
+            for field in ("carrier_sample_utc", "snr_db", "evm_db", "input_level_dbfs", "wid",
+                          "modem_lines_skipped", "rate", "bf"):
+                if type(m.get(field)) in (int, float):
+                    info[field] = m[field]
         verdict = m.get("modem_verdict")
+        self.observe_rx(m, bool(data) and verdict in (None, "accepted") and m.get("complete", True) is True)
         if verdict is not None and verdict != "accepted":
             if verdict not in ("quality-rejected", "decode-failed", "aborted", "missing-verdict", "no-eom"):
                 verdict = "unknown"
@@ -6818,6 +6797,23 @@ class Runner:
             return {"ok": False, "reason": "tools/arq_ctl.py is not installed"}
         ok, why = self.arq.set_tx_mode(req.get("mode"))
         return {"ok": ok, **({"tx_mode": self.arq.tx_mode_view()} if ok else {"reason": why})}
+
+    def req_payload_test_park(self, req):
+        """Choice 6 only. Clear explicitly, or expire after one browser walk if the driver dies."""
+        label = req.get("channel")
+        if label is None:
+            self.payload_test_park = None
+            return {"ok": True}
+        table = self.service_table(req)
+        svc = table["service"]
+        row, why = self.channel_of(svc, label)
+        if (not table["keying"].get("step0_bench") or not table["transmit"] or why
+                or row["mode"] != DEFAULT_MODE or self.scan is None or not self.scan.service_on(svc)
+                or self.table_refusal(table, row, {"control": "local"})
+                or self.cat_radio() is None or self.pick_radio(row)[0] != self.cat_radio()):
+            raise Refused("no eligible Step 0 payload park")
+        self.payload_test_park = (svc, label, time.monotonic() + 31 * 60)
+        return {"ok": True}
 
     def req_arq_test_drop(self, req):
         """The 5066 test drop, set by choice 6 for its ARQ leg and cleared after it (tools/arq_ctl.py): in memory, so a
@@ -7042,7 +7038,7 @@ class Runner:
         if self.ttl_out(s, time.monotonic()):
             return
         table = self.tables[s["c"]["service"]]
-        if self.unit():  # gale-key's key time and hourly cap, for a radio no gale-key keys
+        if self.unit():  # check the WAV and shutdown state before tuning
             try:
                 s["wav_s"] = radio_head.wav_seconds(wav)  # the WAV's header only
             except (OSError, EOFError, radio_head.wave.Error):
@@ -7229,8 +7225,6 @@ class Runner:
             elif tag == "grants":
                 if rep is not None:
                     self.note_grants(rep)
-            elif tag == "key-room":
-                self.key_cap = rep.get("cap") if rep and rep.get("ok") is True else None
             elif tag == "unit":
                 self.unit_done(ident, rep)
             elif tag == "step":
@@ -7263,6 +7257,8 @@ class Runner:
             elif s["state"] == "unknown":  # gale-key did not answer: its result file decides
                 res = read_result(s["wav"])
                 if res is not None or mono > s["until"]:
+                    if getattr(self, "metadata", None):
+                        self.metadata.finish(("data", s["send"]), {"keyed": (res or {}).get("result") == "keyed"})
                     self.finish(s, "keyed" if res and res["result"] == "keyed" else "refused",
                                 str((res or {}).get("why") or "gale-key did not answer and wrote no result"))
         self.poll_link_waits(mono)
@@ -7347,12 +7343,17 @@ class Runner:
         s["entry"] = self.note_last({"send": s["send"], "sha256": s["req"]["sha256"], "service": s["c"]["service"],
                                      "channel": s["c"]["channel"], "result": "unknown", "why": ""})
         self.key_on(c)
+        if getattr(self, "metadata", None):
+            self.metadata.start(("data", s["send"]), s["payload_mode"], s["c"]["service"], s["wav"],
+                                channel=s["c"]["channel"])
         self.alc.begin(s["send"], payload_waveform(s["payload_mode"]), order)
         self.log("send-ordered", kind=s["c"]["kind"])
-        threading.Thread(target=self.ask_thread, args=("key", s["send"], order, ORDER_TIMEOUT_S), daemon=True).start()
+        threading.Thread(target=self.ask_thread, args=("key", s["send"], order, self.order_timeout()), daemon=True).start()
 
     def order_done(self, sid, sent, rep, why):
         """Step 7: gale-key's answer to a key order, which comes when the key is over."""
+        if getattr(self, "metadata", None) and (rep is not None or not sent):
+            self.metadata.finish(("data", sid), rep)
         self.alc.finish(sid, rep)
         s = self.sends.get(sid)
         if s is None:
@@ -7372,36 +7373,6 @@ class Runner:
 
     # -- a radio head: the order to draws-send in place of gale-key (docs/station-controller.md,
     # "A radio head: the 857Draws unit")
-    def unit_key_room(self):
-        table = self.tables.get((self.at or {}).get("service")) or {}
-        limit = unit_keys_per_hour(self.conf, table)
-        if limit is None:
-            return None
-        svc = table.get("service") or (self.at or {}).get("service")
-        keys = [t for t, s in self.unit_key_times() if s is not None and s == svc]
-        used = len(keys)
-        resets_at = sorted(keys)[used - limit] + 3600 if 0 < limit <= used else 0
-        return {"per_hour": limit, "used": used, "resets_at": resets_at}
-
-    def unit_key_times(self):
-        """The wall-clock times of the orders to draws-send in the last hour. Read once from the
-        private store's UNIT_KEYS_FILE, then kept in memory and appended to it with each order.
-        A line that cannot be read is skipped; a file that cannot be read counts as no keys, and
-        is logged once."""
-        if self.unit_keys is None:
-            self.unit_keys = read_unit_keys(os.path.join(self.pdir, UNIT_KEYS_FILE), self.log)
-        now = time.time()
-        self.unit_keys = [(t, s) for t, s in self.unit_keys if 0 <= now - t < 3600]
-        return self.unit_keys
-
-    def unit_key_note(self, service):
-        """One order to draws-send, counted in memory and in the private store before it is given,
-        so that a key that runs while gale-rx stops is counted too. The file keeps the last hour."""
-        now = time.time()
-        keys = self.unit_key_times()
-        keys.append((now, service))
-        write_unit_keys(os.path.join(self.pdir, UNIT_KEYS_FILE), keys, self.log)
-
     def core_api(self):
         """(host, port) of the core's local API: gale-key's host file's core-api, else the default."""
         api = self.host.get("core-api") or DEFAULT_CORE_API
@@ -7437,19 +7408,11 @@ class Runner:
         return None
 
     def unit_key_refusal(self, table, seconds):
-        """None when a burst of `seconds` may be ordered to the unit now, else the reason: the
-        service's max_key_s and keys_per_hour, the two of gale-key's caps that come from the table,
-        since no gale-key keys this radio. The Pi's own time limit (TX_MAX_SECONDS) stays under them."""
+        """None when a burst of `seconds` may be ordered to the unit now, else the reason."""
         if os.path.exists(os.path.join(POWER_DIR, "shutdown")):
             return "the station is shutting down"
-        k = table["keying"]
         if seconds is None:
             return "the burst's length could not be read: not sent"
-        if (self.conf or {}).get("max-key-s") != "off" and k.get("max_key_s") is not None and seconds > k["max_key_s"]:
-            return f"the burst is {seconds:.1f} s, over the {table['service']} table's max_key_s ({k['max_key_s']} s)"
-        if (unit_keys_per_hour(self.conf, table) is not None
-                and unit_keys_used(self.unit_key_times(), table["service"]) >= k["keys_per_hour"]):
-            return f"the {table['service']} table's keys_per_hour ({k['keys_per_hour']}) is used up for this hour"
         return None
 
     def unit_order(self, s, c):
@@ -7494,8 +7457,9 @@ class Runner:
         s["entry"] = self.note_last({"send": s["send"], "sha256": s["req"]["sha256"], "service": s["c"]["service"],
                                      "channel": s["c"]["channel"], "result": "unknown", "why": ""})
         self.key_on(c)
-        if not dry:
-            self.unit_key_note(s["c"]["service"])
+        if getattr(self, "metadata", None):
+            self.metadata.start(("data", s["send"]), s["payload_mode"], s["c"]["service"], s["wav"],
+                                channel=s["c"]["channel"])
         self.log("send-ordered", kind=s["c"]["kind"], radio=c["radio"], to=UNIT_PTT, dry=dry)
         drv = self.cat
         threading.Thread(target=self.unit_thread, args=(s["send"], drv, s["wav"], dry, s["payload_mode"],
@@ -7503,7 +7467,7 @@ class Runner:
 
     def unit_thread(self, sid, drv, wav, dry, mode, channel):
         meter = None if dry else self.alc.unit_start(sid, payload_waveform(mode), drv, channel)
-        out = drv.send(wav, ORDER_TIMEOUT_S, dry=dry)
+        out = drv.send(wav, None, dry=dry)
         if meter:
             meter.set_result(out)
         out.held = drv.hold_refusal() is None
@@ -7526,6 +7490,8 @@ class Runner:
         if out.dry:
             fields["dry_sha_ok"] = out.dry_sha == s.get("wav_sha256")
         times = unit_times(s.get("t_order"), s.get("t_gate"), out)
+        if getattr(self, "metadata", None):
+            self.metadata.finish(("data", sid), {"keyed": out.keyed}, times)
         if s.get("entry") is not None:
             s["entry"]["unit_times"] = times
         self.log("unit-send", unit_times=times, **fields)
@@ -7597,7 +7563,7 @@ class Runner:
                 pass
 
     def sweep_spool(self):
-        """At start: the controller's burst files older than any key (ORDER_TIMEOUT_S), left by a
+        """At start: the controller's burst files older than ORDER_TIMEOUT_S, left by a
         stop mid-send. Nothing else in the outbox is touched."""
         outbox = self.unit_spool() if self.unit() else self.host.get("outbox")
         if not outbox:
@@ -7817,6 +7783,8 @@ class Runner:
             except OSError as e:
                 self.write_error(mono, e)
                 return None
+        if cut and getattr(self, "metadata", None):
+            self.metadata.pcm(data[:cut], time.time())
         self.rec_frames += cut // self.frame_bytes
         return True
 
@@ -8185,6 +8153,10 @@ class Runner:
                 return self.run_loop()
         finally:
             self.thaw_on_stop("gale-rx-crash")  # nothing left to thaw after a clean stop
+            if getattr(self, "metadata", None):
+                self.metadata.meters.put(None)
+                self.metadata.jobs.put(None)
+                self.metadata.worker.join(timeout=2)
 
     def stop_head(self):
         if (os.path.exists(os.path.join(POWER_DIR, "shutdown"))
@@ -8200,6 +8172,7 @@ class Runner:
             signal.signal(s, lambda *_: setattr(self, "stop", True))
         signal.signal(signal.SIGHUP, lambda *_: setattr(self, "refresh_now", True))
         self.log("start", ok=True)
+        self.metadata = burst_meta.Collector(sys.modules[__name__], self)
         self.sweep_spool()
         self.open_control()
         self.open_sis()
@@ -8218,12 +8191,6 @@ class Runner:
         while not self.stop:
             mono = time.monotonic()
             now = self.clock.now()
-            if mono >= self.key_cap_due:
-                self.key_cap_due = mono + 2.0
-                if any(row.get("ptt") == "gale-key" and row.get("transmit") for row in self.radios.values()):
-                    threading.Thread(target=self.ask_thread,
-                                     args=("key-room", None, {"cmd": "key_room"}, GUARD_TIMEOUT_S),
-                                     daemon=True).start()
             self.poll_grants(mono)
             self.poll_refresh(mono)
             if mono - last_reload > 60:
@@ -10381,7 +10348,7 @@ def check_appc(conf):
 
 
 def check_controller(conf):
-    """claim-max-s: 1 to gale-key's hard key cap (120 s); send-wait-s: 1 to SEND_WAIT_CAP_S."""
+    """claim-max-s: 1 to 120 s for the initial reservation; send-wait-s: 1 to SEND_WAIT_CAP_S."""
     for key, cap in (("claim-max-s", CLAIM_MAX_CAP_S), ("send-wait-s", SEND_WAIT_CAP_S)):
         try:
             v = float(conf[key])

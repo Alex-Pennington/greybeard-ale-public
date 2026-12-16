@@ -28,7 +28,7 @@ class Power(unittest.TestCase):
         self.root = Path(tmp.name)
         self.now = 0
         self.sim = gp.SimProvider(self.root / 'sim')
-        self.key = Mock(limit=120)
+        self.key = Mock()
         self.key.idle.return_value = False
         self.stop = Mock()
         self.service = gp.PowerService(self.sim, self.key, self.root, self.stop, clock=lambda: self.now)
@@ -100,12 +100,6 @@ class Power(unittest.TestCase):
             self.now = 3
             self.poll()
         self.stop.assert_called_once()
-
-    def test_key_limit_from_host(self):
-        path = self.root / 'host'
-        for value, want in [('off', 120), ('140', 120), ('12.5', 12.5)]:
-            path.write_text('max-key-s = ' + value + ' # limit\n')
-            self.assertEqual(gp.Keyer(path).limit, want)
 
     def test_har_stop_and_refusal(self):
         rx = Mock(conf={'terminal': 'har'})

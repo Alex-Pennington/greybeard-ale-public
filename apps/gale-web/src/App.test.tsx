@@ -37,20 +37,6 @@ describe('the frame', () => {
     expect(screen.getByTestId('screen-id').textContent).toBe('MAIN');
   });
 
-  it('shows the controller cap as full even when core automatic traffic has room', async () => {
-    class FullControllerCore extends StubCore {
-      override status() {
-        return { ...super.status(),
-          cap: { per_hour: 12, used: 2, room: 10, resets_at: 0 },
-          keying: { key_cap: { per_hour: 6, used: 6, room: 0, resets_at: 3660 } } };
-      }
-    }
-    render(<App transport={new StubTransport(new FullControllerCore(), 0)} />);
-    await waitFor(() => expect(screen.getByTestId('st-cap').textContent)
-      .toBe(sheetT('strip.cap-full', { text: sheetT('strip.cap', { label: sheetT('strip.cap-label-controller'), room: 0, per_hour: 6 }), at: '01:01Z' })));
-    expect(screen.getByTestId('st-cap').className).toMatch(/failed/);
-  });
-
   it('shows every band on the start screen, with the station from status', async () => {
     setup();
     for (const id of ['title-bar', 'rail', 'action-bar', 'help-line', 'status-strip', 'fkey-bar']) expect(screen.getByTestId(id)).toBeTruthy();

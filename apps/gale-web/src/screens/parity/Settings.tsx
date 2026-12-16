@@ -18,7 +18,7 @@
 // screen that does not draw it makes none of those reads).
 //
 // Nothing in the box table is typed, and nothing changes. Station setup. Sources: status (route, link
-// socket, cap), word_feed (word log, own-address file), heard_stations (LQA database or word log,
+// socket), word_feed (word log, own-address file), heard_stations (LQA database or word log,
 // favourites), station_health (`sources`, the files it read) and captures_list. Paths are shown as the
 // core gives them; none carries a frequency.
 
@@ -142,7 +142,6 @@ export function settingRows(r: { status: O | null; feed: O | null; heard: O | nu
   const no = (key: string): SettingRow => ({ key, label: lbl(key), value: notServedByCore(), served: false });
   const said = (key: string, set: boolean): SettingRow => ({ key, label: lbl(key), value: set ? setWord() : notSetWord(), served: true });
   const link = obj(r.status?.link);
-  const cap = obj(r.status?.cap);
   const src = obj(r.health?.sources);
   // Walk defect 12: a source is set (its path is configured) and can still have no file. The row
   // says both, from the same station_health reply HEALTH reads, so the two screens agree.
@@ -169,7 +168,6 @@ export function settingRows(r: { status: O | null; feed: O | null; heard: O | nu
     { key: 'core', label: lbl('core'), value: t('set-core.value'), served: true },
     { key: 'poll', label: lbl('poll'), value: t('set-poll.value', { status: STATUS_POLL_MS / 1000, scanner: SCANNER_POLL_MS / 1000, health: HEALTH_POLL_MS / 1000, calls: MAIN_FEED_MS / 1000 }), served: true },
     staleRow(r.health),
-    cap ? { key: 'cap', label: lbl('cap'), value: Number(cap.room) === -1 ? t('set-cap.none') : t('set-cap.value', { n: String(cap.per_hour) }), served: true } : no('cap'),
     r.feed ? said('words', r.feed.available !== false && !!r.feed.source) : file('words'),
     file('wwv_dir'),
     file('gps'),

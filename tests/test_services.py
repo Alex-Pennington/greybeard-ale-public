@@ -137,10 +137,6 @@ AUDIO_HZ = 3000
 # A call sign with one optional trailing station digit. Alex, 2026-11-30 (ROADMAP, 2026-11-30 00:36Z):
 # "append a 1 and a 2 to th ecallsign and address", 1 for Gangleri and 2 for Har.
 CALLSIGN_RE = r"^(?:[A-Z]{1,2}|[A-Z][0-9]|[0-9][A-Z])[0-9][A-Z]{1,4}[0-9]?$"
-DEFAULT_MAX_KEY_S = 30.0
-# Alex, 2026-12-01: "increase the cap to the max value with the settings fresh and dont bother about it": the
-# amateur table's keys_per_hour is gale_key's ceiling, which no setting and no table raises.
-DEFAULT_KEY_PER_HOUR = gale_key.MAX_KEY_PER_HOUR
 
 
 class VoiceModes(Base):
@@ -205,10 +201,6 @@ class AmateurMatchesTheRules(Base):
     def test_keying(self):
         k = self.t["keying"]
         self.assertEqual(k["call_pattern"], CALLSIGN_RE)
-        self.assertEqual(k["max_key_s"], DEFAULT_MAX_KEY_S)
-        self.assertEqual(k["keys_per_hour"], DEFAULT_KEY_PER_HOUR)
-        self.assertLessEqual(k["max_key_s"], gale_key.MAX_KEY_CAP_S)
-        self.assertLessEqual(k["keys_per_hour"], gale_key.MAX_KEY_PER_HOUR)
 
 
 class Refusals(Base):
@@ -293,9 +285,19 @@ class Refusals(Base):
         self.put("x.json", t)
         self.assertRefused("x.json", "missing column transmit")
         t = dict(fixture("test-svc"), service="x")
-        del t["keying"]["max_key_s"]
+        del t["keying"]["identity_file"]
         self.put("x.json", t)
-        self.assertRefused("x.json", "missing column keying.max_key_s")
+        self.assertRefused("x.json", "missing column keying.identity_file")
+
+    def test_retired_keying_caps_are_ignored(self):
+        t = dict(fixture("test-svc"), service="x")
+        expected = t["keying"].copy()
+        t["keying"].update(max_key_s="unused", keys_per_hour="unused")
+        self.put("x.json", t)
+        self.assertEqual(self.load()["x"]["keying"], expected)
+        t["keying"]["key_per_hour"] = 1
+        self.put("x.json", t)
+        self.assertRefused("x.json", 'unknown key "keying.key_per_hour"')
 
     def test_unknown_key(self):
         self.put("x.json", dict(fixture("test-svc"), service="x", extra=1))
@@ -332,7 +334,6 @@ class Refusals(Base):
             (("radio", "passband_hz"), 0, "radio.passband_hz must be a whole number above 0"),
             (("keying", "call_pattern"), "^(TEST$", "keying.call_pattern must be a regular expression"),
             (("keying", "station_id"), {"interval_s": 600}, "missing column keying.station_id.margin_s"),
-            (("keying", "max_key_s"), False, "keying.max_key_s must be a number above 0"),
             (("priority", "radio"), 1.5, "priority.radio must be a whole number"),
             (("messages", "automatic_modes"), ["relay"], "messages.automatic_modes must be a list of"),
             (("messages", "reference_old_s"), 0, "messages.reference_old_s must be a whole number above 0"),
@@ -371,7 +372,7 @@ class Refusals(Base):
         self.assertRefused("x.json", "not a JSON object")
         self.put("x.json", "[]")
         self.assertRefused("x.json", "not a JSON object")
-        self.put("x.json", json.dumps(dict(fixture("test-svc"), service="x")).replace('"keys_per_hour": 6', '"keys_per_hour": NaN'))
+        self.put("x.json", json.dumps(dict(fixture("test-svc"), service="x")).replace('"radio": 30', '"radio": NaN'))
         self.assertRefused("x.json", "NaN")
 
     def test_duplicate_key(self):
@@ -520,7 +521,6 @@ class CommandLine(Base):
         self.assertEqual(code, 0)
         self.assertIn("amateur\n", out)
         self.assertIn("test-svc\n", out)
-        self.assertIn("  keying.max_key_s: 30\n", out)
         self.assertIn("  radio.default_mode: \"DIG\"\n", out)
         self.assertNotIn("sideband", out)
         self.assertNotIn("_hz", out)

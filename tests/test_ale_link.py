@@ -17,7 +17,8 @@ Cases:
   - audio gaps (test_audio_gaps): link and release, repeated, (1) with each station's ale-link
     stopped (SIGSTOP) for ALE_GAP_STALL_MS (300) once in every transmission of its own, 0.4 s in,
     and (2) under a CPU load generator (ALE_GAP_LOAD_PROCS busy processes, default twice the
-    cores) for ALE_GAP_CYCLES (5) cycles. A frame's audio must reach the relay without a break:
+    cores, capped by the local harness) for ALE_GAP_CYCLES (5) cycles. A frame's audio must
+    reach the relay without a break:
     each station's keyings in the relay's record must equal the frames its ale-link logged
     ('tx start'), and each keying must last its frame. Every cycle must link and release.
     ALE_GAP_CASES=stall or =load runs one of the two.
@@ -325,6 +326,28 @@ class Staller:
             t.join(timeout=3)
 
 
+def gap_load_procs(env, cores, load, hostname):
+    if "ALE_GAP_LOAD_PROCS" in env:
+        return int(env["ALE_GAP_LOAD_PROCS"])
+    full = 2 * cores
+    if "HARNESS_UNIT_DIR" not in env or hostname.startswith("ondemand-"):
+        return full
+    # Leave one CPU for the stations and relay, keeping at least one busy loop.
+    budget = math.floor(float(env["GALE_LOAD_LIMIT"]) - load - 1)
+    return min(full, max(1, budget))
+
+
+class GapLoadTest(unittest.TestCase):
+    def test_gap_load_procs(self):
+        env = {"HARNESS_UNIT_DIR": "batch", "GALE_LOAD_LIMIT": "5"}
+        self.assertEqual(gap_load_procs(env, 6, 1.25, "saga"), 2)
+        self.assertEqual(gap_load_procs(env, 6, 5.1, "saga"), 1)
+        self.assertEqual(gap_load_procs({}, 6, 1.25, "desktop"), 12)
+        self.assertEqual(gap_load_procs(env, 8, 1.25, "ondemand-1"), 16)
+        env["ALE_GAP_LOAD_PROCS"] = "9"
+        self.assertEqual(gap_load_procs(env, 6, 1.25, "saga"), 9)
+
+
 def cpu_load(n):
     """n busy processes (the CPU load generator): plain Python loops, not niced."""
     return [subprocess.Popen([sys.executable, "-I", "-c", "while True: pass"]) for _ in range(n)]
@@ -597,7 +620,6 @@ class AleLinkTest(unittest.TestCase):
     def test_audio_gaps(self):
         stall_ms = float(os.environ.get("ALE_GAP_STALL_MS", "300"))
         cycles = int(os.environ.get("ALE_GAP_CYCLES", "5"))
-        nload = int(os.environ.get("ALE_GAP_LOAD_PROCS", str(2 * (os.cpu_count() or 2))))
         for case in [c for c in os.environ.get("ALE_GAP_CASES", "stall,load").split(",") if c]:
             with self.subTest(case=case):
                 pair = AlePair(f"gaps-{case}", 10.0)
@@ -607,6 +629,9 @@ class AleLinkTest(unittest.TestCase):
                         staller = Staller(pair, stall_s=stall_ms / 1000.0)
                         n = 3
                     else:
+                        nload = gap_load_procs(os.environ, os.cpu_count() or 2, os.getloadavg()[0],
+                                               socket.gethostname())
+                        print(f"gaps-load: {nload} busy processes", flush=True)
                         hogs = cpu_load(nload)
                         n = cycles
                     ok = self._cycles(pair, n, case)
@@ -622,7 +647,7 @@ class AleLinkTest(unittest.TestCase):
                 ga, gb = frame_gaps(pair, "a"), frame_gaps(pair, "b")
                 r = {"case": f"gaps-{case}", "snr_db": 10.0, "gaps": True, "cycles": n, "linked_released": ok,
                      "stalls": staller.stalls if staller else None, "stall_ms": stall_ms if staller else None,
-                     "load_procs": nload if hogs else 0, "loadavg_1min": load, "a": ga, "b": gb,
+                     "load_procs": len(hogs), "loadavg_1min": load, "a": ga, "b": gb,
                      "late_blocks": pair.stats["late_blocks"], "dir": pair.dir}
                 RESULTS.append(r)
                 self.assertEqual(codes, {"a": 0, "b": 0}, f"{where}: clean exits")
@@ -705,6 +730,18 @@ class TxDirTest(unittest.TestCase):
         at = float(f[6][3:])
         self.assertTrue(after - 0.01 <= at <= t + 0.01, f"announced at {at}, between {after} and {t}")
         return t, {"n": f[1], "state": f[2], "peer": f[3], "file": f[4], "ms": float(f[5]), "at": at}
+
+    def test_collective_commands(self):
+        # A.5.5.4.3.1-.2, .4-.5 and Table A-XV. Two scan words, twice
+        # the address list, LQA except AllCall, and one conclusion.
+        for target, words in (("AAA,BBB", 8), ("@?@", 5), ("@@?", 6)):
+            start = time.time()
+            self.c.send(f"LINK {target} SCAN 784")
+            _, fr = self.tx(start)
+            self.assertEqual((fr["state"], fr["peer"]), ("calling", target))
+            self.assertAlmostEqual(fr["ms"], words * 392, delta=1)
+            self.c.send(f"TXFAIL {fr['n']} test")
+            self.assertIsNotNone(self.c.wait(r"^FAILED ", 3, start)[1])
 
     def test_frames_go_to_the_controller(self):
         import wave

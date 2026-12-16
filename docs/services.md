@@ -57,8 +57,7 @@ channel's setup (Alex, 2026-11-26, #18).
 
 ### Keying (`keying`): Data link and Physical
 
-The station ID and the identity are Data link (channel access). The maximum key time and the cap
-are applied at the PTT gate, which is Physical.
+The station ID and the identity are Data link (channel access).
 
 | column | meaning |
 |---|---|
@@ -66,8 +65,6 @@ are applied at the PTT gate, which is Physical.
 | `identity_file` | the station's call file for this service, relative to the station's `local/` directory; `null` when the service keys without a call |
 | `call_pattern` | the regular expression an ID call must match; a net address never matches it |
 | `listen_only_without_call` | `true`: with no valid call in `identity_file`, the service receives and never keys |
-| `max_key_s` | the longest key, in seconds; also subject to gale-key's hard cap unless the host sets `max-key-s = off` |
-| `keys_per_hour` | this service's key cap; gale-key's own hourly cap still applies on top |
 | `step0_bench` | optional boolean. The station sets `keying.step0_bench: true` on exactly one transmitting service to enable keyed Step 0. Zero or multiple opt-ins refuse the run. The chosen channel must still pass the existing keying checks. |
 
 ### Priority (`priority`): Data link
@@ -194,11 +191,6 @@ Where each value comes from:
   `identity_refusal` (`tools/gale_rx.py:1910-1935`).
 - **`identity_file`**: `listen_only_without_call` comes from guard 5 of [3] and from
   `tools/gale_key.py:2122-2125`.
-- **`max_key_s`, `keys_per_hour`**: gale-key's defaults today, `DEFAULT_MAX_KEY_S` (`:165`) and
-  `DEFAULT_KEY_PER_HOUR` (`:233`). Its hard caps, `MAX_KEY_CAP_S` 120 s (`:167`) and
-  `MAX_KEY_PER_HOUR` 120 (`:234`), apply by default. Alex, 2026-12-07, "during dev there is no key limit on dummy loads".
-  On the dev stations `max-key-s = off` lifts the table, host and hard time caps independently of
-  `key-per-hour = off`. The service tables keep their numeric values.
 - **`encryption`, `key_source`**: 47 CFR 97.113(a)(4) forbids messages encoded to obscure their
   meaning. The public default key means "no linking protection, no encryption" [4].
 - **`reference_old_s`**: 259200, the kiosk's 72 h mark on an old reference item
@@ -212,7 +204,7 @@ Where each value comes from:
   the table does not list (`standing_check`, `tools/gale_key.py`), refuses a grant without the
   operator's y token, and refuses an automatic key with no grant for its service and mode. It keys
   only inside `auto_segments_hz` (47 CFR 97.221; `services.key_refusal`, `tools/services.py`),
-  under EMCON, the caps and the radio read back. gale-rx refuses an automatic send whose mode the
+  under EMCON and the radio read back. gale-rx refuses an automatic send whose mode the
   table does not list or the operator has not granted.
 - **`acks`**: `none`: the table sets no ACK policy of its own. The core sends its ACKs and
   answers only as `machine` automatic sends, so an amateur ACK goes on air only once the operator
@@ -250,8 +242,7 @@ Nothing here or in code supplies a MARS value. A station with no MARS table work
            "auto_segments_hz": "<station>", "default_mode": "<station>",
            "passband_hz": "<station>", "waveforms": "<station>"},
  "keying": {"station_id": "<station>", "identity_file": "<station>", "call_pattern": "<station>",
-            "listen_only_without_call": "<station>", "max_key_s": "<station>",
-            "keys_per_hour": "<station>"},
+            "listen_only_without_call": "<station>"},
  "priority": {"radio": "<station>", "operator": "<station>", "automatic": "<station>"},
  "messages": {"encryption": "<station>", "key_source": "<station>",
               "acks": "<station>", "automatic_modes": "<station>", "reference_old_s": "<station>",
@@ -337,7 +328,6 @@ No column is renamed in code. The renames proposed are in the last list below.
 | `keying.identity_file` | "Address", the self address (ch. III 1(1); App. F "ALE Self Addresses", "Call Sign") | renamed: ours names the file that holds the self addresses, not the addresses |
 | `keying.call_pattern` | the address format, "three to fifteen alphanumeric characters" (ch. III 1(1)) | departure: the manual gives one format for all networks. Ours is the service's own rule (amateur: a call sign) |
 | `keying.listen_only_without_call` | none ("RX Only" is per channel) | departure: a licence's rule, no key without a call |
-| `keying.max_key_s`, `keying.keys_per_hour` | none | departure: the PTT gate's caps, not a network parameter. The manual's "Activity Timeout" ends a link, not a key |
 | `priority.*` | "Type/priority of traffic", in the network SOP (ch. V 1.c(3)) | departure: the manual leaves priority to the SOP. Ours is each service's claim on a radio (MIL-STD-188-141B D.5.2.5.1; STANAG 5066 rank) |
 | `messages.encryption` | "Communications Security" (ch. III 3; App. E "Comsec"; App. F "Crypto"; ch. V "Encryption standard") | renamed: ours says whether traffic may be enciphered, not which device or key |
 | `messages.key_source` | "Linking protection", its "LP key material" (ch. III 6) | renamed |

@@ -52,14 +52,9 @@ the host file, and refuses every key while the keying file asks for it. gale-key
 CAT port, never writes CAT and never tunes. VOX is never used.
 
 The service comes with each order: no transmit world. Every rule that differs between services
-(bands, data and automatic-control segments, mode, station ID, identity file, call pattern, maximum
-key time, keys per hour, automatic modes) is read from the service's table through tools/services.py,
-read once at start. An order whose service has no table is refused. gale-key's own hard caps,
-MAX_KEY_CAP_S and MAX_KEY_PER_HOUR (and the host file's max-key-s and key-per-hour, at most those),
-apply on top of the table's. key-per-hour = off in the host file turns every hourly key cap off, gale-key's own
-and the service tables' keys_per_hour: the dev stations, keying into dummy loads (Alex, 2026-12-07: "during dev
-there is no key limit on dummy loads"). Independently, max-key-s = off lifts the table, host and hard time caps.
-The playback deadline then follows the measured audio length plus KEY_MARGIN_S.
+(bands, data and automatic-control segments, mode, station ID, identity file, call pattern and automatic modes)
+comes from its service table. Unknown services are refused.
+The playback deadline follows the measured audio length plus KEY_MARGIN_S.
 
 The operator's y is checked in the kiosk and the core (Alex, lean SIS, #18 D11 and D13): the
 controller orders an operator's air key (kind air, control local) with no token, and gale-key runs
@@ -80,21 +75,19 @@ after the operator's y. The service spends the token on use, and refuses a key w
 token used before, one over 120 s old, one used under 0.5 s after the prompt, or one given for
 another item. Automatic sends key under a standing grant per service and mode (a mode the
 service's table lists in automatic_modes), made the same way (prepare kind standing:<mode>, the
-operator's y, grant), held in memory only, and revoked on the mode off, EMCON on or the hourly cap
-reached.
+operator's y, grant), held in memory only, and revoked on the mode off or EMCON on.
 
 Before any key the service checks, and refuses with the reason (exit 2, or 3 for an interlock or
 marker): the PTT port is held with both lines low; the keying file (the core's keying.json) names
-a PTT line; the core's status says EMCON is off (a silent core: nothing keys); the hourly caps
-have room; the service has a table and may transmit; the service's ID call is set when its table
+a PTT line; the core's status says EMCON is off (a silent core: nothing keys); the service may transmit and has an ID call if its table
 needs one; the markers (below); the channel: gale-key holds no channel table and reads no channel
 plan (the core keeps labels only), so it asks the controller (rx-socket, {"cmd":"radio"}), which
 reports the label and service of the row of its own channel table it tuned, and the dial and mode
 from a fresh CAT read. The reported channel and service must be the order's (and the claim, when
 the order names one); the dial inside HF; the mode DIG and the table's default mode; the passband
 inside the table's bands and data segments, and for an automatic key its automatic-control
-segments; the audio: mono 16-bit, at most -6 dBFS (refused, never scaled), and with the ID short
-enough for the maximum key time. Just before PTT on it asks the controller again and keys only
+segments; the audio: mono 16-bit, at most -6 dBFS (refused, never scaled), including the ID.
+Just before PTT on it asks the controller again and keys only
 when the dial, mode, channel, service and claim it reports are the ones it checked. A root step
 claims the radio and has the controller tune it before its prepare, so its y is bound to the dial
 the radio is on. Then it
@@ -103,16 +96,13 @@ just before PTT on and every second while keyed; a change cuts the key. An unkey
 unkey socket cuts a key in progress.
 
 The station ID: when the service's table sets station_id, the call from its identity file is sent
-in CW at the end of a key when the order says it is due (id_due), and also when gale-key's own
-count from the table says so: this key plus the longest key that could follow would pass
-interval_s - margin_s since the last ID, on every final key, and on the first key with no ID yet.
+in CW at the end of each key because the next key has no known length.
 
-The watchdog, the bounded unkey and the maximum key time are those of stage 6a: while keyed every
-catchable signal is blocked and taken in the wait loop, which unkeys; PTT off has a 1 s budget;
-unless max-key-s = off the key time is capped (the table's max_key_s, inside max-key-s and MAX_KEY_CAP_S). The watchdog is
+The watchdog and bounded unkey are those of stage 6a: while keyed every
+catchable signal is blocked and taken in the wait loop, which unkeys; PTT off has a 1 s budget. The watchdog is
 a separate process in its own session, started before PTT on, holding a duplicate of the PTT
 port's file descriptor (it never opens the port: an open would raise both lines). If the service
-ends without telling it "unkeyed", or the maximum key time plus 2 s passes, it clears both lines.
+ends without telling it "unkeyed", or the playback deadline plus 2 s passes, it clears both lines.
 
 Markers, in the state directory (state-dir, default /var/lib/gale-key, root:gale-ptt 3770: the
 station user cannot write it). Only the root approver (--approver, gale-key-approver.service)
@@ -190,8 +180,7 @@ import radio_mode  # noqa: E402
 # The service tables (Network management): the one loader, docs/services.md.
 import services  # noqa: E402
 FREQ_RANGE_HZ = (1_800_000, 29_999_990)  # HF only, the FT-897D's (OM p.65)
-MAX_KEY_CAP_S = 120.0  # upper bound for a numeric max-key-s
-KEY_MARGIN_S = 1.0  # the audio must end this long before the maximum key time
+KEY_MARGIN_S = 1.0  # slack for the player to finish
 PTT_SETTLE_S = 0.05  # PTT on, then this, then the audio starts (gale-tx adds 200 ms lead silence); the PTT lead
 SEND_BUDGET_S = 1.0
 UNKEY_BUDGET_S = 1.0  # PTT off: tries within this, then exit 5
@@ -227,8 +216,6 @@ LABEL_RE = radio_mode.LABEL_RE
 # call is the first of them that matches the service's call_pattern.
 ADDRESS_RE = re.compile(r"^[A-Z0-9@]{1,15}$")
 CONTROLS = ("automatic", "local")
-MAX_KEY_PER_HOUR = 120  # no setting and no table raises the cap above this
-KEY_CAP_OFF = "off"  # turn off the corresponding cap on a dev station
 ID_FORMS = ("cw",)  # the station ID forms gale-key can make
 # The operator's y, enforced where the send happens: a key needs a one-shot token from "prepare",
 # bound to the item, spent on use, good for CONFIRM_TTL_S and not before CONFIRM_MIN_S.
@@ -238,7 +225,7 @@ CONFIRM_MAX_TOKENS = 64
 # Standing y per service and mode (Alex, 2026-11-26): the operator's y when turning a mode on grants
 # standing permission for that mode's automatic sends in that service, when the service's table
 # lists the mode. Held in memory only (a restart drops every grant), revoked on the mode turned off,
-# EMCON on or the hourly cap reached.
+# EMCON on.
 STANDING_MODES = services.AUTOMATIC_MODES
 ALE_INDIVIDUAL_RE = re.compile(r"[A-Z0-9]{1,15}")  # an individual ALE address, no wildcard (141B A.5.2.4.4)
 SETTINGS_MAX_BYTES = radio_mode.SETTINGS_MAX_BYTES
@@ -1293,7 +1280,7 @@ def start_watchdog(o, port):
     # argv[0] is WATCHDOG_NAME and the script path travels in the environment, so no pattern
     # for gale-key's own command line (pkill -f gale_key) matches the watchdog's.
     cmd = [WATCHDOG_NAME, "-I", "-c", WATCHDOG_BOOT, "--watchdog", "--wd-fd", str(r),
-           "--wd-deadline-s", f"{o.max_key_s + WATCHDOG_MARGIN_S:g}", "--tx-dir", o.tx_dir]
+           "--wd-deadline-s", f"{o.playback_s + WATCHDOG_MARGIN_S:g}", "--tx-dir", o.tx_dir]
     fds = [r]
     if port.kind == "fake":
         cmd += ["--wd-ptt-fake", port.path]
@@ -1379,7 +1366,7 @@ def watchdog_main(o):
     while why is None:
         left = deadline - time.monotonic()
         if left <= 0:
-            why = f"the maximum key time plus {WATCHDOG_MARGIN_S:g} s passed"
+            why = f"the playback deadline plus {WATCHDOG_MARGIN_S:g} s passed"
             break
         r, _, _ = select.select([fd], [], [], left)
         if not r:
@@ -1496,6 +1483,9 @@ def key_and_play(o, ptt, wav48, seconds, log, fields):
             reason, code = f"{threads()} threads in this process, need 1; not keyed", EXIT_FAILED
         elif not_ready:
             reason, code = f"{not_ready}; not keyed", EXIT_FAILED
+        elif getattr(o, "slot_answer", None) and not services.ale_slot_fits(
+                o.slot_answer, time.time(), PTT_SETTLE_S + seconds):
+            reason, code = "missed ALE response slot; not keyed", EXIT_REFUSED
         else:
             if st is not None:
                 st.mark("proc_checks")  # the watchdog's poll and the thread count, just above
@@ -1510,7 +1500,7 @@ def key_and_play(o, ptt, wav48, seconds, log, fields):
                 times = st.fields()
                 post = StepTimes(edge)
                 o.steps_post = post
-            record = log.record("key-up", ptt=ptt.method, seconds=round(seconds, 3), max_key_s=o.max_key_s,
+            record = log.record("key-up", ptt=ptt.method, seconds=round(seconds, 3), playback_s=o.playback_s,
                                 watchdog_pid=wd.pid, **times, **fields)
             log.queue_key_up(record)
             queued = True
@@ -1527,7 +1517,7 @@ def key_and_play(o, ptt, wav48, seconds, log, fields):
                                       stderr=subprocess.PIPE)
             if st is not None:
                 post.mark("player_start")
-            deadline = t0 + o.max_key_s
+            deadline = t0 + o.playback_s
             next_check = time.monotonic() + RECHECK_S
             while player.poll() is None:
                 if getattr(o, "start_up", None) is None and time.monotonic() - played_mono < DEVICE_START_WAIT_S:
@@ -1542,7 +1532,9 @@ def key_and_play(o, ptt, wav48, seconds, log, fields):
                         audio_done = True
                         break
                 if o.unkey_poll():
-                    reason, code = "cut: an unkey request", EXIT_CUT
+                    # UPS shutdown can request an immediate unkey before the next recheck.
+                    why = SHUTDOWN_REASON if shutting_down() else "an unkey request"
+                    reason, code = f"cut: {why}", EXIT_CUT
                     break
                 if time.monotonic() >= next_check:
                     next_check = time.monotonic() + RECHECK_S
@@ -1551,7 +1543,7 @@ def key_and_play(o, ptt, wav48, seconds, log, fields):
                         reason, code = f"cut: {bad}", EXIT_CUT
                         break
                 if time.monotonic() >= deadline:
-                    reason, code = f"cut: maximum key time {o.max_key_s:g} s", EXIT_CUT
+                    reason, code = f"cut: playback deadline {o.playback_s:g} s", EXIT_CUT
                     break
                 if wd.poll() is not None:
                     reason, code = f"cut: the watchdog died (exit {wd.returncode})", EXIT_CUT
@@ -1674,7 +1666,7 @@ def root_uid():
 class HostConf:
     """The host file: plumbing, written by the installer. Read once, at start."""
 
-    KNOWN = {"ptt-port", "ptt-line", "cat-ptt", "audio-card", "max-key-s", "key-per-hour", "station-dir",
+    KNOWN = {"ptt-port", "ptt-line", "cat-ptt", "audio-card", "station-dir",
              "state-dir", "keying", "outbox", "core-api", "socket", "unkey-socket", "rx-socket",
              "controller-unit", "approver-socket", "keyer-unit", "radio-table", "channels-dir", "keyed-dir"}
     # Keys an older installer writes, which gale-key no longer reads (stage 1, item 4: no channel
@@ -1682,7 +1674,7 @@ class HostConf:
     # controller reports the channel). Accepted, so such a host file still loads, and listed in
     # status and the start record.
     RETIRED = {"amateur-plan", "dig-sideband", "identity", "mode", "cat-port", "cat-baud", "cat-backend",
-               "channel-plan"}
+               "channel-plan", "key-per-hour", "max-key-s"}  # caps retired by #254
 
     def __init__(self, path):
         self.path = path
@@ -1712,18 +1704,6 @@ class HostConf:
         self.controller_unit = g("controller-unit", DEFAULT_CONTROLLER_UNIT)
         if not UNIT_RE.fullmatch(self.controller_unit):
             raise Refused(f"host file {path}: controller-unit is a systemd unit name ending .service")
-        try:
-            limit = g("max-key-s", MAX_KEY_CAP_S)
-            self.max_key_s = None if limit == KEY_CAP_OFF else float(limit)
-            # None: key-per-hour = off, no hourly key cap at all (the dev stations; module docstring)
-            kph = g("key-per-hour", str(MAX_KEY_PER_HOUR))
-            self.key_per_hour = None if kph == KEY_CAP_OFF else int(kph)
-        except ValueError:
-            raise Refused(f"host file {path}: max-key-s and key-per-hour each take a number or {KEY_CAP_OFF}")
-        if self.max_key_s is not None and not 0 < self.max_key_s <= MAX_KEY_CAP_S:
-            raise Refused(f"host file {path}: max-key-s more than 0, at most {MAX_KEY_CAP_S:g}")
-        if self.key_per_hour is not None and not 0 <= self.key_per_hour <= MAX_KEY_PER_HOUR:
-            raise Refused(f"host file {path}: key-per-hour 0 to {MAX_KEY_PER_HOUR}, or {KEY_CAP_OFF}")
         self.audio_card = g("audio-card")
         self.station_dir = expand(g("station-dir", "~/greybeard-ale"))
         self.local_dir = os.path.join(self.station_dir, "local")
@@ -1834,7 +1814,7 @@ class Keying:
 
 
 def core_status(hc, timeout=CORE_TIMEOUT_S, *, emcon_only=False):
-    """Read EMCON, and the airtime cap when the full status is needed."""
+    """Read EMCON from the short or full core reply."""
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.settimeout(timeout)
     try:
@@ -1852,17 +1832,6 @@ def core_status(hc, timeout=CORE_TIMEOUT_S, *, emcon_only=False):
         return None
     finally:
         s.close()
-
-
-def core_cap_reached(st):
-    """True when the core's airtime cap over its automatic sources has no room."""
-    cap = st.get("cap") if isinstance(st, dict) else None
-    if not isinstance(cap, dict):
-        return True  # cannot tell: no standing key
-    per, room = cap.get("per_hour"), cap.get("room")
-    if not isinstance(per, int) or not isinstance(room, int):
-        return True
-    return per > 0 and room <= 0
 
 
 def read_marker(path):
@@ -2240,21 +2209,19 @@ class Service:
         self.keyed = False
         self.cpu_activity_instance = time.monotonic_ns()
         self.cpu_activity_keys = 0
-        self.key_times = []  # (time.time() of a key-up, its service)
         self.last_id = {}  # service -> time.monotonic() of its last counted ID
         self.tokens = {}  # token -> (binding, monotonic time of the prompt); memory only, never on disk
+        self.last_key_ns = 0  # completion marker for station diagnostics
         self.grants = {}  # (service, standing mode) -> {"utc": when granted}; memory only
         self.unkey_srv = None
         self.key_srv = None  # the key socket, polled while keyed (busy_poll)
         self.unkey_conns = []  # unkey requests taken while keyed, answered after the unkey
-        for r in self.log.read_for_restart():  # the caps and the ID survive a restart
+        for r in self.log.read_for_restart():  # the ID survives a restart
             t = parse_utc(r.get("utc"))
             if t is None:
                 continue
             svc = r.get("service")
-            if r.get("event") == "key-up":
-                self.key_times.append((t, svc))
-            elif (r.get("event") == "key-down" and r.get("id_sent") and r.get("exit") == EXIT_OK
+            if (r.get("event") == "key-down" and r.get("id_sent") and r.get("exit") == EXIT_OK
                   and svc in self.tables):
                 sid = self.tables[svc]["keying"]["station_id"]
                 if sid is not None and r.get("kind") in sid["counts"]:
@@ -2324,40 +2291,6 @@ class Service:
             return services.get(name)
         except services.ServiceError as e:
             raise Refused(str(e))
-
-    @staticmethod
-    def service_cap(table):
-        return min(table["keying"]["keys_per_hour"], MAX_KEY_PER_HOUR)
-
-    @staticmethod
-    def max_key_s(hc, table):
-        if hc.max_key_s is None:
-            return None
-        return min(hc.max_key_s, float(table["keying"]["max_key_s"]), MAX_KEY_CAP_S)
-
-    def cap_used(self, now, service=None):
-        self.key_times = [(t, s) for t, s in self.key_times if now - t < 3600]
-        return sum(1 for _, s in self.key_times if service is None or s == service)
-
-    def key_room(self, now):
-        """The status's cap: per_hour None when the host file turns the hourly cap off."""
-        used = self.cap_used(now)
-        limit = self.hc.key_per_hour
-        if limit is None:
-            return {"per_hour": None, "used": used, "resets_at": 0}
-        resets_at = sorted(t for t, _ in self.key_times)[used - limit] + 3600 if 0 < limit <= used else 0
-        return {"per_hour": limit, "used": used, "resets_at": resets_at}
-
-    def cap_check(self, now, table):
-        """Refused when gale-key's own hourly cap, or the service's (inside it), has no room. Neither applies
-        with key-per-hour = off."""
-        if self.hc.key_per_hour is None:
-            return
-        used = self.cap_used(now)
-        if used >= self.hc.key_per_hour:
-            raise Refused(f"the hourly key cap is reached ({used} of {self.hc.key_per_hour} in the last hour)")
-        if self.cap_used(now, table["service"]) >= self.service_cap(table):
-            raise Refused(f"the hourly key cap of service {table['service']} is reached")
 
     def identity(self, table):
         """(call or None, station_id or None) for a key in this service. Refused when the service
@@ -2454,7 +2387,7 @@ class Service:
 
     # -- status --
     def service_status(self, now):
-        """Per loaded service: whether it may key here, its ID call set, its keys this hour. No
+        """Per loaded service: whether it may key here, its ID call set. No
         value from a table, no call and no frequency."""
         out = {}
         for name, table in sorted(self.tables.items()):
@@ -2467,13 +2400,12 @@ class Service:
             out[name] = {"transmit": table["transmit"], "id_call_set": call is not None,
                          "listen_only": table["transmit"] is False or (needs and call is None),
                          "why": None if call is not None or not needs else why,
-                         "used": self.cap_used(now, name),
                          "id_last_s_ago": None if last is None else round(time.monotonic() - last, 1)}
         return out
 
     def status(self):
         now = time.time()
-        out = {"ok": True, "service": "gale-key", "keyed": self.keyed,
+        out = {"ok": True, "service": "gale-key", "keyed": self.keyed, "last_key_ns": self.last_key_ns,
                "ptt_port": "held" if self.port else "not held", "ptt_port_why": self.port_why,
                "grants": [{"service": s, "mode": m} for s, m in sorted(self.grants)],
                "controller_unit": self.hc.controller_unit,
@@ -2502,7 +2434,6 @@ class Service:
         m = self.markers()
         core = self.core_status()
         out.update(ptt=k.method, emcon=None if core is None else core.get("emcon"),
-                   cap=self.key_room(now),
                    bench_confirmed=self.marker_ok(m[PTT_CONFIRMED_NAME], PTT_CONFIRMED_NAME, k.method),
                    on_air_enabled=self.marker_ok(m[ON_AIR_NAME], ON_AIR_NAME),
                    installed_ptt_line=self.hc.ptt_line)
@@ -2510,8 +2441,6 @@ class Service:
             why.append("the core does not answer: EMCON cannot be checked")
         elif core.get("emcon") is not False:
             why.append("EMCON is on")
-        if self.hc.key_per_hour is not None and out["cap"]["used"] >= self.hc.key_per_hour:
-            why.append("the hourly key cap is reached")
         if not out["bench_confirmed"]:
             why.append(f"the PTT method {k.method} is not confirmed on the bench")
         if not out["on_air_enabled"]:
@@ -2552,7 +2481,6 @@ class Service:
         svc = table["service"]
         if not table["transmit"]:
             raise Refused(f"service {svc} only receives on this station")
-        self.cap_check(now, table)
         call, sid = self.identity(table)
         m = self.markers()
         method = k.method
@@ -2611,7 +2539,7 @@ class Service:
             raise Refused("give wav (or, on the bench and for the first on-air key, tone)")
         return {"kind": kind, "method": method, "channel": ch, "service": svc, "table": table, "control": control,
                 "call": call, "station_id": sid, "src": src, "claim": claim,
-                "id_due": id_due, "max_key_s": self.max_key_s(self.hc, table),
+                "id_due": id_due,
                 "final": bool(req.get("final")) or kind == "first"}
 
     def recheck(self, p, steps=None):
@@ -2738,13 +2666,7 @@ class Service:
         if self.port is None:
             raise Refused(f"the PTT port is not held: {self.port_why}")
         k = Keying(self.hc)
-        core = self.emcon_check()
-        if core_cap_reached(core):
-            raise Refused("the hourly cap is reached: no standing grant")
-        try:
-            self.cap_check(time.time(), table)
-        except Refused:
-            raise Refused("the hourly cap is reached: no standing grant")
+        self.emcon_check()
         self.identity(table)
         m = self.markers()
         if not self.marker_ok(m[PTT_CONFIRMED_NAME], PTT_CONFIRMED_NAME, k.method):
@@ -2765,8 +2687,7 @@ class Service:
                 self.log.write("grant-revoked", service=key[0], mode=key[1], reason=why)
 
     def refresh_grants(self):
-        """Revoke what no longer holds: EMCON on (or the core silent), the keying file bad, the
-        hourly cap reached (the core's or gale-key's own: every grant; a service's: its grants)."""
+        """Revoke what no longer holds: EMCON on, core silent or keying file bad."""
         if not self.grants:
             return
         try:
@@ -2778,15 +2699,7 @@ class Service:
         if core is None or core.get("emcon") is not False:
             self.revoke("EMCON on" if core is not None else "the core does not answer")
             return
-        now = time.time()
-        if core_cap_reached(core) or (self.hc.key_per_hour is not None and self.cap_used(now) >= self.hc.key_per_hour):
-            self.revoke("the hourly cap is reached")
-            return
-        if self.hc.key_per_hour is None:
-            return  # key-per-hour = off: no service's hourly cap either
-        self.revoke("the hourly cap of the service is reached",
-                    [(s, m) for s, m in self.grants
-                     if s not in self.tables or self.cap_used(now, s) >= self.service_cap(self.tables[s])])
+        self.revoke("service is no longer loaded", [key for key in self.grants if key[0] not in self.tables])
 
     def grant(self, req):
         """{"cmd": "grant", "mode": M, "service": S, "token": T}: after the operator's y to a
@@ -2980,19 +2893,6 @@ class Service:
         return {"ok": True, "exit": EXIT_OK, "ptt": method, "dummy_load": dummy, "bench": bench,
                 "ptt_line": ptt_line, "first_on_air": first, "next": nxt}
 
-    def id_due(self, p, seconds, now):
-        """now and last_id are time.monotonic(). With the service's station_id set, the ID goes out at
-        the end of this key when the order says it is due; when this key, plus the longest key that
-        could follow it, would otherwise end past interval_s - margin_s since the service's last
-        ID; on every final key; and on the first key with no ID yet."""
-        sid = p["station_id"]
-        if sid is None or p["call"] is None:
-            return False
-        last = self.last_id.get(p["service"])
-        if p["id_due"] or p["final"] or last is None or p["max_key_s"] is None:  # no bound on the next key
-            return True
-        return (now - last) + seconds + p["max_key_s"] + KEY_MARGIN_S >= sid["interval_s"] - sid["margin_s"]
-
     def audio(self, p, data, now):
         """(48 kHz WAV path, seconds, peak, id_sent): from the bytes read once, with the ID after the
         burst when one is due."""
@@ -3019,15 +2919,9 @@ class Service:
             id_audio = np.concatenate([np.zeros(int(sid["gap_s"] * OUT_RATE), dtype=np.int16),
                                        morse_audio(p["call"], sid["wpm"], sid["tone_hz"], sid["level_dbfs"]),
                                        np.zeros(int(0.2 * OUT_RATE), dtype=np.int16)])
-            with_id = (x.size + id_audio.size) / OUT_RATE
-            if not self.id_due(p, with_id, time.monotonic()):
-                id_audio = None
         if id_audio is not None:
             x = np.concatenate([x, id_audio])
         seconds = x.size / OUT_RATE
-        if p["max_key_s"] is not None and seconds + KEY_MARGIN_S > p["max_key_s"]:
-            raise Refused(f"the audio{' with the ID' if id_audio is not None else ''} lasts {seconds:.1f} s; with "
-                          f"the {KEY_MARGIN_S:g} s margin that is over the maximum key time {p['max_key_s']:g} s")
         d = self.hc.keyed_dir
         os.makedirs(d, mode=0o700, exist_ok=True)
         path = os.path.join(d, f"{utc_now().strftime('%Y%m%dT%H%M%SZ')}-{stem}.48k.wav")
@@ -3063,25 +2957,25 @@ class Service:
             self.made_wav = self.made_alt = None
 
     def ale_answer_check(self, req, standing, table):
-        """The ale grant covers the answer and termination of the resulting individual 2G ALE
-        call whose TO address is this station's own address in the service (141B Appendix A,
-        A.5.5.3.3). An order under it carries ale_answer {to, peer} from the station controller: to
-        must be the service's own address (its identity file, as the ID call is read), peer an
-        individual address other than it. The controller checks termination against its called link.
-        It excludes calls, acknowledgments, messages and replies to net, group or AllCall calls.
-        Raises Refused."""
+        """Individual answers and link termination identify both stations. A collective
+        response also proves selection and slot against the decoded call (A.5.5.4).
+        AllCall has no response. The controller checks termination against the link."""
         a = req.get("ale_answer")
         if standing != "ale":
             if a is not None:
                 raise Refused("ale_answer belongs to a key under the standing grant of ale alone")
             return
-        if not isinstance(a, dict) or set(a) != {"to", "peer"}:
-            raise Refused("a key under the ale grant is the answer to an individual ALE call: the order names "
+        if not isinstance(a, dict) or (set(a) != {"to", "peer"} and "call" not in a):
+            raise Refused("a key under the ale grant requires a station answer: the order names "
                           "ale_answer {to, peer}; nothing else keys under it")
         to, peer = a.get("to"), a.get("peer")
         if not all(isinstance(x, str) and ALE_INDIVIDUAL_RE.fullmatch(x) for x in (to, peer)) or to == peer:
-            raise Refused("the ale grant covers an answer to an individual call only: no net, group or AllCall call, "
-                          "and no wildcard address")
+            raise Refused("ale answers require distinct individual station identities")
+        if "call" in a:
+            # Check the minimum response length now and the actual audio just before keying.
+            words = 2 * ((len(peer) + 2) // 3) + (len(to) + 2) // 3 + int(a.get("lqa") is True)
+            if req.get("rlsu_reply") is not None or not services.ale_slot_fits(a, time.time(), words * .392):
+                raise Refused("invalid or missed ale response slot")
         own = service_call(self.hc, table)[0]
         if own is None or to != own:
             raise Refused(f"the ale grant covers an answer to a call to this station's own {table['service']} "
@@ -3181,7 +3075,7 @@ class Service:
                     raise Refused(f"the operator's confirmation is over {CONFIRM_TTL_S:g} s old: ask again")
                 if age < self.confirm_min_s():
                     raise Refused("the send came too soon after the y prompt for a person to have answered it")
-            steps.mark("gates")  # the order's gates: grant or token, plan (keying file, EMCON, caps, markers, channel)
+            steps.mark("gates")  # the order's gates: grant or token, plan (keying file, EMCON, markers, channel)
             if self.channel_ms is not None:
                 steps.ms["gates_controller"] = self.channel_ms  # the controller's channel report, inside gates
             want = self.order_sha256(req, p, peer_uid)
@@ -3241,13 +3135,16 @@ class Service:
             bad = self.radio_mismatch(rx, p)
             why = f"the radio is not where the order says (the station controller reports another {bad}): " \
                   "not keyed" if bad else None
+        answer = req.get("ale_answer") or {}
+        if not why and "call" in answer and not services.ale_slot_fits(answer, time.time(), seconds):
+            why = "missed ALE response slot"
         if why:
             self.log.write("refused", reason=why, **steps.fields(), **fields)
             return dict(out, ok=False, exit=EXIT_REFUSED, reason=why)
         ptt = LinePtt(self.port, p["method"])
-        limit = p["max_key_s"] if p["max_key_s"] is not None else seconds + KEY_MARGIN_S
-        o = argparse.Namespace(max_key_s=limit, device=device, tx_dir=self.hc.state_dir, port=self.port,
+        o = argparse.Namespace(playback_s=seconds + KEY_MARGIN_S, device=device, tx_dir=self.hc.state_dir, port=self.port,
                                alt_wav=alt48, alt_taken=False,
+                               slot_answer=answer if "call" in answer else None,
                                recheck=lambda st=None: self.recheck(p, st), unkey_poll=self.unkey_poll,
                                played_start=None, start_up=None, ptt_on=None, steps=steps,
                                rlsu_gate=(lambda: self.rlsu_gate(schedule, p["claim"], o)) if schedule else None)
@@ -3265,12 +3162,12 @@ class Service:
             self.stop = True
         if code == EXIT_FAILED:
             return dict(out, ok=False, exit=code, reason=reason)
-        self.key_times.append((now, p["service"]))
+        self.last_key_ns = time.time_ns()
         id_sent = id_sent and code == EXIT_OK
         sid = p["station_id"]
         if id_sent and sid is not None and p["kind"] in sid["counts"]:  # a bench ID (a dummy load) is no on-air ID
             self.last_id[p["service"]] = time.monotonic()  # the ID ends the audio: it went out as the key ended
-        self.refresh_grants()  # this key may have reached the hourly cap
+        self.refresh_grants()
         # played_end: a burst played in full had left the air no earlier than its player's start plus its
         # length, in Unix seconds; the station controller hands it to ale-link as the frame's end. start_up_s: the
         # player's start-up to its sound card's start, measured (device_start_up), when it was read. ptt_on: the wall
@@ -3454,8 +3351,6 @@ class Service:
         if req.get("cmd") == "cpu_activity":
             return self.cpu_activity()
         cmd = req.get("cmd")
-        if cmd == "key_room":
-            return {"ok": True, "cap": self.key_room(time.time())}
         self.refresh_grants()
         if cmd in self.ORDERS and not self.order_allowed(cmd, req, peer_uid, peer_pid):
             where = (self.no_cgroup_why() if self.controller_cgroup is None
@@ -3609,8 +3504,6 @@ class Service:
                     rep = self.cpu_activity()
                 elif req.get("cmd") == "status":
                     rep = {"ok": True, "exit": EXIT_OK, "service": "gale-key", "keyed": True}
-                elif req.get("cmd") == "key_room":
-                    rep = {"ok": True, "cap": self.key_room(time.time())}
                 elif req.get("cmd") in self.ORDERS and shutting_down():
                     rep = {"ok": False, "exit": EXIT_REFUSED, "reason": SHUTDOWN_REASON}
                 else:
@@ -3696,7 +3589,7 @@ def client_main(o):
         if prep is None or not prep.get("ok"):
             return done(prep or {"ok": False, "exit": EXIT_NO_SERVICE, "reason": "the gale-key service did not answer"})
         if read_line(f"Standing permission for {o.grant} sends in service {prep['confirm']['service']}, until the "
-                     "mode is turned off, EMCON or the hourly cap. Grant it? Type y: ") != "y":
+                     "mode is turned off or EMCON is on. Grant it? Type y: ") != "y":
             return done({"ok": False, "exit": EXIT_REFUSED, "reason": "not confirmed by the operator"})
         req, t = {"cmd": "grant", "mode": o.grant, "service": o.service, "token": prep["token"]}, 15
     elif o.revoke:
@@ -3726,7 +3619,7 @@ def client_main(o):
         if read_line("Key it? Type y: ") != "y":
             return done({"ok": False, "exit": EXIT_REFUSED, "reason": "not confirmed by the operator; not keyed"})
         req["token"] = prep["token"]
-        return done(ask(sock_path, req, MAX_KEY_CAP_S + 60) or dict(NO_SERVICE))
+        return done(ask(sock_path, req, None) or dict(NO_SERVICE))
     rep = ask(sock_path, req, t)
     if rep is None:
         rep = {"ok": False, "exit": EXIT_NO_SERVICE, "reason": "the gale-key service did not answer"}

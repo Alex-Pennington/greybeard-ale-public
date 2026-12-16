@@ -9,7 +9,7 @@ the sweep through eng_gates and records it on Har's own SDR (one host, every gat
 not touched. When it has not, both stations take part, each in the take-over (tools/eng_takeover.py enter), each
 running its half of tools/eng_direct.py over its own ssh pipe:
 
-  1. Har: `eng_direct.py e15-send` takes Har over, reads its dial's configured bench channel, the Pi's TX_MAX_SECONDS and
+  1. Har: `eng_direct.py e15-send` takes Har over, reads its dial's configured bench channel, and
      its clock, builds the sweep, checks every eng_gates gate, and says ready (nothing keyed).
   2. Gangleri: `eng_direct.py e15-record --label L ...` takes Gangleri over (its PTT port held clear), starts
      rsp2-record on the channel table's dial for L, and says recording after LEAD_S unkeyed.
@@ -110,7 +110,7 @@ def record_args(ready, keyer=KEYER):
     """The recording station's e15-record command line from the keyer's ready line. Every number goes as
     --opt=value: a small negative offset formats as -1.08e-07, which argparse takes for an option flag when it
     stands alone. Har keying: the line it has always been; another keyer is named with --keyer."""
-    nums = [("--tx-max-s", ready["tx_max_s"]), ("--seconds", ready["seconds"]), ("--f0", ready["f0"]),
+    nums = [("--seconds", ready["seconds"]), ("--f0", ready["f0"]),
             ("--f1", ready["f1"])]
     if isinstance(ready.get("clock_s"), (int, float)):
         nums.append(("--har-clock-s" if keyer == KEYER else "--keyer-clock-s", ready["clock_s"]))
@@ -166,9 +166,9 @@ def run(popen=subprocess.Popen, out=print, side=Side, ask=own_sdr, keyer=KEYER, 
         out(f"e15: {rname} is not recording: {name} keyed nothing")
         return EXIT_PTT if EXIT_PTT in (rc_k, rc_r) else EXIT_REFUSED
     key.send("go")
-    sent = key.event(float(ready["tx_max_s"]) + SENT_MARGIN_S)
+    sent = key.event(float(ready["seconds"]) + SENT_MARGIN_S)
     rec_side.send(json.dumps(sent or {"code": None, "why": f"{name} gave no result"}))
-    rc_r = rec_side.wait(float(ready["tx_max_s"]) + 600)
+    rc_r = rec_side.wait(float(ready["seconds"]) + 600)
     rc_k = key.wait(120)
     out(f"e15: {name} exit {rc_k}, {rname} exit {rc_r}")
     if EXIT_PTT in (rc_k, rc_r):

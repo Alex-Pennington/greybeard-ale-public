@@ -116,6 +116,90 @@ inline std::vector<uint32_t> address_words(PreambleType first, const std::string
     return w;
 }
 
+// MIL-STD-188-141B A.5.2.4.4, .7, .8 and A.5.5.4.3-.5.
+// Keep special addresses intact, including the significant trailing @.
+enum class CallKind { individual, group, all, any, invalid };
+using Members = std::vector<std::string>;
+
+inline bool individual(const std::string& a) {
+    return !a.empty() && a.size() <= 15 &&
+           a.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") == std::string::npos;
+}
+
+inline CallKind special(const std::string& a) {
+    if (a.size() != 3 || a.front() != '@') return CallKind::invalid;
+    if (a == "@?@" || (a.back() == '@' && individual(a.substr(1, 1)))) return CallKind::all;
+    if (a == "@@?" || individual(a.substr(a[1] == '@' ? 2 : 1))) return CallKind::any;
+    return CallKind::invalid;
+}
+
+inline bool selects(const std::string& a, const std::string& self) {
+    if (a == "@?@" || a == "@@?") return true;
+    const auto suffix = a.back() == '@' ? a.substr(1, 1) : a.substr(a[1] == '@' ? 2 : 1);
+    return self.size() >= suffix.size() && self.compare(self.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+inline size_t address_length(const std::string& a) { return (a.size() + 2) / 3; }
+
+// A.5.5.4.3.1-.2, .4 and .5. Global selectors stand alone.
+inline CallKind collective(const Members& members) {
+    if (members.empty()) return CallKind::invalid;
+    const auto kind = individual(members.front()) ? CallKind::group : special(members.front());
+    if (kind == CallKind::invalid || (kind == CallKind::group && members.size() == 1)) return CallKind::invalid;
+    Members first;
+    size_t words = 0;
+    for (const auto& a : members) {
+        if (kind == CallKind::group ? !individual(a) : special(a) != kind) return CallKind::invalid;
+        if (members.size() > 1 && (a == "@?@" || a == "@@?")) return CallKind::invalid;
+        words += address_length(a);
+        auto prefix = a.substr(0, 3);
+        if (std::find(first.begin(), first.end(), prefix) == first.end()) first.push_back(prefix);
+    }
+    return words <= 12 && first.size() <= 5 ? kind : CallKind::invalid;
+}
+
+// A.5.5.4.3.1-.2, .3.6, .4-.5. Single addresses use the individual TO cycle.
+inline std::vector<uint32_t> calling_cycle(const Members& members, double scan_ms = 0) {
+    using P = PreambleType;
+    std::vector<uint32_t> w, first;
+    for (const auto& a : members) {
+        auto p = address_words(P::TO, a).front() & 0x1fffff;
+        if (std::find(first.begin(), first.end(), p) == first.end()) first.push_back(p);
+    }
+    // Annex B: Tsc = n Tc1 >= Ts. Finish a whole rotation.
+    const size_t count = first.size() * size_t(std::ceil(scan_ms / (first.size()*TRW)));
+    for (size_t i = 0; i < count; ++i)
+        w.push_back(word24(members.size() == 1 ? P::TO : i % 2 ? P::REP : P::THRU, first[i % first.size()]));
+    bool after_to = false;
+    for (int repeat = 0; repeat < 2; ++repeat) {
+        for (const auto& a : members) {
+            auto words = address_words(after_to ? P::REP : P::TO, a);
+            w.insert(w.end(), words.begin(), words.end());
+            after_to = members.size() > 1 && (words.back() >> 21) == unsigned(P::TO);
+        }
+    }
+    return w;
+}
+
+// A.5.5.4.1.2-.3, .3.4-.5 and .5. Boundaries in ms from the call end.
+// Index zero is tuning. The final boundary is Twrn. Twan adds two Trw.
+inline std::vector<double> slot_edges(CallKind kind, const Members& members,
+                                      const std::string& caller, bool lqa) {
+    std::vector<double> edges{0};
+    if (kind == CallKind::any) {
+        for (int i = 1; i <= 17; ++i) edges.push_back(i * (lqa ? 23 : 20) * TW);
+    } else {
+        const int base = 5 + 6 * int(address_length(caller)) + (lqa ? 3 : 0);
+        int ticks = base + 3 * int(address_length(caller));
+        edges.push_back(ticks * TW);
+        for (auto i = members.rbegin(); i != members.rend(); ++i) {
+            ticks += base + 3 * int(address_length(*i));
+            edges.push_back(ticks * TW);
+        }
+    }
+    return edges;
+}
+
 // ---------------------------------------------------------------- LQA (A.5.4.1, A.5.4.2)
 
 struct Lqa {
@@ -446,6 +530,8 @@ private:
 // and conclusion (TIS or TWAS) (A.5.2.5, A.5.2.4.4).
 struct Frame {
     std::vector<std::string> to;  // addresses in the calling cycle (distinct)
+    Members leading;  // in wire order, including repeats (A.5.5.4.3.4)
+    bool group_scan = false, group_rep = false;
     PreambleType concl = PreambleType::UNKNOWN;  // TIS or TWAS, UNKNOWN when none
     std::string from;             // the conclusion's address
     bool has_lqa = false, lqa_ka1 = false;
@@ -469,7 +555,9 @@ inline Frame parse_frame(const std::vector<RxWord>& ws) {
     std::string addr;
     enum { NONE, TO, CONCL, AMD } cur = NONE;
     auto close_addr = [&]() {
-        while (!addr.empty() && addr.back() == '@') addr.pop_back();
+        if (addr.empty() || addr.front() != '@')
+            while (!addr.empty() && addr.back() == '@') addr.pop_back();
+        if (cur == TO && !addr.empty()) f.leading.push_back(addr);
         if (cur == TO && !addr.empty() && std::find(f.to.begin(), f.to.end(), addr) == f.to.end()) f.to.push_back(addr);
         if (cur == CONCL) f.from = addr;
         addr.clear();
@@ -491,6 +579,13 @@ inline Frame parse_frame(const std::vector<RxWord>& ws) {
         ++f.valid_words;
         const std::string c = payload_chars(w.payload);
         switch (w.type) {
+            case PreambleType::THRU:
+                f.group_scan = true;
+                break;
+            case PreambleType::FROM:
+                close_addr();
+                cur = NONE;
+                break;
             case PreambleType::TO:
                 close_addr();
                 cur = TO;
@@ -505,6 +600,19 @@ inline Frame parse_frame(const std::vector<RxWord>& ws) {
                 break;
             case PreambleType::DATA:
             case PreambleType::REP:
+                // A.5.5.4.3.4: late entry can start on the substituted
+                // TO. A following THRU instead identifies scan rotation.
+                if (f.valid_words == 1 && w.type == PreambleType::REP &&
+                    ws.size() > 1 && ws[1].type != PreambleType::THRU) {
+                    cur = TO;
+                    f.group_rep = true;
+                }
+                // A.5.5.4.3.2: REP immediately after TO starts the next
+                // address. REP after DATA still extends a long address.
+                if (cur == TO && w.type == PreambleType::REP && addr.size() == 3) {
+                    close_addr();
+                    f.group_rep = true;
+                }
                 if (cur == TO || cur == CONCL) addr += c;
                 else if (cur == AMD) f.amd += c;
                 break;
@@ -610,6 +718,7 @@ struct Config {
     double tt_ms = 8 * TW;          // tune time Tt of a scanning called station: a scanning call waits
                                     // Twrt = Twr + Tt for the response (A.5.5.3.1; Annex B, "first try
                                     // default value shall be 8 Tw")
+    bool accept_all = true, accept_any = true;  // A.5.5.4.4-.5
     double rx_lag_ms = 0;           // the driver's known delay before the decoder (the decimator's)
 };
 
@@ -634,7 +743,7 @@ struct ReplyStart {
 };
 
 struct Event {
-    enum Kind { LINKED, FAILED, UNLINKED, CALLED, AMD, TX_START, TX_END, FRAME, STATE, HELD, CHANNEL_OFFER, CHANNEL_REFUSED, CHANNEL_RESULT, POLLED } kind;
+    enum Kind { LINKED, FAILED, UNLINKED, CALLED, SILENT, AMD, TX_START, TX_END, FRAME, STATE, HELD, CHANNEL_OFFER, CHANNEL_REFUSED, CHANNEL_RESULT, POLLED } kind;
     std::string peer;
     std::string text;  // reason, AMD text, or detail
     bool caller = false;
@@ -649,6 +758,7 @@ inline const char* kind_name(Event::Kind k) {
         case Event::FAILED: return "FAILED";
         case Event::UNLINKED: return "UNLINKED";
         case Event::CALLED: return "CALLED";
+        case Event::SILENT: return "SILENT";
         case Event::AMD: return "AMD";
         case Event::TX_START: return "TX";
         case Event::TX_END: return "TXEND";
@@ -686,6 +796,7 @@ public:
     }
 
     struct Link {
+        bool broadcast = false;
         bool caller = false;
         bool aqc = false;
         unsigned aqc_resource = aqc::undeclared_resource;
@@ -741,6 +852,34 @@ public:
         start_next(now);
     }
 
+    bool scan_paused() const {
+        return !links_.empty() || hs_ != Hs::NONE || (!frame_.empty() && !scan_.skip);
+    }
+
+    // Only a decoded, addressed TIS in receive_collective sets these fields.
+    const std::string& response_order() const { return response_order_; }
+    double response_epoch() const { return response_epoch_; }
+    bool slotted_reply() const { return hs_ == Hs::RESPOND_TX && kind_ != CallKind::individual; }
+
+    bool link_many(const std::string& peer, double now, double scan_ms = 0,
+                   const std::string& amd = "", bool return_scan = false) {
+        Members list;
+        for (size_t pos = 0; ; ) {
+            auto comma = peer.find(',', pos);
+            list.push_back(peer.substr(pos, comma - pos));
+            if (comma == std::string::npos) break;
+            pos = comma + 1;
+        }
+        const auto kind = collective(list);
+        if (kind == CallKind::invalid || !individual(cfg_.self) ||
+            (kind == CallKind::any && address_length(cfg_.self) > 2) ||
+            !(scan_ms >= 0 && scan_ms <= TS_MAX)) return false;
+        for (auto& r : requests_) if (r.peer == peer) return true;
+        requests_.push_back({peer, amd, now, scan_ms, false, aqc::undeclared_resource, false, list, return_scan});
+        start_next(now);
+        return true;
+    }
+
     // Ask for a link to `peer`, optionally with an AMD message in the call. A link already
     // made is reported again at once. scan_ms above 0: `peer` may be scanning, so the call opens
     // with a scanning call of that length (Tsc, A.5.5.3.1), at most Ts max (Table A-XV), and waits
@@ -748,6 +887,10 @@ public:
     void link(const std::string& peer, double now, const std::string& amd = "", double scan_ms = 0,
               bool use_aqc = false, unsigned resource = aqc::undeclared_resource,
               bool poll = false) {
+        if (peer.find_first_of(",@") != std::string::npos) {
+            if (use_aqc || poll || !link_many(peer, now, scan_ms, amd)) fail(peer, "invalid collective call", now);
+            return;
+        }
         if (use_aqc && !aqc::supports_resource(cfg_.aqc_resources, resource)) {
             fail(peer, "requested AQC resource is unavailable locally", now);
             return;
@@ -820,6 +963,11 @@ public:
         if (hs_peer_ == peer && !tx_out_ && (hs_ == Hs::CHANNEL_WAIT || hs_ == Hs::CHANNEL_DECIDE ||
                 hs_ == Hs::CHANNEL_TX || hs_ == Hs::CHANNEL_REPLY_TX))
             channel_result("released", now);
+        if (links_.at(peer).broadcast) {
+            links_.erase(peer);
+            push({Event::UNLINKED, peer, "released", false, {}, {}, now});
+            return;
+        }
         terms_.push_back({peer, links_.at(peer).aqc, false});
         start_next(now);
     }
@@ -856,6 +1004,8 @@ public:
         }
         for (auto& x : held_invalid_) frame_.push_back(x);
         held_invalid_.clear();
+        if (frame_.empty()) scan_ = {};
+        scan_.observe(w, cfg_);
         frame_.push_back(w);
         last_valid_end_ = w.t_end;
         // AQC's fixed address form can complete a frame without waiting
@@ -888,7 +1038,17 @@ public:
         push({Event::TX_END, hs_peer_, hs_name(hs_), false, {}, {}, t_end});
         switch (hs_) {
             case Hs::CALL_TX:
+                if (kind_ == CallKind::all) {
+                    drop_request(hs_peer_);
+                    set_hs(Hs::NONE, t_end);
+                    break;
+                }
                 set_hs(Hs::WAIT_RESPONSE, t_end);
+                if (kind_ != CallKind::individual) {
+                    edges_ = slot_edges(kind_, members_, cfg_.self, cfg_.lqa);
+                    deadline_ = t_end + edges_.back();
+                    break;
+                }
                 // A scanning call waits Twrt = Twr + Tt: the called station may tune after the call
                 // (A.5.5.3.1, "In the multi-channel case"; Annex B, Twrt). The reply's start is still
                 // reported against Twr.
@@ -900,9 +1060,25 @@ public:
                     break;
                 }
                 set_hs(Hs::WAIT_ACK, t_end);
-                deadline_ = t_end + cfg_.twr_ms + TDRW + cfg_.end_ms;
+                if (kind_ == CallKind::individual) deadline_ = t_end + cfg_.twr_ms + TDRW + cfg_.end_ms;
                 break;
             case Hs::ACK_TX: {
+                if (kind_ != CallKind::individual) {
+                    if (!return_scan_) for (const auto& p : members_) {
+                        Link l;
+                        l.caller = true;
+                        l.since = l.last_activity = t_end;
+                        for (const auto& [slot, f] : replies_) if (f.from == p) {
+                            l.rx = f.measured;
+                            l.tx = f.their_lqa;
+                        }
+                        links_[p] = l;
+                        emit_linked(p, t_end);
+                    }
+                    drop_request(hs_peer_);
+                    set_hs(Hs::NONE, t_end);
+                    break;
+                }
                 if (hs_poll_) {
                     const std::string p = hs_peer_;
                     if (hs_poll_reply_ && peer_lqa_rx_.ber != 31 && peer_lqa_tx_.ber != 31)
@@ -998,9 +1174,10 @@ public:
                     !(hs_ == Hs::TERM_TX && hs_peer_ == it->first)) {
                     const std::string p = it->first;
                     const bool aqc = it->second.aqc;
+                    const bool broadcast = it->second.broadcast;
                     it = links_.erase(it);
                     push({Event::UNLINKED, p, "no activity for Twa", false, {}, {}, now});
-                    if (cfg_.twas_on_twa) {
+                    if (cfg_.twas_on_twa && !broadcast) {
                         terms_.push_back({p, aqc, true});
                     }
                 } else {
@@ -1048,6 +1225,10 @@ public:
     // The frame to transmit now, if any. The driver transmits it and calls on_tx_done().
     std::optional<std::vector<uint32_t>> take_tx(double now) {
         if (!tx_ || tx_out_ || held_ || now < tx_->not_before) return std::nullopt;
+        if (slotted_reply() && now + tx_->words.size()*TRW > slot_end_) {
+            abort_hs("response slot missed", now);
+            return std::nullopt;
+        }
         if (hs_ == Hs::CHANNEL_TX && now < last_busy_ + cfg_.twt_ms) return std::nullopt;
         if ((hs_ == Hs::CHANNEL_TX || hs_ == Hs::CHANNEL_REPLY_TX) &&
             (busy(now) || now >= deadline_)) return std::nullopt;
@@ -1097,6 +1278,8 @@ private:
         bool use_aqc = false;
         unsigned resource = aqc::undeclared_resource;
         bool poll = false;
+        Members members{};
+        bool return_scan = false;
     };
 
     bool busy(double) const { return level_busy_ || !frame_.empty() || tx_out_ || held_; }
@@ -1144,6 +1327,8 @@ private:
         hs_ = h;
         push({Event::STATE, hs_peer_, hs_name(h), hs_caller_, {}, {}, now});
         if (h == Hs::NONE) {
+            kind_ = CallKind::individual;
+            replies_.clear();
             hs_peer_.clear();
             hs_caller_ = false;
         }
@@ -1205,6 +1390,9 @@ private:
         if (requests_.empty()) return;
         hs_peer_ = requests_.front().peer;
         hs_caller_ = true;
+        members_ = requests_.front().members;
+        return_scan_ = requests_.front().return_scan;
+        kind_ = members_.empty() ? CallKind::individual : collective(members_);
         hs_amd_ = requests_.front().amd;
         hs_poll_ = requests_.front().poll;
         hs_poll_reply_ = false;
@@ -1264,15 +1452,18 @@ private:
         }
         // [TO JO, TO JO, ...,] TO JOE, TO JOE, [CMD LQA], [CMD AMD...], TIS SAM (A.5.5.3, Figure A-29):
         // a scanning call first when the called station may be scanning (Tcc = Tsc + Tlc, Table A-XV).
-        std::vector<uint32_t> w = scanning_call(hs_peer_, hs_scan_ms_);
-        auto lead = leading_call(hs_peer_);
-        w.insert(w.end(), lead.begin(), lead.end());
-        if (cfg_.lqa) w.push_back(lqa_word(Lqa{}, true));
+        std::vector<uint32_t> w;
+        if (kind_ == CallKind::individual) {
+            w = scanning_call(hs_peer_, hs_scan_ms_);
+            auto lead = leading_call(hs_peer_);
+            w.insert(w.end(), lead.begin(), lead.end());
+        } else w = calling_cycle(members_, hs_scan_ms_);
+        if (cfg_.lqa && kind_ != CallKind::all) w.push_back(lqa_word(Lqa{}, true));
         if (!hs_amd_.empty()) {
             auto a = amd_words(hs_amd_);
             w.insert(w.end(), a.begin(), a.end());
         }
-        auto c = address_words(PreambleType::TIS, cfg_.self);
+        auto c = address_words(kind_ == CallKind::all && return_scan_ ? PreambleType::TWAS : PreambleType::TIS, cfg_.self);
         w.insert(w.end(), c.begin(), c.end());
         peer_lqa_rx_ = peer_lqa_tx_ = Lqa{};
         reply_.reset();
@@ -1289,6 +1480,10 @@ private:
     }
 
     void on_wait_expired(double now) {
+        if (hs_ == Hs::WAIT_RESPONSE && kind_ != CallKind::individual) {
+            acknowledge_replies(now);
+            return;
+        }
         if (hs_ == Hs::WAIT_RESPONSE) {
             if (tries_ < cfg_.call_tries) {
                 // Try again: listen before transmit, then call (A.5.5.3.1).
@@ -1334,6 +1529,158 @@ private:
         set_hs(Hs::NONE, now);
         drop_request(p);
         fail(p, why, now);
+    }
+
+    // A.5.5.4.3.4: stay for a matching first word. A duplicate or five
+    // distinct misses release the scanner. A.5.5.4.4-.5 use the same
+    // bounds for both broadcast types, including quick ID and AMD.
+    struct ScanWatch {
+        Members prefixes;
+        bool matched = false, skip = false, leading = false;
+        enum Section { cycle, quick, message, conclusion } section = cycle;
+        double limit = 0;
+
+        void observe(const RxWord& w, const Config& cfg) {
+            using P = PreambleType;
+            if (skip || w.aqc) return;
+            if (!limit) {
+                // Annex B Tcc = Tsc + Tlc, up to five words per scan
+                // rotation and 24 in the leading call (A.5.5.4.3.2).
+                limit = w.t_end - TRW + (std::ceil(TS_MAX/(5*TRW))*5 + 24)*TRW;
+            }
+            if (w.t_end - TRW >= limit) skip = true;
+            if (w.type == P::FROM && section == cycle) {
+                section = quick;
+                limit = w.t_end + 4*TRW;  // A.5.5.4.4: 5 Trw including FROM
+            } else if (w.type == P::CMD && section < message) {
+                section = message;
+                limit = w.t_end + 58*TRW;  // Annex B: Tm max including AMD, 59 Trw
+            } else if ((w.type == P::TIS || w.type == P::TWAS) && section != conclusion) {
+                if (section == quick) skip = true;  // CMD required after quick ID
+                section = conclusion;
+                limit = w.t_end + 4*TRW;  // Annex B: Tx max = 5 Trw
+            }
+            if (section != cycle || matched) return;
+            if (w.type == P::TO) leading = true;
+            if (leading || (w.type != P::THRU && w.type != P::REP)) return;
+            auto prefix = payload_chars(w.payload);
+            auto kind = special(prefix);
+            if (kind == CallKind::all || kind == CallKind::any) {
+                matched = (kind == CallKind::all ? cfg.accept_all : cfg.accept_any) && selects(prefix, cfg.self);
+            } else {
+                matched = prefix == (cfg.self + "@@").substr(0, 3);
+            }
+            if (matched) return;
+            if (std::find(prefixes.begin(), prefixes.end(), prefix) != prefixes.end()) skip = true;
+            prefixes.push_back(prefix);
+            if (prefixes.size() == 5) skip = true;
+        }
+    } scan_;
+
+    // A.5.5.4.1.1-.3, .3.5 and .5. A collision may yield no decode or
+    // several candidates. Keep the best decoded response in each slot.
+    void collect_response(const Frame& f) {
+        if (f.leading != Members{cfg_.self, cfg_.self} || f.concl != PreambleType::TIS || !individual(f.from) ||
+            f.has_lqa != cfg_.lqa || f.from == cfg_.self) return;
+        const double start = f.t_first_end - TRW - last_tx_end_ - cfg_.rx_lag_ms;
+        for (size_t n = 1; n + 1 < edges_.size(); ++n) {
+            if (start + DECODE_EARLY_MS < edges_[n] || f.t_last_end - last_tx_end_ > edges_[n+1]) continue;
+            if (kind_ == CallKind::group) {
+                if (members_[members_.size()-n] != f.from) return;
+            } else if (2 * address_length(cfg_.self) + address_length(f.from) > 5 ||
+                       !std::any_of(members_.begin(), members_.end(),
+                                    [&](const auto& a) { return selects(a, f.from); })) return;
+            auto it = replies_.find(n);
+            if (it == replies_.end() || f.first_fec < it->second.first_fec ||
+                (f.first_fec == it->second.first_fec && f.measured.ber < it->second.measured.ber))
+                replies_[n] = f;
+            return;
+        }
+    }
+
+    // A.5.5.4.3.6 and .5: ACK a subset that fits the leading call.
+    void acknowledge_replies(double now) {
+        Members heard;
+        for (auto& [slot, f] : replies_) {
+            if (std::find(heard.begin(), heard.end(), f.from) != heard.end()) continue;
+            heard.push_back(f.from);
+            if (heard.size() > 1 && collective(heard) != CallKind::group) heard.pop_back();
+        }
+        if (heard.empty()) {
+            abort_hs("no slotted response", now);
+            return;
+        }
+        members_ = heard;
+        auto w = calling_cycle(heard);
+        auto c = address_words(return_scan_ ? PreambleType::TWAS : PreambleType::TIS, cfg_.self);
+        w.insert(w.end(), c.begin(), c.end());
+        set_hs(Hs::ACK_TX, now);
+        tx_ = TxFrame{std::move(w), now};
+    }
+
+    // A.5.5.4.3.4: the last occurrence determines the slot even when
+    // reception began partway through Tlc. Only two equal halves prove size.
+    void receive_collective(const Frame& f, double now) {
+        if ((hs_ != Hs::NONE && hs_ != Hs::LBT) || held_ || hold_asked_ || tx_out_ ||
+            !individual(f.from) || f.from == cfg_.self || !individual(cfg_.self)) return;
+        Members list = f.leading;
+        if (list.empty() || (f.group_scan && (list.front() == "@?@" || list.front() == "@@?"))) return;
+        const bool complete = list.size() % 2 == 0 &&
+            std::equal(list.begin(), list.begin() + list.size()/2, list.begin() + list.size()/2);
+        if (f.to.size() == 1 && !f.group_rep && !f.group_scan) list = f.to;
+        else if (complete) list.resize(list.size()/2);
+        else {
+            auto prev = std::find(list.rbegin() + 1, list.rend(), list.back());
+            if (prev != list.rend()) list.erase(list.begin(), prev.base());
+        }
+        auto kind = collective(list);
+        if (list.size() == 1 && (f.group_scan || f.group_rep) && individual(list.front())) kind = CallKind::group;
+        if (kind == CallKind::invalid || (kind == CallKind::all && !cfg_.accept_all) ||
+            (kind == CallKind::any && !cfg_.accept_any)) return;
+        auto me = std::find_if(list.rbegin(), list.rend(), [&](const auto& a) {
+            return kind == CallKind::group ? a == cfg_.self : selects(a, cfg_.self);
+        });
+        if (me == list.rend()) return;
+        const double end = f.t_last_end;
+        if (!f.amd.empty()) push({Event::AMD, f.from, f.amd, false, {}, {}, end});
+        if (f.concl != PreambleType::TIS) return;
+        if (kind == CallKind::all) {
+            // A.5.5.4.4: LINKED alerts the operator and starts Twa. No reply.
+            Link l;
+            l.broadcast = true;
+            l.since = l.last_activity = end;
+            l.rx = f.measured;
+            links_[f.from] = l;
+            emit_linked(f.from, now);
+            return;
+        }
+        // A.5.5.4.5: at most five address words, including both TOs.
+        if (kind == CallKind::any && 2*address_length(f.from) + address_length(cfg_.self) > 5) {
+            push({Event::SILENT, f.from, "anycall", false, {}, {}, end});
+            return;
+        }
+        const bool lqa = f.has_lqa && f.lqa_ka1;
+        const size_t slot = kind == CallKind::any ? 1 + rng() % 16 : 1 + (me - list.rbegin());
+        auto edges = slot_edges(kind, list, f.from, lqa);
+        // A.5.5.4.3.4, Annex B Twan max for a late arrival.
+        deadline_ = end + (kind == CallKind::group && !complete ?
+            107*TW + (27*address_length(f.from) + (lqa ? 13 : 0))*TRW : edges.back() + TDRW);
+        auto w = leading_call(f.from);
+        if (lqa) w.push_back(lqa_word(f.measured, false));
+        auto c = address_words(PreambleType::TIS, cfg_.self);
+        w.insert(w.end(), c.begin(), c.end());
+        kind_ = kind;
+        hs_peer_ = f.from;
+        hs_caller_ = hs_poll_reply_ = hs_aqc_ = false;
+        peer_lqa_tx_ = {};
+        set_hs(Hs::RESPOND_TX, now);
+        tx_ = TxFrame{std::move(w), end + edges[slot]};
+        slot_end_ = end + edges[slot+1];
+        response_epoch_ = end;
+        response_order_ = kind == CallKind::any ? "anycall/" : "group/";
+        response_order_ += std::to_string(slot) + (lqa ? "/1/" : "/0/");
+        for (size_t i = 0; i < list.size(); ++i)
+            response_order_ += (i ? "," : "") + list[i];
     }
 
     void finish_frame(double now) {
@@ -1402,7 +1749,25 @@ private:
             return;
         }
         if (f.concl == PreambleType::UNKNOWN || f.from.empty()) return;  // no conclusion: not acted on
+        if (hs_ == Hs::WAIT_RESPONSE && kind_ != CallKind::individual) {
+            if (!has_aqc) collect_response(f);
+            return;
+        }
         const bool to_me = std::find(f.to.begin(), f.to.end(), cfg_.self) != f.to.end();
+        if (!has_aqc && hs_ == Hs::WAIT_ACK && kind_ != CallKind::individual) {
+            if (f.from != hs_peer_ || f.t_first_end > deadline_ || f.to.empty() ||
+                !std::all_of(f.to.begin(), f.to.end(), individual)) return;
+            if (!to_me || f.concl == PreambleType::TWAS) {
+                abort_hs("not linked by group acknowledgment", now);
+                return;
+            }
+        } else if (!has_aqc && (f.group_rep || f.group_scan ||
+                   std::any_of(f.to.begin(), f.to.end(), [](const auto& a){ return a.front() == '@'; }) ||
+                   (f.to.size() > 1 && !(f.to.size() == 2 && f.to[0].size() == 3 &&
+                                         f.to[1].substr(0, 3) == f.to[0])))) {
+            if (!scan_.skip) receive_collective(f, now);
+            return;
+        }
         if (!f.from.empty()) {
             auto it = links_.find(f.from);
             if (it != links_.end() && last >= it->second.last_activity) activity(f.from, last);
@@ -1512,6 +1877,7 @@ private:
             // Our own call waits (it stays queued); this call is answered first. A call from
             // the very station we were calling makes the link we wanted.
         }
+        kind_ = CallKind::individual;
         links_.erase(f.from);  // a call from a linked station starts the link again
         // t: the call's end as decoded here, its last valid word's t_end (the word phase counts from it).
         push({Event::CALLED, f.from, f.has_lqa && f.lqa_ka1 ? "lqa asked" : "", false, {}, {}, last});
@@ -1545,6 +1911,13 @@ private:
         tx_ = TxFrame{w, reply_time(last, now)};
     }
 
+    CallKind kind_ = CallKind::individual;
+    Members members_;
+    std::vector<double> edges_;
+    std::map<size_t, Frame> replies_;
+    double slot_end_ = 0, response_epoch_ = 0;
+    std::string response_order_;
+    bool return_scan_ = false;
     Config cfg_;
     Hs hs_ = Hs::NONE;
     std::string hs_peer_, hs_amd_, term_reason_;

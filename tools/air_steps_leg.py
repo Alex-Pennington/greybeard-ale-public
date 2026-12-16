@@ -17,12 +17,11 @@ station, through the core's step_prepare and step_confirm, the station controlle
   3. The first on-air step. It is made once on a station: gale-key refuses it again once its ON_AIR_ENABLED
      marker is written (tools/gale_key.py), and a station that keys on air holds that marker.
        - Recorded (the core's first_on_air row done): its prepare must be refused as recorded already (gale-key's
-         RECORDED), nothing keyed (gale-key not keyed, its lines low, its keys this hour as before), and the row
+         RECORDED), nothing keyed (gale-key not keyed, its lines low, its last key timestamp as before), and the row
          still done. The marker is never cleared.
        - Not recorded: the step walked: the preconditions again, its prepare (the step's typed answer ON AIR, in
          the service), the answer, the key ended with PTT off sent, and the row done. One key, of 5 s.
-Keys go only into the dummy load the station's own DUMMY LOAD step confirmed. No key-room wait: the preconditions
-read the room once (tools/step0_keyed.py), as e12 does.
+Keys go only into the dummy load the station's own DUMMY LOAD step confirmed.
 
 Exit 0 pass, 1 fail, 2 refused before anything keyed, 3 driver error. The station side exits 4 when the steps do
 not apply there. It asks nothing (ROADMAP 4.1 rule 13), and prints no call, address or frequency.
@@ -50,11 +49,10 @@ CHECKOUT = "~/greybeard-ale"
 # ---- the station side -----------------------------------------------------------------------------------------
 
 def gk_reading(io):
-    """(keyed, lines high, keys this hour) from gale-key's status, read only."""
+    """(keyed, lines high, last key timestamp) from gale-key's status, read only."""
     st = io.gale_key_status() or {}
     lines = st.get("lines") if isinstance(st.get("lines"), dict) else {}
-    cap = st.get("cap") if isinstance(st.get("cap"), dict) else {}
-    used = cap.get("used") if isinstance(cap.get("used"), int) else None
+    used = st.get("last_key_ns")
     return st.get("keyed") is True, bool(lines.get("rts") or lines.get("dtr")), used
 
 
@@ -89,8 +87,8 @@ def first_recorded(io, facts, out):
     keyed1, high1, used1 = gk_reading(io)
     if keyed1 or high1 or used0 is None or used1 != used0:
         raise s0.Failed(f"after the refused prepare: gale-key {'keyed' if keyed1 else 'not keyed'}, "
-                        f"lines {'high' if high1 else 'low'}, keys this hour {used0} before and {used1} after")
-    out(f"PASS first on air: nothing keyed: gale-key not keyed, lines low, keys this hour {used1} as before")
+                        f"lines {'high' if high1 else 'low'}, last key timestamp {used0} before and {used1} after")
+    out(f"PASS first on air: nothing keyed: gale-key not keyed, lines low, last key timestamp {used1} as before")
     row = bench_steps.rows(io).get(FIRST) or {}
     if row.get("ok") is not True:
         raise s0.Failed(f"the core's steps no longer reads the first on-air step done: {row.get('why') or 'no row'}")
@@ -102,7 +100,7 @@ def first_walk(io, facts, out):
     import bench_steps
     import ldg_tune_walk as walk
     import step0_keyed as s0
-    s0.preconditions(io, facts, 1, out)
+    s0.preconditions(io, facts, out)
     sess = io.bench_session()
     prep = None
     try:

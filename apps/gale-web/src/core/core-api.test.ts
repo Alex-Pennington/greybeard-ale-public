@@ -30,6 +30,18 @@ describe('the core contract', () => {
     expect(READ_ONLY_UNLESS).toEqual(unless);
   });
 
+  it('accepts status with or without usage and checks the per-source counts', () => {
+    const status = new StubCore().handle({ cmd: 'status' });
+    const source = { source: 'station', active: true, used: 2 };
+    const usage = { used: 2, covers: ['station'], sources: [source] };
+    expect(conform('status', status)).toEqual([]);
+    expect(conform('status', { ...status, usage })).toEqual([]);
+    expect(conform('status', { ...status, usage: { ...usage, sources: [{ ...source, used: '2' }] } }))
+      .toContain('status.usage.sources[0].used: not a number');
+    expect(conform('status', { ...status, cap: { room: 1 } }))
+      .toContain('status.cap: a field the contract does not declare');
+  });
+
   it('the checker refuses run 5: reception inside messages[0]', () => {
     const m = { id: 'X-1', direction: 'in', from: 'A', to: 'B', prec: 'R', precedence: 'ROUTINE', state: 'received', attempts: 0, sends: 0,
       service: 's', world: 's', created_at: 1, updated_at: 1, body: '', receipt_for: '' };

@@ -136,9 +136,7 @@ ALE_LINK_KEY, ALE_LINK_UNSET = "ale-link", "ale-link is not set in gale-rx.conf"
 TABLE_DIR = "/etc/greybeard-ale"             # services/, channels/, radios.json, radios/: README's table
 # Outgoing audio in RAM (issue #98; Alex, 2026-12-02: "Outgoing audio only"; docs/gale-tx.md, "Outgoing audio in
 # RAM"): the tmpfs every outgoing burst is written and read in. Its mount unit is the bare file TX_MOUNT_BARE, which
-# the map places at /etc/systemd/system/TX_MOUNT_UNIT. Its size is a station value with a hard cap: the largest burst
-# gale-key plays, 120 s (MAX_KEY_CAP_S) at 48 kHz 16-bit mono, is 11.5 MB, beside its source WAV; TX_RAM_MAX_MB holds
-# about twenty of them at once and keeps the area a small part of any station's RAM. Recordings are never in it.
+# the map places at /etc/systemd/system/TX_MOUNT_UNIT. Its size is a station value with a memory ceiling. Recordings are never in it.
 TX_DIR = "/run/greybeard/tx"
 TX_MOUNT_UNIT = "run-greybeard-tx.mount"
 TX_MOUNT_BARE = "ram/run-greybeard-tx.mount"
@@ -183,7 +181,7 @@ def git_run(path, *args, data=None):
     return r.returncode, r.stdout.decode(errors="replace").strip(), r.stderr.decode(errors="replace").strip()
 
 
-def deploy_commit(repo, station_head, map_name, *, pin=None):
+def deploy_commit(repo, station_head, map_name, *, pin=None, dev_head=None):
     """Saga side: the commit --fresh deploys (this checkout's HEAD) and the thin bundle that carries it from the
     station's checkout HEAD (None when the station is there already). Raises Refused, changing nothing."""
     rc, head, _ = git_run(repo, "rev-parse", "--verify", "HEAD^{commit}")
@@ -196,7 +194,8 @@ def deploy_commit(repo, station_head, map_name, *, pin=None):
     if not re.fullmatch(r"[0-9a-f]{40}", station_head or ""):
         raise Refused(f"the station's {DEPLOY_REPO} checkout has no HEAD commit to move from")
     if pin:
-        if head != pin or git_run(repo, "merge-base", "--is-ancestor", station_head, "refs/remotes/saga/main")[0]:
+        if head != pin or (station_head != dev_head and
+                           git_run(repo, "merge-base", "--is-ancestor", station_head, "refs/remotes/saga/main")[0]):
             raise Refused("pinned checkout moved or station HEAD is not on saga/main")
         if not git_run(repo, "merge-base", "--is-ancestor", head, station_head)[0]:
             return head, None  # Already in the station's history.
@@ -215,7 +214,7 @@ def deploy_commit(repo, station_head, map_name, *, pin=None):
 SAGA_MAIN = "refs/heads/main"
 
 
-def saga_main_refusal(repo, ref="HEAD", saga=None):
+def saga_main_refusal(repo, ref="HEAD", saga=None, *, comparison=False):
     """Saga side: None when ref (default HEAD) of repo is the commit of, or an ancestor of, saga's main, else why not
     (issue #230: a deploy ships only what is merged). Reads saga's bare repository directly, so it needs no fetch and
     a stale saga/main ref cannot fool it. saga: GALE_SAGA_REPO, else the URL of repo's `saga` remote."""
@@ -233,6 +232,13 @@ def saga_main_refusal(repo, ref="HEAD", saga=None):
     rc, main, err = git_run(saga, "rev-parse", "--verify", "--quiet", f"{SAGA_MAIN}^{{commit}}")
     if rc or not re.fullmatch(r"[0-9a-f]{40}", main):
         return f"saga's main cannot be read from {saga}: cannot tell that {sha[:12]} is merged {err}".rstrip()
+    if comparison:
+        import station_read
+        rc, tip, _ = git_run(saga, "rev-parse", "--verify", "refs/heads/" + station_read.DEV_BRANCH)
+        if rc or tip != station_read.DEV_PIN or sha != tip or git_run(
+                saga, "merge-base", "--is-ancestor", station_read.DEV_BASE, main)[0]:
+            return "saga comparison branch or base changed"
+        return None
     if git_run(saga, "cat-file", "-e", f"{sha}^{{commit}}")[0] or git_run(saga, "merge-base", "--is-ancestor", sha, main)[0]:
         return (f"{sha[:12]} is not on saga main ({main[:12]}): merge it into saga main first; "
                 "a deploy ships only what is merged")
@@ -323,6 +329,45 @@ def clone_extra(path, c):
         os.rename(store_write(stage), store_write(path))
 
 
+def check_mode_results(path):
+    """The publisher needs both the tracked rows and the ignored run summaries."""
+    table = "docs/mode-table.jsonl"
+    rc, dirty, _ = git_run(path, "status", "--porcelain", "--untracked-files=no", "--",
+                           table, "docs/mode-table.md")
+    if rc:
+        raise Refused("cannot check for unpublished mode results")
+    rows = set()
+    pending = os.path.join(path, "local/test-results/modes/pending")
+    try:
+        runs = sorted(name for name in os.listdir(pending) if name.endswith(".json"))
+    except FileNotFoundError:
+        runs = []
+    except OSError as exc:
+        raise Refused("cannot read pending mode results") from exc
+    if not dirty and not runs:
+        return
+    if dirty:
+        # Identify changed rows without printing whole records or logs.
+        _, diff, _ = git_run(path, "diff", "--no-ext-diff", "-U0", "HEAD", "--", table)
+        for line in diff.splitlines():
+            if line.startswith("+{"):
+                try:
+                    row = json.loads(line[1:])
+                    rows.add(f"{row['mode']} {row['direction']}")
+                except (ValueError, KeyError, TypeError):
+                    pass  # Still refuse with the filename for malformed data.
+    for name in runs:
+        try:
+            with open(os.path.join(pending, name), encoding="utf-8") as source:
+                for group in json.load(source)["results"].values():
+                    rows.update(f"{mode} {way}" for mode, way in group)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass  # An unreadable summary still blocks the move.
+    details = ", ".join(sorted(rows) + runs + dirty.splitlines())
+    raise Refused(f"unpublished mode results in {path} ({details}). Preserve both table files and "
+                  "pending summaries. Run python3 -I tools/mode_table.py publish before moving the checkout")
+
+
 def take_commit(path, commit, bundle_dir_name=None):
     """Station side, changing nothing but the object store and FETCH_HEAD: the checkout at path is clean, at
     commit["from"], and can fast-forward to commit["sha"]. Pass a bundle name on the initial fetch only."""
@@ -331,6 +376,8 @@ def take_commit(path, commit, bundle_dir_name=None):
     if rc or head != commit["from"]:
         raise Refused(f"the {repo} checkout is at {head[:12] or 'no commit'}, not {commit['from'][:12]} as read "
                       "from saga a moment ago; nothing was changed")
+    if repo == DEPLOY_REPO and head != commit["sha"]:
+        check_mode_results(path)
     untracked = "normal" if repo in EXTRA_CHECKOUTS else "no"
     rc, dirty, _ = git_run(path, "status", "--porcelain", f"--untracked-files={untracked}")
     if rc or dirty:
@@ -1882,7 +1929,7 @@ class Station:
         scanner started (the scan-lag drop-in, #10), and only a restart makes the scanner read it."""
         return u["unit"] in SCANNER_BUILDS and os.path.basename(os.path.dirname(f)) == u["unit"] + ".d"
 
-    def wwv_defer_once(self, changed):
+    def wwv_defer_once(self, changed, new_build=False):
         """The one-shot file that has the scanner's next start skip its opening WWV block, written in the checkout
         its changed build or launcher came from (build/ale-scan's checkout); its path, or None when it could not be
         written."""
@@ -1893,7 +1940,7 @@ class Station:
                     try:
                         os.makedirs(self.w(os.path.dirname(path)), exist_ok=True)
                         with open(self.w(path), "w") as fh:
-                            fh.write(f"{WWV_DEFER_MINS}\n")
+                            fh.write(f"{WWV_DEFER_MINS}" + (" fresh" if new_build else "") + "\n")
                     except OSError as ex:
                         self.warn(f"the scanner's one-shot WWV skip could not be written ({ex.strerror}): it may "
                                   f"start with a WWV block")
@@ -1991,6 +2038,11 @@ class Station:
             verb, why = "restart", "WWV turned on"
         elif not restarted:
             state = self.scan_read()[0]
+            if state is None:
+                # gale-rx opens control before scan_driver publishes its first poll.
+                # Give it one poll interval before interrupting a running scanner.
+                sx.sleep(2)
+                state = self.scan_read()[0]
             if state != SCAN_STATE:
                 verb, why = "restart", f"it was not scanning (state {state})"
         t0 = time.time()
@@ -2056,7 +2108,7 @@ class Station:
                               f"launcher did not change, so --fresh leaves it alone, and verify names it until it is "
                               f"restarted")
                     continue
-                once = self.wwv_defer_once(build)
+                once = self.wwv_defer_once(build, new_build=any(not self.scanner_dropin(u, f) for f in build))
                 try:
                     restart_unit(self.sys, u["scope"], u["unit"], self.say, self.ds)
                 except (Failed, RuntimeError, OSError) as ex:
@@ -2643,6 +2695,7 @@ def run(station, source, dry, ssh_host=None, repo=REPO, t2=None, out_dir=None, c
     sys.path.insert(0, os.path.join(repo, "tools"))
     pin = os.getenv("GALE_DEPLOY_COMMIT")
     source_repo = repo
+    dev_head = None
     if pin is not None:
         import station_read
         source_repo = os.getenv("GALE_PIN_TREE")
@@ -2652,6 +2705,8 @@ def run(station, source, dry, ssh_host=None, repo=REPO, t2=None, out_dir=None, c
         except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
             log(f"REFUSED: {exc}")
             return 2, logpath
+        if os.getenv("GALE_DEV_BRANCH") == station_read.DEV_BRANCH:
+            dev_head = station_read.DEV_PIN
         log(f"PINNED {pin}")
     import deploy_station as ds
     map_name = f"deploy/stations/{station}.map"
@@ -2665,7 +2720,7 @@ def run(station, source, dry, ssh_host=None, repo=REPO, t2=None, out_dir=None, c
         m = ds.parse_map(m_text, "/nonexistent-home", map_name)
         log(f"fresh {station}: bare files from {source if source != DEFAULT_BARE else 'the master on saga'}"
             f"{' (dry run)' if dry else ''}; log {logpath}")
-        why = None if dry else saga_main_refusal(source_repo)
+        why = None if dry else saga_main_refusal(source_repo, comparison=bool(dev_head and pin == dev_head))
         if why:
             raise Refused(why)
         sets = add_peer_files(read_bare(source))
@@ -2696,7 +2751,7 @@ def run(station, source, dry, ssh_host=None, repo=REPO, t2=None, out_dir=None, c
         if DEPLOY_REPO not in m["repos"]:
             raise Refused(f"{map_name} names no {DEPLOY_REPO} repo")
         station_head = checkout_head(m, DEPLOY_REPO, ssh_host or station)
-        sha, bundle = deploy_commit(source_repo, station_head, map_name, pin=pin)
+        sha, bundle = deploy_commit(source_repo, station_head, map_name, pin=pin, dev_head=dev_head)
         log(f"CHECKED the commit being deployed is {sha[:12]}; {station}'s {DEPLOY_REPO} checkout is at "
             f"{station_head[:12]}" + ("" if bundle is None else f"; a bundle of {len(bundle)} bytes carries it there"))
         commits.append({"repo": DEPLOY_REPO, "sha": sha, "from": station_head, "ref": "HEAD",
@@ -2828,13 +2883,20 @@ def both_t2(source, repo=REPO, t2=None, out_dir=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="fresh_station.py")
-    ap.add_argument("action", choices=("run", "t2", "saga-main"))
+    ap.add_argument("action", choices=("run", "t2", "saga-main", "check-mode-results"))
     ap.add_argument("--ref", default="HEAD", help="saga-main: the commit to check (default HEAD)")
     ap.add_argument("--host", choices=STATIONS)
     ap.add_argument("--bare-from", default=DEFAULT_BARE)
     ap.add_argument("--ssh", help="the ssh host (default: the station's name)")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
+    if a.action == "check-mode-results":
+        try:
+            check_mode_results(REPO)
+        except Refused as exc:
+            print(exc)
+            return 2
+        return 0
     if a.action == "saga-main":
         # the guard scripts/deploy_*.sh call before they change anything (#230); exit 2 when REF is not on saga main
         why = saga_main_refusal(REPO, a.ref)

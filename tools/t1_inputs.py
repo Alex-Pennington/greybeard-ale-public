@@ -24,6 +24,7 @@ Every input is checked or made first. When any cannot be made, resolve raises In
 naming every one and why (a tool not on PATH, or a -dev package cmake did not find, by its apt
 package), and nothing runs. agent_walk exits 2 on it.
 """
+import contextlib
 import glob
 import hashlib
 import inspect
@@ -135,8 +136,9 @@ def modem_dir(d, programs=MODEM_PROGRAMS):
 class Ops:
     """What resolve does to the world: fetch, check out, build, install. The tests fake it."""
 
-    def __init__(self, out=print):
+    def __init__(self, out=print, *, guard_core=False):
         self.out = out
+        self.guard_core = guard_core
 
     def _ci(self):
         _tests_on_path()
@@ -187,8 +189,13 @@ class Ops:
     def core_build(self, src, build, logdir):
         """(the binary, None) or (None, why)."""
         ci = self._ci()
-        p, build = ci.core_build(logdir, max(1, os.cpu_count() or 1), dict(os.environ), src=src, build=build,
-                                 target=CORE_NAME)
+        jobs = max(1, os.cpu_count() or 1)
+        budget = contextlib.nullcontext(jobs)
+        if self.guard_core:  # Choice 6 resolves station tables outside the test slot.
+            from load_guard import guarded_build
+            budget = guarded_build(os.environ, REPO, CORE_NAME, jobs, self.out)
+        with budget as cap:
+            p, build = ci.core_build(logdir, cap, dict(os.environ), src=src, build=build, target=CORE_NAME)
         log = os.path.join(logdir, 'core-build.log')
         if p['fail']:
             return None, cmake_why(_read(log), log)

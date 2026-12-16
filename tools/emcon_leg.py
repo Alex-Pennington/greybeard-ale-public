@@ -20,7 +20,7 @@ station in turn, Gangleri then Har:
   3. F11 on the current screen. Every grant must go: none left in the core's status.keying, at
      the station controller or at gale-key, read every 0.5 s up to REVOKE_S (a MEASURED line); on screen, SETTINGS
      reads radio silence ON and ALE answers off, and BBS-SETUP's standing grants line reads none.
-     An ALE call prepare must be refused for EMCON, with gale-key idle and its hourly count unchanged where fitted.
+     An ALE call prepare must be refused for EMCON, with gale-key idle and its last key timestamp unchanged where fitted.
   4. F11 again must ask to turn EMCON off, still on until y. After y, status.emcon reads false, and still no grant anywhere: EMCON
      off grants nothing back; SETTINGS reads radio silence off and BBS-SETUP's standing grants line none.
      Check SETTINGS e, y once each way.
@@ -211,7 +211,7 @@ for _ in range(5):
         r = json.loads(b.split(b"\n", 1)[0].decode())
         if r.get("ok") is True:
             print(json.dumps({"fitted": True, "ok": True, "grants": r.get("grants"),
-                              "keyed": r.get("keyed"), "cap": r.get("cap")})); sys.exit(0)
+                              "keyed": r.get("keyed"), "last_key_ns": r.get("last_key_ns")})); sys.exit(0)
     except (OSError, ValueError):
         pass
     time.sleep(1)
@@ -234,29 +234,29 @@ def ssh_gale_key(station, run=subprocess.run):
     return read
 
 
-def key_count(gk):
-    """Keys this hour, only with a positive read of idle from gale-key itself."""
+def key_timestamp(gk):
+    """Last key timestamp, only with a positive read of idle from gale-key itself."""
     st = gk() if gk else None
     if not st or st.get("ok") is not True or st.get("keyed") is not False:
         raise RuntimeError("gale-key did not report keyed false")
-    n = (st.get("cap") or {}).get("used")
+    n = st.get("last_key_ns")
     if type(n) is not int or n < 0:
-        raise RuntimeError("gale-key keys this hour not read")
+        raise RuntimeError("gale-key last key timestamp not read")
     return n
 
 
 def refused_call(io, service, peer, gk):
     """Only prepare the operator's ALE call. Never confirm it, even on unexpected success."""
-    before = key_count(gk) if gk else None
+    before = key_timestamp(gk) if gk else None
     if io.api({"cmd": "status"}).get("emcon") is not True:
         raise RuntimeError("EMCON not on before the call")
     r = io.api({"cmd": "ale_call_prepare", "service": service, "to": peer})
-    after = key_count(gk) if gk else None
+    after = key_timestamp(gk) if gk else None
     if before != after:
-        raise RuntimeError(f"gale-key keys this hour changed from {before} to {after}")
+        raise RuntimeError(f"gale-key last key timestamp changed from {before} to {after}")
     if r.get("ok") is not False or "EMCON is on" not in str(r.get("error")) or r.get("keyed"):
         raise RuntimeError("ALE call prepare was not refused for EMCON on")
-    return "ALE call prepare refused for EMCON" + (f"; gale-key not keyed, keys this hour still {after}" if gk else "")
+    return "ALE call prepare refused for EMCON" + (f"; gale-key not keyed, last key timestamp still {after}" if gk else "")
 
 
 # ---- the walks on the kiosk --------------------------------------------------------------------------------------

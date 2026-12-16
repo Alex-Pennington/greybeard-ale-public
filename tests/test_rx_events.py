@@ -62,6 +62,19 @@ class Base(unittest.TestCase):
 
 
 class Append(Base):
+    def test_capture_unknown_interleaver_keeps_following_verdict(self):
+        from pathlib import Path
+        import modem_verdict as mv
+        log = rx_events.RxEvents(self.store, "gangleri", self.fb)
+        self.addCleanup(log.close)
+        verdicts = mv.verdicts_110d(dict(acquired="1", wid="-1", interleaver="?"), 0, 1)
+        verdicts += mv.verdicts_110d(dict(acquired="1", wid="3", interleaver="long"), 0, 1)
+        out = {"programs": {"m110d_rx": self.d + "/m110d_rx"}, "verdicts": verdicts}
+        mv.log_events(log, Path(self.d, "capture.wav"), out, self.d + "/m110a_rx", None)
+        rows = self.lines(self.store_file())
+        self.assertEqual([r.get("mode") for r in rows], [None, "WID3 long"])
+        self.assertEqual([r["event"] for r in rows], ["failed", "failed"])
+
     def test_one_line_per_event_appended_and_fsynced(self):
         synced = []
         real = os.fsync

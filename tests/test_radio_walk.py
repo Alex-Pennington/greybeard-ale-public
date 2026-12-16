@@ -361,7 +361,7 @@ class StationSide(unittest.TestCase):
         out = io.StringIO()
         job = {"cat_port": "/dev/serial/by-id/usb-SECRET-if00-port0", "ptt_port": "/dev/serial/by-id/usb-SECRET2",
                "ptt_line": "rts", "audio_device": DEVICE, "hz": [HZ1, HZ2], "tone_hz": 1000.0, "tone_s": 5.0,
-               "tone_dbfs": -10.0, "max_key_s": 30}
+               "tone_dbfs": -10.0}
         rc = radio_walk.main(["--data-file", os.path.join(REPO, "plans", "radios", "ic746pro.json")],
                              stdin=io.StringIO(json.dumps(job)), out=out)
         self.assertEqual(rc, 2)

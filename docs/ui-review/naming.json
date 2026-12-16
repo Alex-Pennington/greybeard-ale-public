@@ -2,8 +2,8 @@
  "by_profile": {
   "new": {
    "counts": {
-    "files": 154,
-    "operator_strings": 6919
+    "files": 155,
+    "operator_strings": 6903
    },
    "features": [
     {
@@ -161,7 +161,7 @@
      "id": "receipt",
      "names": [
       {
-       "count": 39,
+       "count": 38,
        "name": "QSL",
        "surfaces": [
         "action bar",
@@ -325,23 +325,21 @@
      "id": "resends",
      "names": [
       {
-       "count": 11,
+       "count": 9,
        "name": "Parts asked for again (RESENDS)",
        "surfaces": [
         "body text",
         "help line (menu)",
         "menu + title bar",
         "screen heading",
-        "status strip / frame",
         "title bar"
        ]
       },
       {
-       "count": 3,
+       "count": 2,
        "name": "Resends / RESENDS",
        "surfaces": [
-        "body text",
-        "status strip / frame"
+        "body text"
        ]
       },
       {
@@ -848,7 +846,7 @@
      "found": "What happened (EVENTS)",
      "found_at": "apps/gale-web/src/screens/msg/View.tsx:37",
      "kind": "cross-reference names a screen with a term that is not its own",
-     "menu_at": "apps/gale-web/lang/en/new/frame.json:384",
+     "menu_at": "apps/gale-web/lang/en/new/frame.json:390",
      "menu_label": "What happened (ACTIVITY)",
      "screen": "MSG-ACTIVITY"
     },
@@ -856,7 +854,7 @@
      "found": "~ (~)",
      "found_at": "apps/gale-web/src/screens/forms/FormEdit.tsx:195",
      "kind": "heading differs from menu/title-bar label",
-     "menu_at": "apps/gale-web/lang/en/new/frame.json:368",
+     "menu_at": "apps/gale-web/lang/en/new/frame.json:374",
      "menu_label": "Fill in a form (FORM)",
      "screen": "FORM-EDIT"
     },
@@ -864,7 +862,7 @@
      "found": "Start|Start",
      "found_at": "apps/gale-web/src/screens/Main.tsx:266",
      "kind": "heading differs from menu/title-bar label",
-     "menu_at": "apps/gale-web/lang/en/new/frame.json:380",
+     "menu_at": "apps/gale-web/lang/en/new/frame.json:386",
      "menu_label": "Start (MAIN)",
      "screen": "MAIN"
     },
@@ -872,7 +870,7 @@
      "found": "{m ? inbound ? `From $~: $~` : `To $~: $~` : `Message $~`}",
      "found_at": "apps/gale-web/src/screens/msg/View.tsx:356",
      "kind": "heading differs from menu/title-bar label",
-     "menu_at": "apps/gale-web/lang/en/new/frame.json:398",
+     "menu_at": "apps/gale-web/lang/en/new/frame.json:404",
      "menu_label": "Read a message (MSG-VIEW)",
      "screen": "MSG-VIEW"
     },
@@ -880,7 +878,7 @@
      "found": "* NO DATA",
      "found_at": "apps/gale-web/src/screens/parity/NoData.tsx:30",
      "kind": "heading differs from menu/title-bar label",
-     "menu_at": "apps/gale-web/lang/en/new/frame.json:402",
+     "menu_at": "apps/gale-web/lang/en/new/frame.json:408",
      "menu_label": "No data (NO DATA)",
      "screen": "NO-DATA"
     },
@@ -888,7 +886,7 @@
      "found": "Guide: ~",
      "found_at": "apps/gale-web/src/screens/guide/Guide.tsx:384",
      "kind": "heading differs from menu/title-bar label",
-     "menu_at": "apps/gale-web/lang/en/new/frame.json:424",
+     "menu_at": "apps/gale-web/lang/en/new/frame.json:430",
      "menu_label": "Guide (GUIDE)",
      "screen": "guide"
     }
@@ -903,7 +901,7 @@
        "ON / OFF",
        "yes / no"
       ],
-      "where": "apps/gale-web/src/screens/bbs/fields.ts:80"
+      "where": "apps/gale-web/src/screens/bbs/fields.ts:78"
      },
      {
       "screen": "SCHEDULE",
@@ -919,8 +917,8 @@
   }
  },
  "counts": {
-  "files": 154,
-  "operator_strings": 6919
+  "files": 155,
+  "operator_strings": 6903
  },
  "features": [
   {
@@ -1126,7 +1124,7 @@
    "id": "receipt",
    "names": [
     {
-     "count": 39,
+     "count": 38,
      "name": "QSL",
      "surfaces": [
       "action bar",
@@ -1330,23 +1328,21 @@
    "id": "resends",
    "names": [
     {
-     "count": 6,
+     "count": 4,
      "name": "Parts asked for again (RESENDS)",
      "surfaces": [
       "body text",
       "menu + title bar",
       "screen heading",
-      "status strip / frame",
       "title bar"
      ]
     },
     {
-     "count": 7,
+     "count": 6,
      "name": "Resends / RESENDS",
      "surfaces": [
       "body text",
-      "help line (menu)",
-      "status strip / frame"
+      "help line (menu)"
      ]
     },
     {
@@ -1801,7 +1797,7 @@
    "found": "Routing",
    "found_at": "apps/gale-web/sheets/classic/frame.json:91",
    "kind": "F-key bar label differs from the screen's menu label",
-   "menu_at": "apps/gale-web/lang/en/classic/frame.json:348",
+   "menu_at": "apps/gale-web/lang/en/classic/frame.json:354",
    "menu_label": "Pass traffic on (ROUTING)",
    "screen": "BBS-ROUTES"
   },
@@ -1809,7 +1805,7 @@
    "found": "Find",
    "found_at": "apps/gale-web/sheets/classic/frame.json:96",
    "kind": "F-key bar label differs from the screen's menu label",
-   "menu_at": "apps/gale-web/lang/en/classic/frame.json:396",
+   "menu_at": "apps/gale-web/lang/en/classic/frame.json:402",
    "menu_label": "Find a message (SEARCH)",
    "screen": "MSG-SEARCH"
   },
@@ -1817,7 +1813,7 @@
    "found": "What happened (IN/OUT)",
    "found_at": "apps/gale-web/src/screens/bbs/acts.ts:103",
    "kind": "cross-reference names a screen with a term that is not its own",
-   "menu_at": "apps/gale-web/lang/en/classic/frame.json:384",
+   "menu_at": "apps/gale-web/lang/en/classic/frame.json:390",
    "menu_label": "What happened (ACTIVITY)",
    "screen": "MSG-ACTIVITY"
   },
@@ -1825,7 +1821,7 @@
    "found": "What happened (IN/OUT)",
    "found_at": "apps/gale-web/src/screens/bbs/acts.ts:152",
    "kind": "cross-reference names a screen with a term that is not its own",
-   "menu_at": "apps/gale-web/lang/en/classic/frame.json:384",
+   "menu_at": "apps/gale-web/lang/en/classic/frame.json:390",
    "menu_label": "What happened (ACTIVITY)",
    "screen": "MSG-ACTIVITY"
   },
@@ -1833,7 +1829,7 @@
    "found": "What happened (EVENTS)",
    "found_at": "apps/gale-web/src/screens/msg/View.tsx:37",
    "kind": "cross-reference names a screen with a term that is not its own",
-   "menu_at": "apps/gale-web/lang/en/classic/frame.json:384",
+   "menu_at": "apps/gale-web/lang/en/classic/frame.json:390",
    "menu_label": "What happened (ACTIVITY)",
    "screen": "MSG-ACTIVITY"
   },
@@ -1841,7 +1837,7 @@
    "found": "~ (~)",
    "found_at": "apps/gale-web/src/screens/forms/FormEdit.tsx:195",
    "kind": "heading differs from menu/title-bar label",
-   "menu_at": "apps/gale-web/lang/en/classic/frame.json:368",
+   "menu_at": "apps/gale-web/lang/en/classic/frame.json:374",
    "menu_label": "Fill in a form (FORM)",
    "screen": "FORM-EDIT"
   },
@@ -1849,7 +1845,7 @@
    "found": "Operate|Station setup",
    "found_at": "apps/gale-web/src/screens/Main.tsx:266",
    "kind": "heading differs from menu/title-bar label",
-   "menu_at": "apps/gale-web/lang/en/classic/frame.json:380",
+   "menu_at": "apps/gale-web/lang/en/classic/frame.json:386",
    "menu_label": "Start (MAIN)",
    "screen": "MAIN"
   },
@@ -1857,7 +1853,7 @@
    "found": "{m ? inbound ? `From $~: $~` : `To $~: $~` : `Message $~`}",
    "found_at": "apps/gale-web/src/screens/msg/View.tsx:356",
    "kind": "heading differs from menu/title-bar label",
-   "menu_at": "apps/gale-web/lang/en/classic/frame.json:398",
+   "menu_at": "apps/gale-web/lang/en/classic/frame.json:404",
    "menu_label": "Read a message (MSG-VIEW)",
    "screen": "MSG-VIEW"
   },
@@ -1865,7 +1861,7 @@
    "found": "* NO DATA",
    "found_at": "apps/gale-web/src/screens/parity/NoData.tsx:30",
    "kind": "heading differs from menu/title-bar label",
-   "menu_at": "apps/gale-web/lang/en/classic/frame.json:402",
+   "menu_at": "apps/gale-web/lang/en/classic/frame.json:408",
    "menu_label": "No data (NO DATA)",
    "screen": "NO-DATA"
   },
@@ -1873,7 +1869,7 @@
    "found": "Guide: ~",
    "found_at": "apps/gale-web/src/screens/guide/Guide.tsx:384",
    "kind": "heading differs from menu/title-bar label",
-   "menu_at": "apps/gale-web/lang/en/classic/frame.json:424",
+   "menu_at": "apps/gale-web/lang/en/classic/frame.json:430",
    "menu_label": "Guide (GUIDE)",
    "screen": "guide"
   }
@@ -1901,7 +1897,7 @@
      "ON / OFF",
      "Y / N"
     ],
-    "where": "apps/gale-web/src/screens/bbs/fields.ts:80"
+    "where": "apps/gale-web/src/screens/bbs/fields.ts:78"
    },
    {
     "screen": "SCHEDULE",

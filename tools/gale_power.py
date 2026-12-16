@@ -40,13 +40,6 @@ class Keyer:
                 settings[name.strip().lower()] = value.strip()
         self.path = settings.get('socket', '/run/gale-key/key.sock')
         self.unkey_path = settings.get('unkey-socket', '/run/gale-key/unkey.sock')
-        limit = settings.get('max-key-s', '120')
-        try:
-            self.limit = 120 if limit == 'off' else float(limit)
-        except ValueError:
-            self.limit = 120
-        if not 0 < self.limit <= 120:
-            self.limit = 120
 
     def unkey(self):
         # gale-key accepts the connection itself as the request.
@@ -125,7 +118,7 @@ class PowerService:
         if self.reason:
             if self.deadline is None:
                 logging.warning('station shutting down: %s', self.reason)
-                self.deadline = now + self.keyer.limit
+                self.deadline = now + 120  # UPS shutdown grace, independent of keyer settings
             try:
                 if not self.marker.exists():
                     self.marker.touch(exist_ok=False)

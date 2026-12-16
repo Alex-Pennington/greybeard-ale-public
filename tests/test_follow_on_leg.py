@@ -215,6 +215,15 @@ class FollowOn(unittest.TestCase):
                          [(k, op) for k in leg.PAIR for op in ("call", "release")])
         self.restored()
 
+    def test_send_failure_reports_stage_only(self):
+        step = {"name": "A sends to B", "ok": False, "error": "COMPOSE queued the message and no question came: PRIVATE"}
+        self.mock(leg.LinkSend, "result", lambda _: ({"ok": False, "steps": [step]}, 1, None))
+        self.send = lambda: None
+        self.assertEqual(self.walk(), 1)
+        self.assertIn("A sends to B (queued without confirmation question)", str(self.rows))
+        self.assertNotIn("PRIVATE", str(self.rows))
+        self.restored()
+
     def test_station_mode_rows(self):
         run = leg.mode_table.Run(str)
         self.mock(leg.mode_table, "active", run)
@@ -222,6 +231,22 @@ class FollowOn(unittest.TestCase):
         self.assertEqual([(r["mode"], r["direction"], r["result"], r["radio_pair"]) for r in run.rows],
                          [(mode, way, "PASS", leg.mode_table.RADIOS)
                           for way in ("A>B", "B>A") for mode in ("600S", "ale_follow_on")])
+
+    def test_failed_dial_keeps_public_row_and_citation(self):
+        mt = leg.mode_table
+        root = Path(self.tmp.name)
+        table = root / "table.jsonl"
+        mt.update([], table, sync=True)
+        self.mock(leg.LiveCase, "dial_on", lambda case, station, label: label != TRAFFIC)
+        self.mock(leg.lq, "run_on").return_value = {"ale": "a"*40, "core": "b"*40}
+        with mt.recording(leg.aw.mask, table=table, directory=root / "modes", env={}):
+            self.assertEqual(self.walk(), 1)
+        row = mt.read(table)["ale_follow_on", "A>B"]
+        self.assertEqual(row["result"], "FAIL")
+        self.assertNotIn(TRAFFIC, row["cause"])
+        mt.check_public(row)
+        path, line = row["log"].rsplit(":", 1)
+        self.assertEqual(json.loads((root / path).read_text().splitlines()[int(line)-1]), row)
 
     def test_air_miss_is_link_quality_in_both_modes(self):
         run = leg.mode_table.Run(str)
@@ -267,7 +292,14 @@ class FollowOn(unittest.TestCase):
             send()
             self.a.last[0]["channel"] = CALLING
         self.send = wrong
+        run = leg.mode_table.Run(leg.aw.mask)
+        self.mock(leg.mode_table, "active", run)
         self.assertEqual(self.walk(), 1)
+        failed = [row for row in run.rows if row["result"] == "FAIL"]
+        self.assertEqual([row["mode"] for row in failed], ["600S", "ale_follow_on"] * 2)
+        for row in failed:
+            self.assertNotIn(TRAFFIC, row["cause"])
+            leg.mode_table.check_public(row)
         self.restored()
 
     def test_interrupt_during_send(self):

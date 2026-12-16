@@ -65,7 +65,6 @@ VALUES = {
             "keying": {
                 "step0_bench": True, "station_id": None, "identity_file": "afmars/own_address.txt",
                 "call_pattern": "^QQ[0-9][A-Z]{3}[0-9]$", "listen_only_without_call": True,
-                "max_key_s": 30, "keys_per_hour": 120,
             },
             "priority": {"radio": 10, "operator": 60, "automatic": 20},
             "messages": {
@@ -89,7 +88,6 @@ VALUES = {
             "keying": {
                 "station_id": None, "identity_file": "amars/own_address.txt",
                 "call_pattern": "^QQM[A-Z]{2}[0-9]$", "listen_only_without_call": False,
-                "max_key_s": 28, "keys_per_hour": 12,
             },
             "priority": {"radio": 20, "operator": 65, "automatic": 25},
             "messages": {
@@ -112,7 +110,6 @@ VALUES = {
             "keying": {
                 "station_id": None, "identity_file": "ars/own_address.txt",
                 "call_pattern": "^QQR[A-Z]{2}[0-9]$", "listen_only_without_call": True,
-                "max_key_s": 25, "keys_per_hour": 6,
             },
             "priority": {"radio": 15, "operator": 70, "automatic": 30},
             "messages": {

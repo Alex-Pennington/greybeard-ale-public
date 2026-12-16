@@ -108,6 +108,12 @@ DEPLOY_INDEPENDENT = {"prekey", "scan-cleanup", "t2-both", "word-label", "tx-rea
 FRESH_STEPS = {f"fresh-{st}": st for st in STATIONS}
 
 
+# Only the two clean reverts on batch 52, never an arbitrary dev tip.
+DEV_BRANCH = "test/b52-revert-0b3105a2-b22db760"
+DEV_PIN = "b96cc9309a4482b5daded29767c069b6a278e669"
+DEV_BASE = "60678ebcf297cc928241229818df262089ed4154"
+
+
 def deploy_pin(value, repo=REPO):
     """Resolve only hex object names against the menu's freshly fetched main."""
     def git(*args):
@@ -119,7 +125,15 @@ def deploy_pin(value, repo=REPO):
     if not pin or not pin.startswith(value.lower()):
         raise ValueError("GALE_DEPLOY_COMMIT does not resolve to a unique commit")
     main = "refs/remotes/saga/main"
-    if git("merge-base", "--is-ancestor", pin, main).returncode:
+    branch = os.getenv("GALE_DEV_BRANCH")
+    if branch is not None:
+        tip = git("rev-parse", "--verify", "refs/remotes/saga/" + DEV_BRANCH)
+        if (branch != DEV_BRANCH or tip.returncode or tip.stdout.strip() != DEV_PIN
+                or pin not in (DEV_PIN, git("rev-parse", "--verify", main).stdout.strip())
+                or git("merge-base", "--is-ancestor", DEV_BASE, main).returncode):
+            raise ValueError("unreviewed comparison branch, commit or base")
+    dev = branch == DEV_BRANCH and pin == DEV_PIN
+    if not dev and git("merge-base", "--is-ancestor", pin, main).returncode:
         raise ValueError(f"{pin[:12]} is not an ancestor of saga/main")
 
     # Keep the current deploy protocol. A historical helper is never executed.
@@ -132,11 +146,23 @@ def deploy_pin(value, repo=REPO):
                                 for path in paths if not path.startswith(("docs/", "tests/"))):
         raise ValueError("store migration or older schema cannot be excluded")
     if "tools/fresh_station.py" in paths:
-        # The pre-bisect helper shared by batches 48 through 51b.
+        # Batches 48 through 51b, or the fixed batch 52 comparison helper.
         old_helper = git("rev-parse", pin + ":tools/fresh_station.py").stdout.strip()
-        if old_helper != "2375800b25101f5617baffcf5e0565dc5f78e5a1":
+        expected = "7ca23f3b68dad5da2b764db5725094673f88f318" if dev else "2375800b25101f5617baffcf5e0565dc5f78e5a1"
+        if old_helper != expected:
             raise ValueError("unreviewed fresh helper may require a store migration or older schema")
         paths.remove("tools/fresh_station.py")
+
+    if dev:
+        # The exact control is fixed above. Allow only this job's harness
+        # changes on main since its base. The running helpers come from main.
+        drift = git("diff", "--no-renames", "--name-only", "-z", DEV_BASE, main, "--")
+        harness = {"scripts/test-menu.sh", "tools/agent_walk.py", "tools/ale_leg.py",
+                   "tools/station_read.py", "tools/fresh_station.py"}
+        if drift.returncode or any(p and p not in harness and not p.startswith(("tests/", "docs/", ".t/"))
+                                   for p in drift.stdout.split("\0")):
+            raise ValueError("station service interface drift since batch 52")
+        return pin
 
     # No version handshake exists for the line API. Fail closed on a new
     # service/build contract, allowing the reviewed implementations of the
@@ -163,16 +189,38 @@ def deploy_pin(value, repo=REPO):
     return pin
 
 
-def table_only(deployed, head):
-    """Only a known ancestor whose diff is confined to the mode table can stand in for head."""
+def docs_only(deployed, head):
+    """Accept an ancestor only if neither station uses any changed document."""
+    import deploy_station as ds
+
     def git(*args):
         return subprocess.run(["git", *args], cwd=REPO, capture_output=True, timeout=6)
 
     if git("merge-base", "--is-ancestor", deployed, head).returncode:
         return False
     diff = git("diff", "--name-only", "-z", "--no-renames", deployed, head, "--")
-    paths = set(diff.stdout.rstrip(b"\0").split(b"\0"))
-    return diff.returncode == 0 and paths <= {b"docs/mode-table.jsonl", b"docs/mode-table.md"}
+    if diff.returncode or not diff.stdout:
+        return False
+    paths = set(os.fsdecode(diff.stdout.rstrip(b"\0")).split("\0"))
+    # station_setup.sh and store_first_run.sh read this staging directory directly.
+    if any((p != "PROGRESS.md" and not p.startswith("docs/")) or
+           (p + "/").startswith("docs/station-build-voror/store/") for p in paths):
+        return False
+
+    try:
+        config = ds.station_config(REPO)
+        for station in STATIONS:
+            path = os.path.join(REPO, "deploy", "stations", station + ".map")
+            manifest = ds.parse_map(ds.load_map(path, config), "/nonexistent-home", path)
+            for entry in manifest["entries"]:
+                if entry["repo"] != "greybeard-ale":
+                    continue
+                src = os.path.normpath(entry["src"])
+                if src in paths or (entry["kind"] == "tree" and any(p.startswith(src + "/") for p in paths)):
+                    return False
+    except (ds.MapError, OSError, UnicodeError):
+        return False
+    return True
 
 
 def pending_stations(steps, stations):
@@ -214,10 +262,10 @@ def deploy_check(steps, out=print, tier="stations", stations=STATIONS):
                 deployed, edits = checkout(st, timeout=6)
             if not deployed or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", deployed):
                 return "unknown", "checkout unreadable"
-            if edits or (deployed != head and (pin or not table_only(deployed, head))):
+            if edits or (deployed != head and (pin or not docs_only(deployed, head))):
                 return deployed[:12], "checkout differs"
             if deployed != head:
-                out(f"{st}: table-only difference (deployed {deployed[:12]}, checkout {head[:12]})")
+                out(f"{st}: docs-only difference (deployed {deployed[:12]}, checkout {head[:12]})")
             if agent_walk.StationIO(st).manifest(early=True)[0]:
                 return deployed[:12], "T2 manifest verification failed"
         except (OSError, subprocess.SubprocessError):

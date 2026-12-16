@@ -36,7 +36,7 @@ AT-200PC; main() wires that in, and nothing else here names the LDG.
   6 bypass    under the target's own rule (for the LDG, rule 2). Nothing is stored.
 
 Abort (any trigger after the confirm: forward above 25 W, no carrier, SWR above 1.5, no reply,
-a failed tune, a gale-key fault, the 60 s cap, any exception, SIGTERM, SIGINT or SIGHUP): the
+a failed tune, a gale-key fault, any exception, SIGTERM, SIGINT or SIGHUP): the
 unkey on gale-key's unkey socket first, always; then up to 3 s for gale-key "keyed": false and
 forward below 1 W; then bypass. If RF does not drop, cannot be read, or gale-key reports exit 5:
 no bypass, "PTT OFF COULD NOT BE CONFIRMED: switch the radio off", exit 5.
@@ -89,7 +89,6 @@ class Limits:
         self.tone_margin_s = 0.3  # the tune's reply is awaited until tone end less this
         self.after_min_s = 0.6  # carrier left for the step 4 reads
         self.abort_wait_s = 3.0  # after the unkey: keyed false and RF off within this
-        self.cap_s = 60.0  # the whole keyed phase
         self.status_timeout_s = 1.0  # one gale-key status ask while waiting for PTT off
         for k, v in kw.items():
             if not hasattr(self, k):
@@ -554,7 +553,6 @@ class Walk:
         t_confirm = self.clock()
         self.events.append("confirm")
         self.confirmer.start()
-        self.cap_at = t_confirm + lim.cap_s
 
         # 1. the carrier
         t.begin("1")
@@ -626,9 +624,8 @@ class Walk:
 
         # 5. the tone's end
         t.begin("5")
-        left = self.cap_at - self.clock()
-        if not self.confirmer.done.wait(max(0.0, left)):
-            return self._abort(f"the {lim.cap_s:g} s cap: the bench key has not ended")
+        if not self.confirmer.done.wait(max(0.0, first_up + lim.tone_s + lim.abort_wait_s - self.clock())):
+            return self._abort("the bench key has not ended after the tone")
         r = self.confirmer.reply
         self.rec["step"] = _step_reply(r)
         ok_off, why = self._wait_off(self.lim.abort_wait_s)  # gale-key's exit 5 fails it at once

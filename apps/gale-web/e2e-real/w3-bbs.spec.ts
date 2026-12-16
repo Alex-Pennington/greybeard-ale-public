@@ -44,7 +44,7 @@ test('BBS-SETUP on the real core: a number and a choice saved alone; an out-of-r
   expect(after.purge_days).toBe(days);
   expect(after.zee_multi).toBe(!before.zee_multi);
   // Everything else as it was.
-  for (const k of ['accept', 'ack', 'ack_delay_ms', 'max_errors', 'machine_mode', 'routing', 'auto_per_hour']) expect(after[k], k).toEqual(before[k]);
+  for (const k of ['accept', 'ack', 'ack_delay_ms', 'max_errors', 'machine_mode', 'routing']) expect(after[k], k).toEqual(before[k]);
   // A value outside the core's range (bbs.cpp:351, W3 review N6) is refused on the screen, before any question.
   await page.getByTestId('bbs-row-max_errors').click();
   await page.keyboard.press('Enter');

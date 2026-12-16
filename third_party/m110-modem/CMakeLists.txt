@@ -449,6 +449,12 @@ if(Python3_Interpreter_FOUND)
                    --tx $<TARGET_FILE:m110d_tx> --rx $<TARGET_FILE:m110d_rx> --subset quick --jobs ${_interop_jobs}
                    --work ${CMAKE_BINARY_DIR}/appd_interop_work)
   set_tests_properties(appd_interop_quick PROPERTIES LABELS "fast;tx;rx;110d" TIMEOUT 300)
+  foreach(case poor stream sweep turn)
+    add_test(NAME appd_long_${case}
+             COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_SOURCE_DIR}/test/110d/long.py
+                     $<TARGET_FILE:m110d_tx> $<TARGET_FILE:m110d_chan> $<TARGET_FILE:m110d_rx> ${case})
+    set_tests_properties(appd_long_${case} PROPERTIES LABELS "rx;110d" TIMEOUT 120)
+  endforeach()
 endif()
 
 # ---- m110_lan: MIL-STD-188-110D Appendix A (docs/110d-appa-lan.md) ----

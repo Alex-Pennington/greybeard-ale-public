@@ -226,7 +226,7 @@ USB: section 7, *First run, 2026-11-23*.
     terminal hangup do not reach it. It holds the read end of a pipe from gale-key.
   - After PTT off is sent, gale-key writes `unkeyed` there and the watchdog exits.
   - It acts when the pipe closes without `unkeyed` (gale-key was killed, crashed or could not
-    send PTT off), or when the maximum key time plus 2 s has passed (gale-key hung or was
+    send PTT off), or when the playback deadline plus 2 s has passed (gale-key hung or was
     stopped). It then opens the same if00 port the same way (RTS and DTR low, no lock) and
     sends `88` three times.
   - It logs `watchdog-unkey` and `watchdog-unkey-done` in `keylog.jsonl`.
@@ -245,9 +245,7 @@ USB: section 7, *First run, 2026-11-23*.
   timer is the last backstop: menu 084 TOT TIME, OFF or 1-20 min, **default OFF** ([OM] p.55 (PDF 57),
   p.62 (PDF 64)). **TOT = 1 min is required, and it is the procedure's first radio check.**
 - **Other limits:**
-  - The maximum key time defaults to 30 s and can never exceed 120 s. It counts from before the
-    key-up log and PTT on.
-  - A WAV that does not end 1 s before the maximum is refused before anything is opened.
+  - The playback deadline follows the measured audio length plus the player margin.
   - **Level cap:** a WAV or tone peaking above -6 dBFS is refused, not scaled. -6 dBFS is
     gale-tx's level.
   - **Frequency pinned:** the frequency must be listed in `TX_DIR/6a-channels.txt` (one Hz value
@@ -273,7 +271,6 @@ USB: section 7, *First run, 2026-11-23*.
   audio-card = CODEC
   freq-hz    = <the booked 6a channel, Hz; it must also be in 6a-channels.txt>
   mode       = DIG
-  max-key-s  = 30
   ```
 
 - **munin only.** Stage 6a is approved for munin's FT-897D only. `gale_key.py` is shipped beside

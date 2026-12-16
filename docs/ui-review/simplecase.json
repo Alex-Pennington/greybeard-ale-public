@@ -1,6 +1,6 @@
 {
  "audit": "4, simple case",
- "source_digest": "98f95b3034d75163",
+ "source_digest": "39dfc4e2fc6aff77",
  "definitions": {
   "keys": "buttons that take a key: key-rail entries, action-bar keys, F-key bar keys, question buttons",
   "fields": "labelled values and boxes: inputs, pickers, label-value pairs, table columns, status-strip counters, title-bar items",
@@ -56,9 +56,9 @@
    "alternative": [],
    "total_visible": {
     "keys": 90,
-    "fields": 69,
+    "fields": 66,
     "rows": 42,
-    "words": 531,
+    "words": 510,
     "unknown_rows": 0
    },
    "total_needed": {
@@ -98,16 +98,16 @@
    "alternative": [],
    "total_visible": {
     "keys": 54,
-    "fields": 58,
+    "fields": 56,
     "rows": 41,
-    "words": 516,
+    "words": 500,
     "unknown_rows": 0
    },
    "total_needed": {
     "keys": 3,
     "fields": 3,
     "rows": 5,
-    "words": 91
+    "words": 89
    }
   },
   {
@@ -126,16 +126,16 @@
     },
     {
      "call": "status.receipted (the strip's 'receipted N')",
-     "basis": "apps/gale-web/src/frame/parts.tsx:222"
+     "basis": "apps/gale-web/src/frame/parts.tsx:208"
     }
    ],
    "not_available_part": null,
    "alternative": [],
    "total_visible": {
     "keys": 55,
-    "fields": 44,
+    "fields": 42,
     "rows": 35,
-    "words": 368,
+    "words": 354,
     "unknown_rows": 0
    },
    "total_needed": {
@@ -159,7 +159,7 @@
     },
     {
      "call": "status.link.stations[].state 'linked' (status strip)",
-     "basis": "apps/gale-web/src/frame/parts.tsx:341"
+     "basis": "apps/gale-web/src/frame/parts.tsx:327"
     }
    ],
    "not_available_part": {
@@ -167,16 +167,16 @@
     "why": "MAIN says 'Answer and Decline: not available' (panels.ts). The core's command list has ale_call_prepare/confirm/cancel/release and no answer or decline command; answering is the standing 'ale' grant (SETTINGS a). ROADMAP.md names no Answer/Decline item as not built: NOT DETERMINABLE from the roadmap which stage owns them.",
     "basis": [
      "apps/gale-web/src/screens/main/panels.ts:166",
-     "apps/gale-web/src/core/core-api.json:36",
+     "apps/gale-web/src/core/core-api.json:38",
      "ROADMAP.md: \"The standing mode `ale` is ruled\""
     ]
    },
    "alternative": [],
    "total_visible": {
     "keys": 28,
-    "fields": 19,
+    "fields": 18,
     "rows": 30,
-    "words": 209,
+    "words": 202,
     "unknown_rows": 0
    },
    "total_needed": {
@@ -202,16 +202,16 @@
     },
     {
      "call": "status.emcon (strip and SETTINGS line)",
-     "basis": "apps/gale-web/src/frame/parts.tsx:363"
+     "basis": "apps/gale-web/src/frame/parts.tsx:348"
     }
    ],
    "not_available_part": null,
    "alternative": [],
    "total_visible": {
     "keys": 28,
-    "fields": 19,
+    "fields": 18,
     "rows": 30,
-    "words": 209,
+    "words": 202,
     "unknown_rows": 0
    },
    "total_needed": {
@@ -243,9 +243,9 @@
      "counts": {
       "visible": {
        "keys": 48,
-       "fields": 25,
+       "fields": 24,
        "rows": 6,
-       "words": 263,
+       "words": 256,
        "unknown_rows": 1
       },
       "needed": {
@@ -856,7 +856,7 @@
        "kind": "field",
        "n": 1,
        "text": "waiting 0",
-       "basis": "apps/gale-web/src/frame/parts.tsx:357",
+       "basis": "apps/gale-web/src/frame/parts.tsx:342",
        "needed": false,
        "why": "waiting count; opens OUTBOX",
        "std": "none found"
@@ -867,7 +867,7 @@
        "kind": "field",
        "n": 1,
        "text": "on air -",
-       "basis": "apps/gale-web/src/frame/parts.tsx:358",
+       "basis": "apps/gale-web/src/frame/parts.tsx:343",
        "needed": false,
        "why": "what is on the air now",
        "std": "none found"
@@ -878,7 +878,7 @@
        "kind": "field",
        "n": 1,
        "text": "FAILED 0",
-       "basis": "apps/gale-web/src/frame/parts.tsx:360",
+       "basis": "apps/gale-web/src/frame/parts.tsx:345",
        "needed": false,
        "why": "failed sends",
        "std": "none found"
@@ -889,7 +889,7 @@
        "kind": "field",
        "n": 1,
        "text": "no link",
-       "basis": "apps/gale-web/src/frame/parts.tsx:362",
+       "basis": "apps/gale-web/src/frame/parts.tsx:347",
        "needed": false,
        "why": "stations linked now: the new profile reads ale_calls (the station controller's view), classic reads status.link (ale-scan's socket)",
        "std": "none found"
@@ -900,20 +900,9 @@
        "kind": "field",
        "n": 1,
        "text": "EMCON off",
-       "basis": "apps/gale-web/src/frame/parts.tsx:363",
+       "basis": "apps/gale-web/src/frame/parts.tsx:348",
        "needed": false,
        "why": "radio silence state, from status.emcon",
-       "std": "none found"
-      },
-      {
-       "id": "strip:st-cap",
-       "part": "status strip",
-       "kind": "field",
-       "n": 1,
-       "text": "auto room 6 of 6 this hour",
-       "basis": "apps/gale-web/src/frame/parts.tsx:370",
-       "needed": false,
-       "why": "automatic-send room this hour",
        "std": "none found"
       },
       {
@@ -922,7 +911,7 @@
        "kind": "field",
        "n": 1,
        "text": "in 3  acked 0  no frame ACK 0",
-       "basis": "apps/gale-web/src/frame/parts.tsx:373",
+       "basis": "apps/gale-web/src/frame/parts.tsx:355",
        "needed": false,
        "why": "traffic counts",
        "std": "none found"
@@ -933,7 +922,7 @@
        "kind": "field",
        "n": 1,
        "text": "core up",
-       "basis": "apps/gale-web/src/frame/parts.tsx:386",
+       "basis": "apps/gale-web/src/frame/parts.tsx:368",
        "needed": false,
        "why": "the connection to the core",
        "std": "none found"
@@ -1141,9 +1130,9 @@
    ],
    "total_visible": {
     "keys": 28,
-    "fields": 19,
+    "fields": 18,
     "rows": 30,
-    "words": 209,
+    "words": 202,
     "unknown_rows": 0
    },
    "total_needed": {
@@ -1172,24 +1161,24 @@
    "backed_by": [
     {
      "call": "key_import {text}: tape, net, added, already, expired",
-     "basis": "apps/gale-web/src/core/core-api.json:109"
+     "basis": "apps/gale-web/src/core/core-api.json:111"
     },
     {
      "call": "rally_status.keys_now (current now)",
-     "basis": "apps/gale-web/src/core/core-api.json:148"
+     "basis": "apps/gale-web/src/core/core-api.json:150"
     },
     {
      "call": "keys_list (held, usable)",
-     "basis": "apps/gale-web/src/core/core-api.json:118"
+     "basis": "apps/gale-web/src/core/core-api.json:120"
     }
    ],
    "not_available_part": null,
    "alternative": [],
    "total_visible": {
     "keys": 213,
-    "fields": 84,
+    "fields": 80,
     "rows": 75,
-    "words": 1226,
+    "words": 1198,
     "unknown_rows": 2
    },
    "total_needed": {
@@ -1228,9 +1217,9 @@
    "alternative": [],
    "total_visible": {
     "keys": 160,
-    "fields": 60,
-    "rows": 121,
-    "words": 995,
+    "fields": 57,
+    "rows": 119,
+    "words": 974,
     "unknown_rows": 0
    },
    "total_needed": {
@@ -1264,7 +1253,7 @@
    "there_for": "Core spec section 8 keeps Operate to inbox, read, compose, send, outbox and status, and puts everything else behind F8 so a member is not shown it.",
    "source": [
     "apps/gale-web/src/App.tsx:279",
-    "apps/gale-web/src/frame/parts.tsx:363",
+    "apps/gale-web/src/frame/parts.tsx:348",
     "apps/gale-web/src/screens.ts:86"
    ],
    "suggestion": "No layout change proposed here (the layer split is the spec's). Keep F11 available in both layers.",
@@ -1277,7 +1266,7 @@
    "finding": "'Is the station linked' has two answers from two sources: the strip's 'linked X / no link' from status.link (ale-scan's socket) and MAIN's 'ALE link up / ALE link: none' from ale_calls (the station controller). Inference, not measured: they can disagree, and a new operator has no way to know which one rules.",
    "there_for": "MAIN's line is the stage 4 141B operator alert, read from ale_calls as BOOK reads it (link.ts header). Why the strip reads status.link instead is not stated in the source: NOT DETERMINABLE.",
    "source": [
-    "apps/gale-web/src/frame/parts.tsx:341",
+    "apps/gale-web/src/frame/parts.tsx:327",
     "apps/gale-web/src/screens/main/link.ts:63"
    ],
    "suggestion": "Measure first (the walk can read both). If they can disagree, the plan names one source for 'linked' and the other screen shows it from the same field. No new control.",
@@ -1305,7 +1294,7 @@
    "there_for": "Section 8: everything not asked is shown, so the member sees what the core will send.",
    "source": [
     "apps/gale-web/src/screens/Compose.tsx:1006",
-    "apps/gale-web/src/core/stub.ts:2167"
+    "apps/gale-web/src/core/stub.ts:2126"
    ],
    "suggestion": "Keep the 9 standard rows shown. The other 8 could fold under one line ('8 more, filled in') in a mockup, opened by a key; no core change. Annex I's own note that full plaindress is no longer needed supports showing less of the envelope.",
    "standard_basis": "AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019, Distribution A), Table 1 GENADMIN Schematic, p. I-3: Security Warning (Mandatory), MSGID (Mandatory; names the originator's PLA or RI), SUBJ (Mandatory for GENADMIN), GENTEXT (Mandatory); EXER or OPER, REF, POC and AKNLDG optional; ACP 127(G) Annex B, schematic diagram of message format: format line 5 'Precedence; Date-Time Group', line 6 'Prosign FM; originator's designation', line 7 'Prosign TO'; para 142b: 'All format lines do not necessarily appear in every message.'; locator only (FOUO): AM 6 Net Plan Annex J, Message Procedures (MAR 2016), Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams, p. J-5; J.1.3 The ACP Schematic, p. J-3; ACP 127(G) Annex B, schematic diagram of message format, pp. B-1 to B-4: format line 3 (DE, station serial number, filing time), 5 (precedence, date-time group), 6 (FM, originator), 7 (TO, action addressees), 12 (text, classification first); AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019), p. I-2: full 16-line plaindress 'no longer necessary or desirable in the modern environment'; core spec gale-web-screens.md section 8 (phoenix_nest_mars saga/feat/appliance-core): a member sends by filling only To, Subject and Text; the rest is filled in and shown, not asked"
@@ -1317,8 +1306,8 @@
    "finding": "F11 turns on radio silence directly. Press F11 again and confirm with y to turn it off. SETTINGS e also works both ways. SETTINGS shows a services table, a settings table with 4 columns, notes, and a read-only table of what the box runs with: about 60 rows before the EMCON line's neighbours are read.",
    "there_for": "SETTINGS is the station's one settings screen, built from settings_list so a new setting needs no gale-web release; the read-only table is gale-term's settings view.",
    "source": [
-    "apps/gale-web/src/screens/parity/Settings.tsx:323",
-    "apps/gale-web/src/screens/parity/Settings.tsx:381"
+    "apps/gale-web/src/screens/parity/Settings.tsx:321",
+    "apps/gale-web/src/screens/parity/Settings.tsx:379"
    ],
    "suggestion": "Candidate for a mockup: the EMCON line first on SETTINGS (it is already first after Services). The read-only table belongs with DETAILS or HEALTH; the vocabulary/read-only audits decide.",
    "standard_basis": "ACP 167(I), Emission Control (EMCON), p. 2-65"
@@ -1372,7 +1361,7 @@
  "by_profile": {
   "new": {
    "audit": "4, simple case",
-   "source_digest": "d21c26e0f76205bb",
+   "source_digest": "4e8a82488bef6411",
    "definitions": {
     "keys": "buttons that take a key: key-rail entries, action-bar keys, F-key bar keys, question buttons",
     "fields": "labelled values and boxes: inputs, pickers, label-value pairs, table columns, status-strip counters, title-bar items",
@@ -1428,9 +1417,9 @@
      "alternative": [],
      "total_visible": {
       "keys": 90,
-      "fields": 69,
+      "fields": 66,
       "rows": 42,
-      "words": 531,
+      "words": 510,
       "unknown_rows": 0
      },
      "total_needed": {
@@ -1470,16 +1459,16 @@
      "alternative": [],
      "total_visible": {
       "keys": 54,
-      "fields": 58,
+      "fields": 56,
       "rows": 41,
-      "words": 517,
+      "words": 501,
       "unknown_rows": 0
      },
      "total_needed": {
       "keys": 3,
       "fields": 3,
       "rows": 5,
-      "words": 91
+      "words": 89
      }
     },
     {
@@ -1498,16 +1487,16 @@
       },
       {
        "call": "status.receipted (the strip's 'receipted N')",
-       "basis": "apps/gale-web/src/frame/parts.tsx:222"
+       "basis": "apps/gale-web/src/frame/parts.tsx:208"
       }
      ],
      "not_available_part": null,
      "alternative": [],
      "total_visible": {
       "keys": 55,
-      "fields": 44,
+      "fields": 42,
       "rows": 35,
-      "words": 368,
+      "words": 354,
       "unknown_rows": 0
      },
      "total_needed": {
@@ -1531,7 +1520,7 @@
       },
       {
        "call": "status.link.stations[].state 'linked' (status strip)",
-       "basis": "apps/gale-web/src/frame/parts.tsx:341"
+       "basis": "apps/gale-web/src/frame/parts.tsx:327"
       }
      ],
      "not_available_part": {
@@ -1539,16 +1528,16 @@
       "why": "MAIN says 'Answer and Decline: not available' (panels.ts). The core's command list has ale_call_prepare/confirm/cancel/release and no answer or decline command; answering is the standing 'ale' grant (SETTINGS a). ROADMAP.md names no Answer/Decline item as not built: NOT DETERMINABLE from the roadmap which stage owns them.",
       "basis": [
        "apps/gale-web/src/screens/main/panels.ts:166",
-       "apps/gale-web/src/core/core-api.json:36",
+       "apps/gale-web/src/core/core-api.json:38",
        "ROADMAP.md: \"The standing mode `ale` is ruled\""
       ]
      },
      "alternative": [],
      "total_visible": {
       "keys": 28,
-      "fields": 19,
+      "fields": 18,
       "rows": 30,
-      "words": 209,
+      "words": 202,
       "unknown_rows": 0
      },
      "total_needed": {
@@ -1574,16 +1563,16 @@
       },
       {
        "call": "status.emcon (strip and SETTINGS line)",
-       "basis": "apps/gale-web/src/frame/parts.tsx:363"
+       "basis": "apps/gale-web/src/frame/parts.tsx:348"
       }
      ],
      "not_available_part": null,
      "alternative": [],
      "total_visible": {
       "keys": 28,
-      "fields": 19,
+      "fields": 18,
       "rows": 30,
-      "words": 209,
+      "words": 202,
       "unknown_rows": 0
      },
      "total_needed": {
@@ -1615,9 +1604,9 @@
        "counts": {
         "visible": {
          "keys": 48,
-         "fields": 25,
+         "fields": 24,
          "rows": 6,
-         "words": 267,
+         "words": 260,
          "unknown_rows": 1
         },
         "needed": {
@@ -2228,7 +2217,7 @@
          "kind": "field",
          "n": 1,
          "text": "waiting 0",
-         "basis": "apps/gale-web/src/frame/parts.tsx:357",
+         "basis": "apps/gale-web/src/frame/parts.tsx:342",
          "needed": false,
          "why": "waiting count; opens OUTBOX",
          "std": "none found"
@@ -2239,7 +2228,7 @@
          "kind": "field",
          "n": 1,
          "text": "on air -",
-         "basis": "apps/gale-web/src/frame/parts.tsx:358",
+         "basis": "apps/gale-web/src/frame/parts.tsx:343",
          "needed": false,
          "why": "what is on the air now",
          "std": "none found"
@@ -2250,7 +2239,7 @@
          "kind": "field",
          "n": 1,
          "text": "FAILED 0",
-         "basis": "apps/gale-web/src/frame/parts.tsx:360",
+         "basis": "apps/gale-web/src/frame/parts.tsx:345",
          "needed": false,
          "why": "failed sends",
          "std": "none found"
@@ -2261,7 +2250,7 @@
          "kind": "field",
          "n": 1,
          "text": "no link",
-         "basis": "apps/gale-web/src/frame/parts.tsx:362",
+         "basis": "apps/gale-web/src/frame/parts.tsx:347",
          "needed": false,
          "why": "stations linked now: the new profile reads ale_calls (the station controller's view), classic reads status.link (ale-scan's socket)",
          "std": "none found"
@@ -2272,20 +2261,9 @@
          "kind": "field",
          "n": 1,
          "text": "EMCON off",
-         "basis": "apps/gale-web/src/frame/parts.tsx:363",
+         "basis": "apps/gale-web/src/frame/parts.tsx:348",
          "needed": false,
          "why": "radio silence state, from status.emcon",
-         "std": "none found"
-        },
-        {
-         "id": "strip:st-cap",
-         "part": "status strip",
-         "kind": "field",
-         "n": 1,
-         "text": "auto room 6 of 6 this hour",
-         "basis": "apps/gale-web/src/frame/parts.tsx:370",
-         "needed": false,
-         "why": "automatic-send room this hour",
          "std": "none found"
         },
         {
@@ -2294,7 +2272,7 @@
          "kind": "field",
          "n": 1,
          "text": "in 3  acked 0  no frame ACK 0",
-         "basis": "apps/gale-web/src/frame/parts.tsx:373",
+         "basis": "apps/gale-web/src/frame/parts.tsx:355",
          "needed": false,
          "why": "traffic counts",
          "std": "none found"
@@ -2305,7 +2283,7 @@
          "kind": "field",
          "n": 1,
          "text": "core up",
-         "basis": "apps/gale-web/src/frame/parts.tsx:386",
+         "basis": "apps/gale-web/src/frame/parts.tsx:368",
          "needed": false,
          "why": "the connection to the core",
          "std": "none found"
@@ -2513,9 +2491,9 @@
      ],
      "total_visible": {
       "keys": 28,
-      "fields": 19,
+      "fields": 18,
       "rows": 30,
-      "words": 209,
+      "words": 202,
       "unknown_rows": 0
      },
      "total_needed": {
@@ -2544,24 +2522,24 @@
      "backed_by": [
       {
        "call": "key_import {text}: tape, net, added, already, expired",
-       "basis": "apps/gale-web/src/core/core-api.json:109"
+       "basis": "apps/gale-web/src/core/core-api.json:111"
       },
       {
        "call": "rally_status.keys_now (current now)",
-       "basis": "apps/gale-web/src/core/core-api.json:148"
+       "basis": "apps/gale-web/src/core/core-api.json:150"
       },
       {
        "call": "keys_list (held, usable)",
-       "basis": "apps/gale-web/src/core/core-api.json:118"
+       "basis": "apps/gale-web/src/core/core-api.json:120"
       }
      ],
      "not_available_part": null,
      "alternative": [],
      "total_visible": {
       "keys": 213,
-      "fields": 84,
+      "fields": 80,
       "rows": 75,
-      "words": 1237,
+      "words": 1209,
       "unknown_rows": 2
      },
      "total_needed": {
@@ -2600,9 +2578,9 @@
      "alternative": [],
      "total_visible": {
       "keys": 160,
-      "fields": 60,
-      "rows": 121,
-      "words": 1001,
+      "fields": 57,
+      "rows": 119,
+      "words": 980,
       "unknown_rows": 0
      },
      "total_needed": {
@@ -2636,7 +2614,7 @@
      "there_for": "Core spec section 8 keeps Operate to inbox, read, compose, send, outbox and status, and puts everything else behind F8 so a member is not shown it.",
      "source": [
       "apps/gale-web/src/App.tsx:279",
-      "apps/gale-web/src/frame/parts.tsx:363",
+      "apps/gale-web/src/frame/parts.tsx:348",
       "apps/gale-web/src/screens.ts:86"
      ],
      "suggestion": "No layout change proposed here (the layer split is the spec's). Keep F11 available in both layers.",
@@ -2649,7 +2627,7 @@
      "finding": "'Is the station linked' has two answers from two sources: the strip's 'linked X / no link' from status.link (ale-scan's socket) and MAIN's 'ALE link up / ALE link: none' from ale_calls (the station controller). Inference, not measured: they can disagree, and a new operator has no way to know which one rules.",
      "there_for": "MAIN's line is the stage 4 141B operator alert, read from ale_calls as BOOK reads it (link.ts header). Why the strip reads status.link instead is not stated in the source: NOT DETERMINABLE.",
      "source": [
-      "apps/gale-web/src/frame/parts.tsx:341",
+      "apps/gale-web/src/frame/parts.tsx:327",
       "apps/gale-web/src/screens/main/link.ts:63"
      ],
      "suggestion": "Measure first (the walk can read both). If they can disagree, the plan names one source for 'linked' and the other screen shows it from the same field. No new control.",
@@ -2677,7 +2655,7 @@
      "there_for": "Section 8: everything not asked is shown, so the member sees what the core will send.",
      "source": [
       "apps/gale-web/src/screens/Compose.tsx:1006",
-      "apps/gale-web/src/core/stub.ts:2167"
+      "apps/gale-web/src/core/stub.ts:2126"
      ],
      "suggestion": "Keep the 9 standard rows shown. The other 8 could fold under one line ('8 more, filled in') in a mockup, opened by a key; no core change. Annex I's own note that full plaindress is no longer needed supports showing less of the envelope.",
      "standard_basis": "AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019, Distribution A), Table 1 GENADMIN Schematic, p. I-3: Security Warning (Mandatory), MSGID (Mandatory; names the originator's PLA or RI), SUBJ (Mandatory for GENADMIN), GENTEXT (Mandatory); EXER or OPER, REF, POC and AKNLDG optional; ACP 127(G) Annex B, schematic diagram of message format: format line 5 'Precedence; Date-Time Group', line 6 'Prosign FM; originator's designation', line 7 'Prosign TO'; para 142b: 'All format lines do not necessarily appear in every message.'; locator only (FOUO): AM 6 Net Plan Annex J, Message Procedures (MAR 2016), Table J-1, Contrast of ACP-125, ACP-126 and ACP-127 Schematic Diagrams, p. J-5; J.1.3 The ACP Schematic, p. J-3; ACP 127(G) Annex B, schematic diagram of message format, pp. B-1 to B-4: format line 3 (DE, station serial number, filing time), 5 (precedence, date-time group), 6 (FM, originator), 7 (TO, action addressees), 12 (text, classification first); AM 6 Net Plan Annex I, Text Message Formats and Reports (SEP 2019), p. I-2: full 16-line plaindress 'no longer necessary or desirable in the modern environment'; core spec gale-web-screens.md section 8 (phoenix_nest_mars saga/feat/appliance-core): a member sends by filling only To, Subject and Text; the rest is filled in and shown, not asked"
@@ -2689,8 +2667,8 @@
      "finding": "F11 turns on radio silence directly. Press F11 again and confirm with y to turn it off. SETTINGS e also works both ways. SETTINGS shows a services table, a settings table with 4 columns, notes, and a read-only table of what the box runs with: about 60 rows before the EMCON line's neighbours are read.",
      "there_for": "SETTINGS is the station's one settings screen, built from settings_list so a new setting needs no gale-web release; the read-only table is gale-term's settings view.",
      "source": [
-      "apps/gale-web/src/screens/parity/Settings.tsx:323",
-      "apps/gale-web/src/screens/parity/Settings.tsx:381"
+      "apps/gale-web/src/screens/parity/Settings.tsx:321",
+      "apps/gale-web/src/screens/parity/Settings.tsx:379"
      ],
      "suggestion": "Candidate for a mockup: the EMCON line first on SETTINGS (it is already first after Services). The read-only table belongs with DETAILS or HEALTH; the vocabulary/read-only audits decide.",
      "standard_basis": "ACP 167(I), Emission Control (EMCON), p. 2-65"

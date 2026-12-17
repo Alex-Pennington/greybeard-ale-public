@@ -150,7 +150,7 @@ IDLE_CPU_BARE = "health/idle-cpu.json"
 IDLE_CPU_FLAG = "--idle-cpu-file"
 HEALTH_UNIT = "deploy/units/greybeard-health.service"
 # The commit --fresh deploys is this checkout's HEAD on saga. The station's own checkout of DEPLOY_REPO is moved to it
-# (fast-forward only) from a git bundle saga sends, since the station cannot fetch saga (#32); the deploy's checks run
+# (fast-forward except for the private-to-public switch) from a git bundle saga sends, since the station cannot fetch saga (#32); the deploy's checks run
 # against that commit first. The map and the two tools --fresh sends must be HEAD's here.
 DEPLOY_REPO = "greybeard-ale"
 SENT_FILES = ("tools/deploy_station.py", "tools/fresh_station.py", "station_private/config.json")
@@ -181,9 +181,8 @@ def git_run(path, *args, data=None):
     return r.returncode, r.stdout.decode(errors="replace").strip(), r.stderr.decode(errors="replace").strip()
 
 
-def deploy_commit(repo, station_head, map_name, *, pin=None, dev_head=None):
-    """Saga side: the commit --fresh deploys (this checkout's HEAD) and the thin bundle that carries it from the
-    station's checkout HEAD (None when the station is there already). Raises Refused, changing nothing."""
+def deploy_commit(repo, station_head, map_name, *, pin=None, dev_head=None, private_saga=None):
+    """Return target, bundle (if needed), and whether this is the private-to-public switch."""
     rc, head, _ = git_run(repo, "rev-parse", "--verify", "HEAD^{commit}")
     if rc:
         raise Refused(f"{repo}: no HEAD commit to deploy")
@@ -198,17 +197,22 @@ def deploy_commit(repo, station_head, map_name, *, pin=None, dev_head=None):
                            git_run(repo, "merge-base", "--is-ancestor", station_head, "refs/remotes/saga/main")[0]):
             raise Refused("pinned checkout moved or station HEAD is not on saga/main")
         if not git_run(repo, "merge-base", "--is-ancestor", head, station_head)[0]:
-            return head, None  # Already in the station's history.
+            return head, None, False  # Already in the station's history.
     if station_head == head:
-        return head, None
-    if not pin and (git_run(repo, "cat-file", "-e", f"{station_head}^{{commit}}")[0] or
-                    git_run(repo, "merge-base", "--is-ancestor", station_head, head)[0]):
-        raise Refused(f"the station's {DEPLOY_REPO} checkout is at {station_head[:12]}, which is not behind {head[:12]} "
-                      "here: it cannot be moved forward to the commit being deployed (move it by hand)")
-    r = subprocess.run(["git", "-C", repo, "bundle", "create", "-", "HEAD", f"^{station_head}"], capture_output=True)
+        return head, None, False
+    switch = False
+    if not pin and git_run(repo, "merge-base", "--is-ancestor", station_head, head)[0]:
+        # Unknown to this clone is never proof of private history. Require the
+        # old bare main to vouch for it, then check disjointness after fetch.
+        if not private_saga or git_run(private_saga, "merge-base", "--is-ancestor", station_head, SAGA_MAIN)[0]:
+            raise Refused(f"the station's {DEPLOY_REPO} checkout is at {station_head[:12]}, which is not behind "
+                          f"{head[:12]} here or on private saga main (move it by hand)")
+        switch = True
+    revisions = ["HEAD"] if switch else ["HEAD", f"^{station_head}"]
+    r = subprocess.run(["git", "-C", repo, "bundle", "create", "-", *revisions], capture_output=True)
     if r.returncode or not r.stdout:
-        raise Refused(f"git bundle {head[:12]} ^{station_head[:12]} failed: {r.stderr.decode(errors='replace').strip()}")
-    return head, r.stdout
+        raise Refused(f"git bundle {head[:12]} failed: {r.stderr.decode(errors='replace').strip()}")
+    return head, r.stdout, switch
 
 
 SAGA_MAIN = "refs/heads/main"
@@ -368,9 +372,92 @@ def check_mode_results(path):
                   "pending summaries. Run python3 -I tools/mode_table.py publish before moving the checkout")
 
 
+MELPE = "third_party/melpe"
+PRIVATE_BRANCH = "pre-public-main"
+
+
+def check_public_switch(path, commit):
+    old, new = commit["from"], commit["sha"]
+    if (commit["repo"] != DEPLOY_REPO or commit.get("pinned") or
+            git_run(path, "rev-parse", "--is-shallow-repository")[:2] != (0, "false") or
+            git_run(path, "merge-base", old, new)[0] != 1):
+        raise Refused("public switch requires unrelated greybeard-ale histories")
+    if git_run(path, "show-ref", "--verify", "--quiet", "refs/heads/" + PRIVATE_BRANCH)[0] != 1:
+        raise Refused(f"cannot switch twice: check {PRIVATE_BRANCH}")
+    rc, main, _ = git_run(path, "rev-parse", "--verify", "--quiet", SAGA_MAIN)
+    if rc != 1 and main != old:
+        raise Refused("public switch would overwrite a different local main")
+    # Refuse a target that tracks the side-load or redirects its parent.
+    rc, parent, _ = git_run(path, "ls-tree", new, "third_party")
+    if (rc or (parent and not parent.startswith("040000 tree ")) or
+            git_run(path, "ls-tree", new, MELPE)[:2] != (0, "")):
+        raise Refused("public target cannot host untracked MELPe")
+    src = os.path.join(path, MELPE)
+    if os.path.islink(os.path.dirname(src)) or os.path.islink(src) or (os.path.exists(src) and not os.path.isdir(src)):
+        raise Refused("unsafe MELPe directory")
+    # No exclude rules here: ignored files need the same protection. Keep raw
+    # NUL-separated names so whitespace and non-UTF-8 paths compare exactly.
+    def names(*args):
+        result = subprocess.run(["git", "-C", path, *args], capture_output=True)
+        if result.returncode:
+            raise Refused("cannot check untracked paths for public switch")
+        return set(result.stdout.split(b"\0")) - {b""}
+
+    others = names("ls-files", "--others", "-z", "--", ".", f":(exclude){MELPE}")
+    targets = names("ls-tree", "-r", "-z", "--name-only", new)
+    # A local file (including a symlink) can also block a target directory.
+    for target in targets:
+        part = target
+        while part:
+            if part in others:
+                raise Refused("public switch would overwrite an untracked or ignored path")
+            part = os.path.dirname(part)
+        # Git does not list empty directories among untracked files.
+        local = os.path.join(path, os.fsdecode(target))
+        if not os.path.islink(local) and os.path.isdir(local):
+            raise Refused("public switch would overwrite a local directory")
+    return len(others)
+
+
+def switch_public(path, commit, say):
+    """Called after the staged build and the final clean checkout check."""
+    src = store_write(os.path.realpath(os.path.join(path, MELPE)))
+    backup = None
+    if os.path.isdir(src):
+        rc, gd, _ = git_run(path, "rev-parse", "--absolute-git-dir")
+        if rc:
+            raise Failed("cannot locate git directory for MELPe backup")
+        root = tempfile.mkdtemp(prefix="private-", dir=store_write(os.path.realpath(gd)))
+        backup = os.path.join(root, "melpe")
+        say(f"Saving MELPe at {backup}")
+        sums = tree_sums(src)
+        shutil.copytree(src, backup, symlinks=True)
+        if tree_sums(backup) != sums:
+            raise Failed("MELPe backup failed SHA256 verification")
+    if git_run(path, "branch", PRIVATE_BRANCH, commit["from"])[0]:
+        raise Failed(f"cannot save private HEAD as {PRIVATE_BRANCH}")
+    rc, _, err = git_run(path, "checkout", "--quiet", "--no-overwrite-ignore", "-B", "main", commit["sha"])
+    if rc:
+        raise Failed(f"public checkout failed: {err}")
+    if backup:
+        # Ignored build outputs and other untracked files can survive checkout.
+        def survivors(directory, names):
+            dest = os.path.join(src, os.path.relpath(directory, backup))
+            return [name for name in names if os.path.lexists(os.path.join(dest, name))
+                    and (os.path.islink(os.path.join(dest, name)) or not os.path.isdir(os.path.join(dest, name)))]
+
+        shutil.copytree(backup, src, symlinks=True, dirs_exist_ok=True, ignore=survivors)
+        if tree_sums(src) != sums:
+            raise Failed(f"MELPe restore failed SHA256 verification; backup retained at {backup}")
+        say("RESTORED untracked MELPe (SHA256 verified)")
+    if git_run(path, "status", "--porcelain", "--untracked-files=no", "--", ".", f":(exclude){MELPE}")[:2] != (0, ""):
+        raise Failed("public checkout has changes outside the MELPe side-load")
+    say(f"SWITCHED {DEPLOY_REPO} to public main {commit['sha'][:12]}, saved private HEAD as {PRIVATE_BRANCH}")
+
+
 def take_commit(path, commit, bundle_dir_name=None):
-    """Station side, changing nothing but the object store and FETCH_HEAD: the checkout at path is clean, at
-    commit["from"], and can fast-forward to commit["sha"]. Pass a bundle name on the initial fetch only."""
+    """Check the starting HEAD, cleanliness and permitted move. Only the initial
+    fetch gets a bundle name and changes the object store and FETCH_HEAD."""
     repo = commit.get("repo", DEPLOY_REPO)
     rc, head, _ = git_run(path, "rev-parse", "--verify", "HEAD^{commit}")
     if rc or head != commit["from"]:
@@ -400,13 +487,17 @@ def take_commit(path, commit, bundle_dir_name=None):
             raise Refused(f"the commit being deployed could not be fetched from saga's bundle: {err}")
         if git_run(path, "rev-parse", "FETCH_HEAD")[1] != commit["sha"]:
             raise Refused("saga's bundle does not carry the commit being deployed")
-    if not commit.get("pinned") and git_run(path, "merge-base", "--is-ancestor", head, commit["sha"])[0]:
+    kept = None
+    if commit.get("public_switch"):
+        kept = check_public_switch(path, commit)
+    elif not commit.get("pinned") and git_run(path, "merge-base", "--is-ancestor", head, commit["sha"])[0]:
         raise Refused(f"{commit['sha'][:12]} is not ahead of the checkout's {head[:12]}; nothing was changed")
     rc, added, _ = git_run(path, "diff", "--name-only", "--no-renames", "--diff-filter=A", head, commit["sha"])
     there = [f for f in added.splitlines() if os.path.lexists(os.path.join(path, f))]
     if rc or there:
         raise Refused(f"the {repo} checkout holds untracked files the commit being deployed adds "
                       f"({', '.join(there[:5]) or 'unreadable'}): the fast-forward would refuse; nothing was changed")
+    return kept
 
 
 def move_checkout(path, sha, repo=DEPLOY_REPO, *, pinned=False):
@@ -2368,7 +2459,11 @@ class Station:
             elif not pin and repo not in extras:
                 continue
             checked.append(c)
-            take_commit(path, c, f"fresh-{self.utc}-{repo}.bundle")
+            kept = take_commit(path, c, f"fresh-{self.utc}-{repo}.bundle")
+            if c.get("public_switch"):
+                self.say(f"PLAN kept untracked: {kept} paths")
+                self.say(f"PLAN switch {repo} to public main {c['sha'][:12]}, save {c['from'][:12]} "
+                         f"as {PRIVATE_BRANCH} and preserve {MELPE} if present")
             self.say(f"CHECKED the {repo} checkout is clean at {c['from'][:12]}; target {c['sha'][:12]}")
         restart = any(needs_runner_restart(c) for c in extras.values())
         if restart:
@@ -2410,6 +2505,9 @@ class Station:
                 if pin:
                     move_checkout(self.m["repos"][c["repo"]], pin, pinned=True)
                     self.say(f"PINNED {pin[:12]} detached")
+                    continue
+                if c.get("public_switch"):
+                    switch_public(self.m["repos"][c["repo"]], c, self.say)
                     continue
                 move_checkout(self.m["repos"][c["repo"]], c["sha"], c["repo"])
                 self.say(f"MOVED the {c['repo']} checkout {c['from'][:12]} to {c['sha'][:12]} (fast-forward)")
@@ -2778,10 +2876,12 @@ def run(station, source, dry, ssh_host=None, repo=REPO, t2=None, out_dir=None, c
         if DEPLOY_REPO not in m["repos"]:
             raise Refused(f"{map_name} names no {DEPLOY_REPO} repo")
         station_head = checkout_head(m, DEPLOY_REPO, ssh_host or station)
-        sha, bundle = deploy_commit(source_repo, station_head, map_name, pin=pin, dev_head=dev_head)
+        sha, bundle, switch = deploy_commit(
+            source_repo, station_head, map_name, pin=pin, dev_head=dev_head,
+            private_saga=os.path.join(repo_dir, DEPLOY_REPO + ".git"))
         log(f"CHECKED the commit being deployed is {sha[:12]}; {station}'s {DEPLOY_REPO} checkout is at "
             f"{station_head[:12]}" + ("" if bundle is None else f"; a bundle of {len(bundle)} bytes carries it there"))
-        commits.append({"repo": DEPLOY_REPO, "sha": sha, "from": station_head, "ref": "HEAD",
+        commits.append({"repo": DEPLOY_REPO, "public_switch": switch, "sha": sha, "from": station_head, "ref": "HEAD",
                         "bundle": None if bundle is None else base64.b64encode(bundle).decode()})
         if not pin and CORE_REPO in m["repos"]:
             core_head = checkout_head(m, CORE_REPO, ssh_host or station)

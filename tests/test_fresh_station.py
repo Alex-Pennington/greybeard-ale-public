@@ -518,6 +518,50 @@ class StationFixture(CorePair):
         put(self.unit_file, "w", "[Service]\n")
         return FakeHost(self.tmp, self.CALL, self.argv, self.db, self.unit_file)
 
+    def check_melpe_build(self, commit, present):
+        p = self.payload("20261214T000000Z")
+        p.update(commit=commit, dry=True)
+        host = self.host(p)
+        owner = f"{pwd.getpwuid(os.getuid()).pw_name}:{grp.getgrgid(os.getgid()).gr_name}"
+        lib = "libgale_melpe_stream.so"
+        dest = os.path.join(self.tmp, lib)
+        when = f"when greybeard-ale:{fs.MELPE}"
+        make = f"greybeard-ale cmake {fs.MELPE} build melpe"
+        p["map_text"] += (f"{when} make {make}\n"
+                          f"{when} build {dest} greybeard-ale:build/{lib} {owner} 0755\n")
+        rc, out = self.run_station(p, host)
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"WOULD BUILD {make}" if present else f"SKIPPED make {make}", out)
+        self.assertIn(f"WOULD COPY {dest}" if present else f"SKIPPED build {dest}", out)
+
+        def commands(mk, builds):
+            stage = builds[fs.DEPLOY_REPO].path
+            self.assertNotEqual(stage, self.st)
+            self.assertEqual(git(stage, "rev-parse", "HEAD"), commit["sha"])
+            self.assertEqual(git(self.st, "rev-parse", "HEAD"), commit["from"])
+            return [(["sh", "-c", f"mkdir -p build && cat {fs.MELPE}/local.c > build/{lib}"], stage)]
+
+        p["dry"] = False
+        with mock.patch.object(ds, "make_cmds", commands):
+            rc, out = self.run_station(p, host)
+        self.assertEqual(rc, 0, out)
+        if present:
+            self.assertIn(f"BUILT {make}", out)
+            self.assertEqual(text(dest), "local side-load")
+        else:
+            self.assertNotIn(f"BUILT {make}", out)
+            self.assertFalse(os.path.exists(dest))
+
+
+class FreshMelpe(StationFixture):
+    def test_untracked_side_load(self):
+        src = os.path.join(self.st, fs.MELPE)
+        os.makedirs(src)
+        put(os.path.join(src, "local.c"), "w", "local side-load")
+        self.check_melpe_build(self.commit(), True)
+
+    def test_no_side_load(self):
+        self.check_melpe_build(self.commit(), False)
 
 
 class Comparison(GitPair):
@@ -583,6 +627,33 @@ class PublicSwitch(StationFixture):
         self.assertTrue(switch)
         self.c = {"repo": fs.DEPLOY_REPO, "sha": sha, "from": self.old, "public_switch": switch,
                   "bundle": base64.b64encode(bundle).decode()}
+
+    def test_switch_stages_side_load_alongside_private_sources(self):
+        put(os.path.join(self.src, "local.c"), "w", "local side-load")
+        self.check_melpe_build(self.c, True)
+
+    def test_detached_head_preserves_ancestor_main(self):
+        git(self.st, "checkout", "-q", "--detach")
+        git(self.st, "commit", "--allow-empty", "-qm", "private tip")
+        tip = git(self.st, "rev-parse", "HEAD")
+        p = self.payload("20261214T000000Z")
+        p.update(commit=dict(self.c, **{"from": tip}), dry=True)
+        host = self.host(p)
+        rc, out = self.run_station(p, host)
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"PLAN preserve local main {self.old[:12]}", out)
+        self.assertEqual(git(self.st, "rev-parse", "main"), self.old)
+        p["dry"] = False
+        rc, out = self.run_station(p, host)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(git(self.st, "rev-parse", fs.PRIVATE_BRANCH), tip)
+        self.assertEqual(git(self.st, "rev-parse", "main"), self.b)
+
+    def test_detached_head_refuses_main_with_unsaved_commit(self):
+        git(self.st, "commit", "--allow-empty", "-qm", "only on main")
+        git(self.st, "checkout", "-q", "--detach", self.old)
+        with self.assertRaisesRegex(fs.Refused, "different local main"):
+            fs.take_commit(self.st, self.c, "test.bundle")
 
     def test_switch_preserves_private_table_and_places_new_file(self):
         p = self.payload("20261214T000000Z")

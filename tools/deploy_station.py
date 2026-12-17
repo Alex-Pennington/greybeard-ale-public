@@ -811,6 +811,7 @@ class Checkout:
         # commit the checkout has not moved to yet; the working tree's files are then base's, not head's.
         self.base = self.head if rev == "HEAD" else git(path, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
         self.station_files = {}
+        self.preserved_dirs = set()
         self._tree = None
         self._base_tree = None
 
@@ -872,14 +873,13 @@ class Checkout:
         return None if obj is None else sha256_bytes(git(self.path, "cat-file", "blob", obj, binary=True))
 
     def holds_dir(self, d):
-        """Whether directory d is in the checkout at head: tracked there, or on disk and untracked at base (a
-        side-loaded copy, which a fast-forward to head leaves where it is)."""
+        """A target directory, an untracked side-load, or a directory restored by the public switch."""
         pre = d.rstrip("/") + "/"
         if any(p.startswith(pre) for p in self.tree()):
             return True
         if not os.path.isdir(os.path.join(self.path, d)):
             return False
-        if self.base == self.head:
+        if self.base == self.head or d in self.preserved_dirs:
             return True
         if self._base_tree is None:
             self._base_tree = Checkout(self.path, self.base).tree() if self.base else {}

@@ -404,7 +404,7 @@ def private_files(path, commit):
         yield rel
 
 
-def check_public_switch(path, commit):
+def check_public_switch(path, commit, say=None):
     old, new = commit["from"], commit["sha"]
     if (commit["repo"] != DEPLOY_REPO or commit.get("pinned") or
             git_run(path, "rev-parse", "--is-shallow-repository")[:2] != (0, "false") or
@@ -413,8 +413,10 @@ def check_public_switch(path, commit):
     if git_run(path, "show-ref", "--verify", "--quiet", "refs/heads/" + PRIVATE_BRANCH)[0] != 1:
         raise Refused(f"cannot switch twice: check {PRIVATE_BRANCH}")
     rc, main, _ = git_run(path, "rev-parse", "--verify", "--quiet", SAGA_MAIN)
-    if rc != 1 and main != old:
+    if rc not in (0, 1) or (rc == 0 and git_run(path, "merge-base", "--is-ancestor", main, old)[0]):
         raise Refused("public switch would overwrite a different local main")
+    if say and rc == 0 and main != old:
+        say(f"PLAN preserve local main {main[:12]} as an ancestor of {PRIVATE_BRANCH} ({old[:12]})")
     # Refuse a target that tracks the side-load or redirects its parent.
     rc, parent, _ = git_run(path, "ls-tree", new, "third_party")
     if (rc or (parent and not parent.startswith("040000 tree ")) or
@@ -502,7 +504,7 @@ def switch_public(path, commit, say):
     say(f"SWITCHED {DEPLOY_REPO} to public main {commit['sha'][:12]}, saved private HEAD as {PRIVATE_BRANCH}")
 
 
-def take_commit(path, commit, bundle_dir_name=None):
+def take_commit(path, commit, bundle_dir_name=None, *, say=None):
     """Check the starting HEAD, cleanliness and permitted move. Only the initial
     fetch gets a bundle name and changes the object store and FETCH_HEAD."""
     repo = commit.get("repo", DEPLOY_REPO)
@@ -536,7 +538,7 @@ def take_commit(path, commit, bundle_dir_name=None):
             raise Refused("saga's bundle does not carry the commit being deployed")
     kept = None
     if commit.get("public_switch"):
-        kept = check_public_switch(path, commit)
+        kept = check_public_switch(path, commit, say)
     elif not commit.get("pinned") and git_run(path, "merge-base", "--is-ancestor", head, commit["sha"])[0]:
         raise Refused(f"{commit['sha'][:12]} is not ahead of the checkout's {head[:12]}; nothing was changed")
     rc, added, _ = git_run(path, "diff", "--name-only", "--no-renames", "--diff-filter=A", head, commit["sha"])
@@ -2019,6 +2021,9 @@ class Station:
             if checkouts.get(c["repo"]) is not None and checkouts[c["repo"]].head != c["sha"]:
                 # not moved yet: the deploy's checks read the commit it will be moved to
                 checkouts[c["repo"]] = self.ds.Checkout(self.m["repos"][c["repo"]], rev=c["sha"])
+                if c.get("public_switch"):
+                    # switch_public restores even the files tracked by the private HEAD.
+                    checkouts[c["repo"]].preserved_dirs.add(MELPE)
 
         if getattr(self, "station_files", None):
             checkouts[DEPLOY_REPO].station_files = self.station_files
@@ -2509,7 +2514,7 @@ class Station:
             elif not pin and repo not in extras:
                 continue
             checked.append(c)
-            kept = take_commit(path, c, f"fresh-{self.utc}-{repo}.bundle")
+            kept = take_commit(path, c, f"fresh-{self.utc}-{repo}.bundle", say=self.say)
             if c.get("public_switch"):
                 for rel in private_files(path, c):
                     self.say(f"PLAN save and restore untracked {rel} (SHA256 verified)")

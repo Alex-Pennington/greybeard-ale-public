@@ -33,6 +33,8 @@ timeout. `deploy/munin/run.sh` logs and skips an unmounted store. `--export STAT
 The compute account reads the recording tree and the RX event log, and writes only the radio's `captures`
 folder. The store's export maps every client user to the station user. The worker uses a dedicated mode-0700 scratch
 directory, `~/recorded-decode/scratch`, outside `/tmp`, `/var/tmp` and `/dev/shm`, and it stays between invocations.
+On a host with a local `/scratch` disk (munin's NVMe) deployment makes it a link to `/scratch/recorded-decode`, so the
+decoders' temporary files stay off the root disk. Its readers use `find -L`.
 T2's `store` check reads Gangleri's side only. T2's `recorded` check reads each station's recordings against munin's
 listings, and its `munin-decode` check reads munin's timers, caps, mounts and scratch folder (see "T2").
 

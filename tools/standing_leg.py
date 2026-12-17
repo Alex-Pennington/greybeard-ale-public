@@ -39,11 +39,11 @@ turn, Gangleri to Har, then Har to Gangleri:
      with what it is busy with.
   5. e2e-roundtrip/standing.spec.ts's T3 standing test, the sending kiosk through its relay: MSG-COMPOSE, the far
      station's address, Ctrl+Enter, y; the far core has it in and keys its own QSL under auto_qsl, read from its line
-     API only (its kiosk is never touched after step 3); the sender's core has the receipt, and its MSG-OUTBOX row
+     API only (the spec never touches its kiosk); the sender's core has the receipt, and its MSG-OUTBOX row
      shows it receipted. Screens are read as text.
   5b. Whatever happened after the compose: a test message of this run's still waiting to go on the sender (one not
-     there before its compose) is cancelled the same way, logged with its id. The run never leaves its own message
-     written for a y that never comes.
+     there before its compose) is cancelled the same way, logged with its id. If the far station's auto-QSL named
+     by the spec is still outstanding (including sent awaiting ACK), settle it before revoking the grants.
   6. Whatever happened: the far station's machine and auto_qsl standing modes off (standing_off), its machine mode
      and Acknowledge back to what step 2 read (bbs_set; turning machine mode off or Acknowledge off grants nothing),
      the sender's link format back; each read back. A grant or setting not back fails the step.
@@ -108,6 +108,7 @@ IDLE_PAUSE_S = 1       # between one read of the two cores' status and the next
 TEST_SUBJ = re.compile(r"^SUBJ/STANDING STEP \d{1,6}//$")
 TEST_REMARKS = "GENTEXT/REMARKS/Station runs itself check//"
 LEFT_STATES = ("queued", "written")   # waiting to go: an operator's send stays written until his y, which never comes
+QSL_FINAL = ("cancelled", "delivered", "acked")  # sent still has an ACK retry clock
 # MSG-OUTBOX (gale-web screens.ts: F5; screens/msg/keys.ts OUTBOX_KEYS.cancel x; msg/acts.ts askCancel)
 OUTBOX_SCREEN = "MSG-OUTBOX"
 CANCEL_ASKS = ("ask-cancel.question", {})
@@ -345,6 +346,13 @@ def bbs_grant_walk(io, drv, service):
         """The row shows value_tag: the draft is drawn (or the save's reload is done) before the next key."""
         aw._wait_screen(drv, lambda t: value(t, key) == value_tag, 15, what)
 
+    def saved(key, value_tag):
+        """The draft already shows the value before s. Wait for the row's change mark to clear too."""
+        def settled(t):
+            marks = aw.tagged(t, "bbs-field-changed", row=f"bbs-row-{key}")
+            return value(t, key) == value_tag and marks and not marks[0]["text"].strip()
+        aw._wait_screen(drv, settled, 15, f"the {key} row to show the saved value without a change mark")
+
     def change(press, key, value_tag, what):
         """Enter on the row until it reads value_tag (a reload that lands after the key redraws the held value)."""
         for _ in range(3):
@@ -372,7 +380,7 @@ def bbs_grant_walk(io, drv, service):
             change(press, ROW_MACHINE, MACHINE_ON, "the Machine mode row to read ON before s")
             busy = save_y(drv, press, MACHINE_ASKS, MACHINE_REFUSED, io.station)
             wait_core(lambda: "machine" in keying(io), "the core to hold the machine mode grant")
-            reads(ROW_MACHINE, MACHINE_ON, "the screen to read its settings again after the save")
+            saved(ROW_MACHINE, MACHINE_ON)
             done.append(f"machine mode ON (y){busy_words(busy)}")
         else:
             done.append("machine mode already granted")
@@ -383,10 +391,12 @@ def bbs_grant_walk(io, drv, service):
                 change(press, ROW_ACK, ACK_OFF, "the Acknowledge row to read off before s")
                 save_y(drv, press, SAVE_ASKS, SAVE_REFUSED, io.station)
                 wait_core(lambda: bbs(io)["ack"] == "off", "Acknowledge to read off")
+                saved(ROW_ACK, ACK_OFF)
                 done.append("Acknowledge was auto QSL with no grant: saved off first")
             change(press, ROW_ACK, ACK_AUTO, "the Acknowledge row to read auto QSL before s")
             busy = save_y(drv, press, SAVE_ASKS, SAVE_REFUSED, io.station)
             wait_core(lambda: "auto_qsl" in keying(io), "the core to hold the auto-QSL grant")
+            saved(ROW_ACK, ACK_AUTO)
             done.append(f"Acknowledge auto QSL (y){busy_words(busy)}")
         else:
             done.append("auto-QSL already granted")
@@ -434,13 +444,13 @@ def test_rows_left(io):
 
 def state_of(io, mid):
     g = io.api({"cmd": "get", "id": mid}) or {}
-    m = (g.get("messages") or [{}])[0] if g.get("ok") else {}
-    return str((m or {}).get("state") or "").lower()
+    m = ((g.get("messages") or [{}])[0] or {}) if g.get("ok") else {}
+    return str(m.get("core_state") or m.get("state") or "").lower()
 
 
-def outbox_cancel_walk(io, drv, mid):
+def outbox_cancel_walk(io, drv, mid, final=("cancelled",)):
     """MSG-OUTBOX on the station's kiosk (F5 from MAIN, Operate): the row mid selected, x, and y to "Cancel it?";
-    then the core must read it cancelled. Returns (what was done, the keys pressed)."""
+    then verify cancellation or an accepted final state if an ACK won the race. Returns (what was done, the keys pressed)."""
     import agent_walk as aw
 
     def steps(press):
@@ -451,13 +461,46 @@ def outbox_cancel_walk(io, drv, mid):
         press("x")
         aw._answer_y(drv, press, CANCEL_ASKS)
         end = time.time() + GRANT_S
-        while (st := state_of(io, mid)) != "cancelled":
+        while (st := state_of(io, mid)) not in final:
             if time.time() > end:
-                raise aw.DriverError(f"{io.station}: {mid} reads {st or 'nothing'} in the core, not cancelled, "
+                raise aw.DriverError(f"{io.station}: {mid} reads {st or 'nothing'} in the core, expected {final}, "
                                      f"{GRANT_S} s after the y")
             time.sleep(0.5)
+        if st != "cancelled":
+            return f"{mid} settled during cancellation; the core reads {st}"
         return f"{mid} cancelled from MSG-OUTBOX (x, y); the core reads cancelled"
     return aw._walk(drv, steps)
+
+
+def settle_qsl(io, mid, out):
+    """Only the spec's far reply. A final get rules out a later ACK timeout requeuing this id."""
+    why = f"{io.station}: this run's auto-QSL {mid} before grant restore"
+    try:
+        # MSG-OUTBOX cannot cancel in the middle of transmission (core/outbox-states.ts).
+        end = time.time() + GRANT_S
+        while (state := state_of(io, mid)) == "sending":
+            if time.time() >= end:
+                raise RuntimeError(f"still sending after {GRANT_S} s")
+            time.sleep(0.5)
+        if not state:
+            raise RuntimeError("the core returned no state")
+        if state in QSL_FINAL:
+            out(f"PASS {why}: already {state}")
+            return 0
+        why += f" ({state}, prevent an ACK retry)"
+        try:
+            done, keys = walk_on(io, lambda d: outbox_cancel_walk(io, d, mid, QSL_FINAL))
+        except Exception:
+            # An ACK can remove the cancel action before the kiosk even offers the question.
+            if (now := state_of(io, mid)) not in QSL_FINAL:
+                raise
+            out(f"PASS {why}: the core reads {now} after the cancel walk failed")
+        else:
+            out(f"PASS {why}: {done} (pressed {' '.join(keys)})")
+        return 0
+    except Exception as e:  # noqa: BLE001 - fail the direction but still restore
+        out(f"FAIL {why}: {type(e).__name__}: {e}")
+        return 1
 
 
 def cancel_test_rows(io, ids, why, out):
@@ -545,6 +588,7 @@ def direction(sender, receiver, ios, addrs, service, spec, out, watch=None):
         f"{before['ack']}; standing modes on: {', '.join(keying(rx)) or 'none'}")
     fmt0 = None
     prior = None    # the sender's test messages waiting to go before its compose: never this run's
+    result = None
     rc = 0
     try:
         try:
@@ -574,6 +618,9 @@ def direction(sender, receiver, ios, addrs, service, spec, out, watch=None):
                 out(f"FAIL {sender}: its queue could not be read for this run's test message: {type(e).__name__}: {e}")
                 mine, rc = [], 1
             rc = cancel_test_rows(tx, mine, "this run's test message left waiting to go:", out) or rc
+            qsl = (result or {}).get("qsl")
+            if qsl:
+                rc = settle_qsl(rx, qsl, out) or rc
         rc = restore(rx, before, out) or rc
         if fmt0 is not None and fmt0 != "plain":
             try:
@@ -634,7 +681,7 @@ def walk(ios, addrs, service, base, out=print, web=None, watch=None):
         run = os.path.join(base, f"{sender}-to-{receiver}")
         os.makedirs(run, exist_ok=True)
         env = aw.t3_env(ios, names, service, run, addrs, pair=(sender, receiver))
-        env.pop("GALE_B_RELAY", None)       # the far kiosk is never touched
+        env.pop("GALE_B_RELAY", None)       # the spec never touches the far kiosk
         env["GALE_RT_STANDING_STEP"] = "1"
         try:
             code, log = run_spec(env, web, run, SPEC_T3)

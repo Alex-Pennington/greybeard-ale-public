@@ -124,12 +124,12 @@ def validate(row, seed=False):
     cause = row["cause"]
     valid_cause = cause is None if row["result"] == "PASS" else isinstance(cause, str) and cause.strip()
     if "wip" in row:
-        failure = row["wip"]
-        if (row["result"] != "PASS" or not isinstance(failure, dict)
-                or set(failure) != set(WIP_FIELDS) or failure["result"] != "FAIL"
-                or instant(failure["utc"]) <= instant(row["utc"])):
-            raise ValueError(f"{key}: expected a later FAIL for wip")
-        validate(dict(failure, mode=key[0], direction=key[1]))
+        wip = row["wip"]
+        if (row["result"] != "PASS" or not isinstance(wip, dict)
+                or set(wip) != set(WIP_FIELDS) or wip["result"] not in ("FAIL", "LINK QUALITY")
+                or instant(wip["utc"]) <= instant(row["utc"])):
+            raise ValueError(f"{key}: expected a later FAIL or LINK QUALITY for wip")
+        validate(dict(wip, mode=key[0], direction=key[1]))
     if (set(row) - {"core_evidence", "wip"} != set(FIELDS)
             or (row.get("core_evidence") is not None and not isinstance(row["core_evidence"], str))
             or row["result"] not in ("PASS", "FAIL", "LINK QUALITY", "NOT RUN")
@@ -239,24 +239,34 @@ def seed_rows(path):
     print("Catalog only:", ", ".join(sorted(catalog - seen)) or "none")
 
 
-def with_failure(passed, failure):
-    latest = passed.get("wip", passed)
-    if instant(failure["utc"]) <= instant(latest["utc"]):
+def is_stand(row):
+    """Use the recorded pair, since table snapshots can span multiple run kinds."""
+    return row["radio_pair"] in ("T1 stand A/B", "T1 self-receive", "modem loopback")
+
+
+def with_failure(passed, wip):
+    # A PASS snapshot can also carry a WIP result from a different pair.
+    if is_stand(wip) and not is_stand(passed):
         return passed
-    return dict(passed, wip={field: failure[field] for field in WIP_FIELDS})
+    latest = passed.get("wip", passed)
+    if instant(wip["utc"]) <= instant(latest["utc"]):
+        return passed
+    return dict(passed, wip={field: wip[field] for field in WIP_FIELDS})
 
 
 def merge_row(old, row):
     """Keep a proven PASS through link misses and track later failures separately."""
     if old is None:
         return row
+    if old["result"] != "NOT RUN" and is_stand(row) and not is_stand(old):
+        return old
     if old["result"] == "PASS":
-        if row["result"] == "LINK QUALITY":
+        if row["result"] == "LINK QUALITY" and "wip" not in old:
             return old
-        if row["result"] == "FAIL":
+        if row["result"] in ("FAIL", "LINK QUALITY"):
             return with_failure(old, row)
         if row["result"] == "PASS":
-            # Two snapshots may carry different failures on the same PASS.
+            # Two snapshots may carry different WIP results on the same PASS.
             if instant(row["utc"]) > instant(old["utc"]):
                 old, row = row, old
             return with_failure(old, row["wip"]) if "wip" in row else old
@@ -558,8 +568,9 @@ def markdown(rows):
         values = [row[k][:8] if k in ("greybeard_ale", "phoenix_nest_mars") and row[k] else row[k]
                   for k in FIELDS]
         if "wip" in row:
-            failure = row["wip"]
-            values[FIELDS.index("cause")] = f"WIP: fails at {failure['greybeard_ale'][:7]} {failure['utc']}"
+            wip = row["wip"]
+            label = "fails" if wip["result"] == "FAIL" else wip["result"]
+            values[FIELDS.index("cause")] = f"WIP: {label} at {wip['greybeard_ale'][:7]} {wip['utc']}"
         lines.append("| " + " | ".join(map(cell, values)) + " |")
     return "\n".join(lines) + "\n"
 
@@ -897,7 +908,12 @@ def main():
             candidates = [item for side in (left, right, ancestor) for item in side.items()]
             earliest = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
             rows = {}
-            for key, row in sorted(candidates, key=lambda item: instant(item[1]["utc"]) if item[1]["utc"] else earliest):
+            # Resolve station history first, even when a stand PASS predates a station FAIL.
+            def merge_order(item):
+                row = item[1]
+                return is_stand(row), instant(row["utc"]) if row["utc"] else earliest
+
+            for key, row in sorted(candidates, key=merge_order):
                 merge_rows(rows, {key: row})
             write_table(ours, rows, render=False)
         elif args.action == "publish":

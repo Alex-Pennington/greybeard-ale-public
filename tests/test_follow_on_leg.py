@@ -267,6 +267,37 @@ class FollowOn(unittest.TestCase):
         self.assertEqual(self.walk(), 0, self.rows)
         self.restored()
 
+    def trailing_ack(self, completes):
+        plain = self.send
+
+        def send():
+            plain()
+            self.b.tx.append(dict(service=SERVICE, channel=TRAFFIC, claim=self.b.claim,
+                                  frames=[{"type": "ACK-ONLY"}], result="taken", state="ordered"))
+
+        def wait(fn, cap):
+            if fn():
+                return True
+            self.assertEqual(cap, leg.ARQ_FINISH_S)
+            if completes:
+                self.b.tx[-1] = dict(self.b.tx[-1], result="sent", state=None, key_at="now")
+            return fn()
+
+        self.send = send
+        self.mock(leg.LiveCase, "wait_for", staticmethod(wait))
+        return self.walk()
+
+    def test_trailing_ack_finishes_after_kiosk(self):
+        self.assertEqual(self.trailing_ack(True), 0, self.rows)
+        self.assertEqual(self.b.tx[-1]["result"], "sent")
+        self.restored()
+
+    def test_trailing_ack_still_taken_at_timeout(self):
+        self.assertEqual(self.trailing_ack(False), 1, self.rows)
+        self.assertTrue(any("ACK-ONLY result=taken state=ordered" in row and "1 unverified" in row
+                            for row in self.rows))
+        self.restored()
+
     def test_sis_outcomes_alone_and_rolled_history_do_not_prove_a_key(self):
         before = {"last": [], "linked": [], "arq": {"tx": []}}
         after = {"last": [{"arq": True, "result": "delivered"}], "arq": {"tx": []}}

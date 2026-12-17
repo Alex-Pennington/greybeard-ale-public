@@ -429,12 +429,19 @@ public:
         : margin_(std::pow(10.0, margin_db / 10.0)), on_(margin_db > 0), block_(size_t(8 * block_ms)),
           hang_ms_(hang_ms), settle_(std::max<size_t>(1, size_t(std::lround(settle_ms / block_ms)))) {}
 
-    void local_tx(bool active) {
+    // LOCAL-TX can end before TXDONE. Freeze learning through both, then allow
+    // 250 ms for measured RX recovery. Keep checking for peers during the guard.
+    void local_tx(bool active, double now, bool transmitting = false) {
+        const bool freeze = active || transmitting;
+        if (freeze != frozen_) {
+            frozen_ = freeze;
+            if (!freeze) resume_at_ = now + 250;
+            run_.clear();
+        }
         if (local_tx_ == active) return;
         local_tx_ = active;
         acc_ = 0;
         count_ = zeros_ = muted_run_ = 0;
-        run_.clear();
     }
 
     void push(const int16_t* x, size_t n, double t_end) {
@@ -459,19 +466,10 @@ public:
                 continue;
             }
             muted_run_ = 0;
-            run_.push_back(p);
-            if (run_.size() > settle_) run_.pop_front();
-            double low = 0;
-            if (run_.size() == settle_) {
-                std::vector<double> m(run_.begin(), run_.end());
-                std::nth_element(m.begin(), m.begin() + long(m.size() / 2), m.end());
-                low = m[m.size() / 2];
-            }
-            if (floor_ <= 0) floor_ = p;  // the first block heard
-            else if (low > 0 && low < floor_) floor_ = low;
-            else floor_ *= std::pow(10.0, 0.05 * block_ / 8000.0);  // +0.5 dB/s
+            // Use block start so queued audio and a block straddling recovery cannot seed the median.
+            if (!frozen_ && t - block_ / 8.0 >= resume_at_) learn(p);
             last_p_ = p;
-            if (p > floor_ * margin_) busy_until_ = t + hang_ms_;
+            if (floor_ > 0 && p > floor_ * margin_) busy_until_ = t + hang_ms_;
         }
     }
     bool busy(double now) const { return on_ && now < busy_until_; }
@@ -482,6 +480,13 @@ public:
     }
     double floor_db() const { return floor_ > 0 ? 10 * std::log10(floor_) : -999; }
     double last_db() const { return last_p_ > 0 ? 10 * std::log10(last_p_) : -999; }
+
+    std::string readings() const {
+        char b[128];
+        std::snprintf(b, sizeof b, "level=%.1f floor=%.1f over=%.1f busy_db=%.1f",
+                      last_db(), floor_db(), last_db() - floor_db(), 10 * std::log10(margin_));
+        return b;
+    }
 
     // What the detector read over a span heard (a received frame, t0 to t1 on the push clock):
     // the mean power of the blocks wholly inside it, none muted, against the floor before the
@@ -507,6 +512,20 @@ public:
     }
 
 private:
+    void learn(double p) {
+        run_.push_back(p);
+        if (run_.size() > settle_) run_.pop_front();
+        double low = 0;
+        if (run_.size() == settle_) {
+            std::vector<double> m(run_.begin(), run_.end());
+            std::nth_element(m.begin(), m.begin() + long(m.size() / 2), m.end());
+            low = m[m.size() / 2];
+        }
+        if (floor_ <= 0) floor_ = p;  // the first block heard
+        else if (low > 0 && low < floor_) floor_ = low;
+        else floor_ *= std::pow(10.0, 0.05 * block_ / 8000.0);  // +0.5 dB/s
+    }
+
     struct Block {
         double t, p, floor_before;
         bool muted;
@@ -515,7 +534,8 @@ private:
     static constexpr size_t MUTED_SPAN = 3;  // muted blocks in a row that start the run over
     double margin_;
     bool on_;
-    bool local_tx_ = false;
+    bool local_tx_ = false, frozen_ = false;
+    double resume_at_ = -1e18;
     size_t block_, count_ = 0, zeros_ = 0;
     double hang_ms_;
     size_t settle_, muted_run_ = 0;
@@ -808,7 +828,14 @@ public:
     struct TxFrame {
         std::vector<uint32_t> words;
         double not_before = 0;
+        std::optional<double> deferred_since = std::nullopt;
     };
+
+    void dial_changed() const {
+        if (diagnostic) diagnostic("dial changed", true);
+    }
+
+    std::function<void(const std::string&, bool include_level)> diagnostic;
 
     explicit Controller(Config c, double now = 0) : cfg_(std::move(c)), last_busy_(now) {
         for (char ch : cfg_.self) seed_ = seed_ * 131 + uint8_t(ch);
@@ -1224,6 +1251,16 @@ public:
 
     // The frame to transmit now, if any. The driver transmits it and calls on_tx_done().
     std::optional<std::vector<uint32_t>> take_tx(double now) {
+        // Observe a busy offer before the quiet-time guard masks it. Include
+        // the final quiet interval in the time spent waiting to hand it off.
+        if (diagnostic && tx_ && !tx_->deferred_since && now >= tx_->not_before &&
+            (hs_ == Hs::CHANNEL_TX || hs_ == Hs::CHANNEL_REPLY_TX) && busy(now)) {
+            tx_->deferred_since = now;
+            char b[160];
+            std::snprintf(b, sizeof b, "tx deferred state=%s level_busy=%d frame=%d tx_out=%d held=%d",
+                          hs_name(hs_), level_busy_, !frame_.empty(), tx_out_, held_);
+            diagnostic(b, true);
+        }
         if (!tx_ || tx_out_ || held_ || now < tx_->not_before) return std::nullopt;
         if (slotted_reply() && now + tx_->words.size()*TRW > slot_end_) {
             abort_hs("response slot missed", now);
@@ -1232,6 +1269,7 @@ public:
         if (hs_ == Hs::CHANNEL_TX && now < last_busy_ + cfg_.twt_ms) return std::nullopt;
         if ((hs_ == Hs::CHANNEL_TX || hs_ == Hs::CHANNEL_REPLY_TX) &&
             (busy(now) || now >= deadline_)) return std::nullopt;
+        end_deferral("keyed", now);
         auto w = std::move(tx_->words);
         tx_.reset();
         tx_out_ = true;
@@ -1334,7 +1372,16 @@ private:
         }
     }
 
+    void end_deferral(const char* outcome, double now) {
+        if (!diagnostic || !tx_ || !tx_->deferred_since) return;
+        char b[128];
+        std::snprintf(b, sizeof b, "tx deferral ended state=%s outcome=%s duration_ms=%.1f",
+                      hs_name(hs_), outcome, now - *tx_->deferred_since);
+        diagnostic(b, false);
+    }
+
     void channel_result(const std::string& result, double now) {
+        end_deferral(result == "released" ? "released" : "expired", now);
         push({Event::CHANNEL_RESULT, hs_peer_, result, hs_caller_, {}, {}, now});
         tx_.reset();
         set_hs(Hs::NONE, now);

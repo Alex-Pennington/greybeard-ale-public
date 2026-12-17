@@ -79,6 +79,18 @@ class FakeWatch:
 
 
 class Leg(unittest.TestCase):
+    def test_air_miss_selects_decoder_and_counts_only_matching_wids_for_110d(self):
+        for mode, kind, expected in (("D0S", "110d", 1), ("D10L", "110d", 2), ("D13U", "110d", 1),
+                                     ("600S", "payload", 3), ("C4800L", "payload", 3)):
+            with self.subTest(mode=mode):
+                error = (f"its core holds the {mode} decode of the bytes sent, DEC-0e5a14222c3d: "
+                         'not within 180000 ms; last seen {"row":"none"}')
+                steps = [dict(ok=True, mode="D1S"), dict(ok=True, mode="D10M"),
+                         dict(ok=False, mode=mode, error=error)]
+                watch = SimpleNamespace(judge=lambda what, **kwargs: kwargs)
+                result = pl.air_miss(dict(ok=False, steps=steps), watch)
+                self.assertEqual((result["kind"], result["mode"], result["expected"]), (kind, mode, expected))
+
     def setUp(self):
         self.ios = {st: Core(st) for st in pl.PAIR}
         self.lines, self.calls, self.cancelled = [], [], []

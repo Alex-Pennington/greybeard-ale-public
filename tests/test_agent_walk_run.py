@@ -814,7 +814,7 @@ except aw._Interrupted:
         aw.start_pair = lambda *a, **kw: (None, None)
         aw._stop = lambda *a, **kw: None
         aw.pair_service = lambda *a: "svc"
-        aw._check = lambda label, *a, **kw: {"label": label, "result": "pass", "seconds": 0, "evidence": []}
+        aw._check = lambda label, *a, **kw: aw._step_rec(label, True, 0, [])
         aw._fold_roundtrip = lambda s, *a, **kw: got.setdefault("summary", s)
         try:
             with patch.dict(os.environ, PATH=tmp):  # no host systemctl in a simulated T1
@@ -932,6 +932,7 @@ except aw._Interrupted:
         with tempfile.TemporaryDirectory() as tmp:
             rc, summary, stands = self._t1(tmp, skip_station_tables=True)
             self.assertEqual(rc, 0)
+            self.assertIn("110D channel measurement", [p["name"] for p in summary["phases"]])
             self.assertNotIn("T1 station tables", [p["name"] for p in summary["phases"]])
             self.assertEqual(stands, [False, True, "aqc", "groundzero", "payload modes", "wwv clock"])
             with self.assertRaises(aw.WalkError):

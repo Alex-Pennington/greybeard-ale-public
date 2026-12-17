@@ -475,17 +475,17 @@ class Manager:
                 and self.r.conf.get("ale-lqa-poll") == "yes")
 
     def radio_tx(self, radio, active):
-        """Report the radio head's outstanding key order to the 2G level detector."""
-        if not self.has_2g() or not self.r.unit() or radio != self.r.cat_radio():
+        """Report the controller's outstanding key order to each modem's level detector."""
+        if self.r.unit() and radio != self.r.cat_radio():
             return
         self.local_tx_active = active
         self.sync_local_tx()
 
     def sync_local_tx(self):
-        proc = self.modems.get("2g") if self.modems else self.proc
-        if proc is not None and proc.connected() and self.local_tx_active != getattr(proc, "local_tx", False):
-            proc.send("LOCAL-TX ON" if self.local_tx_active else "LOCAL-TX OFF")
-            proc.local_tx = self.local_tx_active
+        for proc in self.modems.values() or (self.proc,):
+            if proc is not None and proc.connected() and self.local_tx_active != getattr(proc, "local_tx", False):
+                proc.send("LOCAL-TX ON" if self.local_tx_active else "LOCAL-TX OFF")
+                proc.local_tx = self.local_tx_active
 
     def port(self):
         return int(self.r.conf.get("ale-port") or 4790)
@@ -1798,10 +1798,11 @@ class Manager:
                 continue
             svc = self.proc.service if self.proc else None
             arq = getattr(self.r, "arq", None)
-            label = arq.peer_label(svc, peer) if arq is not None else peer
+            addresses = arq.peer_addresses(svc, peer) if arq is not None else [peer]
             out.append({"radio": name, "service": svc,
                         "channel": c.get("ale_channel") if c and c["claim"] == l["claim"] else (self.r.at or {}).get("channel"),
-                        "to": label, "role": l["role"], "claim": l["claim"], "since": l["since"],
+                        "to": addresses[0], "addresses": addresses,
+                        "role": l["role"], "claim": l["claim"], "since": l["since"],
                         "lqa": {"rx": l["rx"], "tx": l["tx"]}})
             if "aqc_resource" in l:
                 out[-1]["aqc_resource"] = l["aqc_resource"]

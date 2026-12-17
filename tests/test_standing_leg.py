@@ -7,6 +7,7 @@ No station: each direction runs against fake cores (the line API) and a fake kio
 import os
 import sys
 import unittest
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -354,7 +355,7 @@ class TestMessages(unittest.TestCase):
         self.addCleanup(setattr, sl, "bbs_grant_walk", self.grant)
         self.walked = []
 
-        def fake_cancel(io, drv, mid):   # the kiosk's x and y: the core cancels it
+        def fake_cancel(io, drv, mid, final=("cancelled",)):   # the kiosk's x and y: the core cancels it
             self.walked.append((io.station, mid))
             next(m for m in io.rows if m["id"] == mid)["state"] = "cancelled"
             return f"{mid} cancelled from MSG-OUTBOX (x, y); the core reads cancelled", ["F5", "x", "y"]
@@ -406,12 +407,65 @@ class TestMessages(unittest.TestCase):
                      self.lines.append)
         self.assertEqual(self.walked, [("gangleri", "QQ9AAA-12")], "the row there before its compose is not this run's")
 
-    def test_a_passing_direction_cancels_nothing(self):
+    def test_only_the_far_qsl_named_by_the_spec_is_cancelled_and_read_back(self):
+        for initial in ("queued", "written", "sent", "sent, waiting for ack", "held", "unacked", "failed"):
+            with self.subTest(initial=initial):
+                self.check_qsl_cleanup(initial, "cancelled")
+
+    def test_ack_during_cancel_also_settles_the_reply(self):
+        self.check_qsl_cleanup("sent", "acked")
+
+    def test_unconfirmed_cancel_fails_even_if_the_kiosk_accepted_y(self):
+        with patch.object(sl, "GRANT_S", -1):
+            self.check_qsl_cleanup("sent", "sent", expected_rc=1)
+
+    def check_qsl_cleanup(self, initial, final, expected_rc=0):
+        self.lines.clear()
+        import agent_walk as aw
+
+        rx, tx = Core("har"), Core("gangleri")
+        events = []
+        api = rx.api
+
+        def read(req):
+            reply = api(req)
+            if req["cmd"] == "get":
+                events.append((req["id"], reply["messages"][0]["state"]))
+            elif req["cmd"] == "standing_off":
+                events.append("revoke")
+            return reply
+
+        def spec(sender, receiver):
+            tx.rows.append({"id": "sent", "state": "acked", "body": body()})
+            rx.rows.extend([{"id": mid, "state": "written", "body": "QSL"} for mid in ("other", "reply")])
+            rx.rows[1]["state"] = initial
+            return {"ok": True, "id": "sent", "qsl": "reply", "steps": [{"name": "s", "ok": True}]}, 0, "log"
+
+        def confirm(drv, press, question):
+            self.assertEqual(question, sl.CANCEL_ASKS)
+            rx.rows[1]["state"] = final
+
+        sl.outbox_cancel_walk = self.cancel
+        rx.api = read
+        with patch.object(aw, "_walk", lambda drv, steps: (steps(lambda key: None), [])), \
+                patch.object(aw, "_wait_screen"), patch.object(aw, "_select_where") as select, \
+                patch.object(aw, "_answer_y", confirm):
+            rc = sl.direction("gangleri", "har", {"gangleri": tx, "har": rx}, {"har": "B2"}, SVC, spec,
+                              self.lines.append)
+        self.assertEqual(rc, expected_rc)
+        self.assertEqual([call.args[-1] for call in select.call_args_list], ["reply"])
+        self.assertEqual(events[:2], [("reply", initial), ("reply", final)])
+        self.assertEqual(events[2 if not expected_rc else 3], "revoke")
+        self.assertTrue(any("auto-QSL reply" in line and initial in line and final in line for line in self.lines))
+        self.assertEqual(rx.rows[0]["state"], "written")
+
+    def test_a_passing_direction_with_a_settled_qsl_cancels_nothing(self):
         rx, tx = Core("har"), Core("gangleri")
 
         def spec(sender, receiver):
             tx.rows.append({"id": "QQ9AAA-13", "state": "acked", "body": body()})
-            return ({"ok": True, "steps": [{"name": "s", "ok": True}]}, 0, "log")
+            rx.rows.append({"id": "reply", "state": "acked", "body": "QSL"})
+            return ({"ok": True, "qsl": "reply", "steps": [{"name": "s", "ok": True}]}, 0, "log")
         rc = sl.direction("gangleri", "har", {"gangleri": tx, "har": rx}, {"gangleri": "A1", "har": "B2"}, SVC, spec,
                           self.lines.append)
         self.assertEqual((rc, self.walked), (0, []))
@@ -548,6 +602,9 @@ class Kiosk:
                 self.core.on.add("auto_qsl")
         self.draft = self.held()
 
+    def mark(self, key):
+        return W("bbs-setup.changed-mark") if self.draft[key] != self.held()[key] else ""
+
     def value(self, key):
         """The value cell's entry (fields.ts valueTag), or None for a row whose value names none."""
         v = self.draft[key]
@@ -574,6 +631,7 @@ class Kiosk:
                 body.append(f"{label}\t\t{shown}")
                 row = f"bbs-row-{key}"
                 els += [{"tid": row, "row": row, "sel": self.sel == n, "text": body[-1]},
+                        {"tid": "bbs-field-changed", "row": row, "text": self.mark(key)},
                         {"tid": "bbs-field-label", "in": row, "row": row, "sel": self.sel == n, "text": label},
                         {"tid": f"bbs-val-{key}", "id": tag or "", "in": row, "row": row, "sel": self.sel == n, "text": shown}]
             if self.question:
@@ -610,6 +668,34 @@ class GrantWalk(unittest.TestCase):
         done, _keys = sl.bbs_grant_walk(core, Kiosk(core), SVC)
         self.assertEqual(done[:2], ["machine mode ON (y)", "Acknowledge auto QSL (y)"])
         self.assertEqual((core.on, core.machine, core.ack), ({"machine", "auto_qsl"}, True, "auto"))
+
+    def test_each_save_waits_for_the_row_to_lose_its_change_mark(self):
+        class SlowKiosk(Kiosk):
+            pending = None
+
+            def save(self, ch):
+                super().save(ch)
+                self.pending = next(iter(ch))
+                self.reads = 0
+
+            def mark(self, key):
+                if key == self.pending:
+                    self.reads += 1
+                    if self.reads == 1:  # the draft already shows the saved value
+                        return W("bbs-setup.changed-mark")
+                    self.pending = None
+                    cleared.append((key, self.draft[key]))
+                return super().mark(key)
+
+            def key(self, k):
+                if self.pending:
+                    raise AssertionError(f"{k} before {self.pending} cleared")
+                super().key(k)
+
+        cleared = []
+        core = Core("gangleri", ack="auto")
+        sl.bbs_grant_walk(core, SlowKiosk(core), SVC)
+        self.assertEqual(cleared, [("machine_mode", True), ("ack", "off"), ("ack", "auto")])
 
     def test_a_grant_that_sets_the_radio_keying_is_asked_again_once_gale_key_is_free(self):
         """Gangleri (choice 6, 2026-12-04 01:45Z): Acknowledge read auto with no grant; machine mode's grant released

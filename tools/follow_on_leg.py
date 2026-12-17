@@ -34,6 +34,7 @@ from standing_leg import PAIR, Refused
 
 INTERRUPTS = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
 REMOTE_TIMEOUT_S = 60  # One station configuration command, including SSH setup.
+ARQ_FINISH_S = 15  # Allow a trailing ACK (about 3 s) plus controller and status latency.
 
 
 @contextmanager
@@ -150,32 +151,51 @@ class LiveCase(aw._AqcCase):
             raise RuntimeError(f"{x.k}: grants differ after restore")
 
 
-def bursts(before, after, service, traffic):
+def unfinished(entry):
+    return entry.get("result") == "taken" or entry.get("state") in ("building", "receive busy", "ordered", "held")
+
+
+def burst_detail(entry, kind):
+    frames = ",".join(f["type"] for f in entry.get("frames") or [])
+    return f"{frames or kind} result={entry.get('result')} state={entry.get('state')}"
+
+
+def bursts(before, after, service, traffic, details=None):
     """Plain keys are newest first in last. ARQ keys are oldest first in arq.tx."""
+    if details is None:
+        details = []
+    tx = (after.get("arq") or {}).get("tx", [])
+
+    def incomplete(history):
+        details.append(f"{history} history incomplete")
+        details.extend(burst_detail(e, "ARQ") for e in tx if unfinished(e))
+        return 0, 0, 1
+
     old, new = before["last"], after["last"]
     n = len(new) - len(old)
     if n < 0 or new[n:] != old or len(new) >= 20:
-        return 0, 0, 1
+        return incomplete("last")
     # ARQ submissions and SIS answers in last are not radio transmissions.
     plain = [e for e in new[:n] if not e.get("arq")]
     arq = [e for e in new[:n] if e.get("arq")]
     keyed = [e for e in plain if e.get("send") and e.get("result") == "keyed"]
-    lost = len(plain) - len(keyed)
-    lost += sum(e.get("result") not in ("unknown", "delivered") for e in arq)
     prior = (before.get("arq") or {}).get("tx", [])
-    tx = (after.get("arq") or {}).get("tx", [])
     if tx[:len(prior)] != prior or len(tx) >= arq_ctl.KEEP_TX:
-        return 0, 0, 1
+        return incomplete("ARQ")
+    details.extend(burst_detail(e, "ARQ") for e in prior if unfinished(e))
+    lost = [burst_detail(e, "plain") for e in plain if e not in keyed]
+    lost.extend(burst_detail(e, "SIS") for e in arq if e.get("result") not in ("unknown", "delivered"))
     claims = {e["claim"] for e in before["linked"] if e.get("claim") and e.get("service") == service
               and e.get("channel") == traffic}
     keys = tx[len(prior):]
     radio = [e for e in keys if e.get("result") == "sent" and e.get("key_at") and e.get("claim") in claims]
-    lost += len(keys) - len(radio)
+    lost.extend(burst_detail(e, "ARQ") for e in keys if e not in radio)
     if arq and not keys:
-        lost += 1
+        lost.append("ARQ tx missing")
+    details.extend(lost)
     keyed.extend(radio)
     on = sum(e.get("service") == service and e.get("channel") == traffic for e in keyed)
-    return on, len(keyed) - on, lost
+    return on, len(keyed) - on, len(lost)
 
 
 def air_miss(result, pair):
@@ -228,11 +248,26 @@ def direction(ios, service, calling, traffic, pair, base, out):
         before = {k: snapshot(k) for k in pair}
         sender.go()
         result, code, _ = sender.result()
-        air = {k: bursts(before[k], snapshot(k), service, traffic) for k in pair}
+        # The kiosk can finish before the receiver's last ACK reaches radio_done.
+        after = {}
+
+        def finished():
+            after.update({k: snapshot(k) for k in pair})
+            return not any(unfinished(e) for status in after.values()
+                           for e in (status.get("arq") or {}).get("tx", []))
+
+        if not case.wait_for(finished, ARQ_FINISH_S):
+            after = {k: snapshot(k) for k in pair}
+        air = {}
+        evidence = []
+        for k in pair:
+            details = []
+            air[k] = bursts(before[k], after[k], service, traffic, details)
+            evidence.extend(f"{k.upper()}: {detail}" for detail in details)
         ok = code == 0 and (result or {}).get("ok") is True
         miss = air_miss(result, pair) if result and not ok and code == 1 else None
         failed = [failed_step(s) for s in (result or {}).get("steps", []) if not s.get("ok")]
-        return ok, air, [f"kiosk round trip: exit {code}", *failed], miss
+        return ok, air, [f"kiosk round trip: exit {code}", *failed, *evidence], miss
 
     def prepare():
         if ale_leg.traffic_ready(sender, x.k, out):

@@ -1,0 +1,296 @@
+{
+  "run_id": "3e14de68c619452ea93dab8624f2c2b9",
+  "kind": "t1",
+  "start_utc": "2026-12-16T06:21:10.538830Z",
+  "end_utc": "2026-12-16T07:11:59.247461Z",
+  "commits": [
+    "653e6a4917c07aa60af2fe07b50dee7dc733e145"
+  ],
+  "counts": {
+    "Payload": {
+      "A>B": {
+        "PASS": 8,
+        "FAIL": 1,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 5,
+        "FAIL": 1,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "self": {
+        "PASS": 5,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "ARQ": {
+      "A>B": {
+        "PASS": 1,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 1,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "self": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "Voice": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "self": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "Link setup": {
+      "A>B": {
+        "PASS": 8,
+        "FAIL": 1,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 14,
+        "FAIL": 1,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "self": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    }
+  },
+  "results": {
+    "PASS": [
+      [
+        "ale",
+        "A>B"
+      ],
+      [
+        "aqc-ale",
+        "A>B"
+      ],
+      [
+        "aqc-ale",
+        "B>A"
+      ],
+      [
+        "600S",
+        "B>A"
+      ],
+      [
+        "ale_follow_on",
+        "B>A"
+      ],
+      [
+        "600S",
+        "A>B"
+      ],
+      [
+        "ale_follow_on",
+        "A>B"
+      ],
+      [
+        "600S",
+        "A>B"
+      ],
+      [
+        "600S",
+        "B>A"
+      ],
+      [
+        "ale",
+        "B>A"
+      ],
+      [
+        "600S",
+        "A>B"
+      ],
+      [
+        "ale",
+        "B>A"
+      ],
+      [
+        "ale",
+        "B>A"
+      ],
+      [
+        "ale",
+        "B>A"
+      ],
+      [
+        "ale",
+        "B>A"
+      ],
+      [
+        "ale",
+        "B>A"
+      ],
+      [
+        "600S",
+        "A>B"
+      ],
+      [
+        "600S",
+        "A>B"
+      ],
+      [
+        "ale",
+        "A>B"
+      ],
+      [
+        "ale",
+        "B>A"
+      ],
+      [
+        "ale",
+        "B>A"
+      ],
+      [
+        "ale",
+        "B>A"
+      ],
+      [
+        "600S",
+        "A>B"
+      ],
+      [
+        "600S",
+        "B>A"
+      ],
+      [
+        "ale",
+        "B>A"
+      ],
+      [
+        "600S",
+        "B>A"
+      ],
+      [
+        "ale",
+        "B>A"
+      ],
+      [
+        "ARQ 600S",
+        "B>A"
+      ],
+      [
+        "ale",
+        "A>B"
+      ],
+      [
+        "600S",
+        "A>B"
+      ],
+      [
+        "ale",
+        "A>B"
+      ],
+      [
+        "ARQ 600S",
+        "A>B"
+      ],
+      [
+        "600S",
+        "A>B"
+      ],
+      [
+        "600S",
+        "B>A"
+      ],
+      [
+        "ale",
+        "A>B"
+      ],
+      [
+        "aqc-ale",
+        "A>B"
+      ],
+      [
+        "aqc-ale",
+        "B>A"
+      ],
+      [
+        "600S",
+        "self"
+      ],
+      [
+        "75S",
+        "self"
+      ],
+      [
+        "75L",
+        "self"
+      ],
+      [
+        "1200S",
+        "self"
+      ],
+      [
+        "4800S",
+        "self"
+      ]
+    ],
+    "FAIL": [
+      [
+        "600S",
+        "B>A"
+      ],
+      [
+        "ale_follow_on",
+        "B>A"
+      ],
+      [
+        "600S",
+        "A>B"
+      ],
+      [
+        "ale_follow_on",
+        "A>B"
+      ]
+    ],
+    "LINK QUALITY": [],
+    "NOT RUN": [],
+    "NOT APPLICABLE": []
+  }
+}

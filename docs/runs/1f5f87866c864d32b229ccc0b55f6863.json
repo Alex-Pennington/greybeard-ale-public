@@ -1,0 +1,114 @@
+{
+  "run_id": "1f5f87866c864d32b229ccc0b55f6863",
+  "kind": "station",
+  "start_utc": "2026-12-16T23:09:55Z",
+  "end_utc": "2026-12-16T23:22:37.235610Z",
+  "commits": [
+    "2bd0465e1e9b6753f14852ffca3b9a51c96711e1"
+  ],
+  "counts": {
+    "Payload": {
+      "A>B": {
+        "PASS": 1,
+        "FAIL": 1,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "ARQ": {
+      "A>B": {
+        "PASS": 1,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "Voice": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "Link setup": {
+      "A>B": {
+        "PASS": 4,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    }
+  },
+  "results": {
+    "PASS": [
+      [
+        "ale",
+        "A>B"
+      ],
+      [
+        "600S",
+        "A>B"
+      ],
+      [
+        "ale",
+        "A>B"
+      ],
+      [
+        "ale",
+        "A>B"
+      ],
+      [
+        "ARQ 600S",
+        "A>B"
+      ],
+      [
+        "ale",
+        "A>B"
+      ]
+    ],
+    "FAIL": [
+      [
+        "600S",
+        "A>B"
+      ]
+    ],
+    "LINK QUALITY": [],
+    "NOT RUN": [],
+    "NOT APPLICABLE": []
+  },
+  "log": "local/test-menu/1f5f87866c864d32b229ccc0b55f6863-steps.log",
+  "exit_code": 1
+}

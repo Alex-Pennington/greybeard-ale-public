@@ -1,5 +1,48 @@
 # MIL-STD-188-110D Appendix D receiver (3 kHz)
 
+## Receiver change gate and full measurement (#247)
+
+From the repository root, run the short gate with
+`python3 -I tools/harness.py run t1:110d-channel --no-reuse`.
+Each row uses one minute of deterministic payload, Long interleaving
+and 20 preamble superframes. The receiver must return the expected
+mode, valid WID checksum, full payload length and EOM. The Table D-LXIV
+coded BER limit is 1e-5. These short samples do not establish compliance.
+
+### Short gate, 2026-12-15
+
+Receiver at `f8ca7826`. All six decodes were complete in 35.5 seconds.
+
+| Case | WID | SNR dB | Compared bits | Wrong |
+|---|---:|---:|---:|---:|
+| AWGN 8PSK | 7 | 13 | 288,000 | 0 |
+| AWGN 16QAM | 8 | 16 | 384,000 | 0 |
+| AWGN 32QAM | 9 | 19 | 480,000 | 0 |
+| AWGN 64QAM | 10 | 21 | 576,000 | 0 |
+| AWGN 256QAM | 12 | 30 | 960,000 | 0 |
+| Poor BPSK | 3 | 7 | 36,000 | 0 |
+
+### Full measurement on saga
+
+Run from a clean checkout on saga. The harness runs locally under
+`nice -n 19 ionice -c3` with at most four parallel decodes.
+
+    python3 -I tools/harness.py run t1:110d-full --no-reuse
+
+Find the run ID in `local/test-results/T1/last.json`. Paste the Markdown from
+`local/test-results/T1/runs/<run_id>/110d-channel-measurement.log`
+here after checking the revision and date. Each Table D-LXIV row aggregates
+errors and compared bits across six ten-minute AWGN bursts or thirty
+ten-minute Poor bursts. WIDs 11 and 12 have no Poor requirement.
+D.6.4 checks WID 10 synchronization and completeness for four five-minute
+bursts per sign with no BER limit. D.6.5 checks WID 10 at 24 dB over six
+ten-minute swept bursts at the same BER limit as the table.
+
+The full Table D-LXIV, D.6.4 and D.6.5 measurement is recorded below from the #243 and #244
+runs, made by hand before this command existed. Run the command again only after a receiver
+change that the per-modulation gate above cannot vouch for, or at the ready check if the
+receiver has changed since the last recorded run.
+
 ## Moving carrier, 2026-12-15 (#244)
 
 A single carrier estimate can be stale by the end of a long preamble.

@@ -582,6 +582,59 @@ class PinnedRun(StationFixture):
         self.assertEqual(git(self.st, "rev-parse", "HEAD"), newer)
 
 
+class FreshChannelPlan(StationFixture):
+    def channel_plan(self, complete=False):
+        path = "channels/alpha.json"
+        record = json.dumps({"service": "alpha", "channels": [
+            {"label": name, "ale_role": role, "ale_net": "test"}
+            for name, role in zip(("ITEM-A", "ITEM-B", "ITEM-C"), ("calling", "data", "voice"))
+        ]}).encode()
+        files = {"services/alpha.json": b'{"service":"alpha","worked":true,"keying":{"identity_file":"own.txt"}}',
+                 "identity/own.txt": b"LOCAL"}
+        if complete:
+            files[path] = record
+        entries = [{"kind": "bare", "src": rel} for rel in files]
+        if not complete:
+            entries.append({"kind": "copy", "run": fs.table_target(path), "repo": "test", "src": path})
+        csv = b"name,service,ant_rx\nITEM-A,alpha,1\n"
+        if complete:
+            csv += b"item-b,alpha,2\nITEM-C,alpha,1\n"
+        files.update({"core.argv": f"--station LOCAL --db-dir {fs.STORE_ROOT}/greybeard-ale/gangleri/db --api-port 1".encode(),
+                      "book.csv": b"service,call,name,ale\nalpha,REMOTE,,\n",
+                      "core-channels.csv": csv, "core-settings.conf": b""})
+        peer = {"services/alpha.json": files["services/alpha.json"], "identity/own.txt": b"REMOTE"}
+        sets = {"gangleri": files, "har": peer}
+        return fs.validate("gangleri", {"entries": entries}, sets, lambda repo, src: record)["channels"]
+
+    def test_fresh_puts_follow_on_channels_from_mapped_table(self):
+        p = self.payload("20261130T000001Z")
+        p["channels"] = self.channel_plan()
+        h = self.host(p)
+        rc, out = self.run_station(p, h)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(h.chans, [{"name": name, "service": "alpha"} for name in ("ITEM-A", "ITEM-B", "ITEM-C")])
+
+    def test_complete_csv_preserves_settings_and_checks_held_by_role(self):
+        p = self.payload("20261130T000001Z")
+        p["channels"] = self.channel_plan(complete=True)
+        self.assertEqual(len(p["channels"]), 3)
+        self.assertEqual(p["channels"][1]["ant_rx"], "2")
+        h = self.host(p)
+        api = h.api
+
+        def readback(port, req, timeout=20):
+            result = api(port, req, timeout)
+            if req["cmd"] == "channels_list":
+                result["channels"][1].update(in_record=True, held=False)
+            return result
+
+        h.api = readback
+        rc, out = self.run_station(p, h)
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("data channel after channel_put", out)
+        self.assertNotIn("ITEM-B", out.upper())
+
+
 class StationRun(StationFixture):
     def test_a_run_goes_through_the_channels_the_move_and_the_deploy_to_the_dummy_load(self):
         p = self.payload("20261130T000001Z")

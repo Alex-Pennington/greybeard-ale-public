@@ -121,7 +121,7 @@
           "why": "a control look-alike with no action"
         }
       ],
-      "source_digest": "bcc9213c8c7c205e",
+      "source_digest": "dac95468e30d5c17",
       "standards": {
         "141B-C526": {
           "doc": "MIL-STD-188-141B",
@@ -383,7 +383,7 @@
       "why": "a control look-alike with no action"
     }
   ],
-  "source_digest": "bcc9213c8c7c205e",
+  "source_digest": "dac95468e30d5c17",
   "standards": {
     "141B-C526": {
       "doc": "MIL-STD-188-141B",

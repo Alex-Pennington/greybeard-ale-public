@@ -36,7 +36,7 @@ Predecessor context only (Message Machine Operator Instruction Manual, GRSS 2020
 | K6 | medium | Start-screen letters with no mnemonic | MAIN (and the rail) ; apps/gale-web/src/screens/Main.tsx:132 | 14 of MAIN's 28 letters pass no mnemonic test: m (Received), z (Run a net), 0 (Duty and station log), 1 (Monthly station report), 2 (Plain chat), b (Answer by itself), l (Antenna tuner), k (Calls heard), w (Stations heard), v (Recordings), y (Modem receive log), n (Details), x (Settings), j (Keymasters and cards). Weak: i (This station), u (Pass traffic on), e (Parts asked for again), d (The scanner). | screens.ts comments say several are free letters picked for gale-term parity (v recordings, x settings, f forms, n details); the core spec lists only m p o c s a r b g u e for the start screen (gale-web-screens.md:53-54). | none found; the start-screen letters m p o c s a r b g u e come from the core spec (gale-term-mm-bbs-screens.md section 2), not a standard |
 | K5 | high | Two actions differ only in letter case, and the pair is unrelated | MAIN, MSG-VIEW, RX-LOG, guide ; apps/gale-web/src/screens/Main.tsx:146, apps/gale-web/src/screens/msg/View.tsx:304, apps/gale-web/src/screens/msg/View.tsx:299, apps/gale-web/src/screens/rxlog/RxLog.tsx:214 | MAIN: t 'Practice traffic' / T 'Trim off \| Trim the scan'; MSG-VIEW: e 'Export' / E 'Correct'; MSG-VIEW: t 'Tag' / T 'Send again'; RX-LOG: s 'Stream' / S 'Stop'; guide: n 'Next step' / N 'New conversation'. With Caps Lock on, one does the other's job. screens.ts says no two start-screen keys differ only in case; MAIN has t (TRAINING) and T (trim the scan). | MAIN t: Practice traffic (TRAINING): Practice traffic: a practice store of made-up traffic where nothing goes on the air. Turn it on or off, or start the practice over. \| MAIN T: <dynamic: trim.help>; MSG-VIEW e: The core writes it to the station's export folder, at once. \| MSG-VIEW E: Type a corrected copy. The message as received is kept.; MSG-VIEW t: Set or clear the operator tag (one line). \| MSG-VIEW T: Send it again (RETRANSMIT): pick the values, then one question (press y). Traffic.; RX-LOG s: Show one radio or one of its streams; again for the next, round to all. \| RX-LOG S: Stop playing.; guide n: <dynamic: `The next first-start step: ${nextTitle}.`> \| guide N: Start a new conversation: forget the answers so far and ask a fresh question. | none found |
 | K3 | medium | 4 F-keys require Station setup | all screens ; apps/gale-web/src/screens.ts:154, apps/gale-web/src/screens.ts:156, apps/gale-web/src/screens.ts:157, apps/gale-web/src/screens.ts:160 | F-keys F4, F6, F7, F9 are drawn only in the Station layer. Pressed in Operate each says 'is under Station setup: press F8 first' (frame/guards.ts fkeyCommand; screens.ts fkeyBar). HELP lists 'On every screen' F-keys by the layer in view. F8 changes its own label by layer, F1 is the guide and Shift+F1 is HELP. | The layers keep Operate to inbox, read, compose, send, outbox and status (screens.ts header; gale-web-screens.md section 8). | none found |
-| K10 | medium | Keys that work but are not drawn on the action bar | BBS-SETUP, MSG-INBOX ; apps/gale-web/src/screens/bbs/BbsSetup.tsx:118, apps/gale-web/src/screens/msg/Inbox.tsx:112, apps/gale-web/src/screens/msg/Inbox.tsx:113, apps/gale-web/src/screens/msg/Inbox.tsx:114 | BBS-SETUP   'Flip'; MSG-INBOX M 'Mine only'; MSG-INBOX D 'Hide confirmed delivery'; MSG-INBOX P 'Show done' | Filters and toggles kept off the bar to keep it short (screens/msg/keys.ts: bar false); the help line shows them on hover only. | none found |
+| K10 | medium | Keys that work but are not drawn on the action bar | BBS-SETUP, MSG-INBOX ; apps/gale-web/src/screens/bbs/BbsSetup.tsx:124, apps/gale-web/src/screens/msg/Inbox.tsx:112, apps/gale-web/src/screens/msg/Inbox.tsx:113, apps/gale-web/src/screens/msg/Inbox.tsx:114 | BBS-SETUP   'Flip'; MSG-INBOX M 'Mine only'; MSG-INBOX D 'Hide confirmed delivery'; MSG-INBOX P 'Show done' | Filters and toggles kept off the bar to keep it short (screens/msg/keys.ts: bar false); the help line shows them on hover only. | none found |
 | K7 | low | Action keys on other screens with no mnemonic | see list ; apps/gale-web/src/screens/Compose.tsx:681, apps/gale-web/src/screens/Compose.tsx:682, apps/gale-web/src/screens/Compose.tsx:686, apps/gale-web/src/screens/Compose.tsx:689 | MSG-COMPOSE y 'Leave, drop it'; MSG-COMPOSE n 'Stay'; MSG-COMPOSE Ctrl+V 'Paste copied'; MSG-COMPOSE Alt+p 'Urgency'; DEV-CONFIRM X 'Mark all done'; BBS-ROUTES - 'Up'; DUTY o 'On duty'; FORMS R 'Put back'; FORMS j 'Keymasters'; guide R 'Put back as built'; KEYS x 'Refuse'; MSG-INBOX k 'Got it (QSL)'; MSG-INBOX x 'Done (PROCESSED)'; MSG-INBOX P 'Show done'; MONTHLY g 'Read report'; MSG-OUTBOX x 'Cancel'; MSG-OUTBOX R 'Send again'; MSG-PENDING x 'Done'; MSG-VIEW k 'Got it (QSL)'; MSG-VIEW x 'Done'; MSG-VIEW T 'Send again'; NET i 'Check in'; NET x 'Close net'; DETAILS k 'Calls'; DETAILS w 'Stations'; SETTINGS n 'Schedule'; CALLS x 'All stations'; RADIO a 'Pick a level'; RADIO ] 'Level up'; RADIO [ 'Level down'; BOOK t 'Address'; BOOK r 'End link'; BOOK t 'Add heard' | Each is an action of its screen; the label says what. | none found for the keys; terms: QSL (ACP 131(F) PDF p.35), Cancel (ACP 127(G) para 424 PDF p.74) |
 | K9 | low | Esc means Back, Close, Stay or Close, not saved depending on the screen | many | 'back' on 27 screens; 'close \| back' on 9 screens; 'close' on 8 screens; 'back a page' on 1 screens; 'back a page \| back' on 1 screens; 'back to nets \| back' on 1 screens; 'check, leave the field; again: back' on 1 screens; 'close, not saved' on 1 screens; 'done' on 1 screens; 'stay' on 1 screens | A box closes first, then the screen goes back (gale-web-screens.md:57; keys.ts escClosesBox). | none found |
 | K4 | low | Two letter keys are global, which the rule gives to the screen: q and ? | all screens ; apps/gale-web/src/keys.ts:111, apps/gale-web/src/keys.ts:110 | keys.ts takes q (start screen) and ? (guide) on every screen when the screen's own action list does not bind them. Also y is the only yes in a question (confirm/protected.ts), and it is RX LOG's key on MAIN and 'Copy groups' on MSG-VIEW and 'Leave, drop it' on COMPOSE; keys.ts QUESTION_SETTLE_MS exists because of that clash. | q and ? are the escape routes a new operator needs; y is the keyboard-only yes of the safety rule (gale-web-screens.md section 4). | none found |
@@ -50,8 +50,8 @@ Predecessor context only (Message Machine Operator Instruction Manual, GRSS 2020
 | BBS-ROUTES | station | a | What happened (ACTIVITY) | Add | yes | apps/gale-web/src/screens/bbs/BbsRoutes.tsx:181 |
 | BBS-ROUTES | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/bbs/BbsRoutes.tsx:193 |
 | BBS-ROUTES | station | o | Waiting to send (OUTBOX) | Routing OFF \| Routing ON | yes | apps/gale-web/src/screens/bbs/BbsRoutes.tsx:190 |
-| BBS-SETUP | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/bbs/BbsSetup.tsx:121 |
-| BBS-SETUP | station | s | Find a message (SEARCH) | Save | yes | apps/gale-web/src/screens/bbs/BbsSetup.tsx:119 |
+| BBS-SETUP | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/bbs/BbsSetup.tsx:127 |
+| BBS-SETUP | station | s | Find a message (SEARCH) | Save | yes | apps/gale-web/src/screens/bbs/BbsSetup.tsx:125 |
 | BOOK | station | a | What happened (ACTIVITY) | Add | yes | apps/gale-web/src/screens/settings/Book.tsx:337 |
 | BOOK | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/settings/Book.tsx:345 |
 | BOOK | station | l | Antenna tuner (TUNER) | ALE call | yes | apps/gale-web/src/screens/settings/Book.tsx:342 |
@@ -331,7 +331,7 @@ Rule: pass: a conventional key name (Enter, Esc, Delete, Tab, arrows, Page keys,
 | BBS-GUARD | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/bbs/BbsGuard.tsx:117 |
 | BBS-GUARD | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/bbs/BbsGuard.tsx:128 |
 | BBS-ROUTES | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/bbs/BbsRoutes.tsx:193 |
-| BBS-SETUP | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/bbs/BbsSetup.tsx:121 |
+| BBS-SETUP | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/bbs/BbsSetup.tsx:127 |
 | CHANNELS | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/channels/Channels.tsx:191 |
 | CHAT | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/chat/Chat.tsx:67 |
 | DUTY | f | Off duty | weak | 'f' is inside 'Off' | apps/gale-web/src/screens/duty/Duty.tsx:105 |
@@ -568,14 +568,14 @@ Layer: station. File: apps/gale-web/src/screens/bbs/BbsSetup.tsx.
 
 | Key | Action | Changes | Where shown | Mnemonic | Key in spec list | Std | file:line |
 |---|---|---|---|---|---|---|---|
-| Esc | Close \| Back |  | action bar: Esc Close \| Back | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:111 |
-| Ctrl+Enter | Set it |  | action bar: Ctrl+Enter Set it | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:113 |
-| Ctrl+Enter | Count, then ask | yes | action bar: Ctrl+Enter Count, then ask | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:115 |
-| Enter | Change |  | action bar: Enter Change | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:117 |
-| Space | Flip |  | not drawn on the action bar | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:118 |
-| s | Save | yes | action bar: s Save | strong (first letter of 'Save') | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:119 |
-| P | Purge | yes | action bar: P Purge | strong (first letter of 'Purge') | no | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:120 |
-| g | Read again |  | action bar: g Read again | weak ('g' is inside 'again') | no | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:121 |
+| Esc | Close \| Back |  | action bar: Esc Close \| Back | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:117 |
+| Ctrl+Enter | Set it |  | action bar: Ctrl+Enter Set it | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:119 |
+| Ctrl+Enter | Count, then ask | yes | action bar: Ctrl+Enter Count, then ask | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:121 |
+| Enter | Change |  | action bar: Enter Change | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:123 |
+| Space | Flip |  | not drawn on the action bar | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:124 |
+| s | Save | yes | action bar: s Save | strong (first letter of 'Save') | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:125 |
+| P | Purge | yes | action bar: P Purge | strong (first letter of 'Purge') | no | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:126 |
+| g | Read again |  | action bar: g Read again | weak ('g' is inside 'again') | no | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:127 |
 
 ### BOOK (Station book (BOOK))
 
@@ -1114,7 +1114,7 @@ Layer: both. File: apps/gale-web/src/screens/guide/Guide.tsx.
 | first-run | Enter | `if (e.key === 'Enter' && !e.ctrlKey && !e.altKey) {` | apps/gale-web/src/screens/Setup.tsx:191 |
 | BBS-GUARD | Enter | `if (e.key === 'Enter' && !e.ctrlKey) {` | apps/gale-web/src/screens/bbs/BbsGuard.tsx:136 |
 | BBS-ROUTES | Enter | `if (e.key === 'Enter' && !e.ctrlKey) {` | apps/gale-web/src/screens/bbs/BbsRoutes.tsx:200 |
-| BBS-SETUP | Enter | `if (e.key === 'Enter' && !e.ctrlKey) {` | apps/gale-web/src/screens/bbs/BbsSetup.tsx:129 |
+| BBS-SETUP | Enter | `if (e.key === 'Enter' && !e.ctrlKey) {` | apps/gale-web/src/screens/bbs/BbsSetup.tsx:135 |
 | CHANNELS | Enter | `if (e.key === 'Enter' && !e.ctrlKey) {` | apps/gale-web/src/screens/channels/Channels.tsx:197 |
 | guide | Enter | `if (e.key === 'Enter') return e.preventDefault(), void send(question);` | apps/gale-web/src/screens/guide/Guide.tsx:462 |
 | KEYS | Enter | `onKeyDown={(e) => { if (e.key === 'Enter' && !e.ctrlKey) { e.preventDefault(); tapeGo(); } }} />` | apps/gale-web/src/screens/keys/Keys.tsx:196 |
@@ -1182,7 +1182,7 @@ Predecessor context only (Message Machine Operator Instruction Manual, GRSS 2020
 | K6 | medium | Start-screen letters with no mnemonic | MAIN (and the rail) ; apps/gale-web/src/screens/Main.tsx:132 | 14 of MAIN's 28 letters pass no mnemonic test: m (Received), z (Run a net), 0 (Duty and station log), 1 (Monthly station report), 2 (Plain chat), b (Answer by itself), l (Antenna tuner), k (Calls heard), w (Stations heard), v (Recordings), y (Modem receive log), n (Details), x (Settings), j (Keymasters and cards). Weak: i (This station), u (Pass traffic on), e (Parts asked for again), d (The scanner). | screens.ts comments say several are free letters picked for gale-term parity (v recordings, x settings, f forms, n details); the core spec lists only m p o c s a r b g u e for the start screen (gale-web-screens.md:53-54). | none found; the start-screen letters m p o c s a r b g u e come from the core spec (gale-term-mm-bbs-screens.md section 2), not a standard |
 | K5 | high | Two actions differ only in letter case, and the pair is unrelated | guide ; apps/gale-web/src/screens/guide/Guide.tsx:359 | guide: n 'Next step' / N 'New conversation'. With Caps Lock on, one does the other's job. screens.ts says no two start-screen keys differ only in case; MAIN has t (TRAINING) and T (trim the scan). | guide n: <dynamic: `The next first-start step: ${nextTitle}.`> \| guide N: Start a new conversation: forget the answers so far and ask a fresh question. | none found |
 | K3 | medium | 4 F-keys require Station setup | all screens ; apps/gale-web/src/screens.ts:154, apps/gale-web/src/screens.ts:156, apps/gale-web/src/screens.ts:157, apps/gale-web/src/screens.ts:160 | F-keys F4, F6, F7, F9 are drawn only in the Station layer. Pressed in Operate each says 'is under Station setup: press F8 first' (frame/guards.ts fkeyCommand; screens.ts fkeyBar). HELP lists 'On every screen' F-keys by the layer in view. F8 changes its own label by layer, F1 is the guide and Shift+F1 is HELP. | The layers keep Operate to inbox, read, compose, send, outbox and status (screens.ts header; gale-web-screens.md section 8). | none found |
-| K10 | medium | Keys that work but are not drawn on the action bar | BBS-SETUP, MSG-INBOX ; apps/gale-web/src/screens/bbs/BbsSetup.tsx:118, apps/gale-web/src/screens/msg/Inbox.tsx:112, apps/gale-web/src/screens/msg/Inbox.tsx:113, apps/gale-web/src/screens/msg/Inbox.tsx:114 | BBS-SETUP   'Flip'; MSG-INBOX M 'Mine only'; MSG-INBOX D 'Hide confirmed delivery'; MSG-INBOX P 'Show done' | Filters and toggles kept off the bar to keep it short (screens/msg/keys.ts: bar false); the help line shows them on hover only. | none found |
+| K10 | medium | Keys that work but are not drawn on the action bar | BBS-SETUP, MSG-INBOX ; apps/gale-web/src/screens/bbs/BbsSetup.tsx:124, apps/gale-web/src/screens/msg/Inbox.tsx:112, apps/gale-web/src/screens/msg/Inbox.tsx:113, apps/gale-web/src/screens/msg/Inbox.tsx:114 | BBS-SETUP   'Flip'; MSG-INBOX M 'Mine only'; MSG-INBOX D 'Hide confirmed delivery'; MSG-INBOX P 'Show done' | Filters and toggles kept off the bar to keep it short (screens/msg/keys.ts: bar false); the help line shows them on hover only. | none found |
 | K7 | low | Action keys on other screens with no mnemonic | see list ; apps/gale-web/src/screens/Compose.tsx:681, apps/gale-web/src/screens/Compose.tsx:682, apps/gale-web/src/screens/Compose.tsx:686, apps/gale-web/src/screens/DevConfirm.tsx:15 | MSG-COMPOSE y 'Leave, drop it'; MSG-COMPOSE n 'Stay'; MSG-COMPOSE Ctrl+V 'Paste copied'; DEV-CONFIRM X 'Mark all done'; BBS-ROUTES - 'Up'; DUTY o 'On duty'; FORMS R 'Put back'; FORMS j 'Keymasters'; guide R 'Put back as built'; KEYS x 'Refuse'; MSG-INBOX k 'Got it (QSL)'; MSG-INBOX x 'Done (PROCESSED)'; MSG-INBOX P 'Show done'; MONTHLY g 'Read report'; MSG-OUTBOX x 'Cancel'; MSG-PENDING x 'Done'; MSG-VIEW k 'Got it (QSL)'; MSG-VIEW x 'Done'; NET i 'Check in'; NET x 'Close net'; DETAILS k 'Calls'; DETAILS w 'Stations'; SETTINGS n 'Schedule'; CALLS x 'All stations'; RADIO a 'Pick a level'; RADIO ] 'Level up'; RADIO [ 'Level down'; BOOK t 'Address'; BOOK r 'End link'; BOOK t 'Add heard' | Each is an action of its screen; the label says what. | none found for the keys; terms: QSL (ACP 131(F) PDF p.35), Cancel (ACP 127(G) para 424 PDF p.74) |
 | K9 | low | Esc means Back, Close, Stay or Close, not saved depending on the screen | many | 'back' on 30 screens; 'close' on 11 screens; 'close \| back' on 9 screens | A box closes first, then the screen goes back (gale-web-screens.md:57; keys.ts escClosesBox). | none found |
 | K4 | low | Two letter keys are global, which the rule gives to the screen: q and ? | all screens ; apps/gale-web/src/keys.ts:111, apps/gale-web/src/keys.ts:110 | keys.ts takes q (start screen) and ? (guide) on every screen when the screen's own action list does not bind them. Also y is the only yes in a question (confirm/protected.ts), and it is RX LOG's key on MAIN and 'Copy groups' on MSG-VIEW and 'Leave, drop it' on COMPOSE; keys.ts QUESTION_SETTLE_MS exists because of that clash. | q and ? are the escape routes a new operator needs; y is the keyboard-only yes of the safety rule (gale-web-screens.md section 4). | none found |
@@ -1196,8 +1196,8 @@ Predecessor context only (Message Machine Operator Instruction Manual, GRSS 2020
 | BBS-ROUTES | station | a | What happened (ACTIVITY) | Add | yes | apps/gale-web/src/screens/bbs/BbsRoutes.tsx:181 |
 | BBS-ROUTES | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/bbs/BbsRoutes.tsx:193 |
 | BBS-ROUTES | station | o | Waiting to send (OUTBOX) | Routing OFF \| Routing ON | yes | apps/gale-web/src/screens/bbs/BbsRoutes.tsx:190 |
-| BBS-SETUP | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/bbs/BbsSetup.tsx:121 |
-| BBS-SETUP | station | s | Find a message (SEARCH) | Save | yes | apps/gale-web/src/screens/bbs/BbsSetup.tsx:119 |
+| BBS-SETUP | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/bbs/BbsSetup.tsx:127 |
+| BBS-SETUP | station | s | Find a message (SEARCH) | Save | yes | apps/gale-web/src/screens/bbs/BbsSetup.tsx:125 |
 | BOOK | station | a | What happened (ACTIVITY) | Add | yes | apps/gale-web/src/screens/settings/Book.tsx:337 |
 | BOOK | station | e | Parts asked for again (RESENDS) | Export | no | apps/gale-web/src/screens/settings/Book.tsx:340 |
 | BOOK | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/settings/Book.tsx:345 |
@@ -1475,7 +1475,7 @@ Rule: pass: a conventional key name (Enter, Esc, Delete, Tab, arrows, Page keys,
 | BBS-GUARD | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/bbs/BbsGuard.tsx:117 |
 | BBS-GUARD | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/bbs/BbsGuard.tsx:128 |
 | BBS-ROUTES | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/bbs/BbsRoutes.tsx:193 |
-| BBS-SETUP | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/bbs/BbsSetup.tsx:121 |
+| BBS-SETUP | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/bbs/BbsSetup.tsx:127 |
 | CHANNELS | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/channels/Channels.tsx:191 |
 | CHAT | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/chat/Chat.tsx:67 |
 | DUTY | f | Off duty | weak | 'f' is inside 'Off' | apps/gale-web/src/screens/duty/Duty.tsx:105 |
@@ -1711,14 +1711,14 @@ Layer: station. File: apps/gale-web/src/screens/bbs/BbsSetup.tsx.
 
 | Key | Action | Changes | Where shown | Mnemonic | Key in spec list | Std | file:line |
 |---|---|---|---|---|---|---|---|
-| Esc | Close \| Back |  | action bar: Esc Close \| Back | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:111 |
-| Ctrl+Enter | Set it |  | action bar: Ctrl+Enter Set it | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:113 |
-| Ctrl+Enter | Count, then ask | yes | action bar: Ctrl+Enter Count, then ask | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:115 |
-| Enter | Change |  | action bar: Enter Change | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:117 |
-| Space | Flip |  | not drawn on the action bar | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:118 |
-| s | Save | yes | action bar: s Save | strong (first letter of 'Save') | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:119 |
-| P | Purge | yes | action bar: P Purge | strong (first letter of 'Purge') | no | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:120 |
-| g | Read again |  | action bar: g Read again | weak ('g' is inside 'again') | no | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:121 |
+| Esc | Close \| Back |  | action bar: Esc Close \| Back | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:117 |
+| Ctrl+Enter | Set it |  | action bar: Ctrl+Enter Set it | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:119 |
+| Ctrl+Enter | Count, then ask | yes | action bar: Ctrl+Enter Count, then ask | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:121 |
+| Enter | Change |  | action bar: Enter Change | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:123 |
+| Space | Flip |  | not drawn on the action bar | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:124 |
+| s | Save | yes | action bar: s Save | strong (first letter of 'Save') | yes | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:125 |
+| P | Purge | yes | action bar: P Purge | strong (first letter of 'Purge') | no | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:126 |
+| g | Read again |  | action bar: g Read again | weak ('g' is inside 'again') | no | none found | apps/gale-web/src/screens/bbs/BbsSetup.tsx:127 |
 
 ### BOOK (Station book (BOOK))
 
@@ -2258,7 +2258,7 @@ Layer: both. File: apps/gale-web/src/screens/guide/Guide.tsx.
 | first-run | Enter | `if (e.key === 'Enter' && !e.ctrlKey && !e.altKey) {` | apps/gale-web/src/screens/Setup.tsx:191 |
 | BBS-GUARD | Enter | `if (e.key === 'Enter' && !e.ctrlKey) {` | apps/gale-web/src/screens/bbs/BbsGuard.tsx:136 |
 | BBS-ROUTES | Enter | `if (e.key === 'Enter' && !e.ctrlKey) {` | apps/gale-web/src/screens/bbs/BbsRoutes.tsx:200 |
-| BBS-SETUP | Enter | `if (e.key === 'Enter' && !e.ctrlKey) {` | apps/gale-web/src/screens/bbs/BbsSetup.tsx:129 |
+| BBS-SETUP | Enter | `if (e.key === 'Enter' && !e.ctrlKey) {` | apps/gale-web/src/screens/bbs/BbsSetup.tsx:135 |
 | CHANNELS | Enter | `if (e.key === 'Enter' && !e.ctrlKey) {` | apps/gale-web/src/screens/channels/Channels.tsx:197 |
 | guide | Enter | `if (e.key === 'Enter') return e.preventDefault(), void send(question);` | apps/gale-web/src/screens/guide/Guide.tsx:462 |
 | KEYS | Enter | `onKeyDown={(e) => { if (e.key === 'Enter' && !e.ctrlKey) { e.preventDefault(); tapeGo(); } }} />` | apps/gale-web/src/screens/keys/Keys.tsx:196 |

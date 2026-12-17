@@ -1,0 +1,227 @@
+{
+  "run_id": "f8fa4635cab24ca4ad38b132fe8f8087",
+  "kind": "station",
+  "start_utc": "2026-12-16T06:47:20Z",
+  "end_utc": "2026-12-16T09:14:07.624424Z",
+  "commits": [
+    "653e6a4917c07aa60af2fe07b50dee7dc733e145"
+  ],
+  "counts": {
+    "Payload": {
+      "A>B": {
+        "PASS": 1,
+        "FAIL": 12,
+        "LINK QUALITY": 1,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 1,
+        "FAIL": 12,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "ARQ": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 1,
+        "LINK QUALITY": 1,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 6,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "Voice": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "Link setup": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    }
+  },
+  "results": {
+    "PASS": [
+      [
+        "600S",
+        "A>B"
+      ],
+      [
+        "600S",
+        "B>A"
+      ]
+    ],
+    "FAIL": [
+      [
+        "D10L BW3kHz",
+        "A>B"
+      ],
+      [
+        "D10L BW3kHz",
+        "B>A"
+      ],
+      [
+        "D10M BW3kHz",
+        "A>B"
+      ],
+      [
+        "D10M BW3kHz",
+        "B>A"
+      ],
+      [
+        "D10S BW3kHz",
+        "A>B"
+      ],
+      [
+        "D10S BW3kHz",
+        "B>A"
+      ],
+      [
+        "D10U BW3kHz",
+        "A>B"
+      ],
+      [
+        "D10U BW3kHz",
+        "B>A"
+      ],
+      [
+        "D11L BW3kHz",
+        "A>B"
+      ],
+      [
+        "D11L BW3kHz",
+        "B>A"
+      ],
+      [
+        "D11M BW3kHz",
+        "A>B"
+      ],
+      [
+        "D11M BW3kHz",
+        "B>A"
+      ],
+      [
+        "D11S BW3kHz",
+        "A>B"
+      ],
+      [
+        "D11S BW3kHz",
+        "B>A"
+      ],
+      [
+        "D11U BW3kHz",
+        "A>B"
+      ],
+      [
+        "D11U BW3kHz",
+        "B>A"
+      ],
+      [
+        "D12L BW3kHz",
+        "A>B"
+      ],
+      [
+        "D12L BW3kHz",
+        "B>A"
+      ],
+      [
+        "D12M BW3kHz",
+        "A>B"
+      ],
+      [
+        "D12M BW3kHz",
+        "B>A"
+      ],
+      [
+        "D12S BW3kHz",
+        "A>B"
+      ],
+      [
+        "D12S BW3kHz",
+        "B>A"
+      ],
+      [
+        "D12U BW3kHz",
+        "A>B"
+      ],
+      [
+        "D12U BW3kHz",
+        "B>A"
+      ],
+      [
+        "ARQ 1200L",
+        "B>A"
+      ],
+      [
+        "ARQ 1200L",
+        "A>B"
+      ],
+      [
+        "ARQ 1200S",
+        "B>A"
+      ],
+      [
+        "ARQ 150L",
+        "B>A"
+      ],
+      [
+        "ARQ 150S",
+        "B>A"
+      ],
+      [
+        "ARQ 600L",
+        "B>A"
+      ],
+      [
+        "ARQ 600S",
+        "B>A"
+      ]
+    ],
+    "LINK QUALITY": [
+      [
+        "C4800M",
+        "A>B"
+      ],
+      [
+        "ARQ 2400S",
+        "A>B"
+      ]
+    ],
+    "NOT RUN": [],
+    "NOT APPLICABLE": []
+  },
+  "log": "local/test-menu/f8fa4635cab24ca4ad38b132fe8f8087-mode-matrix.log",
+  "exit_code": 1
+}

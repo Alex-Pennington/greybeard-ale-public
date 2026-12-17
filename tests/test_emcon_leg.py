@@ -144,8 +144,8 @@ class Walks:
         return {"emcon": "ON" if self.st.emcon else "off", "ale": "ON" if "ale" in self.st.ctl else "off", "grants": g}
 
 
-def check(st, walks=None, gk=True):
-    lines, clock = [], Clock()
+def check(st, walks=None, gk=True, clock=None):
+    lines, clock = [], clock or Clock()
     w = walks or Walks(st)
     rc = el.station_check(st, SVC, lines.append, peer="PEER", walks=w, gk=(st.gk_read if gk and not st.head else None),
                           sleep=clock.sleep, clock=clock)
@@ -425,6 +425,48 @@ class StationCheck(unittest.TestCase):
         self.assertIn("FAIL gangleri: a grant", "\n".join(lines))
         self.assertEqual((st.core, st.ctl, st.gk), (set(), set(), set()))
         self.assertEqual(st.bbs, {"machine_mode": False, "ack": "off", "routing": False})
+
+    def check_off_delay(self, delay, transient_grant=False):
+        st, clock = Station("gangleri"), Clock()
+        original = st.api
+        closed = None
+        elapsed = []
+
+        def api(req):
+            nonlocal closed
+            reply = original(req)
+            if req["cmd"] == "emcon":
+                closed = clock() if req["on"] == "N" and not elapsed else None
+            elif req["cmd"] == "status" and closed is not None:
+                elapsed.append(clock() - closed)
+                reply["emcon"] = elapsed[-1] < delay
+                if transient_grant and len(elapsed) == 1:
+                    reply["keying"]["standing"] = ["ale"]
+            return reply
+
+        st.api = api
+        rc, lines, w = check(st, clock=clock)
+        return rc, "\n".join(lines), w, elapsed
+
+    def test_f11_off_waits_for_core_after_question_closes(self):
+        rc, lines, w, elapsed = self.check_off_delay(0.5)
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual(elapsed[0], 0)
+        self.assertIn(0.5, elapsed)
+        self.assertIn("settings True", w.done)
+
+    def test_f11_off_does_not_forget_a_grant_while_waiting(self):
+        rc, lines, w, _ = self.check_off_delay(0.5, transient_grant=True)
+        self.assertEqual(rc, 1, lines)
+        self.assertIn("FAIL gangleri: EMCON off: the core:", lines)
+        self.assertNotIn("settings True", w.done)
+
+    def test_f11_off_timeout_names_last_status(self):
+        rc, lines, w, elapsed = self.check_off_delay(float("inf"))
+        self.assertEqual(rc, 1)
+        self.assertEqual(elapsed[-1], el.REVOKE_S)
+        self.assertIn(f"status.emcon not false after {el.REVOKE_S} s (last value True)", lines)
+        self.assertNotIn("settings True", w.done)
 
     def test_f11_exit_must_leave_every_grant_off_before_settings(self):
         st = Station("gangleri")

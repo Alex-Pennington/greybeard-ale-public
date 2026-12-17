@@ -3659,6 +3659,10 @@ class Runner:
             self.desync("readback mismatch")
             return {"set": True, "readback_ok": False, "at": utc_text(self.clock.now()), **diag}
         self.tune_failures = 0
+        if getattr(self, "tuned", None) != (hz, mode) and self.ale is not None and self.ale.has_2g():
+            proc = self.ale.modems.get("2g") if self.ale.modems else self.ale.proc
+            if proc is not None and proc.connected():
+                proc.send("DIAL-CHANGED")
         self.tuned = (hz, mode)
         self.at = None
         self.note_at(target, rb_mode)
@@ -9628,10 +9632,11 @@ def tuner_daemon_channel(path, args, timeout=CORE_TIMEOUT_S):
     return False, (str(code) if isinstance(code, str) and DESIGNATOR_RE.fullmatch(code) else "refused")[:40]
 
 
-def core_tuner_channel(port, name, timeout=CORE_TIMEOUT_S):
+def core_tuner_channel(port, name, timeout=CORE_TIMEOUT_S, *, log_fields=None):
     """{"cmd": "tuner_channel", "channel": NAME} to the core on 127.0.0.1:PORT, one JSON line each
     way (phoenix_nest_mars src/appliance-core/docs/api.md, "Tuner", at 18d33ed). (ok, code): code is
-    the core's refusal code, or why the core could not be asked. Never raises."""
+    the core's refusal code, or why the core could not be asked. When supplied, log_fields
+    receives any refusal text. Never raises."""
     if not isinstance(name, str) or not DESIGNATOR_RE.fullmatch(name):
         return False, "bad-designator"
     line = json.dumps({"cmd": "tuner_channel", "channel": name}, separators=(",", ":")).encode() + b"\n"
@@ -9659,6 +9664,10 @@ def core_tuner_channel(port, name, timeout=CORE_TIMEOUT_S):
         return True, None
     err = r.get("error")
     code = r.get("code") or (err.get("code") if isinstance(err, dict) else None)
+    if log_fields is not None:
+        why = r.get("why") or (err.get("why") or err.get("message") if isinstance(err, dict) else err)
+        if isinstance(why, str) and why:
+            log_fields["why"] = why
     return False, str(code or "refused")[:40]
 
 
@@ -10196,8 +10205,11 @@ def main(argv=None):
             return EXIT_OK if ok else EXIT_FAILED
         if not conf.get("core-port"):
             return EXIT_OK
-        ok, code = core_tuner_channel(conf["core-port"], name)
-        log("tuner-channel", ok=ok, **({"why_code": code} if code else {}))
+        fields = {}
+        ok, code = core_tuner_channel(conf["core-port"], name, log_fields=fields)
+        if code:
+            fields["why_code"] = code
+        log("tuner-channel", ok=ok, **fields)
         return EXIT_OK if ok else EXIT_FAILED
     if o.cmd == "preflight":
         ok, res = preflight(conf)

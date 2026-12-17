@@ -73,7 +73,7 @@ def t1(case=None, core=None, services=None, modem=None, running=False, build=Tru
     if case in ('power', 'tuner'):
         return
     tables = case == 'station-tables'
-    modem_only = case in ('appa-tx', 'wid0-poor')
+    modem_only = case in ('appa-tx', 'wid0-poor', 'channel-gate', 'channel-full')
     core = core or os.environ.get('GALE_CORE_BIN')
     services = services or os.environ.get('GALE_CORE_SERVICES')
     modem = modem or os.environ.get('GALE_MODEM_BIN')
@@ -89,7 +89,7 @@ def t1(case=None, core=None, services=None, modem=None, running=False, build=Tru
     if not running and not tables:
         if modem:
             programs = inputs.MODEM_PROGRAMS
-            if case in (None, 'wid0-poor'):
+            if case in (None, 'wid0-poor', 'channel-gate', 'channel-full'):
                 programs += ('m110d_tx', 'm110d_chan', 'm110d_rx')
             if not inputs.modem_dir(modem, programs):
                 raise Refusal('T1', 'incomplete modem programs', 'fix --modem-bin or GALE_MODEM_BIN')

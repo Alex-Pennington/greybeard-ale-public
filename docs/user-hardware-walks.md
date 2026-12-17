@@ -2,7 +2,7 @@
 
 A framework brief. It describes how a participant with hardware the project does not own runs a
 scripted walk of greybeard-ale on that hardware and sends the machine-generated result to this
-repository by pull request. It builds nothing. Most of it is not open to a participant yet: each
+repository by pull request. It builds nothing. Most of it cannot run for a participant yet: each
 level says what runs today, and section 8 lists what is missing.
 
 How to read it:
@@ -76,8 +76,9 @@ A walk still takes typed input, of two kinds:
 ## 4. Levels
 
 **Proposal.** Six levels. A participant stops at the level their hardware allows, and the
-submission says which level it reached. Levels 4 and 5 key a transmitter. This page describes
-them and does not open them: who may run them under this framework is not decided (section 5).
+submission says which level it reached. Levels 4 and 5 key a transmitter. Anyone may run any
+level: the project sets no gate on who runs one. The participant answers for the safety and
+legal points in section 5.
 
 | Level | What it shows | Needs | Runs for a participant today |
 |---|---|---|---|
@@ -154,13 +155,14 @@ public source for that binary is named yet. Until one is, T1 exits 2 and names w
   on one host, and its `gale-key --confirm-dummy-load` step refuses on any other host
   (`:276-280`). It is the model for this level, not a procedure to follow as written.
 
-**Level 5.** Nothing a participant can run. `tools/agent_walk.py t2` and `t3` are written for
-the project's two stations. For those stations, on-air operation opens only after an authority
-to operate is granted (`docs/integration-plan.md:306`).
+**Level 5.** Open to anyone; no tooling for a participant exists (section 8, item 12).
+`tools/agent_walk.py t2` and `t3` are written for the project's two stations, where on-air
+operation opens only after an authority to operate is granted (`docs/integration-plan.md:306`).
 
 ## 5. Safety
 
-This section reports what the repository's documents say, and marks where it goes further.
+This section reports what the repository's documents say, and marks where it goes further. The
+project grants no permission to run a level. The participant must know each point and answers for it.
 
 - **Use a spare device.** "A Raspberry Pi or a PC kept just for the station. Never your everyday
   computer." (`README.md:30`.)
@@ -171,33 +173,33 @@ This section reports what the repository's documents say, and marks where it goe
   `gale-key --confirm-dummy-load`, whose marker holds for 12 hours at most
   (`docs/m8-dummy-load.md:281-285`, `:353-355`). On the station's screens it is the step
   answered `DUMMY LOAD`, and the bench key needs it (`docs/gale-tx.md:481`, `:691`).
-- **The order is fixed by the steps themselves.** The first on-air step needs a confirmed PTT
-  line, which needs a bench key into the dummy load, which needs the dummy-load confirmation
-  (`docs/gale-tx.md:691-693`). **Proposal**: a participant's level 5 follows level 4 the same way.
+- **The order is dummy load, then bench key and PTT, then first on air.** The first on-air step
+  needs a confirmed PTT line, which needs a bench key into the dummy load, which needs the
+  dummy-load confirmation (`docs/gale-tx.md:691-693`). Level 5 follows level 4.
 - **Someone is at the radio.** The keyed group runs "under the owner's grant and supervision"
   (`templates/station-characterization/README.md:5-6`). An agent gives the `DUMMY LOAD` answer
   on the word of the person whose hands connected the load (`docs/gale-tx.md:679-683`).
 - **On a failed unkey, switch the radio off.** Exit 5 means PTT off is not confirmed. The tool's
   own message: "PTT OFF NOT CONFIRMED: switch the radio off" (`tools/eng_gates.py:341`).
-- **The licence. Proposal**: the participant holds the licence for any frequency a walk keys,
-  and is the operator who answers for the transmission. No document in this repository states
-  this for a participant.
+- **The licence.** Transmitting needs a licence for the frequency keyed. The participant holds
+  it and is the operator who answers for the transmission.
 - **Power and the load's rating. Gap.** The repository gives these for the FT-897D only: RF
   power menu 075 at 5, "the lowest" (`docs/m8-dummy-load.md:348`); a load rated for 100 W, which
   the document marks as an inference from that radio's 100 W output (`docs/m8-dummy-load.md:22`);
   and, with the LDG AT-100ProII in line, the load on the tuner's ANT 1 with the tuner in bypass
   (`docs/m8-dummy-load.md:330-331`, `:349-350`). For any other radio or tuner the repository
   says nothing, and this page adds nothing.
-- **Who may run levels 4 and 5** under this framework is not decided. The checklist's keyed
-  group waits on the owner's grant of authority being accepted (`checklist.json:16`).
-- **No recordings in a submission. Proposal.** The project keeps its own over-the-air
-  recordings private: "never in a repo, a commit, an issue or a public page" (`CLAUDE.md`, Hosts
-  and recordings). A submission carries measurements and logs: no WAV, FLAC, raw audio, I/Q or
-  samples file, and no cut of one.
+- **The tooling still gates on hand-set facts.** The checklist's keyed group waits on
+  `grant.status` and `dummy_load.present` being set by hand (`checklist.json:16-17`). That is a
+  tooling gap (section 3), not a policy on who may key.
+- **No recordings in a submission.** The project's rule keeps over-the-air recordings private:
+  "never in a repo, a commit, an issue or a public page" (`CLAUDE.md`, Hosts and recordings). A
+  submission carries measurements and logs: no WAV, FLAC, raw audio, I/Q or samples file, and
+  no cut of one.
 
 ## 6. The submission
 
-All of this section is a **proposal**. Nothing in the repository collects a run today.
+The layout and intake below are the rule. Nothing collects a run today.
 
 **Where the tools write now.** No step copies these into one place:
 
@@ -209,8 +211,8 @@ All of this section is a **proposal**. Nothing in the repository collects a run 
 | `export LABEL --public --out DIR` | `LABEL-YYYYMMDDTHHMMZ.json` with `call` null, the copy meant for the repository (`tools/station_char.py:42`) |
 | `tools/radio_walk.py` | one JSON line on stdout, which `record LABEL walk` turns into rows |
 
-**The proposed layout.** One directory per run. `results/hardware-walks/` does not exist yet;
-`results/station-characterization/` holds the public copies for the project's two stations.
+**The layout.** One directory per run. `results/hardware-walks/` does not exist
+yet and is created by the first accepted submission; `results/station-characterization/` holds the public copies for the project's two stations.
 
 ```
 results/hardware-walks/<hardware-slug>/<run>/
@@ -224,32 +226,32 @@ results/hardware-walks/<hardware-slug>/<run>/
 - A run is never edited, and a new run is a new directory. A failed run is a result: submit it
   as it is.
 
-**What the tools' files already leave out.** This describes the tools; it is not a rule of this
-page. `tools/agent_walk.py` masks "frequencies, calls and serials" in everything it prints, logs
+**What a submission may carry.** Call signs, serials and frequencies are allowed. Results are
+submitted under the repository's licence, GPL-3.0 (`LICENSE`). Recordings stay out (section 5).
+
+**What the tools leave out by default.** `tools/agent_walk.py` masks "frequencies, calls and serials" in everything it prints, logs
 or writes (`tools/agent_walk.py:6-7`). `tools/radio_walk.py` puts out "no frequency"
 (`tools/radio_walk.py:27-28`). `record` drops a value that looks like a frequency, a serial or a
 call (`tools/station_char.py:48-50`).
 
-**How it is sent.** By a pull request to Alex-Pennington/greybeard-ale-public that adds one run
-directory and changes nothing else. A code change a walk needs (a new radio data file, a driver
-fix) goes in a separate pull request.
+**How it is sent.** greybeard-ale-public takes walk submissions now, as pull requests to
+Alex-Pennington/greybeard-ale-public that add `results/hardware-walks/<hardware-slug>/<run>/`
+and change nothing else. A code change a walk needs (a new radio data file, a driver fix) goes
+in a separate pull request. The brief and every submission live on this repository only, and
+public once opened.
 
-- `README.md:58` sends questions and bug reports to mars-suite issues and asks that none be
-  opened here. It says nothing about pull requests, and this repository has no contribution
-  guide. Whether it takes outside pull requests is not decided. One is public once opened.
-- This repository is a snapshot of a private one (`README.md:7`). A commit made here must be
-  carried into the private repository before the next snapshot (`docs/public-sync.md:65`). No
-  steps for that exist, so a merge may wait on it.
+- `README.md:58` asks that no issues be opened here. That holds for issues; walk submissions
+  are pull requests.
 - What a merged result changes is not decided: a data file's `tested` flag, a list of hardware,
   or nothing. A submission never edits a `tested` flag itself.
 
-**What intake would check.** That the pull request adds files under one run directory and
-touches nothing else; that every file is listed in `SHA256SUMS` and matches it; that the
-manifest's commit is a commit of this repository; that each file parses, and an export validates
-against `templates/station-characterization/export.schema.json`; and that no audio, I/Q or
-capture file is present. Intake cannot check that the files came from the hardware named. A
-submission is the participant's report, made by the project's tools on a machine the project
-does not control.
+**Intake checks.** The project's public orchestrator agent checks each pull request against the
+list below and merges it when all pass. The pull request adds files under one run directory
+and touches nothing else; every file is listed in `SHA256SUMS` and matches it; the manifest's
+commit is a commit of this repository; each file parses, and an export validates against
+`templates/station-characterization/export.schema.json`; and no audio, I/Q or capture file is
+present. Intake cannot check that the files came from the hardware named. A submission is the
+participant's report, made by the project's tools on a machine the project does not control.
 
 ## 7. The alpha route and the member install
 
@@ -282,18 +284,17 @@ repeats none of it:
 4. **A public source for level 1's core binary**, and for test set T5 in level 0's full chain.
 5. **A collector** that copies each tool's output into one run directory, with the manifest,
    checksum and hardware-slug generators.
-6. **The intake checker**, a **contribution guide** and a **pull request template**.
-7. **Steps for carrying a merged public commit into the private repository.**
-8. **Machine capture of section 3's hand-set facts**: that a dummy load is connected and no
+6. **A contribution guide** and a **pull request template**.
+7. **Machine capture of section 3's hand-set facts**: that a dummy load is connected and no
    antenna is; the owner's grant; which ports and devices are the CAT port, the PTT line and
    the radio's sound card; a radio's model, on a family that can report it.
 
 Coverage:
 
-9. **A walk for a radio with no data file**, or in a CAT family the drivers do not speak.
-10. **Keying by anything but an RTS or DTR line.**
-11. **Power, load rating and tuner settings for any radio but the FT-897D** (section 5).
-12. **Measured transmit steps on any SDR but the RSP2**, and scanning on any SDR but the RSP2
+8. **A walk for a radio with no data file**, or in a CAT family the drivers do not speak.
+9. **Keying by anything but an RTS or DTR line.**
+10. **Power, load rating and tuner settings for any radio but the FT-897D** (section 5).
+11. **Measured transmit steps on any SDR but the RSP2**, and scanning on any SDR but the RSP2
     and the RTL-SDR (`src/ale_scan.cpp:74`).
-13. **T2 and T3 on a station other than the project's two**, and any on-air walk between a
-    participant and another station.
+12. **Level 5 tooling**: T2 and T3 on a station other than the project's two, and any
+    on-air walk between a participant and another station.

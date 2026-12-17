@@ -1,0 +1,6 @@
+{
+  "source": "Alex, 2026-12-15",
+  "quote": "we will defer link quality failures for the modem until the radioberry arrives",
+  "results": ["LINK QUALITY"],
+  "mode_patterns": ["D8?*", "D9?*"]
+}

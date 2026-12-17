@@ -1,0 +1,300 @@
+{"w": 0, "n": 71, "eom": false, "s": 6111, "snr": null, "gap": -1, "base": [1, [[0, 72, false, true, ""]]], "fix": [1, [[0, 72, false, true, ""]]]}
+{"w": 1, "n": 26, "eom": true, "s": 6117, "snr": null, "gap": -1, "base": [1, [[0, 26, true, true, ""]]], "fix": [1, [[0, 26, true, true, ""]]]}
+{"w": 1, "n": 200, "eom": false, "s": 6123, "snr": null, "gap": -1, "base": [1, [[0, 384, false, true, ""]]], "fix": [1, [[0, 384, false, true, ""]]]}
+{"w": 0, "n": 200, "eom": true, "s": 6105, "snr": null, "gap": -1, "base": [1, [[0, 200, true, true, ""]]], "fix": [1, [[0, 200, true, true, ""]]]}
+{"w": 1, "n": 26, "eom": false, "s": 6120, "snr": 3, "gap": -1, "base": [1, [[0, 192, false, true, ""]]], "fix": [1, [[0, 192, false, true, ""]]]}
+{"w": 0, "n": 26, "eom": true, "s": 6102, "snr": -1, "gap": -1, "base": [1, [[0, 26, true, true, ""]]], "fix": [1, [[0, 26, true, true, ""]]]}
+{"w": 0, "n": 73, "eom": true, "s": 6114, "snr": -1, "gap": -1, "base": [1, [[0, 73, true, true, ""]]], "fix": [1, [[0, 73, true, true, ""]]]}
+{"w": 0, "n": 200, "eom": false, "s": 6108, "snr": -1, "gap": -1, "base": [1, [[0, 216, false, true, ""]]], "fix": [1, [[0, 216, false, true, ""]]]}
+{"w": 0, "n": 71, "eom": false, "s": 6111, "snr": null, "gap": 0.2, "base": [2, [[0, 72, false, true, ""], [0, 72, false, true, ""]]], "fix": [2, [[0, 72, false, true, ""], [0, 72, false, true, ""]]]}
+{"w": 1, "n": 26, "eom": true, "s": 6117, "snr": null, "gap": 0.2, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 1, "n": 200, "eom": false, "s": 6123, "snr": null, "gap": 0.2, "base": [2, [[0, 384, false, true, ""], [0, 384, false, true, ""]]], "fix": [2, [[0, 384, false, true, ""], [0, 384, false, true, ""]]]}
+{"w": 0, "n": 200, "eom": true, "s": 6105, "snr": null, "gap": 0.2, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 0, "n": 26, "eom": true, "s": 6102, "snr": -1, "gap": 0.2, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 1, "n": 26, "eom": false, "s": 6120, "snr": 3, "gap": 0.2, "base": [2, [[0, 192, false, true, ""], [0, 192, false, true, ""]]], "fix": [2, [[0, 192, false, true, ""], [0, 192, false, true, ""]]]}
+{"w": 0, "n": 73, "eom": true, "s": 6114, "snr": -1, "gap": 0.2, "base": [2, [[0, 73, true, true, ""], [0, 73, true, true, ""]]], "fix": [2, [[0, 73, true, true, ""], [0, 73, true, true, ""]]]}
+{"w": 0, "n": 200, "eom": false, "s": 6108, "snr": -1, "gap": 0.2, "base": [2, [[0, 216, false, true, ""], [0, 216, false, true, ""]]], "fix": [2, [[0, 216, false, true, ""], [0, 216, false, true, ""]]]}
+{"w": 0, "n": 71, "eom": false, "s": 6111, "snr": null, "gap": 0.6, "base": [2, [[0, 72, false, true, ""], [0, 72, false, true, ""]]], "fix": [2, [[0, 72, false, true, ""], [0, 72, false, true, ""]]]}
+{"w": 1, "n": 26, "eom": true, "s": 6117, "snr": null, "gap": 0.6, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 1, "n": 200, "eom": false, "s": 6123, "snr": null, "gap": 0.6, "base": [2, [[0, 384, false, true, ""], [0, 384, false, true, ""]]], "fix": [2, [[0, 384, false, true, ""], [0, 384, false, true, ""]]]}
+{"w": 0, "n": 200, "eom": true, "s": 6105, "snr": null, "gap": 0.6, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 0, "n": 71, "eom": false, "s": 6111, "snr": null, "gap": 2, "base": [2, [[0, 72, false, true, ""], [0, 72, false, true, ""]]], "fix": [2, [[0, 72, false, true, ""], [0, 72, false, true, ""]]]}
+{"w": 0, "n": 26, "eom": true, "s": 6102, "snr": -1, "gap": 0.6, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 1, "n": 26, "eom": false, "s": 6120, "snr": 3, "gap": 0.6, "base": [2, [[0, 192, false, true, ""], [0, 192, false, true, ""]]], "fix": [2, [[0, 192, false, true, ""], [0, 192, false, true, ""]]]}
+{"w": 1, "n": 26, "eom": true, "s": 6117, "snr": null, "gap": 2, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 1, "n": 191, "eom": true, "s": 6126, "snr": 3, "gap": -1, "base": [1, [[0, 191, true, true, ""]]], "fix": [1, [[0, 191, true, true, ""]]]}
+{"w": 0, "n": 200, "eom": false, "s": 6108, "snr": -1, "gap": 0.6, "base": [2, [[0, 216, false, true, ""], [0, 216, false, true, ""]]], "fix": [2, [[0, 216, false, true, ""], [0, 216, false, true, ""]]]}
+{"w": 1, "n": 193, "eom": true, "s": 6129, "snr": null, "gap": -1, "base": [1, [[0, 193, true, true, ""]]], "fix": [1, [[0, 193, true, true, ""]]]}
+{"w": 0, "n": 73, "eom": true, "s": 6114, "snr": -1, "gap": 0.6, "base": [2, [[0, 73, true, true, ""], [0, 73, true, true, ""]]], "fix": [2, [[0, 73, true, true, ""], [0, 73, true, true, ""]]]}
+{"w": 1, "n": 200, "eom": false, "s": 6123, "snr": null, "gap": 2, "base": [2, [[0, 384, false, true, ""], [0, 384, false, true, ""]]], "fix": [2, [[0, 384, false, true, ""], [0, 384, false, true, ""]]]}
+{"w": 1, "n": 193, "eom": false, "s": 6132, "snr": 3, "gap": -1, "base": [1, [[0, 384, false, true, ""]]], "fix": [1, [[0, 384, false, true, ""]]]}
+{"w": 0, "n": 200, "eom": true, "s": 6105, "snr": null, "gap": 2, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 2, "n": 26, "eom": false, "s": 6135, "snr": null, "gap": -1, "base": [1, [[0, 384, false, true, ""]]], "fix": [1, [[0, 384, false, true, ""]]]}
+{"w": 0, "n": 26, "eom": true, "s": 6102, "snr": -1, "gap": 2, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 1, "n": 26, "eom": false, "s": 6120, "snr": 3, "gap": 2, "base": [2, [[0, 192, false, true, ""], [0, 192, false, true, ""]]], "fix": [2, [[0, 192, false, true, ""], [0, 192, false, true, ""]]]}
+{"w": 1, "n": 193, "eom": true, "s": 6129, "snr": null, "gap": 0.2, "base": [2, [[0, 193, true, true, ""], [0, 193, true, true, ""]]], "fix": [2, [[0, 193, true, true, ""], [0, 193, true, true, ""]]]}
+{"w": 2, "n": 200, "eom": true, "s": 6138, "snr": 5, "gap": -1, "base": [1, [[0, 200, true, true, ""]]], "fix": [1, [[0, 200, true, true, ""]]]}
+{"w": 2, "n": 383, "eom": true, "s": 6141, "snr": null, "gap": -1, "base": [1, [[0, 383, true, true, ""]]], "fix": [1, [[0, 383, true, true, ""]]]}
+{"w": 1, "n": 191, "eom": true, "s": 6126, "snr": 3, "gap": 0.2, "base": [2, [[0, 191, true, true, ""], [8, 192, false, false, ""]]], "fix": [2, [[0, 191, true, true, ""], [0, 191, true, true, ""]]]}
+{"w": 0, "n": 200, "eom": false, "s": 6108, "snr": -1, "gap": 2, "base": [2, [[0, 216, false, true, ""], [0, 216, false, true, ""]]], "fix": [2, [[0, 216, false, true, ""], [0, 216, false, true, ""]]]}
+{"w": 0, "n": 73, "eom": true, "s": 6114, "snr": -1, "gap": 2, "base": [2, [[0, 73, true, true, ""], [0, 73, true, true, ""]]], "fix": [2, [[0, 73, true, true, ""], [0, 73, true, true, ""]]]}
+{"w": 2, "n": 383, "eom": false, "s": 6144, "snr": 5, "gap": -1, "base": [1, [[0, 384, false, true, ""]]], "fix": [1, [[0, 384, false, true, ""]]]}
+{"w": 1, "n": 193, "eom": false, "s": 6132, "snr": 3, "gap": 0.2, "base": [1, [[3072, 768, false, false, ""], [3072, 0, false, false, ""]]], "fix": [1, [[3072, 768, false, false, ""], [3072, 0, false, false, ""]]]}
+{"w": 2, "n": 385, "eom": false, "s": 6147, "snr": null, "gap": -1, "base": [1, [[0, 768, false, true, ""]]], "fix": [1, [[0, 768, false, true, ""]]]}
+{"w": 2, "n": 26, "eom": false, "s": 6135, "snr": null, "gap": 0.2, "base": [2, [[0, 384, false, true, ""], [0, 384, false, true, ""]]], "fix": [2, [[0, 384, false, true, ""], [0, 384, false, true, ""]]]}
+{"w": 1, "n": 193, "eom": true, "s": 6129, "snr": null, "gap": 0.6, "base": [2, [[0, 193, true, true, ""], [0, 193, true, true, ""]]], "fix": [2, [[0, 193, true, true, ""], [0, 193, true, true, ""]]]}
+{"w": 2, "n": 200, "eom": true, "s": 6138, "snr": 5, "gap": 0.2, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 2, "n": 383, "eom": true, "s": 6141, "snr": null, "gap": 0.2, "base": [2, [[0, 383, true, true, ""], [0, 383, true, true, ""]]], "fix": [2, [[0, 383, true, true, ""], [0, 383, true, true, ""]]]}
+{"w": 1, "n": 193, "eom": false, "s": 6132, "snr": 3, "gap": 0.6, "base": [1, [[3072, 768, false, false, ""], [3072, 0, false, false, ""]]], "fix": [1, [[3072, 768, false, false, ""], [3072, 0, false, false, ""]]]}
+{"w": 2, "n": 385, "eom": false, "s": 6147, "snr": null, "gap": 0.2, "base": [2, [[0, 768, false, true, ""], [0, 768, false, true, ""]]], "fix": [2, [[0, 768, false, true, ""], [0, 768, false, true, ""]]]}
+{"w": 2, "n": 26, "eom": false, "s": 6135, "snr": null, "gap": 0.6, "base": [2, [[0, 384, false, true, ""], [0, 384, false, true, ""]]], "fix": [2, [[0, 384, false, true, ""], [0, 384, false, true, ""]]]}
+{"w": 1, "n": 191, "eom": true, "s": 6126, "snr": 3, "gap": 0.6, "base": [2, [[0, 191, true, true, ""], [0, 191, true, true, ""]]], "fix": [2, [[0, 191, true, true, ""], [0, 191, true, true, ""]]]}
+{"w": 2, "n": 383, "eom": false, "s": 6144, "snr": 5, "gap": 0.2, "base": [2, [[0, 384, false, true, ""], [0, 384, false, true, ""]]], "fix": [2, [[0, 384, false, true, ""], [0, 384, false, true, ""]]]}
+{"w": 1, "n": 193, "eom": true, "s": 6129, "snr": null, "gap": 2, "base": [2, [[0, 193, true, true, ""], [0, 193, true, true, ""]]], "fix": [2, [[0, 193, true, true, ""], [0, 193, true, true, ""]]]}
+{"w": 2, "n": 383, "eom": true, "s": 6141, "snr": null, "gap": 0.6, "base": [2, [[0, 383, true, true, ""], [0, 383, true, true, ""]]], "fix": [2, [[0, 383, true, true, ""], [0, 383, true, true, ""]]]}
+{"w": 2, "n": 200, "eom": true, "s": 6138, "snr": 5, "gap": 0.6, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 3, "n": 26, "eom": true, "s": 6150, "snr": 7, "gap": -1, "base": [1, [[0, 26, true, true, ""]]], "fix": [1, [[0, 26, true, true, ""]]]}
+{"w": 2, "n": 385, "eom": false, "s": 6147, "snr": null, "gap": 0.6, "base": [2, [[0, 768, false, true, ""], [0, 768, false, true, ""]]], "fix": [2, [[0, 768, false, true, ""], [0, 768, false, true, ""]]]}
+{"w": 2, "n": 26, "eom": false, "s": 6135, "snr": null, "gap": 2, "base": [2, [[0, 384, false, true, ""], [0, 384, false, true, ""]]], "fix": [2, [[0, 384, false, true, ""], [0, 384, false, true, ""]]]}
+{"w": 3, "n": 200, "eom": true, "s": 6153, "snr": null, "gap": -1, "base": [1, [[0, 200, true, true, ""]]], "fix": [1, [[0, 200, true, true, ""]]]}
+{"w": 2, "n": 383, "eom": false, "s": 6144, "snr": 5, "gap": 0.6, "base": [2, [[0, 384, false, true, ""], [0, 384, false, true, ""]]], "fix": [2, [[0, 384, false, true, ""], [0, 384, false, true, ""]]]}
+{"w": 1, "n": 193, "eom": false, "s": 6132, "snr": 3, "gap": 2, "base": [2, [[0, 384, false, true, ""], [0, 384, false, true, ""]]], "fix": [2, [[0, 384, false, true, ""], [0, 384, false, true, ""]]]}
+{"w": 1, "n": 191, "eom": true, "s": 6126, "snr": 3, "gap": 2, "base": [2, [[0, 191, true, true, ""], [0, 191, true, true, ""]]], "fix": [2, [[0, 191, true, true, ""], [0, 191, true, true, ""]]]}
+{"w": 3, "n": 200, "eom": false, "s": 6156, "snr": 7, "gap": -1, "base": [1, [[0, 512, false, true, ""]]], "fix": [1, [[0, 512, false, true, ""]]]}
+{"w": 3, "n": 511, "eom": false, "s": 6159, "snr": null, "gap": -1, "base": [1, [[0, 512, false, true, ""]]], "fix": [1, [[0, 512, false, true, ""]]]}
+{"w": 2, "n": 383, "eom": true, "s": 6141, "snr": null, "gap": 2, "base": [2, [[0, 383, true, true, ""], [0, 383, true, true, ""]]], "fix": [2, [[0, 383, true, true, ""], [0, 383, true, true, ""]]]}
+{"w": 3, "n": 200, "eom": true, "s": 6153, "snr": null, "gap": 0.2, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 2, "n": 385, "eom": false, "s": 6147, "snr": null, "gap": 2, "base": [2, [[0, 768, false, true, ""], [0, 768, false, true, ""]]], "fix": [2, [[0, 768, false, true, ""], [0, 768, false, true, ""]]]}
+{"w": 3, "n": 26, "eom": true, "s": 6150, "snr": 7, "gap": 0.2, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 4, "n": 26, "eom": true, "s": 6165, "snr": null, "gap": -1, "base": [1, [[0, 26, true, true, ""]]], "fix": [1, [[0, 26, true, true, ""]]]}
+{"w": 3, "n": 513, "eom": true, "s": 6162, "snr": 7, "gap": -1, "base": [1, [[0, 513, true, true, ""]]], "fix": [1, [[0, 513, true, true, ""]]]}
+{"w": 2, "n": 200, "eom": true, "s": 6138, "snr": 5, "gap": 2, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 3, "n": 511, "eom": false, "s": 6159, "snr": null, "gap": 0.2, "base": [2, [[0, 512, false, true, ""], [0, 512, false, true, ""]]], "fix": [2, [[0, 512, false, true, ""], [0, 512, false, true, ""]]]}
+{"w": 4, "n": 26, "eom": false, "s": 6168, "snr": 10, "gap": -1, "base": [1, [[0, 1024, false, true, ""]]], "fix": [1, [[0, 1024, false, true, ""]]]}
+{"w": 2, "n": 383, "eom": false, "s": 6144, "snr": 5, "gap": 2, "base": [2, [[0, 384, false, true, ""], [0, 384, false, true, ""]]], "fix": [2, [[0, 384, false, true, ""], [0, 384, false, true, ""]]]}
+{"w": 4, "n": 200, "eom": false, "s": 6171, "snr": null, "gap": -1, "base": [1, [[0, 1024, false, true, ""]]], "fix": [1, [[0, 1024, false, true, ""]]]}
+{"w": 3, "n": 200, "eom": false, "s": 6156, "snr": 7, "gap": 0.2, "base": [2, [[0, 512, false, true, ""], [0, 512, false, true, ""]]], "fix": [2, [[0, 512, false, true, ""], [0, 512, false, true, ""]]]}
+{"w": 3, "n": 200, "eom": true, "s": 6153, "snr": null, "gap": 0.6, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 4, "n": 26, "eom": true, "s": 6165, "snr": null, "gap": 0.2, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 3, "n": 26, "eom": true, "s": 6150, "snr": 7, "gap": 0.6, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 3, "n": 511, "eom": false, "s": 6159, "snr": null, "gap": 0.6, "base": [2, [[0, 512, false, true, ""], [0, 512, false, true, ""]]], "fix": [2, [[0, 512, false, true, ""], [0, 512, false, true, ""]]]}
+{"w": 4, "n": 200, "eom": false, "s": 6171, "snr": null, "gap": 0.2, "base": [2, [[0, 1024, false, true, ""], [0, 1024, false, true, ""]]], "fix": [2, [[0, 1024, false, true, ""], [0, 1024, false, true, ""]]]}
+{"w": 3, "n": 513, "eom": true, "s": 6162, "snr": 7, "gap": 0.2, "base": [2, [[0, 513, true, true, ""], [0, 513, true, true, ""]]], "fix": [2, [[0, 513, true, true, ""], [0, 513, true, true, ""]]]}
+{"w": 3, "n": 200, "eom": true, "s": 6153, "snr": null, "gap": 2, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 4, "n": 26, "eom": false, "s": 6168, "snr": 10, "gap": 0.2, "base": [2, [[0, 1024, false, true, ""], [0, 1024, false, true, ""]]], "fix": [2, [[0, 1024, false, true, ""], [0, 1024, false, true, ""]]]}
+{"w": 3, "n": 200, "eom": false, "s": 6156, "snr": 7, "gap": 0.6, "base": [2, [[0, 512, false, true, ""], [0, 512, false, true, ""]]], "fix": [2, [[0, 512, false, true, ""], [0, 512, false, true, ""]]]}
+{"w": 4, "n": 26, "eom": true, "s": 6165, "snr": null, "gap": 0.6, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 4, "n": 1023, "eom": true, "s": 6174, "snr": 10, "gap": -1, "base": [1, [[0, 1023, true, true, ""]]], "fix": [1, [[0, 1023, true, true, ""]]]}
+{"w": 3, "n": 511, "eom": false, "s": 6159, "snr": null, "gap": 2, "base": [2, [[0, 512, false, true, ""], [0, 512, false, true, ""]]], "fix": [2, [[0, 512, false, true, ""], [0, 512, false, true, ""]]]}
+{"w": 4, "n": 200, "eom": false, "s": 6171, "snr": null, "gap": 0.6, "base": [2, [[0, 1024, false, true, ""], [0, 1024, false, true, ""]]], "fix": [2, [[0, 1024, false, true, ""], [0, 1024, false, true, ""]]]}
+{"w": 4, "n": 1025, "eom": true, "s": 6177, "snr": null, "gap": -1, "base": [1, [[0, 1025, true, true, ""]]], "fix": [1, [[0, 1025, true, true, ""]]]}
+{"w": 3, "n": 26, "eom": true, "s": 6150, "snr": 7, "gap": 2, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 4, "n": 26, "eom": true, "s": 6165, "snr": null, "gap": 2, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 5, "n": 26, "eom": false, "s": 6183, "snr": null, "gap": -1, "base": [1, [[0, 1536, false, true, ""]]], "fix": [1, [[0, 1536, false, true, ""]]]}
+{"w": 4, "n": 1025, "eom": false, "s": 6180, "snr": 10, "gap": -1, "base": [1, [[0, 2048, false, true, ""]]], "fix": [1, [[0, 2048, false, true, ""]]]}
+{"w": 4, "n": 26, "eom": false, "s": 6168, "snr": 10, "gap": 0.6, "base": [2, [[0, 1024, false, true, ""], [0, 1024, false, true, ""]]], "fix": [2, [[0, 1024, false, true, ""], [0, 1024, false, true, ""]]]}
+{"w": 3, "n": 513, "eom": true, "s": 6162, "snr": 7, "gap": 0.6, "base": [2, [[0, 513, true, true, ""], [6127, 1024, false, false, ""]]], "fix": [2, [[0, 513, true, true, ""], [0, 513, true, true, ""]]]}
+{"w": 3, "n": 200, "eom": false, "s": 6156, "snr": 7, "gap": 2, "base": [2, [[0, 512, false, true, ""], [0, 512, false, true, ""]]], "fix": [2, [[0, 512, false, true, ""], [0, 512, false, true, ""]]]}
+{"w": 4, "n": 200, "eom": false, "s": 6171, "snr": null, "gap": 2, "base": [2, [[0, 1024, false, true, ""], [0, 1024, false, true, ""]]], "fix": [2, [[0, 1024, false, true, ""], [0, 1024, false, true, ""]]]}
+{"w": 4, "n": 1023, "eom": true, "s": 6174, "snr": 10, "gap": 0.2, "base": [2, [[0, 1023, true, true, ""], [8, 1024, false, false, ""]]], "fix": [2, [[0, 1023, true, true, ""], [0, 1023, true, true, ""]]]}
+{"w": 4, "n": 1025, "eom": true, "s": 6177, "snr": null, "gap": 0.2, "base": [2, [[0, 1025, true, true, ""], [0, 1025, true, true, ""]]], "fix": [2, [[0, 1025, true, true, ""], [0, 1025, true, true, ""]]]}
+{"w": 5, "n": 1535, "eom": true, "s": 6189, "snr": null, "gap": -1, "base": [1, [[0, 1535, true, true, ""]]], "fix": [1, [[0, 1535, true, true, ""]]]}
+{"w": 5, "n": 200, "eom": true, "s": 6186, "snr": 11, "gap": -1, "base": [1, [[0, 200, true, true, ""]]], "fix": [1, [[0, 200, true, true, ""]]]}
+{"w": 5, "n": 26, "eom": false, "s": 6183, "snr": null, "gap": 0.2, "base": [2, [[0, 1536, false, true, ""], [0, 1536, false, true, ""]]], "fix": [2, [[0, 1536, false, true, ""], [0, 1536, false, true, ""]]]}
+{"w": 4, "n": 26, "eom": false, "s": 6168, "snr": 10, "gap": 2, "base": [2, [[0, 1024, false, true, ""], [0, 1024, false, true, ""]]], "fix": [2, [[0, 1024, false, true, ""], [0, 1024, false, true, ""]]]}
+{"w": 4, "n": 1025, "eom": false, "s": 6180, "snr": 10, "gap": 0.2, "base": [2, [[0, 2048, false, true, ""], [0, 2048, false, true, ""]]], "fix": [2, [[0, 2048, false, true, ""], [0, 2048, false, true, ""]]]}
+{"w": 3, "n": 513, "eom": true, "s": 6162, "snr": 7, "gap": 2, "base": [2, [[0, 513, true, true, ""], [4104, 0, false, false, ""]]], "fix": [2, [[0, 513, true, true, ""], [0, 513, true, true, ""]]]}
+{"w": 4, "n": 1025, "eom": true, "s": 6177, "snr": null, "gap": 0.6, "base": [2, [[0, 1025, true, true, ""], [0, 1025, true, true, ""]]], "fix": [2, [[0, 1025, true, true, ""], [0, 1025, true, true, ""]]]}
+{"w": 5, "n": 1535, "eom": true, "s": 6189, "snr": null, "gap": 0.2, "base": [2, [[0, 1535, true, true, ""], [0, 1535, true, true, ""]]], "fix": [2, [[0, 1535, true, true, ""], [0, 1535, true, true, ""]]]}
+{"w": 5, "n": 1535, "eom": false, "s": 6192, "snr": 11, "gap": -1, "base": [1, [[0, 1536, false, true, ""]]], "fix": [1, [[0, 1536, false, true, ""]]]}
+{"w": 5, "n": 1537, "eom": false, "s": 6195, "snr": null, "gap": -1, "base": [1, [[0, 3072, false, true, ""]]], "fix": [1, [[0, 3072, false, true, ""]]]}
+{"w": 5, "n": 200, "eom": true, "s": 6186, "snr": 11, "gap": 0.2, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 5, "n": 26, "eom": false, "s": 6183, "snr": null, "gap": 0.6, "base": [2, [[0, 1536, false, true, ""], [0, 1536, false, true, ""]]], "fix": [2, [[0, 1536, false, true, ""], [0, 1536, false, true, ""]]]}
+{"w": 4, "n": 1023, "eom": true, "s": 6174, "snr": 10, "gap": 0.6, "base": [2, [[0, 1023, true, true, ""], [0, 1023, true, true, ""]]], "fix": [2, [[0, 1023, true, true, ""], [0, 1023, true, true, ""]]]}
+{"w": 4, "n": 1025, "eom": true, "s": 6177, "snr": null, "gap": 2, "base": [2, [[0, 1025, true, true, ""], [0, 1025, true, true, ""]]], "fix": [2, [[0, 1025, true, true, ""], [0, 1025, true, true, ""]]]}
+{"w": 5, "n": 1537, "eom": false, "s": 6195, "snr": null, "gap": 0.2, "base": [2, [[0, 3072, false, true, ""], [0, 3072, false, true, ""]]], "fix": [2, [[0, 3072, false, true, ""], [0, 3072, false, true, ""]]]}
+{"w": 5, "n": 1535, "eom": true, "s": 6189, "snr": null, "gap": 0.6, "base": [2, [[0, 1535, true, true, ""], [0, 1535, true, true, ""]]], "fix": [2, [[0, 1535, true, true, ""], [0, 1535, true, true, ""]]]}
+{"w": 5, "n": 26, "eom": false, "s": 6183, "snr": null, "gap": 2, "base": [2, [[0, 1536, false, true, ""], [0, 1536, false, true, ""]]], "fix": [2, [[0, 1536, false, true, ""], [0, 1536, false, true, ""]]]}
+{"w": 4, "n": 1025, "eom": false, "s": 6180, "snr": 10, "gap": 0.6, "base": [2, [[0, 2048, false, true, ""], [0, 2048, false, true, ""]]], "fix": [2, [[0, 2048, false, true, ""], [0, 2048, false, true, ""]]]}
+{"w": 6, "n": 200, "eom": true, "s": 6201, "snr": null, "gap": -1, "base": [1, [[0, 200, true, true, ""]]], "fix": [1, [[0, 200, true, true, ""]]]}
+{"w": 5, "n": 1535, "eom": false, "s": 6192, "snr": 11, "gap": 0.2, "base": [2, [[0, 1536, false, true, ""], [0, 1536, false, true, ""]]], "fix": [2, [[0, 1536, false, true, ""], [0, 1536, false, true, ""]]]}
+{"w": 6, "n": 26, "eom": true, "s": 6198, "snr": 14, "gap": -1, "base": [1, [[0, 26, true, true, ""]]], "fix": [1, [[0, 26, true, true, ""]]]}
+{"w": 5, "n": 200, "eom": true, "s": 6186, "snr": 11, "gap": 0.6, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 4, "n": 1023, "eom": true, "s": 6174, "snr": 10, "gap": 2, "base": [2, [[0, 1023, true, true, ""], [0, 1023, true, true, ""]]], "fix": [2, [[0, 1023, true, true, ""], [0, 1023, true, true, ""]]]}
+{"w": 6, "n": 200, "eom": false, "s": 6204, "snr": 14, "gap": -1, "base": [1, [[0, 3072, false, true, ""]]], "fix": [1, [[0, 3072, false, true, ""]]]}
+{"w": 5, "n": 1537, "eom": false, "s": 6195, "snr": null, "gap": 0.6, "base": [2, [[0, 3072, false, true, ""], [0, 3072, false, true, ""]]], "fix": [2, [[0, 3072, false, true, ""], [0, 3072, false, true, ""]]]}
+{"w": 6, "n": 200, "eom": true, "s": 6201, "snr": null, "gap": 0.2, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 5, "n": 1535, "eom": true, "s": 6189, "snr": null, "gap": 2, "base": [2, [[0, 1535, true, true, ""], [0, 1535, true, true, ""]]], "fix": [2, [[0, 1535, true, true, ""], [0, 1535, true, true, ""]]]}
+{"w": 6, "n": 3071, "eom": false, "s": 6207, "snr": null, "gap": -1, "base": [1, [[0, 3072, false, true, ""]]], "fix": [1, [[0, 3072, false, true, ""]]]}
+{"w": 5, "n": 1535, "eom": false, "s": 6192, "snr": 11, "gap": 0.6, "base": [2, [[0, 1536, false, true, ""], [0, 1536, false, true, ""]]], "fix": [2, [[0, 1536, false, true, ""], [0, 1536, false, true, ""]]]}
+{"w": 6, "n": 26, "eom": true, "s": 6198, "snr": 14, "gap": 0.2, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 4, "n": 1025, "eom": false, "s": 6180, "snr": 10, "gap": 2, "base": [2, [[0, 2048, false, true, ""], [0, 2048, false, true, ""]]], "fix": [2, [[0, 2048, false, true, ""], [0, 2048, false, true, ""]]]}
+{"w": 5, "n": 200, "eom": true, "s": 6186, "snr": 11, "gap": 2, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 7, "n": 26, "eom": true, "s": 6213, "snr": null, "gap": -1, "base": [1, [[0, 26, true, true, ""]]], "fix": [1, [[0, 26, true, true, ""]]]}
+{"w": 6, "n": 3073, "eom": true, "s": 6210, "snr": 14, "gap": -1, "base": [1, [[0, 3073, true, true, ""]]], "fix": [1, [[0, 3073, true, true, ""]]]}
+{"w": 6, "n": 200, "eom": true, "s": 6201, "snr": null, "gap": 0.6, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 5, "n": 1537, "eom": false, "s": 6195, "snr": null, "gap": 2, "base": [2, [[0, 3072, false, true, ""], [0, 3072, false, true, ""]]], "fix": [2, [[0, 3072, false, true, ""], [0, 3072, false, true, ""]]]}
+{"w": 6, "n": 200, "eom": false, "s": 6204, "snr": 14, "gap": 0.2, "base": [2, [[0, 3072, false, true, ""], [0, 3072, false, true, ""]]], "fix": [2, [[0, 3072, false, true, ""], [0, 3072, false, true, ""]]]}
+{"w": 6, "n": 3071, "eom": false, "s": 6207, "snr": null, "gap": 0.2, "base": [2, [[0, 3072, false, true, ""], [0, 3072, false, true, ""]]], "fix": [2, [[0, 3072, false, true, ""], [0, 3072, false, true, ""]]]}
+{"w": 7, "n": 26, "eom": false, "s": 6216, "snr": 19, "gap": -1, "base": [1, [[0, 4608, false, true, ""]]], "fix": [1, [[0, 4608, false, true, ""]]]}
+{"w": 5, "n": 1535, "eom": false, "s": 6192, "snr": 11, "gap": 2, "base": [2, [[0, 1536, false, true, ""], [0, 1536, false, true, ""]]], "fix": [2, [[0, 1536, false, true, ""], [0, 1536, false, true, ""]]]}
+{"w": 7, "n": 26, "eom": true, "s": 6213, "snr": null, "gap": 0.2, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 6, "n": 26, "eom": true, "s": 6198, "snr": 14, "gap": 0.6, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 7, "n": 200, "eom": false, "s": 6219, "snr": null, "gap": -1, "base": [1, [[0, 4608, false, true, ""]]], "fix": [1, [[0, 4608, false, true, ""]]]}
+{"w": 6, "n": 200, "eom": true, "s": 6201, "snr": null, "gap": 2, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 6, "n": 3071, "eom": false, "s": 6207, "snr": null, "gap": 0.6, "base": [2, [[0, 3072, false, true, ""], [0, 3072, false, true, ""]]], "fix": [2, [[0, 3072, false, true, ""], [0, 3072, false, true, ""]]]}
+{"w": 7, "n": 4607, "eom": true, "s": 6222, "snr": 19, "gap": -1, "base": [1, [[0, 4607, true, true, ""]]], "fix": [1, [[0, 4607, true, true, ""]]]}
+{"w": 6, "n": 3073, "eom": true, "s": 6210, "snr": 14, "gap": 0.2, "base": [2, [[0, 3073, true, true, ""], [0, 3073, true, true, ""]]], "fix": [2, [[0, 3073, true, true, ""], [0, 3073, true, true, ""]]]}
+{"w": 6, "n": 200, "eom": false, "s": 6204, "snr": 14, "gap": 0.6, "base": [2, [[0, 3072, false, true, ""], [12668, 3072, false, false, ""]]], "fix": [2, [[0, 3072, false, true, ""], [0, 3072, false, true, ""]]]}
+{"w": 7, "n": 26, "eom": false, "s": 6216, "snr": 19, "gap": 0.2, "base": [2, [[0, 4608, false, true, ""], [0, 4608, false, true, ""]]], "fix": [2, [[0, 4608, false, true, ""], [0, 4608, false, true, ""]]]}
+{"w": 7, "n": 26, "eom": true, "s": 6213, "snr": null, "gap": 0.6, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 7, "n": 200, "eom": false, "s": 6219, "snr": null, "gap": 0.2, "base": [2, [[0, 4608, false, true, ""], [0, 4608, false, true, ""]]], "fix": [2, [[0, 4608, false, true, ""], [0, 4608, false, true, ""]]]}
+{"w": 6, "n": 3071, "eom": false, "s": 6207, "snr": null, "gap": 2, "base": [2, [[0, 3072, false, true, ""], [0, 3072, false, true, ""]]], "fix": [2, [[0, 3072, false, true, ""], [0, 3072, false, true, ""]]]}
+{"w": 6, "n": 26, "eom": true, "s": 6198, "snr": 14, "gap": 2, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 7, "n": 4609, "eom": true, "s": 6225, "snr": null, "gap": -1, "base": [1, [[0, 4609, true, true, ""]]], "fix": [1, [[0, 4609, true, true, ""]]]}
+{"w": 7, "n": 4609, "eom": false, "s": 6228, "snr": 19, "gap": -1, "base": [1, [[36953, 9216, false, false, ""]]], "fix": [1, [[0, 9216, false, true, ""]]]}
+{"w": 7, "n": 26, "eom": true, "s": 6213, "snr": null, "gap": 2, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 8, "n": 26, "eom": false, "s": 6231, "snr": null, "gap": -1, "base": [1, [[0, 6144, false, true, ""]]], "fix": [1, [[0, 6144, false, true, ""]]]}
+{"w": 7, "n": 200, "eom": false, "s": 6219, "snr": null, "gap": 0.6, "base": [2, [[0, 4608, false, true, ""], [0, 4608, false, true, ""]]], "fix": [2, [[0, 4608, false, true, ""], [0, 4608, false, true, ""]]]}
+{"w": 6, "n": 200, "eom": false, "s": 6204, "snr": 14, "gap": 2, "base": [2, [[0, 3072, false, true, ""], [12290, 3072, false, false, ""]]], "fix": [2, [[0, 3072, false, true, ""], [0, 3072, false, true, ""]]]}
+{"w": 7, "n": 4607, "eom": true, "s": 6222, "snr": 19, "gap": 0.2, "base": [2, [[0, 4607, true, true, ""], [0, 4607, true, true, ""]]], "fix": [2, [[0, 4607, true, true, ""], [0, 4607, true, true, ""]]]}
+{"w": 7, "n": 26, "eom": false, "s": 6216, "snr": 19, "gap": 0.6, "base": [2, [[0, 4608, false, true, ""], [0, 4608, false, true, ""]]], "fix": [2, [[0, 4608, false, true, ""], [0, 4608, false, true, ""]]]}
+{"w": 6, "n": 3073, "eom": true, "s": 6210, "snr": 14, "gap": 0.6, "base": [2, [[0, 3073, true, true, ""], [0, 3073, true, true, ""]]], "fix": [2, [[0, 3073, true, true, ""], [0, 3073, true, true, ""]]]}
+{"w": 8, "n": 200, "eom": true, "s": 6234, "snr": 23, "gap": -1, "base": [1, [[0, 200, true, true, ""]]], "fix": [1, [[0, 200, true, true, ""]]]}
+{"w": 7, "n": 4609, "eom": true, "s": 6225, "snr": null, "gap": 0.2, "base": [2, [[0, 4609, true, true, ""], [0, 4609, true, true, ""]]], "fix": [2, [[0, 4609, true, true, ""], [0, 4609, true, true, ""]]]}
+{"w": 8, "n": 26, "eom": false, "s": 6231, "snr": null, "gap": 0.2, "base": [2, [[0, 6144, false, true, ""], [0, 6144, false, true, ""]]], "fix": [2, [[0, 6144, false, true, ""], [0, 6144, false, true, ""]]]}
+{"w": 7, "n": 200, "eom": false, "s": 6219, "snr": null, "gap": 2, "base": [2, [[0, 4608, false, true, ""], [0, 4608, false, true, ""]]], "fix": [2, [[0, 4608, false, true, ""], [0, 4608, false, true, ""]]]}
+{"w": 7, "n": 4609, "eom": false, "s": 6228, "snr": 19, "gap": 0.2, "base": [2, [[36972, 9216, false, false, ""], [0, 9216, false, true, ""]]], "fix": [2, [[0, 9216, false, true, ""], [0, 9216, false, true, ""]]]}
+{"w": 8, "n": 6143, "eom": true, "s": 6237, "snr": null, "gap": -1, "base": [1, [[0, 6143, true, true, ""]]], "fix": [1, [[0, 6143, true, true, ""]]]}
+{"w": 7, "n": 26, "eom": false, "s": 6216, "snr": 19, "gap": 2, "base": [2, [[0, 4608, false, true, ""], [0, 4608, false, true, ""]]], "fix": [2, [[0, 4608, false, true, ""], [0, 4608, false, true, ""]]]}
+{"w": 7, "n": 4607, "eom": true, "s": 6222, "snr": 19, "gap": 0.6, "base": [2, [[0, 4607, true, true, ""], [0, 4607, true, true, ""]]], "fix": [2, [[0, 4607, true, true, ""], [0, 4607, true, true, ""]]]}
+{"w": 8, "n": 200, "eom": true, "s": 6234, "snr": 23, "gap": 0.2, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 6, "n": 3073, "eom": true, "s": 6210, "snr": 14, "gap": 2, "base": [2, [[0, 3073, true, true, ""], [0, 3073, true, true, ""]]], "fix": [2, [[0, 3073, true, true, ""], [0, 3073, true, true, ""]]]}
+{"w": 8, "n": 6143, "eom": false, "s": 6240, "snr": 23, "gap": -1, "base": [1, [[0, 6144, false, true, ""]]], "fix": [1, [[0, 6144, false, true, ""]]]}
+{"w": 7, "n": 4609, "eom": true, "s": 6225, "snr": null, "gap": 0.6, "base": [2, [[0, 4609, true, true, ""], [0, 4609, true, true, ""]]], "fix": [2, [[0, 4609, true, true, ""], [0, 4609, true, true, ""]]]}
+{"w": 8, "n": 26, "eom": false, "s": 6231, "snr": null, "gap": 0.6, "base": [2, [[0, 6144, false, true, ""], [0, 6144, false, true, ""]]], "fix": [2, [[0, 6144, false, true, ""], [0, 6144, false, true, ""]]]}
+{"w": 8, "n": 6145, "eom": false, "s": 6243, "snr": null, "gap": -1, "base": [1, [[0, 12288, false, true, ""]]], "fix": [1, [[0, 12288, false, true, ""]]]}
+{"w": 8, "n": 6143, "eom": true, "s": 6237, "snr": null, "gap": 0.2, "base": [2, [[0, 6143, true, true, ""], [0, 6143, true, true, ""]]], "fix": [2, [[0, 6143, true, true, ""], [0, 6143, true, true, ""]]]}
+{"w": 7, "n": 4609, "eom": false, "s": 6228, "snr": 19, "gap": 0.6, "base": [2, [[36947, 9216, false, false, ""], [0, 9216, false, true, ""]]], "fix": [2, [[0, 9216, false, true, ""], [0, 9216, false, true, ""]]]}
+{"w": 8, "n": 6145, "eom": false, "s": 6243, "snr": null, "gap": 0.2, "base": [2, [[0, 12288, false, true, ""], [0, 12288, false, true, ""]]], "fix": [2, [[0, 12288, false, true, ""], [0, 12288, false, true, ""]]]}
+{"w": 8, "n": 26, "eom": false, "s": 6231, "snr": null, "gap": 2, "base": [2, [[0, 6144, false, true, ""], [0, 6144, false, true, ""]]], "fix": [2, [[0, 6144, false, true, ""], [0, 6144, false, true, ""]]]}
+{"w": 7, "n": 4609, "eom": true, "s": 6225, "snr": null, "gap": 2, "base": [2, [[0, 4609, true, true, ""], [0, 4609, true, true, ""]]], "fix": [2, [[0, 4609, true, true, ""], [0, 4609, true, true, ""]]]}
+{"w": 8, "n": 200, "eom": true, "s": 6234, "snr": 23, "gap": 0.6, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 9, "n": 200, "eom": true, "s": 6249, "snr": null, "gap": -1, "base": [1, [[0, 200, true, true, ""]]], "fix": [1, [[0, 200, true, true, ""]]]}
+{"w": 8, "n": 6143, "eom": false, "s": 6240, "snr": 23, "gap": 0.2, "base": [2, [[0, 6144, false, true, ""], [0, 6144, false, true, ""]]], "fix": [2, [[0, 6144, false, true, ""], [0, 6144, false, true, ""]]]}
+{"w": 9, "n": 26, "eom": true, "s": 6246, "snr": 27, "gap": -1, "base": [1, [[0, 26, true, true, ""]]], "fix": [1, [[0, 26, true, true, ""]]]}
+{"w": 7, "n": 4607, "eom": true, "s": 6222, "snr": 19, "gap": 2, "base": [2, [[0, 4607, true, true, ""], [0, 4607, true, true, ""]]], "fix": [2, [[0, 4607, true, true, ""], [0, 4607, true, true, ""]]]}
+{"w": 9, "n": 200, "eom": false, "s": 6252, "snr": 27, "gap": -1, "base": [1, [[0, 7680, false, true, ""]]], "fix": [1, [[0, 7680, false, true, ""]]]}
+{"w": 8, "n": 6143, "eom": true, "s": 6237, "snr": null, "gap": 0.6, "base": [2, [[0, 6143, true, true, ""], [0, 6143, true, true, ""]]], "fix": [2, [[0, 6143, true, true, ""], [0, 6143, true, true, ""]]]}
+{"w": 8, "n": 6145, "eom": false, "s": 6243, "snr": null, "gap": 0.6, "base": [2, [[0, 12288, false, true, ""], [0, 12288, false, true, ""]]], "fix": [2, [[0, 12288, false, true, ""], [0, 12288, false, true, ""]]]}
+{"w": 9, "n": 200, "eom": true, "s": 6249, "snr": null, "gap": 0.2, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 7, "n": 4609, "eom": false, "s": 6228, "snr": 19, "gap": 2, "base": [2, [[36785, 9216, false, false, ""], [0, 9216, false, true, ""]]], "fix": [2, [[0, 9216, false, true, ""], [0, 9216, false, true, ""]]]}
+{"w": 8, "n": 200, "eom": true, "s": 6234, "snr": 23, "gap": 2, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 9, "n": 7679, "eom": false, "s": 6255, "snr": null, "gap": -1, "base": [1, [[0, 7680, false, true, ""]]], "fix": [1, [[0, 7680, false, true, ""]]]}
+{"w": 8, "n": 6143, "eom": false, "s": 6240, "snr": 23, "gap": 0.6, "base": [2, [[0, 6144, false, true, ""], [0, 6144, false, true, ""]]], "fix": [2, [[0, 6144, false, true, ""], [0, 6144, false, true, ""]]]}
+{"w": 9, "n": 26, "eom": true, "s": 6246, "snr": 27, "gap": 0.2, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 8, "n": 6143, "eom": true, "s": 6237, "snr": null, "gap": 2, "base": [2, [[0, 6143, true, true, ""], [0, 6143, true, true, ""]]], "fix": [2, [[0, 6143, true, true, ""], [0, 6143, true, true, ""]]]}
+{"w": 9, "n": 7681, "eom": true, "s": 6258, "snr": 27, "gap": -1, "base": [1, [[50863, 2641, true, false, ""]]], "fix": [1, [[0, 7681, true, true, ""]]]}
+{"w": 9, "n": 200, "eom": false, "s": 6252, "snr": 27, "gap": 0.2, "base": [2, [[0, 7680, false, true, ""], [0, 7680, false, true, ""]]], "fix": [2, [[0, 7680, false, true, ""], [0, 7680, false, true, ""]]]}
+{"w": 10, "n": 26, "eom": true, "s": 6261, "snr": null, "gap": -1, "base": [1, [[0, 26, true, true, ""]]], "fix": [1, [[0, 26, true, true, ""]]]}
+{"w": 9, "n": 200, "eom": true, "s": 6249, "snr": null, "gap": 0.6, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 8, "n": 6145, "eom": false, "s": 6243, "snr": null, "gap": 2, "base": [2, [[0, 12288, false, true, ""], [0, 12288, false, true, ""]]], "fix": [2, [[0, 12288, false, true, ""], [0, 12288, false, true, ""]]]}
+{"w": 9, "n": 7679, "eom": false, "s": 6255, "snr": null, "gap": 0.2, "base": [2, [[0, 7680, false, true, ""], [0, 7680, false, true, ""]]], "fix": [2, [[0, 7680, false, true, ""], [0, 7680, false, true, ""]]]}
+{"w": 10, "n": 26, "eom": false, "s": 6264, "snr": 31, "gap": -1, "base": [1, [[0, 9216, false, true, ""]]], "fix": [1, [[0, 9216, false, true, ""]]]}
+{"w": 10, "n": 26, "eom": true, "s": 6261, "snr": null, "gap": 0.2, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 8, "n": 6143, "eom": false, "s": 6240, "snr": 23, "gap": 2, "base": [2, [[0, 6144, false, true, ""], [0, 6144, false, true, ""]]], "fix": [2, [[0, 6144, false, true, ""], [0, 6144, false, true, ""]]]}
+{"w": 9, "n": 26, "eom": true, "s": 6246, "snr": 27, "gap": 0.6, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 9, "n": 200, "eom": true, "s": 6249, "snr": null, "gap": 2, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 10, "n": 200, "eom": false, "s": 6267, "snr": null, "gap": -1, "base": [1, [[0, 9216, false, true, ""]]], "fix": [1, [[0, 9216, false, true, ""]]]}
+{"w": 9, "n": 200, "eom": false, "s": 6252, "snr": 27, "gap": 0.6, "base": [2, [[0, 7680, false, true, ""], [0, 7680, false, true, ""]]], "fix": [2, [[0, 7680, false, true, ""], [0, 7680, false, true, ""]]]}
+{"w": 10, "n": 9215, "eom": true, "s": 6270, "snr": 31, "gap": -1, "base": [1, [[0, 9215, true, true, ""]]], "fix": [1, [[0, 9215, true, true, ""]]]}
+{"w": 9, "n": 7679, "eom": false, "s": 6255, "snr": null, "gap": 0.6, "base": [2, [[0, 7680, false, true, ""], [0, 7680, false, true, ""]]], "fix": [2, [[0, 7680, false, true, ""], [0, 7680, false, true, ""]]]}
+{"w": 10, "n": 26, "eom": true, "s": 6261, "snr": null, "gap": 0.6, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 10, "n": 26, "eom": false, "s": 6264, "snr": 31, "gap": 0.2, "base": [2, [[0, 9216, false, true, ""], [0, 9216, false, true, ""]]], "fix": [2, [[0, 9216, false, true, ""], [0, 9216, false, true, ""]]]}
+{"w": 9, "n": 7681, "eom": true, "s": 6258, "snr": 27, "gap": 0.2, "base": [2, [[50853, 2641, true, false, ""], [0, 7681, true, true, ""]]], "fix": [2, [[0, 7681, true, true, ""], [0, 7681, true, true, ""]]]}
+{"w": 10, "n": 200, "eom": false, "s": 6267, "snr": null, "gap": 0.2, "base": [2, [[0, 9216, false, true, ""], [0, 9216, false, true, ""]]], "fix": [2, [[0, 9216, false, true, ""], [0, 9216, false, true, ""]]]}
+{"w": 9, "n": 26, "eom": true, "s": 6246, "snr": 27, "gap": 2, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 9, "n": 7679, "eom": false, "s": 6255, "snr": null, "gap": 2, "base": [2, [[0, 7680, false, true, ""], [0, 7680, false, true, ""]]], "fix": [2, [[0, 7680, false, true, ""], [0, 7680, false, true, ""]]]}
+{"w": 10, "n": 9217, "eom": true, "s": 6273, "snr": null, "gap": -1, "base": [1, [[0, 9217, true, true, ""]]], "fix": [1, [[0, 9217, true, true, ""]]]}
+{"w": 9, "n": 200, "eom": false, "s": 6252, "snr": 27, "gap": 2, "base": [2, [[0, 7680, false, true, ""], [0, 7680, false, true, ""]]], "fix": [2, [[0, 7680, false, true, ""], [0, 7680, false, true, ""]]]}
+{"w": 10, "n": 26, "eom": true, "s": 6261, "snr": null, "gap": 2, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 10, "n": 9217, "eom": false, "s": 6276, "snr": 31, "gap": -1, "base": [1, [[0, 18432, false, true, ""]]], "fix": [1, [[0, 18432, false, true, ""]]]}
+{"w": 11, "n": 26, "eom": false, "s": 6279, "snr": null, "gap": -1, "base": [1, [[0, 15360, false, true, ""]]], "fix": [1, [[0, 15360, false, true, ""]]]}
+{"w": 10, "n": 9215, "eom": true, "s": 6270, "snr": 31, "gap": 0.2, "base": [2, [[0, 9215, true, true, ""], [0, 9215, true, true, ""]]], "fix": [2, [[0, 9215, true, true, ""], [0, 9215, true, true, ""]]]}
+{"w": 10, "n": 200, "eom": false, "s": 6267, "snr": null, "gap": 0.6, "base": [2, [[0, 9216, false, true, ""], [0, 9216, false, true, ""]]], "fix": [2, [[0, 9216, false, true, ""], [0, 9216, false, true, ""]]]}
+{"w": 11, "n": 200, "eom": true, "s": 6282, "snr": 35, "gap": -1, "base": [1, [[121305, 15360, false, false, ""]]], "fix": [1, [[0, 200, true, true, ""]]]}
+{"w": 10, "n": 26, "eom": false, "s": 6264, "snr": 31, "gap": 0.6, "base": [2, [[0, 9216, false, true, ""], [0, 9216, false, true, ""]]], "fix": [2, [[0, 9216, false, true, ""], [0, 9216, false, true, ""]]]}
+{"w": 10, "n": 9217, "eom": true, "s": 6273, "snr": null, "gap": 0.2, "base": [2, [[0, 9217, true, true, ""], [0, 9217, true, true, ""]]], "fix": [2, [[0, 9217, true, true, ""], [0, 9217, true, true, ""]]]}
+{"w": 11, "n": 26, "eom": false, "s": 6279, "snr": null, "gap": 0.2, "base": [2, [[0, 15360, false, true, ""], [0, 15360, false, true, ""]]], "fix": [2, [[0, 15360, false, true, ""], [0, 15360, false, true, ""]]]}
+{"w": 10, "n": 200, "eom": false, "s": 6267, "snr": null, "gap": 2, "base": [2, [[0, 9216, false, true, ""], [0, 9216, false, true, ""]]], "fix": [2, [[0, 9216, false, true, ""], [0, 9216, false, true, ""]]]}
+{"w": 9, "n": 7681, "eom": true, "s": 6258, "snr": 27, "gap": 0.6, "base": [2, [[50856, 2641, true, false, ""], [0, 7681, true, true, ""]]], "fix": [2, [[0, 7681, true, true, ""], [0, 7681, true, true, ""]]]}
+{"w": 11, "n": 15359, "eom": true, "s": 6285, "snr": null, "gap": -1, "base": [1, [[0, 15359, true, true, ""]]], "fix": [1, [[0, 15359, true, true, ""]]]}
+{"w": 10, "n": 9217, "eom": false, "s": 6276, "snr": 31, "gap": 0.2, "base": [2, [[0, 18432, false, true, ""], [0, 18432, false, true, ""]]], "fix": [2, [[0, 18432, false, true, ""], [0, 18432, false, true, ""]]]}
+{"w": 11, "n": 200, "eom": true, "s": 6282, "snr": 35, "gap": 0.2, "base": [2, [[121305, 15360, false, false, ""], [12, 200, true, false, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 10, "n": 9215, "eom": true, "s": 6270, "snr": 31, "gap": 0.6, "base": [2, [[0, 9215, true, true, ""], [0, 9215, true, true, ""]]], "fix": [2, [[0, 9215, true, true, ""], [0, 9215, true, true, ""]]]}
+{"w": 10, "n": 26, "eom": false, "s": 6264, "snr": 31, "gap": 2, "base": [2, [[0, 9216, false, true, ""], [0, 9216, false, true, ""]]], "fix": [2, [[0, 9216, false, true, ""], [0, 9216, false, true, ""]]]}
+{"w": 10, "n": 9217, "eom": true, "s": 6273, "snr": null, "gap": 0.6, "base": [2, [[0, 9217, true, true, ""], [0, 9217, true, true, ""]]], "fix": [2, [[0, 9217, true, true, ""], [0, 9217, true, true, ""]]]}
+{"w": 11, "n": 15359, "eom": false, "s": 6288, "snr": 35, "gap": -1, "base": [1, [[541, 15360, false, false, ""]]], "fix": [1, [[1165, 15360, false, false, ""]]]}
+{"w": 11, "n": 26, "eom": false, "s": 6279, "snr": null, "gap": 0.6, "base": [2, [[0, 15360, false, true, ""], [0, 15360, false, true, ""]]], "fix": [2, [[0, 15360, false, true, ""], [0, 15360, false, true, ""]]]}
+{"w": 11, "n": 15359, "eom": true, "s": 6285, "snr": null, "gap": 0.2, "base": [2, [[0, 15359, true, true, ""], [0, 15359, true, true, ""]]], "fix": [2, [[0, 15359, true, true, ""], [0, 15359, true, true, ""]]]}
+{"w": 10, "n": 9217, "eom": false, "s": 6276, "snr": 31, "gap": 0.6, "base": [2, [[0, 18432, false, true, ""], [0, 18432, false, true, ""]]], "fix": [2, [[0, 18432, false, true, ""], [0, 18432, false, true, ""]]]}
+{"w": 11, "n": 200, "eom": true, "s": 6282, "snr": 35, "gap": 0.6, "base": [2, [[121305, 15360, false, false, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 11, "n": 26, "eom": false, "s": 6279, "snr": null, "gap": 2, "base": [2, [[0, 15360, false, true, ""], [0, 15360, false, true, ""]]], "fix": [2, [[0, 15360, false, true, ""], [0, 15360, false, true, ""]]]}
+{"w": 10, "n": 9217, "eom": true, "s": 6273, "snr": null, "gap": 2, "base": [2, [[0, 9217, true, true, ""], [0, 9217, true, true, ""]]], "fix": [2, [[0, 9217, true, true, ""], [0, 9217, true, true, ""]]]}
+{"w": 10, "n": 9215, "eom": true, "s": 6270, "snr": 31, "gap": 2, "base": [2, [[0, 9215, true, true, ""], [0, 9215, true, true, ""]]], "fix": [2, [[0, 9215, true, true, ""], [0, 9215, true, true, ""]]]}
+{"w": 9, "n": 7681, "eom": true, "s": 6258, "snr": 27, "gap": 2, "base": [2, [[50853, 2641, true, false, ""], [0, 7681, true, true, ""]]], "fix": [2, [[0, 7681, true, true, ""], [0, 7681, true, true, ""]]]}
+{"w": 12, "n": 200, "eom": true, "s": 6297, "snr": null, "gap": -1, "base": [1, [[0, 200, true, true, ""]]], "fix": [1, [[0, 200, true, true, ""]]]}
+{"w": 11, "n": 15361, "eom": false, "s": 6291, "snr": null, "gap": -1, "base": [1, [[0, 30720, false, true, ""]]], "fix": [1, [[0, 30720, false, true, ""]]]}
+{"w": 11, "n": 15359, "eom": false, "s": 6288, "snr": 35, "gap": 0.2, "base": [2, [[505, 15360, false, false, ""], [804, 15360, false, false, ""]]], "fix": [2, [[1154, 15360, false, false, ""], [506, 15360, false, false, ""]]]}
+{"w": 12, "n": 26, "eom": true, "s": 6294, "snr": 35, "gap": -1, "base": [1, [[163749, 20480, false, false, ""]]], "fix": [1, [[163744, 20480, false, false, ""]]]}
+{"w": 12, "n": 200, "eom": false, "s": 6300, "snr": 35, "gap": -1, "base": [1, [[71287, 20480, false, false, ""]]], "fix": [1, [[72200, 20480, false, false, ""]]]}
+{"w": 11, "n": 15359, "eom": true, "s": 6285, "snr": null, "gap": 0.6, "base": [2, [[0, 15359, true, true, ""], [0, 15359, true, true, ""]]], "fix": [2, [[0, 15359, true, true, ""], [0, 15359, true, true, ""]]]}
+{"w": 10, "n": 9217, "eom": false, "s": 6276, "snr": 31, "gap": 2, "base": [2, [[0, 18432, false, true, ""], [0, 18432, false, true, ""]]], "fix": [2, [[0, 18432, false, true, ""], [0, 18432, false, true, ""]]]}
+{"w": 12, "n": 200, "eom": true, "s": 6297, "snr": null, "gap": 0.2, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 11, "n": 15361, "eom": false, "s": 6291, "snr": null, "gap": 0.2, "base": [2, [[0, 30720, false, true, ""], [0, 30720, false, true, ""]]], "fix": [2, [[0, 30720, false, true, ""], [0, 30720, false, true, ""]]]}
+{"w": 12, "n": 20479, "eom": false, "s": 6303, "snr": null, "gap": -1, "base": [1, [[0, 20480, false, true, ""]]], "fix": [1, [[0, 20480, false, true, ""]]]}
+{"w": 11, "n": 200, "eom": true, "s": 6282, "snr": 35, "gap": 2, "base": [2, [[121305, 15360, false, false, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 11, "n": 15359, "eom": false, "s": 6288, "snr": 35, "gap": 0.6, "base": [2, [[513, 15360, false, false, ""], [131, 15360, false, false, ""]]], "fix": [2, [[1257, 15360, false, false, ""], [408, 15360, false, false, ""]]]}
+{"w": 12, "n": 26, "eom": true, "s": 6294, "snr": 35, "gap": 0.2, "base": [2, [[163749, 20480, false, false, ""], [163680, 20480, false, false, ""]]], "fix": [2, [[163745, 20480, false, false, ""], [163729, 20480, false, false, ""]]]}
+{"w": 12, "n": 20481, "eom": true, "s": 6306, "snr": 35, "gap": -1, "base": [1, [[78172, 20481, true, false, ""]]], "fix": [1, [[54297, 20481, true, false, ""]]]}
+{"w": 12, "n": 200, "eom": false, "s": 6300, "snr": 35, "gap": 0.2, "base": [2, [[71455, 20480, false, false, ""], [54525, 20480, false, false, ""]]], "fix": [2, [[71777, 20480, false, false, ""], [56007, 20480, false, false, ""]]]}
+{"w": 11, "n": 15359, "eom": true, "s": 6285, "snr": null, "gap": 2, "base": [2, [[0, 15359, true, true, ""], [0, 15359, true, true, ""]]], "fix": [2, [[0, 15359, true, true, ""], [0, 15359, true, true, ""]]]}
+{"w": 13, "n": 26, "eom": true, "s": 6309, "snr": null, "gap": -1, "base": [1, [[0, 26, true, true, ""]]], "fix": [1, [[0, 26, true, true, ""]]]}
+{"w": 11, "n": 15361, "eom": false, "s": 6291, "snr": null, "gap": 0.6, "base": [2, [[0, 30720, false, true, ""], [0, 30720, false, true, ""]]], "fix": [2, [[0, 30720, false, true, ""], [0, 30720, false, true, ""]]]}
+{"w": 12, "n": 200, "eom": true, "s": 6297, "snr": null, "gap": 0.6, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 12, "n": 20479, "eom": false, "s": 6303, "snr": null, "gap": 0.2, "base": [2, [[0, 20480, false, true, ""], [0, 20480, false, true, ""]]], "fix": [2, [[0, 20480, false, true, ""], [0, 20480, false, true, ""]]]}
+{"w": 13, "n": 26, "eom": true, "s": 6309, "snr": null, "gap": 0.2, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 12, "n": 26, "eom": true, "s": 6294, "snr": 35, "gap": 0.6, "base": [2, [[163728, 20480, false, false, ""], [163695, 20480, false, false, ""]]], "fix": [2, [[163755, 20480, false, false, ""], [163719, 20480, false, false, ""]]]}
+{"w": 11, "n": 15359, "eom": false, "s": 6288, "snr": 35, "gap": 2, "base": [2, [[861, 15360, false, false, ""], [2309, 15360, false, false, ""]]], "fix": [2, [[538, 15360, false, false, ""], [0, 15360, false, true, ""]]]}
+{"w": 12, "n": 200, "eom": true, "s": 6297, "snr": null, "gap": 2, "base": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]], "fix": [2, [[0, 200, true, true, ""], [0, 200, true, true, ""]]]}
+{"w": 12, "n": 200, "eom": false, "s": 6300, "snr": 35, "gap": 0.6, "base": [2, [[71753, 20480, false, false, ""], [73296, 20480, false, false, ""]]], "fix": [2, [[71677, 20480, false, false, ""], [64115, 20480, false, false, ""]]]}
+{"w": 13, "n": 200, "eom": false, "s": 6315, "snr": null, "gap": -1, "base": [1, [[0, 2304, false, true, ""]]], "fix": [1, [[0, 2304, false, true, ""]]]}
+{"w": 12, "n": 20479, "eom": false, "s": 6303, "snr": null, "gap": 0.6, "base": [2, [[0, 20480, false, true, ""], [0, 20480, false, true, ""]]], "fix": [2, [[0, 20480, false, true, ""], [0, 20480, false, true, ""]]]}
+{"w": 13, "n": 26, "eom": false, "s": 6312, "snr": 11, "gap": -1, "base": [1, [[0, 2304, false, true, ""]]], "fix": [1, [[0, 2304, false, true, ""]]]}
+{"w": 12, "n": 20481, "eom": true, "s": 6306, "snr": 35, "gap": 0.2, "base": [2, [[77445, 20481, true, false, ""], [241400, 40960, false, false, ""]]], "fix": [2, [[54210, 20481, true, false, ""], [232742, 40960, false, false, ""]]]}
+{"w": 11, "n": 15361, "eom": false, "s": 6291, "snr": null, "gap": 2, "base": [2, [[0, 30720, false, true, ""], [0, 30720, false, true, ""]]], "fix": [2, [[0, 30720, false, true, ""], [0, 30720, false, true, ""]]]}
+{"w": 13, "n": 2303, "eom": true, "s": 6318, "snr": 11, "gap": -1, "base": [1, [[0, 2303, true, true, ""]]], "fix": [1, [[0, 2303, true, true, ""]]]}
+{"w": 13, "n": 26, "eom": true, "s": 6309, "snr": null, "gap": 0.6, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 13, "n": 200, "eom": false, "s": 6315, "snr": null, "gap": 0.2, "base": [2, [[0, 2304, false, true, ""], [0, 2304, false, true, ""]]], "fix": [2, [[0, 2304, false, true, ""], [0, 2304, false, true, ""]]]}
+{"w": 12, "n": 20479, "eom": false, "s": 6303, "snr": null, "gap": 2, "base": [2, [[0, 20480, false, true, ""], [0, 20480, false, true, ""]]], "fix": [2, [[0, 20480, false, true, ""], [0, 20480, false, true, ""]]]}
+{"w": 12, "n": 26, "eom": true, "s": 6294, "snr": 35, "gap": 2, "base": [2, [[163749, 20480, false, false, ""], [163733, 20480, false, false, ""]]], "fix": [2, [[163749, 20480, false, false, ""], [163732, 20480, false, false, ""]]]}
+{"w": 13, "n": 2305, "eom": true, "s": 6321, "snr": null, "gap": -1, "base": [1, [[0, 2305, true, true, ""]]], "fix": [1, [[0, 2305, true, true, ""]]]}
+{"w": 13, "n": 26, "eom": false, "s": 6312, "snr": 11, "gap": 0.2, "base": [2, [[0, 2304, false, true, ""], [0, 2304, false, true, ""]]], "fix": [2, [[0, 2304, false, true, ""], [0, 2304, false, true, ""]]]}
+{"w": 12, "n": 200, "eom": false, "s": 6300, "snr": 35, "gap": 2, "base": [2, [[71672, 20480, false, false, ""], [81601, 20480, false, false, ""]]], "fix": [2, [[71796, 20480, false, false, ""], [64770, 20480, false, false, ""]]]}
+{"w": 13, "n": 26, "eom": true, "s": 6309, "snr": null, "gap": 2, "base": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]], "fix": [2, [[0, 26, true, true, ""], [0, 26, true, true, ""]]]}
+{"w": 13, "n": 2305, "eom": false, "s": 6324, "snr": 11, "gap": -1, "base": [1, [[0, 4608, false, true, ""]]], "fix": [1, [[0, 4608, false, true, ""]]]}
+{"w": 13, "n": 200, "eom": false, "s": 6315, "snr": null, "gap": 0.6, "base": [2, [[0, 2304, false, true, ""], [0, 2304, false, true, ""]]], "fix": [2, [[0, 2304, false, true, ""], [0, 2304, false, true, ""]]]}
+{"w": 12, "n": 20481, "eom": true, "s": 6306, "snr": 35, "gap": 0.6, "base": [2, [[78236, 20481, true, false, ""], [229330, 40960, false, false, ""]]], "fix": [2, [[54369, 20481, true, false, ""], [229065, 40960, false, false, ""]]]}
+{"w": 13, "n": 2303, "eom": true, "s": 6318, "snr": 11, "gap": 0.2, "base": [2, [[0, 2303, true, true, ""], [0, 2303, true, true, ""]]], "fix": [2, [[0, 2303, true, true, ""], [0, 2303, true, true, ""]]]}
+{"w": 13, "n": 26, "eom": false, "s": 6312, "snr": 11, "gap": 0.6, "base": [2, [[0, 2304, false, true, ""], [0, 2304, false, true, ""]]], "fix": [2, [[0, 2304, false, true, ""], [0, 2304, false, true, ""]]]}
+{"w": 13, "n": 2305, "eom": false, "s": 6324, "snr": 11, "gap": 0.2, "base": [2, [[0, 4608, false, true, ""], [0, 4608, false, true, ""]]], "fix": [2, [[0, 4608, false, true, ""], [0, 4608, false, true, ""]]]}
+{"w": 13, "n": 200, "eom": false, "s": 6315, "snr": null, "gap": 2, "base": [2, [[0, 2304, false, true, ""], [0, 2304, false, true, ""]]], "fix": [2, [[0, 2304, false, true, ""], [0, 2304, false, true, ""]]]}
+{"w": 13, "n": 2305, "eom": true, "s": 6321, "snr": null, "gap": 0.2, "base": [2, [[0, 2305, true, true, ""], [0, 2305, true, true, ""]]], "fix": [2, [[0, 2305, true, true, ""], [0, 2305, true, true, ""]]]}
+{"w": 13, "n": 2303, "eom": true, "s": 6318, "snr": 11, "gap": 0.6, "base": [2, [[0, 2303, true, true, ""], [0, 2303, true, true, ""]]], "fix": [2, [[0, 2303, true, true, ""], [0, 2303, true, true, ""]]]}
+{"w": 12, "n": 20481, "eom": true, "s": 6306, "snr": 35, "gap": 2, "base": [2, [[77304, 20481, true, false, ""], [240493, 40960, false, false, ""]]], "fix": [2, [[54347, 20481, true, false, ""], [234074, 40960, false, false, ""]]]}
+{"w": 13, "n": 26, "eom": false, "s": 6312, "snr": 11, "gap": 2, "base": [2, [[0, 2304, false, true, ""], [0, 2304, false, true, ""]]], "fix": [2, [[0, 2304, false, true, ""], [0, 2304, false, true, ""]]]}
+{"w": 13, "n": 2305, "eom": false, "s": 6324, "snr": 11, "gap": 0.6, "base": [2, [[0, 4608, false, true, ""], [0, 4608, false, true, ""]]], "fix": [2, [[0, 4608, false, true, ""], [0, 4608, false, true, ""]]]}
+{"w": 13, "n": 2305, "eom": true, "s": 6321, "snr": null, "gap": 0.6, "base": [2, [[0, 2305, true, true, ""], [0, 2305, true, true, ""]]], "fix": [2, [[0, 2305, true, true, ""], [0, 2305, true, true, ""]]]}
+{"w": 13, "n": 2303, "eom": true, "s": 6318, "snr": 11, "gap": 2, "base": [2, [[0, 2303, true, true, ""], [0, 2303, true, true, ""]]], "fix": [2, [[0, 2303, true, true, ""], [0, 2303, true, true, ""]]]}
+{"w": 13, "n": 2305, "eom": true, "s": 6321, "snr": null, "gap": 2, "base": [2, [[0, 2305, true, true, ""], [0, 2305, true, true, ""]]], "fix": [2, [[0, 2305, true, true, ""], [0, 2305, true, true, ""]]]}
+{"w": 13, "n": 2305, "eom": false, "s": 6324, "snr": 11, "gap": 2, "base": [2, [[0, 4608, false, true, ""], [0, 4608, false, true, ""]]], "fix": [2, [[0, 4608, false, true, ""], [0, 4608, false, true, ""]]]}

@@ -277,6 +277,15 @@ class PathMap(unittest.TestCase):
         self.assertIn('unit:keying', picked)
         self.assertNotIn('t0', picked)
 
+    def test_station_inputs_select_the_resolver_tests(self):
+        for path in ('tools/station_files.py', 'tests/test_station_files.py', 'examples/deploy/stations/alpha.map'):
+            with self.subTest(path=path):
+                picked, unmapped = harness.select(self.m, [path])
+                self.assertEqual(unmapped, [])
+                self.assertIn('unit:harness', picked)
+                if not path.startswith('tests/'):
+                    self.assertIn('t0:deploy-station-tests', picked)
+
     def test_a_test_file_maps_to_its_target(self):
         picked, _ = harness.select(self.m, ['tests/test_s5066_arq.py'])
         self.assertEqual(picked, ['unit:5066'])
@@ -777,6 +786,7 @@ class Running(unittest.TestCase):
         self.m = harness.load()
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        station_fixture.isolate_station_files(self, self.tmp.name)
         self.summary = os.path.join(self.tmp.name, 't0-only.json')
         patches = [mock.patch.dict(os.environ, XDG_STATE_HOME=self.tmp.name),
                    mock.patch.object(harness, 'T0_ONLY_SUMMARY', self.summary),

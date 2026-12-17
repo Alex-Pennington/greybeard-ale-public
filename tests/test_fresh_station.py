@@ -26,7 +26,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from station_fixture import CONFIG, example_tree  # noqa: E402
+from station_fixture import CONFIG, example_tree, isolate_station_files  # noqa: E402
 EXAMPLE = example_tree()
 
 import deploy_station as ds  # noqa: E402
@@ -80,6 +80,7 @@ class GitPair(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="fresh-commit.", dir=os.environ.get("TMPDIR") or None)
         self.addCleanup(shutil.rmtree, self.tmp, True)
+        isolate_station_files(self, self.tmp)
         self.saga = os.path.join(self.tmp, "saga")
         os.makedirs(os.path.join(self.saga, "tools"))
         os.makedirs(os.path.join(self.saga, "deploy", "stations"))
@@ -1705,6 +1706,9 @@ class TxRamChecks(unittest.TestCase):
     """Outgoing audio in RAM (issue #98): on saga, --fresh refuses a mount unit for the RAM outbox that is not a capped,
     private tmpfs at /run/greybeard/tx, and a gale-key.conf whose outbox or keyed-dir is not in it."""
 
+    def setUp(self):
+        isolate_station_files(self)
+
     def test_the_stations_form_passes(self):
         self.assertEqual(fs.tx_mount_problems(GOOD_TX_MOUNT), [])
         self.assertEqual(fs.tx_mount_problems(GOOD_TX_MOUNT.replace(b"size=64M", b"size=262144k")), [])
@@ -2378,6 +2382,7 @@ class IdleCpuArgv(unittest.TestCase):
     WANT = "/home/op/.local/state/greybeard-health/idle-cpu.json"
 
     def setUp(self):
+        isolate_station_files(self)
         path = os.path.join(EXAMPLE, "deploy", "stations", "gangleri.map")
         self.m = ds.parse_map(ds.load_map(path, CONFIG), "/nonexistent-home", "gangleri.map")
         with open(os.path.join(fs.REPO, fs.HEALTH_UNIT), "rb") as fh:
@@ -2548,9 +2553,7 @@ class FakeSaga:
         config = mock.patch.object(ds, "station_config", return_value=CONFIG)
         config.start()
         tc.addCleanup(config.stop)
-        env = mock.patch.dict(os.environ, GALE_STATION_FILES=EXAMPLE)
-        env.start()
-        tc.addCleanup(env.stop)
+        isolate_station_files(tc)
         self.calls, self.tc = [], tc
         names = ("ssh_out", "read_bare", "validate", "t2_env", "mask_pairs", "payload", "checkout_head",
                  "deploy_commit", "core_commit", "subprocess", "saga_main_refusal", "refresh_saga_main")

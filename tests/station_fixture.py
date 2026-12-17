@@ -58,3 +58,11 @@ def example_tree():
     (root / "station_private").mkdir(exist_ok=True)
     (root / "station_private/config.json").write_text(json.dumps(CONFIG))
     return str(root)
+
+
+def isolate_station_files(case, root=None):
+    """Keep resolver calls and child processes inside the test's station tree."""
+    import os
+    from unittest import mock
+
+    case.enterContext(mock.patch.dict(os.environ, GALE_STATION_FILES=str(root or example_tree())))

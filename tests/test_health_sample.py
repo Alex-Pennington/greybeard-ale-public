@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "tools"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from station_fixture import CONFIG, example_tree  # noqa: E402
+from station_fixture import CONFIG, example_tree, isolate_station_files  # noqa: E402
 EXAMPLE = example_tree()
 
 import health_sample as hs  # noqa: E402
@@ -401,6 +401,9 @@ class Files(Case):
 
 class Shipped(unittest.TestCase):
     """deploy/units and both station maps: the sampler is installed the same way on each box."""
+
+    def setUp(self):
+        isolate_station_files(self)
 
     def test_units(self):
         with open(os.path.join(REPO, "deploy/units/greybeard-health.service")) as f:

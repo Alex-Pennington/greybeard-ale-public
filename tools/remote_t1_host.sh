@@ -22,8 +22,7 @@ loginctl enable-linger bench
 systemctl start "user@$(id -u bench).service"
 install -d -m 700 -o bench -g bench "/run/user/$(id -u bench)" ale/.t/tmp results/units walks
 # The UI audits also look for this checkout under HOME.
-# Local scratch name only. The coordinator already resolved and packed the archive.
-core=/scratch/worker/phoenix_nest_mars
+core=$(cd ale/tools/ui_audit && HOME=/scratch/worker python3 -B -c 'import coreref; print(coreref.DEFAULT_REPO)')
 cat >as-bench <<'SH'
 #!/bin/bash
 runtime=/run/user/$(id -u bench)

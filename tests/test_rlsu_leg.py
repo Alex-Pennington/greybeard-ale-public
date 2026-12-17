@@ -20,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from station_fixture import CONFIG, example_tree  # noqa: E402
+from station_fixture import CONFIG, example_tree, isolate_station_files  # noqa: E402
 EXAMPLE = example_tree()
 
 import rlsu_leg as rl  # noqa: E402
@@ -40,6 +40,9 @@ def setUpModule():
 
 
 class Values(unittest.TestCase):
+    def setUp(self):
+        isolate_station_files(self)
+
     def test_addresses_go_in_sorted_station_order_from_one(self):
         self.assertEqual(rl.address_map({"har": B, "gangleri": A}), {A: 1, B: 2})
 

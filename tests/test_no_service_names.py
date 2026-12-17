@@ -53,7 +53,6 @@ SHARE_FOLDER = "MARS-S4538-3G-ALE"         # a folder on the uror share (the 3G 
 PROGRAM_NAME = "MARS-ALE"                  # the program whose database dump a .qrg file is
 WORLD_DOC = "docs/amateur-world.md"        # a document's file name (the identity file's format)
 RETIRED_PLAN = "amateur-plan"              # the name of a retired host-file key, accepted and ignored
-RETIRED_SETTINGS = "GALE_AMATEUR_*"        # the name of the retired scan-launcher settings, refused
 ALLOWED = {
     # Generated spellings of the core's existing API command, not a service selector.
     "apps/gale-web/src/core/core-api.gen.ts": ("'mars_import',", "mars_import: { class: 'change' },"),
@@ -63,7 +62,6 @@ ALLOWED = {
     "scripts/build_image.sh": (REPO_NAME, CORE_NAME),
     "scripts/install_core.sh": (REPO_NAME, CORE_NAME),
     "scripts/install_gale_term.sh": (REPO_NAME, CORE_NAME),
-    "scripts/ale_scan_gangleri.sh": (RETIRED_SETTINGS,),   # the comment naming the retired settings
     "src/ale_scan.cpp": (WORLD_DOC,),                      # the comment citing the identity file's document
     "tools/gale_key.py": (RETIRED_PLAN, REPO_NAME),        # the retired-key list; the core's repository in a comment
     "tools/gale_rx.py": (REPO_NAME,),

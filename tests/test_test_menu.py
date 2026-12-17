@@ -25,6 +25,8 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+from station_fixture import isolate_station_files  # noqa: E402
 
 FAKE_DEPLOY = """#!/usr/bin/env bash
 # fake deploy_station.sh: record the call, exit with FRESH_RC_<station>
@@ -304,10 +306,12 @@ class Menu(unittest.TestCase):
     """A bare saga with main, the menu's checkout cloned from it (remote saga), and the fakes."""
 
     def setUp(self):
+        isolate_station_files(self)
         self.tmp = tempfile.mkdtemp(prefix="test-menu.", dir=os.environ.get("TMPDIR") or None)
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.env = dict(GIT_ENV, PATH=os.path.join(self.tmp, "bin") + os.pathsep + os.environ.get("PATH", ""),
-                        HOME=self.tmp, CALLS=os.path.join(self.tmp, "calls"))
+                        HOME=self.tmp, GALE_STATION_FILES=os.environ["GALE_STATION_FILES"],
+                        CALLS=os.path.join(self.tmp, "calls"))
         _write(os.path.join(self.tmp, "bin", "ssh"), FAKE_SSH, exe=True)
         open(self.env["CALLS"], "w").close()
         self.saga = os.path.join(self.tmp, "saga.git")
@@ -325,7 +329,7 @@ class Menu(unittest.TestCase):
             _write(os.path.join(self.src, "tools", tool), FAKE_WALK)
         _write(os.path.join(self.src, "tools", "eng_pair.py"), FAKE_PAIR)
         _write(os.path.join(self.src, "tools", "station_logs_compare.py"), FAKE_LOGS)
-        for real in ("station_read.py", "deploy_station.py", "test_service.py", "test_slot.py", "leg_stop.py", "ale_off.py"):   # the real read, over the fake ssh (no station)
+        for real in ("station_read.py", "deploy_station.py", "station_files.py", "test_service.py", "test_slot.py", "leg_stop.py", "ale_off.py"):   # the real read, over the fake ssh (no station)
             with open(os.path.join(ROOT, "tools", real)) as f:
                 source = f.read()
                 if real == "leg_stop.py":

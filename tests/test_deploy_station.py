@@ -32,7 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "tools"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from station_fixture import CONFIG, example_tree  # noqa: E402
+from station_fixture import CONFIG, example_tree, isolate_station_files  # noqa: E402
 EXAMPLE = example_tree()
 
 import deploy_station as ds  # noqa: E402
@@ -319,6 +319,9 @@ class Parse(unittest.TestCase):
 class ShippedMaps(unittest.TestCase):
     """deploy/stations/*.map: they parse, hold paths only, and cover what they run."""
 
+    def setUp(self):
+        isolate_station_files(self)
+
     def maps(self):
         names = sorted(f for f in os.listdir(STATIONS) if f.endswith(".map"))
         self.assertIn("gangleri.map", names)
@@ -327,6 +330,8 @@ class ShippedMaps(unittest.TestCase):
 
     def test_checkout_resolves_templates_at_target_commit_for_copy_and_verify(self):
         with tempfile.TemporaryDirectory() as repo:
+            # Resolve tracked inputs from the target commit, including its config.
+            isolate_station_files(self, repo)
             sh("git", "init", "-q", repo)
             for station in ("gangleri", "har"):
                 src = f"deploy/units/gale-rx-payload-tx-{station}.conf"
@@ -989,6 +994,7 @@ class FakeStation(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="deploy-station-")
         self.addCleanup(shutil.rmtree, self.tmp)
+        isolate_station_files(self, self.tmp)
         self.home = os.path.join(self.tmp, "home")
         self.sys = os.path.join(self.tmp, "sys")
         co = self.co = os.path.join(self.home, "co")
@@ -2337,6 +2343,9 @@ class PinAndRanges(unittest.TestCase):
 
 class ShippedRuntime(unittest.TestCase):
     """Gangleri's map pins the round trip's node; Har runs no Playwright, so it has none."""
+
+    def setUp(self):
+        isolate_station_files(self)
 
     def test_gangleri_supplies_node_and_har_does_not(self):
         g = ds.parse_map(ds.load_map(os.path.join(STATIONS, "gangleri.map"), CONFIG), "/home/stationa", "gangleri.map")

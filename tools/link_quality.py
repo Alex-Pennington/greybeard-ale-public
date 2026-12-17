@@ -215,6 +215,8 @@ for ln in tail(paths[0], 3 << 20) if paths else ():
         bursts.append({"burst": e.get("burst"), "rate": e.get("rate"), "bytes": e.get("bytes"), "mode": e.get("mode"),
                        "eom": e.get("eom"), "sha256": e.get("sha256"),
                        "waveform": e.get("waveform"), "ok": e.get("ok"), "verdict": e.get("modem_verdict"), "wall": w})
+        if mode == "arq-data":
+            bursts[-1].update(sample=e.get("carrier_sample_utc"), snr_db=e.get("snr_db"))
         pending[e.get("burst")] = bursts[-1]
     elif e.get("event") == "feed":
         b = pending.pop(e.get("burst"), None)
@@ -231,6 +233,28 @@ for b in bursts:
     b["check"] = next((why for cw, why in checks.get(b["burst"], []) if b["wall"] <= cw <= b["wall"] + 60), None)
 gate = {}
 need = {b["burst"] for b in bursts if not b["bytes"]}
+if mode == "arq-data":
+    # The live decoder may leave SNR to the receiver's measurement of the same carrier.
+    # Diagnostics only: a missing store or measurement cannot change the verdict.
+    rejected = [b for b in bursts if b["verdict"] == "quality-rejected"]
+    need.update(b["burst"] for b in rejected)
+    if rejected:
+        import sqlite3
+        from contextlib import closing
+        sys.path.insert(0, os.path.join(home, "tools"))
+        try:
+            import burst_meta, gale_rx
+            conf = gale_rx.load_conf(gale_rx.private_dir())
+            with closing(burst_meta.database(gale_rx, conf, read=True)) as db:
+                for b in rejected:
+                    if b["snr_db"] is None and type(b["sample"]) in (float, int):
+                        rows = db.execute("SELECT snr_db FROM bursts WHERE utc=? AND source='live' "
+                                          "AND direction='rx' AND decoded=0 AND mode=?",
+                                          (burst_meta.utc(b["sample"]), b["mode"])).fetchall()
+                        if len(rows) == 1:
+                            b["snr_db"] = rows[0][0]
+        except (ImportError, OSError, ValueError, sqlite3.Error):
+            pass
 if need:
     try:
         for ln in tail(os.path.join(d, "modem.log"), 1 << 20):
@@ -330,7 +354,8 @@ class Probe:
         return run_on(station, "arq", t0, t1, run=self.run)
 
     def window(self, station, t0, t1, kind="110a"):
-        return run_on(station, "110d" if kind == "110d" else "window", f"{t0:.3f}", f"{t1:.3f}", run=self.run)
+        mode = kind if kind in ("110d", "arq-data") else "window"
+        return run_on(station, mode, f"{t0:.3f}", f"{t1:.3f}", run=self.run)
 
 
 def _keyed(before, after, payload=None):
@@ -360,7 +385,7 @@ def sender_proof(mark, payload):
     return dict(key_used=mark.get("key_used"), orders=mark.get("orders"), payloads=payloads)
 
 
-def _heard(win, expected):
+def _heard(win, expected, arq_data=False):
     """(delivered, words): how many bursts the receiver's decoder delivered in the window, and what it logged for the
     rest. Words are None when the decoder could not be read."""
     if not isinstance(win, dict) or win.get("bursts") is None:
@@ -374,13 +399,19 @@ def _heard(win, expected):
     gate = win.get("gate") or {}
     if bad:
         parts = []
-        for b in bad[:3]:
+        for b in (bad if arq_data else bad[:3]):
             waveform = b.get("waveform") or "110A"
             if waveform == "110B-AppC":
                 waveform = "App C"
             label = f"its {waveform} decoder logged burst {b.get('burst')}"
             if b.get("rate") is not None:
                 label += f" ({b['rate']} bps)"
+            if arq_data and b.get("snr_db") is not None:
+                label += f" (SNR {b['snr_db']} dB)"
+            if arq_data and b.get("verdict") == "quality-rejected":
+                why = gate.get(str(b.get("burst")))
+                parts.append(f"{label} quality-rejected" + (f": {why}" if why else ""))
+                continue
             if b.get("ok") is False and b.get("bytes") in (None, 0):
                 parts.append(f"{label} ok=False, no bytes")
                 continue
@@ -541,7 +572,7 @@ class Watch:
                 # Read only once the trailing clock slack is covered too.
                 _sleep_within_slack(t1 + SLACK_AFTER_S - time.time())
             window = (self.receiver, self.t0 - SLACK_BEFORE_S, t1 + SLACK_AFTER_S)
-            win = self.probe.window(*window, kind="110d") if kind == "110d" else self.probe.window(*window)
+            win = self.probe.window(*window, kind=kind) if kind in ("110d", "arq-data") else self.probe.window(*window)
             if kind == "110d":
                 if not isinstance(win, dict):
                     return unproved(f"missing decoder evidence from {self.receiver}")
@@ -609,7 +640,7 @@ class Watch:
                     if mismatch:
                         return line(pair, what, f"{self.sender} keyed ({keyed}); {self.receiver}: {mismatch}")
                 win = dict(win, bursts=bursts)
-            delivered, heard = _heard(win, expected)
+            delivered, heard = _heard(win, expected, arq_data=kind == "arq-data")
             if delivered is None:
                 return unproved(f"missing decoder evidence from {self.receiver}")
             if heard is None:

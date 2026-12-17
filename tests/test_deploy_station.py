@@ -61,6 +61,22 @@ def write(path, text, mode=0o644):
 # ---- the map's parse ------------------------------------------------------------------------
 
 class Parse(unittest.TestCase):
+    def test_fresh_preserves_unchanged_scanner_start_order(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as root:
+            live = {"co": SimpleNamespace(path=root + "/live")}
+            stage = {"co": SimpleNamespace(path=root + "/stage")}
+            rel = "build/ale-scan"
+            m = {"entries": [dict(kind="build", repo="co", src=rel)]}
+            path = live["co"].path + "/" + rel
+            write(path, "old", 0o755)
+            os.utime(path, (1, 1))
+            for content in ("old", "new"):
+                write(stage["co"].path + "/" + rel, content, 0o755)
+                ds.publish_builds(m, live, stage)
+                self.assertEqual(read(path), content)
+                self.assertEqual(os.stat(path).st_mtime == 1, content == "old")
+
     HOME = "/home/station"
 
     def parse(self, body):
@@ -594,11 +610,12 @@ class ShippedMaps(unittest.TestCase):
         rt = subprocess.run(["git", "-C", REPO, "ls-files", "apps/gale-web/e2e-roundtrip"], capture_output=True,
                             text=True, check=True).stdout.split()
         self.assertTrue(rt)
-        # agent_walk.py imports ale_leg.py, standing_leg.py, rlsu_leg.py, emcon_leg.py, power_primitive.py and frontend_leg.py inside its functions, and
+        # agent_walk.py imports ale_leg.py, standing_leg.py, rlsu_leg.py (and its ale_off.py), emcon_leg.py, power_primitive.py and frontend_leg.py inside its functions, and
         # ale_leg.py imports fresh_station.py (#107)
         both = ["tools/agent_walk.py", "tools/harness_preflight.py", "tools/station_read.py", "tools/t1_inputs.py",
                 "tools/ale_leg.py", "tools/fresh_station.py", "tools/standing_leg.py",
-                "tools/rlsu_leg.py", "tools/emcon_leg.py", "tools/power_primitive.py", "tools/frontend_leg.py",
+                "tools/rlsu_leg.py", "tools/ale_off.py", "tools/emcon_leg.py", "tools/power_primitive.py",
+                "tools/frontend_leg.py", "tools/load_guard.py",
                 "tools/link_quality.py", "tools/mode_table.py", "tools/test_slot.py", "scripts/deploy_station.sh", "tools/deploy_station.py"]
         sheets = subprocess.run(["git", "-C", REPO, "ls-files", "apps/gale-web/sheets", "apps/gale-web/lang"],
                                 capture_output=True, text=True, check=True).stdout.split()
@@ -660,8 +677,7 @@ class ShippedMaps(unittest.TestCase):
                 # Har's radio is the 857Draws unit: its orders ride one held-open ssh connection
                 # (docs/station-controller.md, "A radio head")
                 # Har's radio head writes its bursts for draws-send in the RAM outbox (issue #98)
-                # and, on the dev station, keeps no hourly or per-key cap (Alex, 2026-12-07)
-                more = [(conf, "draws-ssh-hold", "yes"), (conf, "key-per-hour", "off"), (conf, "max-key-s", "off"),
+                more = [(conf, "draws-ssh-hold", "yes"),
                         (conf, "unit-spool", "/run/greybeard/tx/unit-tx")] if n == "har.map" else []
                 lag = [(conf, "defer-lag-s", "30"), (conf, "scanner-lag-file", "%t/ale-scan.lag.json"),
                        (conf, "recorded-decode-worker", "no"),

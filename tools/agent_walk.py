@@ -1907,12 +1907,38 @@ def t0_plan(web=GALE_WEB, only=None):
     return first + checks
 
 
-def t0_checks(plan, rundir):
+class T0Settings:
+    """One set of launch settings and one wait timer for the whole T0 run."""
+    def __init__(self, out=print):
+        self.workers = 4
+        self.guard = None
+        if 'GALE_UNIT_WORKERS' in os.environ or 'GALE_LOAD_LIMIT' in os.environ:
+            import load_guard
+            try:
+                self.workers = load_guard.unit_workers(os.environ.get('GALE_UNIT_WORKERS', self.workers))
+                report = (lambda line: print(line, flush=True)) if out is print else out
+                self.guard = load_guard.LoadGuard(os.environ, report)
+            except load_guard.UsageError as exc:
+                raise WalkError(str(exc)) from exc
+
+    def wait(self, cancel=None):
+        while self.guard and not (cancel and cancel.is_set()) and not self.guard.ready():
+            time.sleep(1)
+
+
+def t0_checks(plan, rundir, settings=None):
     """Run independent checks concurrently, yielding results in plan order."""
+    settings = settings or T0Settings()
     cancel = threading.Event()
 
     def check_batch(batch):
-        return [_check(*spec, rundir, cancel=cancel) for spec in batch if not cancel.is_set()]
+        results = []
+        for spec in batch:
+            settings.wait(cancel)
+            if cancel.is_set():
+                break
+            results.append(_check(*spec, rundir, cancel=cancel))
+        return results
 
     # The vite build and vitest share dist/. Give them one worker in that order.
     batches = []
@@ -1923,7 +1949,7 @@ def t0_checks(plan, rundir):
         else:
             batches.append([spec])
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=settings.workers) as pool:
         try:
             for batch in pool.map(check_batch, batches):
                 yield from batch
@@ -1961,14 +1987,17 @@ def run_t0(summary_dir=None, out=print, only=None):
                                         'reason': (st['evidence'][0] if len(st['evidence']) > 1 else 'failed'),
                                         'last_event': st['evidence'][-1]}
 
+    settings = T0Settings(out)
     plan = t0_plan(only=only)
     if plan and plan[0][0] == T0_NPM_CI[0]:
         label, argv, cwd = plan.pop(0)
+        settings.wait()
         record(_check(label, argv, cwd, rundir))
     if not summary['first_failure']:
-        for step in t0_checks(plan, rundir):
+        for step in t0_checks(plan, rundir, settings):
             record(step)
         if only is None or T0_E2E_ID in only:
+            settings.wait()
             record(run_t0_e2e(rundir, out))
     steps.append({'line': None, 'kind': 'check', 'label': 'lint: gale-web has no lint config (no eslint), so none runs',
                   'result': 'skip', 'seconds': 0, 'evidence': []})
@@ -4840,7 +4869,7 @@ def follow_on_direction(case, x, y, calling, traffic, head, prepare, watch=None,
         case.record(label, correct and (miss or (delivered and air[y.k][0] > 0)), t0,
                     evidence + [f"{k.upper()}: {on} burst(s) on {traffic}, {other} on another channel, {lost} unverified"
                                 for k, (on, other, lost) in sorted(air.items())])
-        mode_table.phase('600S', x.k, case.steps[-1:], miss=miss)
+        mode_table.phase('600S', x.k, case.steps[-1:], miss=miss, channels=(calling, traffic))
         # 5. the release: both at rest on the channel each rested on
         t0 = time.time()
         said = case.release(x, claim)
@@ -4860,7 +4889,7 @@ def follow_on_direction(case, x, y, calling, traffic, head, prepare, watch=None,
                 pass
         case.end()
         if start is not None:
-            mode_table.phase('ale_follow_on', x.k, case.steps[start:], miss=miss)
+            mode_table.phase('ale_follow_on', x.k, case.steps[start:], miss=miss, channels=(calling, traffic))
 
 
 def t1_case(options):
@@ -4882,7 +4911,7 @@ def t1_case(options):
 def run_t1(core_bin=None, services_from=None, use_running=False, build=True, summary_dir=None, out=print,
            modem_bin=None, payload_modes=False, standing_routing=False, emcon=False, idle_cpu=False, aqc=False, lqa=False,
            frontend=False, power=False, wwv_clock=False, groundzero=False, tuner=False, appa_tx=False, wid0_poor=False,
-           pair=False, stand=False, station_tables=False, skip_station_tables=False):
+           pair=False, stand=False, station_tables=False, skip_station_tables=False, guard_core=False):
     """T1: the round trip on a real core --loopback-pair (screens read, sends by the line API), then on
     the controller stand (screens send and receipt), then the reply-windows stand (the live ALE and 5066
     reply windows, both ways), then the payload-mode case on its own self-receive stand. First every input is given, kept or made (tools/t1_inputs.py). With
@@ -4927,7 +4956,8 @@ def run_t1(core_bin=None, services_from=None, use_running=False, build=True, sum
     import t1_inputs
     try:
         got = t1_inputs.resolve(core_bin, services_from, modem_bin, use_running, logdir=rundir, out=out,
-                                modem_only=appa_tx or wid0_poor, core_only=station_tables)
+                                modem_only=appa_tx or wid0_poor, core_only=station_tables,
+                                ops=t1_inputs.Ops(out, guard_core=True) if guard_core else None)
     except t1_inputs.InputsMissing as e:
         raise WalkError(f'{e}\n  logs: {rundir}') from None
     core_bin, services_from, modem_bin = got['core_bin'], got['services_from'], got['modem_bin']
@@ -5851,7 +5881,7 @@ def book_lqa(words):
             'tx': {'ber': code(m['tx_ber']), 'sinad': code(m['tx_sinad'])}}
 
 
-def ale_call_walk(io, drv, to, cap_s=None, channel=None, rows=None, asked=None, polled=False, cells=None):
+def ale_call_walk(io, drv, to, cap_s=None, channel=None, rows=None, asked=None, polled=False, cells=None, book_address=None):
     """The ALE call to the address `to`, placed from this kiosk (drv): SETTINGS > BOOK (b), the row that holds
     `to` (Home, ArrowDown), l, the pick of channel (BOOK picks the channel: Home, then ArrowDown to the row of
     `channel`, or the first row, the radio's channel as now, when none is given; Enter), the question
@@ -5863,7 +5893,8 @@ def ale_call_walk(io, drv, to, cap_s=None, channel=None, rows=None, asked=None, 
     'poll:<label>' (an LQA poll; Book.tsx pickRows). rows, a list: the pick's rows are put in it, (data-id, words);
     cells, a list: the pick's tagged cells, as screen_tags gives them (each with its row's data-id, rid, and its
     entry, id); asked, a list: the question's lines (confirm-line elements). polled: the call is an LQA poll, which
-    BOOK reads polled (ale.call-polled) and ale_calls reads polled."""
+    BOOK reads polled (ale.call-polled) and ale_calls reads polled. With book_address, pick that station
+    and enter the collective destination through the channel pick's address editor."""
     cap_s = cap_s or ALE_CALL_S
     question = ('book-ale-call.ask', {'to': to})
 
@@ -5872,11 +5903,17 @@ def ale_call_walk(io, drv, to, cap_s=None, channel=None, rows=None, asked=None, 
         if none is not None:
             raise NotApplicable(mask(none))
         before = {x.slots.get('at') for x in _call_lines(text, to)}
-        _select_row(drv, press, lambda x: f' {to} ' in f' {x} ', f'holding {to}')
+        entry = book_address or to
+        _select_row(drv, press, lambda x: f' {entry} ' in f' {x} ', f'holding {entry}')
         press('l')
         text = _wait_screen(drv, lambda t: tagged(t, 'book-ale-pick-title') or question_shows(t, question)
                             or ale_placed(t, to), ALE_STEP_S, 'the pick of channel')
         if tagged(text, 'book-ale-pick-title'):   # the pick's panel (Book.tsx book-ale-pick) is open
+            if book_address:
+                press('t')
+                press('text:' + to)
+                press('Enter')
+                text = _wait_screen(drv, lambda t: to in t, ALE_STEP_S, 'the collective destination')
             if rows is not None:
                 rows.extend((e['rid'], e['text']) for e in screen_tags(text)
                             if e['row'].startswith('book-ale-pick-list-row-') and e['text'].strip())
@@ -6098,9 +6135,15 @@ def book_line(el):
     return None
 
 
-def book_links(lines, to=None, role=None):
+def link_peer(io, peer, label, service):
+    """Live rows use the peer map's book label. Calls and answers keep the wire address."""
+    addresses = getattr(io, 'peer_addresses', {}).get(service, ())
+    return label == peer or (peer in addresses and label in addresses)
+
+
+def book_links(lines, to=None, role=None, io=None):
     """BOOK's link lines among lines (ale_book_read), to `to` and in `role` ('called' or 'placed') when given."""
-    return [x for x in lines if getattr(x, 'what', None) == 'link' and (to is None or x.slots.get('to') == to)
+    return [x for x in lines if getattr(x, 'what', None) == 'link' and (to is None or link_peer(io, to, x.slots.get('to'), x.slots.get('service')))
             and (role is None or x.slots.get('role') == role)]
 
 
@@ -6110,16 +6153,20 @@ def book_answers(lines, frm=None, results=None):
             and (results is None or x.slots.get('result') in results)]
 
 
-def ale_book_read(io, drv):
+def ale_book_read(io, drv, caller=None):
     """BOOK's ALE panel on this kiosk, read only: (its lines, the keys pressed). The lines are each call, link and
     answer line the panel shows (book-ale-call, book-ale-link, book-ale-answer), as Shown (book_line)."""
     def steps(press):
         text, none = _to_book(drv, press)
         if none is not None:
             raise NotApplicable(mask(none))
-        time.sleep(BOOK_READ_S)  # BOOK reads ale_calls every 2 s: one fresh read
-        text = drv.do({'op': 'text', 'wait': 1})['text']
-        lines = [book_line(e) for e in tagged(text, ('book-ale-call', 'book-ale-link', 'book-ale-answer'))]
+        tags = ('book-ale-call', 'book-ale-link', 'book-ale-answer')
+        lines = [book_line(e) for e in tagged(text, tags)]
+        # A newly opened BOOK may already have the expected live link.
+        if not caller or not book_links(lines, to=caller, role='called', io=io):
+            time.sleep(BOOK_READ_S)  # one fresh poll
+            text = drv.do({'op': 'text', 'wait': 1})['text']
+            lines = [book_line(e) for e in tagged(text, tags)]
         return [x for x in lines if x is not None]
     return _walk(drv, steps)
 
@@ -6157,7 +6204,7 @@ def ale_end_walk(io, drv, to):
         said = ale_end_said(text, to)
         if said[0] != 'ended':
             raise DriverError(mask(f'BOOK: {said[1]}'))
-        _wait_screen(drv, lambda t: not book_links([book_line(e) for e in tagged(t, 'book-ale-link')], to=to),
+        _wait_screen(drv, lambda t: not book_links([book_line(e) for e in tagged(t, 'book-ale-link')], to=to, io=io),
                      ALE_CALL_S, mask(f'the link to {to} to end'))
         return said[1]
     return _walk(drv, steps)
@@ -6232,6 +6279,11 @@ def main_link_walk(io, drv, state, peer, role, cap_s=MAIN_LINK_S):
     def find(text):
         links = [(main_link(e), e['text']) for e in tagged(text, MAIN_LINK_TIDS)]
         links = [(g, x) for g, x in links if g]
+        # The Call panel can list a live row alongside an older last call.
+        # Prefer its role and channel, and never use that history as a current end.
+        for got, x in links:
+            if got['state'] == 'up' and link_peer(io, peer, got['peer'], got['service']):
+                return (got, x) if state == 'up' and got['role'] == role else None
         if any(g['state'] == 'last' for g, _ in links):
             # MAIN B: the strip answers "linked" (from ale_calls); the last-call line gives the call's end, once the strip
             # no longer lists the peer.
@@ -6245,6 +6297,14 @@ def main_link_walk(io, drv, state, peer, role, cap_s=MAIN_LINK_S):
         return None
 
     def steps(press):
+        # _walk has just brought the kiosk home. Read a live alert now
+        # when visible, without waiting twice for the screen to settle.
+        if state == 'up':
+            text = drv.do({'op': 'peek'})['text']
+            if on_screen('MAIN', 'Operate')(text):
+                live = find(text)
+                if live:
+                    return live
         _wait_screen(drv, on_screen('MAIN', 'Operate'), 20, 'the kiosk on MAIN, Operate')
         try:
             text = _wait_screen(drv, lambda t: find(t) is not None, cap_s, mask(f'MAIN: ALE link {state}: {peer} ({role})'))
@@ -6264,7 +6324,7 @@ def main_link_confirmed(io, shown):
     it now."""
     r = ale_calls_read(io)
     role = 'caller' if shown['role'] == 'this station called' else 'called'
-    linked = [x for x in r.get('linked') or [] if x.get('to') == shown['peer'] and x.get('role') == role]
+    linked = [x for x in r.get('linked') or [] if link_peer(io, shown['peer'], x.get('to'), x.get('service')) and x.get('role') == role]
     if shown['state'] == 'up':
         # MAIN B's strip names the peer only: the link is then confirmed by the peer and the role, not a channel.
         if shown['channel'] is None:
@@ -7282,7 +7342,8 @@ def main_tier(tier, rest):
                       payload_modes=payload_modes, standing_routing=standing_routing, emcon=emcon, frontend=frontend,
                       idle_cpu=idle_cpu, aqc=aqc, lqa=lqa, power=power, wwv_clock=wwv_clock, groundzero=groundzero,
                       tuner=tuner, appa_tx=appa_tx, wid0_poor=wid0_poor, pair=pair, stand=stand,
-                      station_tables=station_tables, skip_station_tables=skip_station_tables)
+                      station_tables=station_tables, skip_station_tables=skip_station_tables,
+                      guard_core=slot_kind == 'choice6')
 
 
 def main(argv):

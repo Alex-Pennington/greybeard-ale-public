@@ -762,7 +762,7 @@
     {
      "code": "onChange={(e) => setFilter(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />",
      "key": "Enter",
-     "loc": "apps/gale-web/src/screens/parity/Settings.tsx:330",
+     "loc": "apps/gale-web/src/screens/parity/Settings.tsx:328",
      "screens": [
       "SETTINGS"
      ]
@@ -786,9 +786,17 @@
     {
      "code": "onChange={(e) => setWhen({ when: 'NET', net: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && (e.prev",
      "key": "Enter",
-     "loc": "apps/gale-web/src/screens/resends/Resends.tsx:186",
+     "loc": "apps/gale-web/src/screens/resends/Resends.tsx:185",
      "screens": [
       "RESENDS"
+     ]
+    },
+    {
+     "code": "if (e.key === 'Enter') {",
+     "key": "Enter",
+     "loc": "apps/gale-web/src/screens/settings/Book.tsx:380",
+     "screens": [
+      "BOOK"
      ]
     },
     {
@@ -818,7 +826,7 @@
    ],
    "findings": [
     {
-     "detail": "The rail draws each start-screen letter beside its screen on every screen, but a letter opens a screen only on MAIN (keys.ts frameKey, MAIN only). On 34 screens, 117 rail letter and layer pairings are also a different action there; 61 of them change state at once (examples: BBS-GUARD: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'Waiting to send (OUTBOX)' = o, here 'Routing OFF | Routing ON'; BBS-SETUP: rail 'Find a message (SEARCH)' = s, here 'Save').",
+     "detail": "The rail draws each start-screen letter beside its screen on every screen, but a letter opens a screen only on MAIN (keys.ts frameKey, MAIN only). On 34 screens, 118 rail letter and layer pairings are also a different action there; 61 of them change state at once (examples: BBS-GUARD: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'Waiting to send (OUTBOX)' = o, here 'Routing OFF | Routing ON'; BBS-SETUP: rail 'Find a message (SEARCH)' = s, here 'Save').",
      "id": "K1",
      "loc": [
       "apps/gale-web/src/screens/Station.tsx:139",
@@ -920,7 +928,7 @@
      "title": "Keys that work but are not drawn on the action bar"
     },
     {
-     "detail": "MSG-COMPOSE y 'Leave, drop it'; MSG-COMPOSE n 'Stay'; MSG-COMPOSE Ctrl+V 'Paste copied'; DEV-CONFIRM X 'Mark all done'; BBS-ROUTES - 'Up'; DUTY o 'On duty'; FORMS R 'Put back'; FORMS j 'Keymasters'; guide R 'Put back as built'; KEYS x 'Refuse'; MSG-INBOX k 'Got it (QSL)'; MSG-INBOX x 'Done (PROCESSED)'; MSG-INBOX P 'Show done'; MONTHLY g 'Read report'; MSG-OUTBOX x 'Cancel'; MSG-PENDING x 'Done'; MSG-VIEW k 'Got it (QSL)'; MSG-VIEW x 'Done'; NET i 'Check in'; NET x 'Close net'; DETAILS k 'Calls'; DETAILS w 'Stations'; SETTINGS n 'Schedule'; CALLS x 'All stations'; RADIO a 'Pick a level'; RADIO ] 'Level up'; RADIO [ 'Level down'; BOOK r 'End link'; BOOK t 'Add heard'",
+     "detail": "MSG-COMPOSE y 'Leave, drop it'; MSG-COMPOSE n 'Stay'; MSG-COMPOSE Ctrl+V 'Paste copied'; DEV-CONFIRM X 'Mark all done'; BBS-ROUTES - 'Up'; DUTY o 'On duty'; FORMS R 'Put back'; FORMS j 'Keymasters'; guide R 'Put back as built'; KEYS x 'Refuse'; MSG-INBOX k 'Got it (QSL)'; MSG-INBOX x 'Done (PROCESSED)'; MSG-INBOX P 'Show done'; MONTHLY g 'Read report'; MSG-OUTBOX x 'Cancel'; MSG-PENDING x 'Done'; MSG-VIEW k 'Got it (QSL)'; MSG-VIEW x 'Done'; NET i 'Check in'; NET x 'Close net'; DETAILS k 'Calls'; DETAILS w 'Stations'; SETTINGS n 'Schedule'; CALLS x 'All stations'; RADIO a 'Pick a level'; RADIO ] 'Level up'; RADIO [ 'Level down'; BOOK t 'Address'; BOOK r 'End link'; BOOK t 'Add heard'",
      "id": "K7",
      "loc": [
       "apps/gale-web/src/screens/Compose.tsx:681",
@@ -1590,6 +1598,9 @@
      "add heard": [
       "BOOK"
      ],
+     "address": [
+      "BOOK"
+     ],
      "leave practice traffic | enter practice traffic": [
       "TRAINING"
      ],
@@ -1957,7 +1968,7 @@
      "changes": true,
      "key": "a",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/settings/Book.tsx:322",
+     "loc": "apps/gale-web/src/screens/settings/Book.tsx:337",
      "rail_label": "What happened (ACTIVITY)",
      "screen": "BOOK"
     },
@@ -1967,7 +1978,7 @@
      "changes": false,
      "key": "e",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/settings/Book.tsx:325",
+     "loc": "apps/gale-web/src/screens/settings/Book.tsx:340",
      "rail_label": "Parts asked for again (RESENDS)",
      "screen": "BOOK"
     },
@@ -1977,7 +1988,7 @@
      "changes": false,
      "key": "g",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/settings/Book.tsx:330",
+     "loc": "apps/gale-web/src/screens/settings/Book.tsx:345",
      "rail_label": "Calls we deliver for (GUARD LIST)",
      "screen": "BOOK"
     },
@@ -1987,7 +1998,7 @@
      "changes": true,
      "key": "l",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/settings/Book.tsx:327",
+     "loc": "apps/gale-web/src/screens/settings/Book.tsx:342",
      "rail_label": "Antenna tuner (TUNER)",
      "screen": "BOOK"
     },
@@ -1997,7 +2008,7 @@
      "changes": true,
      "key": "r",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/settings/Book.tsx:328",
+     "loc": "apps/gale-web/src/screens/settings/Book.tsx:343",
      "rail_label": "Reports (REPORTS)",
      "screen": "BOOK"
     },
@@ -2007,7 +2018,17 @@
      "changes": true,
      "key": "t",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/settings/Book.tsx:329",
+     "loc": "apps/gale-web/src/screens/settings/Book.tsx:344",
+     "rail_label": "Practice traffic (TRAINING)",
+     "screen": "BOOK"
+    },
+    {
+     "action": "Address",
+     "bar": true,
+     "changes": false,
+     "key": "t",
+     "layer": "station",
+     "loc": "apps/gale-web/src/screens/settings/Book.tsx:326",
      "rail_label": "Practice traffic (TRAINING)",
      "screen": "BOOK"
     },
@@ -2787,7 +2808,7 @@
      "changes": true,
      "key": "a",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/parity/Settings.tsx:295",
+     "loc": "apps/gale-web/src/screens/parity/Settings.tsx:293",
      "rail_label": "What happened (ACTIVITY)",
      "screen": "SETTINGS"
     },
@@ -2797,7 +2818,7 @@
      "changes": false,
      "key": "b",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/parity/Settings.tsx:303",
+     "loc": "apps/gale-web/src/screens/parity/Settings.tsx:301",
      "rail_label": "Answer by itself (MACHINE MODE)",
      "screen": "SETTINGS"
     },
@@ -2807,7 +2828,7 @@
      "changes": false,
      "key": "c",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/parity/Settings.tsx:302",
+     "loc": "apps/gale-web/src/screens/parity/Settings.tsx:300",
      "rail_label": "New message (COMPOSE)",
      "screen": "SETTINGS"
     },
@@ -2817,7 +2838,7 @@
      "changes": true,
      "key": "e",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/parity/Settings.tsx:298",
+     "loc": "apps/gale-web/src/screens/parity/Settings.tsx:296",
      "rail_label": "Parts asked for again (RESENDS)",
      "screen": "SETTINGS"
     },
@@ -2827,7 +2848,7 @@
      "changes": true,
      "key": "f",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/parity/Settings.tsx:296",
+     "loc": "apps/gale-web/src/screens/parity/Settings.tsx:294",
      "rail_label": "Forms (FORMS)",
      "screen": "SETTINGS"
     },
@@ -2837,7 +2858,7 @@
      "changes": false,
      "key": "g",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/parity/Settings.tsx:305",
+     "loc": "apps/gale-web/src/screens/parity/Settings.tsx:303",
      "rail_label": "Calls we deliver for (GUARD LIST)",
      "screen": "SETTINGS"
     },
@@ -2847,7 +2868,7 @@
      "changes": false,
      "key": "n",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/parity/Settings.tsx:301",
+     "loc": "apps/gale-web/src/screens/parity/Settings.tsx:299",
      "rail_label": "Details (DETAILS)",
      "screen": "SETTINGS"
     },
@@ -2857,7 +2878,7 @@
      "changes": false,
      "key": "p",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/parity/Settings.tsx:304",
+     "loc": "apps/gale-web/src/screens/parity/Settings.tsx:302",
      "rail_label": "Needs action (PENDING)",
      "screen": "SETTINGS"
     },
@@ -2867,7 +2888,7 @@
      "changes": true,
      "key": "r",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/parity/Settings.tsx:292",
+     "loc": "apps/gale-web/src/screens/parity/Settings.tsx:290",
      "rail_label": "Reports (REPORTS)",
      "screen": "SETTINGS"
     },
@@ -2877,7 +2898,7 @@
      "changes": true,
      "key": "s",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/parity/Settings.tsx:294",
+     "loc": "apps/gale-web/src/screens/parity/Settings.tsx:292",
      "rail_label": "Find a message (SEARCH)",
      "screen": "SETTINGS"
     },
@@ -3112,7 +3133,7 @@
     }
    },
    "screens": {
-    "bindings": 352,
+    "bindings": 353,
     "count": 41
    },
    "standards": {
@@ -3877,7 +3898,7 @@
   {
    "code": "onChange={(e) => setFilter(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />",
    "key": "Enter",
-   "loc": "apps/gale-web/src/screens/parity/Settings.tsx:330",
+   "loc": "apps/gale-web/src/screens/parity/Settings.tsx:328",
    "screens": [
     "SETTINGS"
    ]
@@ -3901,9 +3922,17 @@
   {
    "code": "onChange={(e) => setWhen({ when: 'NET', net: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && (e.prev",
    "key": "Enter",
-   "loc": "apps/gale-web/src/screens/resends/Resends.tsx:186",
+   "loc": "apps/gale-web/src/screens/resends/Resends.tsx:185",
    "screens": [
     "RESENDS"
+   ]
+  },
+  {
+   "code": "if (e.key === 'Enter') {",
+   "key": "Enter",
+   "loc": "apps/gale-web/src/screens/settings/Book.tsx:380",
+   "screens": [
+    "BOOK"
    ]
   },
   {
@@ -3933,7 +3962,7 @@
  ],
  "findings": [
   {
-   "detail": "The rail draws each start-screen letter beside its screen on every screen, but a letter opens a screen only on MAIN (keys.ts frameKey, MAIN only). On 34 screens, 111 rail letter and layer pairings are also a different action there; 59 of them change state at once (examples: BBS-GUARD: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'Waiting to send (OUTBOX)' = o, here 'Routing OFF | Routing ON'; BBS-SETUP: rail 'Find a message (SEARCH)' = s, here 'Save').",
+   "detail": "The rail draws each start-screen letter beside its screen on every screen, but a letter opens a screen only on MAIN (keys.ts frameKey, MAIN only). On 34 screens, 112 rail letter and layer pairings are also a different action there; 59 of them change state at once (examples: BBS-GUARD: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'Waiting to send (OUTBOX)' = o, here 'Routing OFF | Routing ON'; BBS-SETUP: rail 'Find a message (SEARCH)' = s, here 'Save').",
    "id": "K1",
    "loc": [
     "apps/gale-web/src/screens/Station.tsx:139",
@@ -4039,7 +4068,7 @@
    "title": "Keys that work but are not drawn on the action bar"
   },
   {
-   "detail": "MSG-COMPOSE y 'Leave, drop it'; MSG-COMPOSE n 'Stay'; MSG-COMPOSE Ctrl+V 'Paste copied'; MSG-COMPOSE Alt+p 'Urgency'; DEV-CONFIRM X 'Mark all done'; BBS-ROUTES - 'Up'; DUTY o 'On duty'; FORMS R 'Put back'; FORMS j 'Keymasters'; guide R 'Put back as built'; KEYS x 'Refuse'; MSG-INBOX k 'Got it (QSL)'; MSG-INBOX x 'Done (PROCESSED)'; MSG-INBOX P 'Show done'; MONTHLY g 'Read report'; MSG-OUTBOX x 'Cancel'; MSG-OUTBOX R 'Send again'; MSG-PENDING x 'Done'; MSG-VIEW k 'Got it (QSL)'; MSG-VIEW x 'Done'; MSG-VIEW T 'Send again'; NET i 'Check in'; NET x 'Close net'; DETAILS k 'Calls'; DETAILS w 'Stations'; SETTINGS n 'Schedule'; CALLS x 'All stations'; RADIO a 'Pick a level'; RADIO ] 'Level up'; RADIO [ 'Level down'; BOOK r 'End link'; BOOK t 'Add heard'",
+   "detail": "MSG-COMPOSE y 'Leave, drop it'; MSG-COMPOSE n 'Stay'; MSG-COMPOSE Ctrl+V 'Paste copied'; MSG-COMPOSE Alt+p 'Urgency'; DEV-CONFIRM X 'Mark all done'; BBS-ROUTES - 'Up'; DUTY o 'On duty'; FORMS R 'Put back'; FORMS j 'Keymasters'; guide R 'Put back as built'; KEYS x 'Refuse'; MSG-INBOX k 'Got it (QSL)'; MSG-INBOX x 'Done (PROCESSED)'; MSG-INBOX P 'Show done'; MONTHLY g 'Read report'; MSG-OUTBOX x 'Cancel'; MSG-OUTBOX R 'Send again'; MSG-PENDING x 'Done'; MSG-VIEW k 'Got it (QSL)'; MSG-VIEW x 'Done'; MSG-VIEW T 'Send again'; NET i 'Check in'; NET x 'Close net'; DETAILS k 'Calls'; DETAILS w 'Stations'; SETTINGS n 'Schedule'; CALLS x 'All stations'; RADIO a 'Pick a level'; RADIO ] 'Level up'; RADIO [ 'Level down'; BOOK t 'Address'; BOOK r 'End link'; BOOK t 'Add heard'",
    "id": "K7",
    "loc": [
     "apps/gale-web/src/screens/Compose.tsx:681",
@@ -4723,6 +4752,9 @@
    "add heard": [
     "BOOK"
    ],
+   "address": [
+    "BOOK"
+   ],
    "leave practice traffic | enter practice traffic": [
     "TRAINING"
    ],
@@ -5090,7 +5122,7 @@
    "changes": true,
    "key": "a",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/settings/Book.tsx:322",
+   "loc": "apps/gale-web/src/screens/settings/Book.tsx:337",
    "rail_label": "What happened (ACTIVITY)",
    "screen": "BOOK"
   },
@@ -5100,7 +5132,7 @@
    "changes": false,
    "key": "g",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/settings/Book.tsx:330",
+   "loc": "apps/gale-web/src/screens/settings/Book.tsx:345",
    "rail_label": "Calls we deliver for (GUARD LIST)",
    "screen": "BOOK"
   },
@@ -5110,7 +5142,7 @@
    "changes": true,
    "key": "l",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/settings/Book.tsx:327",
+   "loc": "apps/gale-web/src/screens/settings/Book.tsx:342",
    "rail_label": "Antenna tuner (TUNER)",
    "screen": "BOOK"
   },
@@ -5120,7 +5152,7 @@
    "changes": true,
    "key": "r",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/settings/Book.tsx:328",
+   "loc": "apps/gale-web/src/screens/settings/Book.tsx:343",
    "rail_label": "Reports (REPORTS)",
    "screen": "BOOK"
   },
@@ -5130,7 +5162,17 @@
    "changes": true,
    "key": "t",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/settings/Book.tsx:329",
+   "loc": "apps/gale-web/src/screens/settings/Book.tsx:344",
+   "rail_label": "Practice traffic (TRAINING)",
+   "screen": "BOOK"
+  },
+  {
+   "action": "Address",
+   "bar": true,
+   "changes": false,
+   "key": "t",
+   "layer": "station",
+   "loc": "apps/gale-web/src/screens/settings/Book.tsx:326",
    "rail_label": "Practice traffic (TRAINING)",
    "screen": "BOOK"
   },
@@ -5860,7 +5902,7 @@
    "changes": true,
    "key": "a",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/parity/Settings.tsx:295",
+   "loc": "apps/gale-web/src/screens/parity/Settings.tsx:293",
    "rail_label": "What happened (ACTIVITY)",
    "screen": "SETTINGS"
   },
@@ -5870,7 +5912,7 @@
    "changes": false,
    "key": "b",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/parity/Settings.tsx:303",
+   "loc": "apps/gale-web/src/screens/parity/Settings.tsx:301",
    "rail_label": "Answer by itself (MACHINE MODE)",
    "screen": "SETTINGS"
   },
@@ -5880,7 +5922,7 @@
    "changes": false,
    "key": "c",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/parity/Settings.tsx:302",
+   "loc": "apps/gale-web/src/screens/parity/Settings.tsx:300",
    "rail_label": "New message (COMPOSE)",
    "screen": "SETTINGS"
   },
@@ -5890,7 +5932,7 @@
    "changes": true,
    "key": "e",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/parity/Settings.tsx:298",
+   "loc": "apps/gale-web/src/screens/parity/Settings.tsx:296",
    "rail_label": "Parts asked for again (RESENDS)",
    "screen": "SETTINGS"
   },
@@ -5900,7 +5942,7 @@
    "changes": true,
    "key": "f",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/parity/Settings.tsx:296",
+   "loc": "apps/gale-web/src/screens/parity/Settings.tsx:294",
    "rail_label": "Forms (FORMS)",
    "screen": "SETTINGS"
   },
@@ -5910,7 +5952,7 @@
    "changes": false,
    "key": "g",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/parity/Settings.tsx:305",
+   "loc": "apps/gale-web/src/screens/parity/Settings.tsx:303",
    "rail_label": "Calls we deliver for (GUARD LIST)",
    "screen": "SETTINGS"
   },
@@ -5920,7 +5962,7 @@
    "changes": false,
    "key": "n",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/parity/Settings.tsx:301",
+   "loc": "apps/gale-web/src/screens/parity/Settings.tsx:299",
    "rail_label": "Details (DETAILS)",
    "screen": "SETTINGS"
   },
@@ -5930,7 +5972,7 @@
    "changes": false,
    "key": "p",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/parity/Settings.tsx:304",
+   "loc": "apps/gale-web/src/screens/parity/Settings.tsx:302",
    "rail_label": "Needs action (PENDING)",
    "screen": "SETTINGS"
   },
@@ -5940,7 +5982,7 @@
    "changes": true,
    "key": "r",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/parity/Settings.tsx:292",
+   "loc": "apps/gale-web/src/screens/parity/Settings.tsx:290",
    "rail_label": "Reports (REPORTS)",
    "screen": "SETTINGS"
   },
@@ -5950,7 +5992,7 @@
    "changes": true,
    "key": "s",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/parity/Settings.tsx:294",
+   "loc": "apps/gale-web/src/screens/parity/Settings.tsx:292",
    "rail_label": "Find a message (SEARCH)",
    "screen": "SETTINGS"
   },
@@ -6222,7 +6264,7 @@
   }
  },
  "screens": {
-  "bindings": 351,
+  "bindings": 352,
   "count": 41
  },
  "standards": {

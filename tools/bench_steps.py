@@ -12,16 +12,14 @@ in one exit code and asks nothing.
 
 On the station, from its checkout, as the station user, as tools/ptt_timing.py runs (tools/step0_keyed.py
 has the shared parts). Nothing here keys: the bench key is gale-key's, ordered by the station controller
-on the step's y, under every gate it keeps (the dummy-load interlock, EMCON, the hourly caps, the maximum
-key time).
+on the step's y, under every gate it keeps (the dummy-load interlock, EMCON).
 
 bench, in order:
   1. The station's files: the radio table's transmitting row keyed by gale-key (a radio head keys itself,
      and the bench step does not apply there), and the service's table (the opted-in Step 0 service; it
      transmits). No SDR of the station's own is needed: nothing is measured.
   2. The preconditions, exit 2 at the first that fails: DUMMY LOAD confirmed in the core's steps;
-     gale-key ok, not keyed, PTT port held, lines low, EMCON off, its dummy-load interlock holding;
-     room for 1 key this hour (tools/key_room.py's read of this station's controller).
+     gale-key ok, not keyed, PTT port held, lines low, EMCON off, its dummy-load interlock holding.
   3. The bench step's prepare through the core (step_prepare bench, in the service), checked as
      tools/ldg_tune_walk.py checks it (open_tx_gate): the bench step, the service, the 1000 Hz tone for
      5 s, and DUMMY LOAD confirmed again.
@@ -87,7 +85,7 @@ def bench(io, facts, out=print):
     sess = None
     prep = None
     try:
-        s0.preconditions(io, facts, 1, out)
+        s0.preconditions(io, facts, out)
         sess = io.bench_session()
         try:
             prep = sess.prepare(walk.STEP, facts["service"])

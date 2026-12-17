@@ -1,0 +1,236 @@
+{
+  "run_id": "13bb9d0bda5448268cdbc045c3bdba56",
+  "kind": "payload_modes_leg",
+  "start_utc": "2026-12-15T12:08:08.199805Z",
+  "end_utc": "2026-12-15T12:23:10.307415Z",
+  "commits": [
+    "8520ab1f5b1802ebae4cfb41d7575300ad42f25c"
+  ],
+  "counts": {
+    "Payload": {
+      "A>B": {
+        "PASS": 19,
+        "FAIL": 1,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 17,
+        "FAIL": 1,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "ARQ": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "Voice": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "Link setup": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    }
+  },
+  "results": {
+    "PASS": [
+      [
+        "D0S BW3kHz",
+        "A>B"
+      ],
+      [
+        "D0M BW3kHz",
+        "A>B"
+      ],
+      [
+        "D0L BW3kHz",
+        "A>B"
+      ],
+      [
+        "75S",
+        "A>B"
+      ],
+      [
+        "75L",
+        "A>B"
+      ],
+      [
+        "150S",
+        "A>B"
+      ],
+      [
+        "150L",
+        "A>B"
+      ],
+      [
+        "300S",
+        "A>B"
+      ],
+      [
+        "300L",
+        "A>B"
+      ],
+      [
+        "600S",
+        "A>B"
+      ],
+      [
+        "600L",
+        "A>B"
+      ],
+      [
+        "1200S",
+        "A>B"
+      ],
+      [
+        "1200L",
+        "A>B"
+      ],
+      [
+        "2400S",
+        "A>B"
+      ],
+      [
+        "C3200M",
+        "A>B"
+      ],
+      [
+        "C3200L",
+        "A>B"
+      ],
+      [
+        "C3200VL",
+        "A>B"
+      ],
+      [
+        "C4800US",
+        "A>B"
+      ],
+      [
+        "C4800S",
+        "A>B"
+      ],
+      [
+        "D0S BW3kHz",
+        "B>A"
+      ],
+      [
+        "D0M BW3kHz",
+        "B>A"
+      ],
+      [
+        "D0L BW3kHz",
+        "B>A"
+      ],
+      [
+        "75S",
+        "B>A"
+      ],
+      [
+        "75L",
+        "B>A"
+      ],
+      [
+        "150S",
+        "B>A"
+      ],
+      [
+        "150L",
+        "B>A"
+      ],
+      [
+        "300S",
+        "B>A"
+      ],
+      [
+        "300L",
+        "B>A"
+      ],
+      [
+        "600S",
+        "B>A"
+      ],
+      [
+        "600L",
+        "B>A"
+      ],
+      [
+        "1200S",
+        "B>A"
+      ],
+      [
+        "1200L",
+        "B>A"
+      ],
+      [
+        "2400S",
+        "B>A"
+      ],
+      [
+        "C3200M",
+        "B>A"
+      ],
+      [
+        "C3200L",
+        "B>A"
+      ],
+      [
+        "C3200VL",
+        "B>A"
+      ]
+    ],
+    "FAIL": [
+      [
+        "C4800M",
+        "A>B"
+      ],
+      [
+        "C4800US",
+        "B>A"
+      ]
+    ],
+    "LINK QUALITY": [],
+    "NOT RUN": [],
+    "NOT APPLICABLE": []
+  }
+}

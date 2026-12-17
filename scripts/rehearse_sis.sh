@@ -20,7 +20,7 @@
 #   --sqlite-include DIR    where sqlite3.h is, for a host with no SQLite development package
 #   --sqlite-library FILE   the SQLite library to link, with --sqlite-include
 #   --report FILE           also write the evidence lines to FILE
-#   --build-only            build and exit without running tests (honours individual binary overrides)
+#   --build-only[=TARGET]   build both or just appliance-core or m110a_tx_file, then exit
 #   --no-build              run with what the last build left
 #
 # Everything built goes under GALE_REHEARSE_BUILD (default ~/.cache/greybeard-ale/rehearse), one
@@ -49,6 +49,7 @@ while [ $# -gt 0 ]; do
     --sqlite-include) need "$@"; SQLITE_INC=$2; shift 2 ;;
     --sqlite-library) need "$@"; SQLITE_LIB=$2; shift 2 ;;
     --report) need "$@"; REPORT=$2; shift 2 ;;
+    --build-only=appliance-core|--build-only=m110a_tx_file) BUILD_ONLY=${1#*=}; shift ;;
     --build-only) BUILD_ONLY=1; shift ;;
     --no-build) NO_BUILD=1; shift ;;
     -h|--help) sed -n '3,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -112,8 +113,12 @@ build_modem() {
 }
 
 if [ -z "$NO_BUILD" ]; then
-  if [ -z "$BUILD_ONLY" ] || [ -z "${GALE_REHEARSE_CORE:-}" ]; then build_core; fi
-  if [ -z "$BUILD_ONLY" ] || [ -z "${GALE_M110A_TX_FILE:-}" ]; then build_modem; fi
+  if [ -z "$BUILD_ONLY" ] || [ -z "${GALE_REHEARSE_CORE:-}" ]; then
+    [ "$BUILD_ONLY" = m110a_tx_file ] || build_core
+  fi
+  if [ -z "$BUILD_ONLY" ] || [ -z "${GALE_M110A_TX_FILE:-}" ]; then
+    [ "$BUILD_ONLY" = appliance-core ] || build_modem
+  fi
   [ -z "$BUILD_ONLY" ] || exit 0
   say "core ${CORE_SHA:0:12}, modem ${MODEM_SHA:0:12}, this tree $(git -C "$REPO" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
 fi

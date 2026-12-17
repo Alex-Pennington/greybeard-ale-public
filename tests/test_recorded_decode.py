@@ -179,10 +179,13 @@ class RecordedDecodeTest(unittest.TestCase):
         source = ROOT / "third_party/m110-modem"
         build = cls.work / "modem"
         try:
-            subprocess.run(["cmake", "-S", source, "-B", build, "-DCMAKE_BUILD_TYPE=Release"],
-                           check=True, stdout=subprocess.DEVNULL)
-            subprocess.run(["cmake", "--build", build, "--target", *targets, "-j", os.getenv("GALE_JOBS", "2")],
-                           check=True, stdout=subprocess.DEVNULL)
+            from load_guard import guarded_build
+            jobs = os.getenv("GALE_JOBS", "2")
+            with guarded_build(os.environ, ROOT, " ".join(targets), jobs, unit=True) as cap:
+                subprocess.run(["cmake", "-S", source, "-B", build, "-DCMAKE_BUILD_TYPE=Release"],
+                               check=True, stdout=subprocess.DEVNULL)
+                subprocess.run(["cmake", "--build", build, "--target", *targets, "-j", str(cap)],
+                               check=True, stdout=subprocess.DEVNULL)
             cls.modem = build / "bin"
             shutil.copy2(source / "test/rx/reencode_check.py", cls.modem)
         except (OSError, subprocess.CalledProcessError) as exc:

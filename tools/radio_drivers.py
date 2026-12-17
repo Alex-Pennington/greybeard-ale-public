@@ -48,6 +48,8 @@ port is opened by path.
 import json
 import re
 import time
+import threading
+from functools import wraps
 
 import cat_guard
 import radio_mode
@@ -492,6 +494,15 @@ def yaesu5_frame_set_mode(mode, modes):
     return bytes([modes[mode], 0, 0, 0, OP_SET_MODE])
 
 
+def cat_transaction(method):
+    """Keep complete request/reply sequences indivisible against the passive meter."""
+    @wraps(method)
+    def run(self, *args, **kwargs):
+        with self.cat_lock:
+            return method(self, *args, **kwargs)
+    return run
+
+
 class Yaesu5(Driver):
     """The FT-817/857/897 5-byte CAT: gale-rx's CatPort, moved. Receive commands only."""
 
@@ -501,6 +512,7 @@ class Yaesu5(Driver):
 
     def __init__(self, spec, path=None, port=None):
         super().__init__(spec, path, port)
+        self.cat_lock = threading.RLock()
         self.offers_tx_meter = offers_tx_meter(spec)
         self.offers_frontend_set = offers_frontend_set(spec)
         self.set_codes = {m: int(e["code"], 16) for m, e in spec["modes"].items()}
@@ -528,14 +540,17 @@ class Yaesu5(Driver):
         if self._read(1, self.ack_timeout_s, idle_on_short=False):
             self.acks += 1
 
+    @cat_transaction
     def set_freq(self, hz):
         self._write_frame(frame_set_freq(hz))
         self._read_ack()
 
+    @cat_transaction
     def set_mode(self, mode):
         self._write_frame(self.frame_set_mode(mode))
         self._read_ack()
 
+    @cat_transaction
     def read_freq_mode(self):
         """(hz, mode byte as received) from Read Frequency & Mode (03, p.65 Note 5): four packed-BCD
         bytes, most significant first, then the mode. Never reports the reply bytes."""
@@ -550,6 +565,7 @@ class Yaesu5(Driver):
         except ValueError:
             raise CatError("Read Frequency & Mode answer is not BCD")
 
+    @cat_transaction
     def read_rx_status(self):
         """The one-byte Read RX Status (E7) answer (p.65 Note 3): bits 3-0 the S-meter, bit 7 the
         squelch status, 0 = squelch off (signal present), 1 = squelch on (no signal)."""
@@ -561,6 +577,7 @@ class Yaesu5(Driver):
         self._check_quiet("Read RX Status")
         return r[0]
 
+    @cat_transaction
     def read_eeprom(self, addr):
         """The two bytes the radio answers to Read EEPROM (BB) at addr: the byte at addr, then the
         one at addr + 1. Read only: the frame passes the guard and the allow-list like every other."""
@@ -576,6 +593,7 @@ class Yaesu5(Driver):
             self._dig_pair = bytes(r)
         return bytes(r)
 
+    @cat_transaction
     def write_eeprom(self, addr, d1, d2):
         """THE EEPROM WRITE (BC), for the front end only: d1 to addr, d2 to the next byte. The frame passes
         guard() (no BE) and the allow-list (an FT-857 or FT-897, a front-end address). No reply comes; an
@@ -590,6 +608,7 @@ class Yaesu5(Driver):
         self._read(1, self.ack_timeout_s, idle_on_short=False)
         self._flush_input()
 
+    @cat_transaction
     def read_tx_meter(self):
         """One read of the TX meters, read only: F7, then BD only while F7 says the radio transmits
         (BD's reply is two bytes then, one otherwise, and the count is fixed before the read, as
@@ -615,6 +634,7 @@ class Yaesu5(Driver):
         out.update(decode_tx_meter(m[0], m[1]), hex=r.hex() + " " + m.hex())
         return out
 
+    @cat_transaction
     def read_tx_probe(self):
         """One read each of opcode 10 (keyed state), F7 (TX status) and BD (TX metering), read only,
         for the characterisation of issue #88 (docs/yaesu-cat-undocumented.md, "Opcode 10 and BD on

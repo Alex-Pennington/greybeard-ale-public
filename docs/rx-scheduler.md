@@ -1076,6 +1076,86 @@ leaves the recording queued on the store. The live controller continues to proce
 `RADIODIR` down is mode 700 and every file mode 600, owned by the user gale-rx runs as. The
 buffer's day folders are 700 and its files 600.
 
+### Private burst metadata
+
+Each terminal owns one private database at
+`/srv/greybeard-store/greybeard-ale/TERMINAL/burst-meta.sqlite` (0600).
+Only the terminal's own processes should open it. SQLite WAL requires shared
+memory and locking on the same host. Do not open it over another host's store
+mount or copy a running database file. Keep exports as private as recordings.
+No metadata is added to the tracked mode table.
+
+The controller queues observations for payload, ARQ, ALE and RLSU transmissions
+and live decoders. A background worker saves pending observations under
+`PRIVATE/burst-pending/`. Another worker checks the recorder's store guard,
+commits each insert and retires its local transport copy. It retries pending
+files after an outage or restart. The database has a `schema_version` row (1)
+and a `bursts` table. Triggers refuse updates and ordinary deletes. A repeated
+insert with a retained ID leaves the first observation intact.
+
+Each terminal stores its own size limit in the single `burst_retention` row
+in `burst-meta.sqlite`. The default is 2 GB (2,000,000,000 bytes). To set
+a 500 MB limit on the owning terminal, run this SQL in that database after
+the first writer has initialized it.
+
+```sql
+UPDATE burst_retention SET limit_bytes = 500000000 WHERE singleton = 1;
+```
+
+Live capture and backfill check the limit after each append. If the page count
+times page size plus WAL bytes could exceed the limit, the writer runs a
+truncating checkpoint and checks again. A busy checkpoint defers enforcement
+until the next append. The writer reclaims free pages with incremental vacuum,
+then removes bursts in ascending UTC order (ID breaks ties) only while more
+space is needed. The delete trigger permits only the selected ID on the pruning
+connection during its delete. After commit the writer logs one
+`burst-meta-prune` line with the count and first and last removed UTC times,
+then checkpoints again. A concurrent reader can delay WAL truncation.
+Allow room for the empty schema or all observations may be removed.
+Existing databases need a one-time SQLite VACUUM on first writable open to
+enable incremental vacuum. Allow temporary disk space for the rebuild.
+Pruning never opens recordings or sidecars.
+
+Join observations by UTC and mode. The recording reference is relative to the
+terminal folder and identifies the segment at onset. TX uses PTT time when
+available and otherwise order time. ALC, PO and SWR are median keyed CAT meter
+codes (0–15). Drive is the peak in dBFS of the transmitted audio. Duration uses
+gale-key's keyed seconds or the radio head's PTT edges. RX uses modem sample
+times and measurements where available. The recorder retains 180 seconds of
+audio in memory for delayed reports. Audio estimates use RMS level in dBFS,
+the median power of up to two preceding seconds for the floor, and signal power
+after subtracting noise for SNR. A decode indicates modem success, independent
+of subsequent forwarding. Multiple decoders can observe one transmission.
+A missing reading is NULL with an explanation in `reasons`. A burst that
+produces no live report may still be identifiable in the recording.
+
+Run the following commands on the owning terminal using its configured store,
+terminal name and radio table. Export creates a **new** JSONL file covering
+the half-open UTC interval. Use that copy for analysis on a dev or analysis host.
+
+```sh
+nice -n 15 ionice -c 3 python3 -I tools/burst_meta_backfill.py \
+  --store "$STORE" --terminal "$TERMINAL" --radio-table "$RADIO_TABLE" \
+  export 2026-12-14T00:00:00Z 2026-12-15T00:00:00Z "$TMPDIR/bursts.jsonl"
+nice -n 15 ionice -c 3 python3 -I tools/burst_meta_backfill.py \
+  --store "$STORE" --terminal "$TERMINAL" --radio-table "$RADIO_TABLE" \
+  backfill 2026-12-14 --results "$RUN/payload-air.json"
+```
+
+Backfill reads closed FLAC or WAV recordings in place under the UTC date folder,
+their sidecars, and matching `.results.json` or `.modems.json` reports. Optional
+repeatable `--results` accepts payload-air results matched by DEC digest, or
+JSON arrays, JSON objects with `bursts`, and JSONL burst events with `utc` or
+`carrier_sample_utc`, mode, service and decoded status. Untimed steps alone
+cannot establish burst times. For unmatched audio, 50 ms windows at least
+6 dB over the recording's 20th percentile for at least 200 ms identify
+candidates. Interference can also meet this threshold. Without a matching
+verdict the decode is unknown. Backfill rows use `source=backfill` and NULL
+TX fields with reason "not recorded at the time". Reruns deduplicate by
+recording, UTC and mode while those rows are retained. Recordings stay intact.
+
+### Store availability
+
 **When the store is usable.** Only while all of these hold (`probe_store`):
 
 - it is a mount point and not mounted read-only: the test `tools/rx_events.py` (`store_usable`)
@@ -1123,8 +1203,8 @@ during both slow answers that day. So the mover waits while a frame is ordered o
   (`buffer-flush-deferred`). It starts on the first pass after the frame is over, without waiting for the next
   store check.
 - **The bound.** One mover run is held for at most `MOVER_HOLD_MAX_S`, 180 s in all, counting its held start
-  and its pauses. That is longer than one key at gale-key's cap (`MAX_KEY_CAP_S`, 120 s), so a single frame
-  never reaches it. Past the bound the run goes on unheld to its end (`buffer-flush-hold-bound`), and the next
+  and its pauses.
+  Past the bound the run goes on unheld to its end (`buffer-flush-hold-bound`), and the next
   run is held again. A busy radio never keeps the buffer from draining for long.
 - **A stopped mover still ends.** When the store goes unusable while the mover is stopped, it is sent TERM and
   then continued, so it takes the TERM. When gale-rx stops, a stopped mover is continued and left to finish.

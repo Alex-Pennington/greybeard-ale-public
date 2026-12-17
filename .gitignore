@@ -52,4 +52,4 @@ __pycache__/
 
 # Worker scratch (TMPDIR for sessions in this tree)
 /.tmp/
-/.t/tmp/
+/.t/

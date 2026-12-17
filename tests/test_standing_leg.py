@@ -653,7 +653,7 @@ class LinkQuality(unittest.TestCase):
             return self.line
 
     MISS = ("LINK QUALITY (to test on air, #190): gangleri to har: the message did not reach the far core: gangleri keyed "
-            "(gale-key's key count rose 5 to 6); har: its 110A decoder logged burst 4 (600 bps) synced and delivered no bytes")
+            "(gale-key's last key timestamp rose 5 to 6); har: its 110A decoder logged burst 4 (600 bps) synced and delivered no bytes")
 
     def steps(self, bad, error="har: the core has the message in: not within 60000 ms"):
         names = [sl.HEARD_STEP, "the far core keys its own QSL for it under its auto-QSL grant", sl.RECEIPT_STEP]

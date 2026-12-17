@@ -35,8 +35,8 @@ it. There is no sideband setting, no sideband column and no sideband refusal.
 
 **The controller's settings** are in `gale-rx.conf`, its host file:
 
-- `claim-max-s` = 120, gale-key's hard key cap. No claim is held longer, except a claim that holds an ALE
-  link, which lives as long as its link ("ALE link control", "How long a link lives").
+- `claim-max-s` = 120 for the initial reservation. A claim can hold an ALE
+  link and lives as long as its link ("ALE link control", "How long a link lives").
 - `send-wait-s` = 60, the longest a message from SIS waits for a radio.
 - `radio-table` and `services-dir`: where it reads the radio table and the service tables.
 - `sap-operator` = 13 and `sap-automatic` = 14: the two client SAPs it accepts (part 3).
@@ -1204,7 +1204,7 @@ is.
   "we used the steps walk that the whole point of the fucking test harness"). The step that grants
   `ale` ("The called station's answer", above) for a service, as the DUMMY LOAD step confirms the dummy
   load. `step_prepare` takes `service` (required) and becomes gale-key's `prepare` of kind
-  `standing:ale` for it: every gate of a standing grant (the table lists `ale`, EMCON, the hourly cap,
+  `standing:ale` for it: every gate of a standing grant (the table lists `ale`, EMCON,
   the PTT and on-air approvals). The reply carries gale-key's token, and the question "Answer ALE calls
   to this station's own address, under automatic control, until the run ends or it is turned off.",
   whose typed answer is `ALE ANSWER`. `step` with that token and answer becomes gale-key's `grant` of
@@ -1330,8 +1330,8 @@ No new core request. A link is asked for with the existing `claim`, with `to`:
    when the frame finishes, on refusal or after 10 s if no frame arrives (`TWAS_WAIT_S`).
 8. No claim is released while a key under it is under way. `release` keeps the release (`release_after_key`, logged
    `claim-release-deferred`) and makes it on the first pass after the key ends, so the radio is never retuned to the
-   schedule under a burst. A key that does not report its end is released anyway after `KEYED_RELEASE_BOUND_S`
-   (the order timeout plus 15 s, 165 s), logged `claim-release-forced`. On gale-key's path the tune is also deferred
+   schedule under a burst.
+   On gale-key's path the tune is also deferred
    while gale-key reports keyed (`keyer_guard`); a radio head has no such guard, so this rule is its protection.
    Choice 6, 2026-12-01: Har's TWAS after Twa was keying through draws-send when the claim was released at `UNLINKED`;
    the 857Draws unit was tuned to its park under it, draws-send exited 1, and every send to the unit stopped until a
@@ -1356,12 +1356,6 @@ controller asks ale-link `STATUS` every 5 s. With no line from ale-link for 90 s
 ale-link is started again. A linked claim whose peer two `STATUS` replies running do not list is ended too, `failed`
 ("ale-link's STATUS lists no such link"): ale-link reports `UNLINKED` when a link ends, so this is an end that was
 lost. An ale-link that exits, or closes its socket, ends every link at once, as before.
-
-By default the service table's `max_key_s` (30 s for amateur), gale-key's host setting and its
-`MAX_KEY_CAP_S` (120 s) bound a single transmission. Alex, 2026-12-07, "during dev there is no key limit
-on dummy loads". On the dev stations `max-key-s = off` in Gangleri's `gale-key.conf` lifts all three limits
-and the same setting in Har's `gale-rx.conf` skips the controller's table check. The hourly setting
-`key-per-hour = off` is independent. The 857Draws unit keeps `TX_MAX_SECONDS`.
 
 **The operator's ALE call from the kiosk.** The core sends this `claim` on the operator's y, and
 only then (phoenix_nest_mars `docs/api.md`, "ALE calls"): gale-web's station book (BOOK, `l` on the
@@ -1450,7 +1444,7 @@ changes on the Pi, from phoenix_nest_mars `stations/draws-pi` (README, "The held
   playing silence. draws-txwav hands it the converted file before PTT on, and it starts the file
   `PTT_LEAD_MS` after PTT on, counted on the device's own queue. There is no aplay to start and no device
   to open after PTT on. The file still moves whole. When the player is down, busy or refuses the file,
-  draws-txwav plays with aplay as before, and logs that it did. The flock, the watchdog, `TX_MAX_SECONDS`,
+  draws-txwav plays with aplay as before, and logs that it did. The flock, the watchdog,
   the authorised channel list and PTT low on every exit bound every key as before. The player never keys.
 - *No second DUMMY LOAD check for an answer frame.* gale-rx sends an answer frame with
   `draws-send --ale-answer` (`unit_ale_order`). draws-txwav checks the operator's DUMMY LOAD attestation
@@ -1537,7 +1531,7 @@ The called station's response has no operator act behind it, so it is a key unde
 control (141B Appendix A: the called station answers on its own; 47 CFR 97.221). Alex chose a
 standing mode for it, `ale` (`tools/services.py` `AUTOMATIC_MODES`), which the operator grants with
 a y, as the other modes, and which a service's table lists in `automatic_modes` (amateur does).
-Every gate stays per key: the automatic-control segments, EMCON, the caps and the `radio` read back.
+Every gate stays per key: the automatic-control segments, EMCON and the `radio` read back.
 
 - **The answer claim.** On a `responding` frame with no claim of its own for the caller, the
   controller takes a claim for the answer: owner `ale`, kind `automatic`, on the channel the radio
@@ -1554,7 +1548,7 @@ Every gate stays per key: the automatic-control segments, EMCON, the caps and th
   under `ale`: an automatic SIS send names the first granted mode other than `ale`. An automatic link
   claim keys its frames under such a mode too, and is refused when there is none.
 - **A grant lives in gale-key's memory only** (`tools/gale_key.py`, `Service.grants`). A restart of
-  gale-key ends it, as EMCON, a silent core, an unreadable keying file or the hourly cap do. The
+  gale-key ends it, as EMCON, a silent core, or an unreadable keying file do. The
   operator grants it again after a deploy.
   gale-rx reads gale-key's grants every 2 s (`GRANTS_POLL_S`), so the steps' ALE ANSWER row and the status
   stop reporting a grant gale-key has ended (a core restart ends it: "the core does not answer").
@@ -1567,7 +1561,7 @@ Every gate stays per key: the automatic-control segments, EMCON, the caps and th
 Har has no gale-key, so the controller holds the `ale` grant itself. Alex ruled on its gates, in his
 words: *"Option 1, named honestly. There is no dummy load sensor. The DUMMY LOAD step is my
 attestation, and the station just reads it back. Har's ALE answers are gated by that attestation plus
-the `ale` grant from STEPS, with EMCON, key-time limits and own-address-only kept. Don't call it an
+the `ale` grant from STEPS, with EMCON and own-address-only kept. Don't call it an
 interlock in code, docs or screens."* The operator's DUMMY LOAD attestation, read back from the
 marker the DUMMY LOAD step wrote on the Pi, stands in for gale-key's PTT-confirmed and on-air markers,
 which do not apply on a radio head.
@@ -1587,8 +1581,6 @@ which do not apply on a radio head.
   - the held-open ssh connection is configured (`draws-ssh-hold = yes`);
   - the service's table transmits and lists `ale` in `automatic_modes`;
   - EMCON is off (the core's `status`; a core that does not answer counts as on);
-  - unless disabled on the host, the table's `max_key_s` against the frame's length, and its `keys_per_hour` against the
-    controller's count of orders to draws-send;
   - no send is halted after a "may have gone out";
   - at the grant only: the operator's DUMMY LOAD attestation, read back from the Pi's marker.
 - **Revoked** by `revoke` (the core's `standing_off`), as gale-key's revoke (a mode or all, a
@@ -1600,7 +1592,7 @@ Radio heads also support service-specific `machine` and `auto_qsl` grants throug
 kiosk's existing standing-grant confirmation. Each confirmation is single use and bound
 to the service and mode. Non-ARQ automatic traffic passes the service and automatic
 channel checks at submission and tuning. Before ordering the burst, the controller
-checks the key-time limits, EMCON, the current DUMMY LOAD attestation, the burst digest,
+checks EMCON, the current DUMMY LOAD attestation, the burst digest,
 and the exact grant again. Attestation loss or EMCON revokes the radio head's grants.
 - **The scope is unchanged.** Only the answer to an individual call whose TO address is this
   station's own keys under `ale` ("The called station's answer", above). The order must carry
@@ -1650,7 +1642,7 @@ node's timers follow Annex C, and `gale-rx.conf` may set any of them as `s5066-<
 |---|---|---|
 | `data_rate` | 600 bit/s | the 110A burst's rate; the node's own timers scale from it |
 | `max_segment` | 200 bytes | a data frame of a few seconds at 600 bit/s |
-| `max_tx_ms` | 20000 | under `max_key_s` (30 s) with the radio's turnarounds |
+| `max_tx_ms` | 127500 | Node default from STANAG 5066 Annex H §H.3, the largest EOT interval |
 | `ack_wait_ms` | 9000 | the far station's turnaround, its ACK and ours, at 600 bit/s |
 | `rx_guard_ms` | 1500 | the radio's switch back to receive and the modem's sync |
 | `link_idle_ms` | 0 (never) | the node breaks no link for idleness: the ALE link's end breaks it ("The physical link's life", below) |
@@ -2159,8 +2151,8 @@ installed as `/etc/greybeard-ale/radios.json`.
 | gale-key's keyed guard before a tune | None. The guard is draws-setfreq's own: exit 6 while a transmission runs, exit 7 while the PTT line is high or cannot be read |
 | A dial off the unit's authorised list | draws-setfreq exit 8: the tune and the send are refused, and the dial is not changed |
 | A read back that differs (exit 4, 5) | As for any radio: CAT-DESYNC, and no tune until a restart |
-| Order the key (step 6) | `draws-send WAV`, from a thread. The burst is in the controller's own spool, `PRIVATE/unit-tx` (0700). The WAV is checked against the sha256 taken when it was built, and draws-send then checks the Pi's copy against the file. Before the claim, the controller appends the station ID to the WAV (below, "What the controller does in gale-key's place"), then checks the enabled caps from the service table, `max_key_s` against the WAV's length, ID included, and its `keys_per_hour` against its own count, because no gale-key keys this radio. Just before draws-send it asks the core for EMCON and reads the dummy-load interlock back from the Pi (below, "The dummy-load interlock"). The Pi's `TX_MAX_SECONDS` stays the hard limit |
-| The key result (step 7) | Exit 0 on a non-ARQ send produces the local transmission indication. Exits 2, 3 (no `tx-enabled` on the Pi) and 10 (the copy failed) are rejected as not keyed. Every other exit, 11 or 1 for example, or no answer within 150 s, means the burst may have gone out |
+| Order the key (step 6) | `draws-send WAV`, from a thread. The burst is in the controller's own spool, `PRIVATE/unit-tx` (0700). The WAV is checked against the sha256 taken when it was built, and draws-send then checks the Pi's copy against the file. Before the claim, the controller appends the station ID to the WAV (below, "What the controller does in gale-key's place"). Just before draws-send it asks the core for EMCON and reads the dummy-load interlock back from the Pi (below, "The dummy-load interlock"). |
+| The key result (step 7) | Exit 0 on a non-ARQ send produces the local transmission indication. Exits 2, 3 (no `tx-enabled` on the Pi) and 10 (the copy failed) are rejected as not keyed. Every other exit, 11 or 1 for example, means the burst may have gone out |
 | May have gone out | **No SIS answer.** `status.last` says `unknown`, with the sentence, and the core settles the message as "result unknown: check the log before resending" (core `docs/api.md`, "Transmit: written, then sent"). It is never sent again. No send goes to the unit until gale-rx is restarted, after a person has checked the radio and the Pi. Departure from part 3's "exactly one confirm or reject": a reject would say "not keyed", and that would not be known |
 | Automatic sends (SAP 14) | Refused. No gale-key holds a standing grant for this radio |
 | `radio` (gale-key's request) | Refused: no gale-key keys a radio head |
@@ -2273,14 +2265,10 @@ head the controller does them, with gale-key's own rules:
   `copy_end` is Har's time when the WAV upload SSH command succeeds, before the send command.
   The Pi reports `ptt_order` before it asks for PTT and `play_start` at playback. The interval from
   copy end to PTT order includes verification, remote preparation and LOAD, plus any clock offset.
-- **The hourly count survives a restart.** Each order to draws-send (a dry run is not one) is
-  written to `PRIVATE/unit-keys.jsonl` (0600) before it is given, and the file is read at the first
-  send after a start. It keeps the last hour.
-
 **An operator's ALE call from the unit** (Alex, 2026-12-01: Har calls, Gangleri scans). A claim with `to` from
 the operator (the core's claim on BOOK's y) is granted on the unit as on a gale-key radio; an automatic one is
 refused. Its frames, the call, the acknowledgment and the TWAS, key through draws-send under `unit_call_gate`:
-the held-open ssh connection, the table transmits, no send halted, `max_key_s` and `keys_per_hour` where enabled, and EMCON.
+the held-open ssh connection, the table transmits, no send halted, and EMCON.
 The operator's y is the claim's, so no `ale` grant is asked. The DUMMY LOAD attestation is not on the call's path
 (Alex, 2026-12-01: *"if the DUMMY LOAD thing is causing problems drop it, it is a dev only hook and will not be a
 production feature"*). The frames go by `draws-send --ale-answer`, the answer's path, because the acknowledgment
@@ -2294,14 +2282,6 @@ The unit is tested on the dummy load only (Alex, 2026-11-28).
 
 ## What gale-key keeps (Physical)
 
-For the kiosk's hourly room, controller status reports `key_cap` with
-`per_hour`, `used` and `resets_at` (Unix seconds, or zero). With gale-key
-the controller polls the read-only `key_room` request, which counts the same
-keys as the station-wide hourly gate. A radio head uses its recent orders and
-the active service's hourly limit. At capacity the timestamp is when enough
-entries expire for one more key. The report is omitted when the count or
-applicable limit is unavailable.
-
 gale-key becomes a small PTT gate under the controller [2]. It keeps:
 
 - **The hardware PTT line**: RTS or DTR on the SCU-17's PTT port, both held low from boot.
@@ -2311,12 +2291,8 @@ gale-key becomes a small PTT gate under the controller [2]. It keeps:
   ordered by the controller from the kiosk's screen ("Local requests: the steps"). The root CLI
   steps are retired [2, "The steps on the screen"].
 - **EMCON** (radio silence), read from the core.
-- **The hourly cap**: the service's `keys_per_hour`, inside gale-key's own hard cap.
-- **The maximum key time** is the service's `max_key_s` inside gale-key's own hard cap unless the host sets `max-key-s = off`.
-- **The station ID audio**, appended when the order says the ID is due. Whether it is due is
-  decided in Data link, from the service's `station_id`. Stage 1 does not yet send that decision
-  in the order. Until it does, gale-key decides it as it does today, and every order from a SIS
-  message is marked `final`.
+- **The playback watchdog** follows the length of the audio plus a margin.
+- **The station ID audio** is appended to each key when the service requires it.
 - **The step times of every key**: the ms of each step from the order's connection to PTT on, in the key-up
   record (`t_ms`), and after PTT on in the key-down record (`t_post_ms`). They ride the record written anyway,
   with no write of their own [2, "The step times"]. The controller's mover is stopped while a frame is ordered

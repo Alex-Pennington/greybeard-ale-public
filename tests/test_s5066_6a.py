@@ -115,7 +115,6 @@ class EndToEnd(unittest.TestCase):
     def test_a_keys(self):
         man = h.load(self.run_dir)
         for k in man["keys"]:
-            self.assertLessEqual(k["seconds"], h.KEY_MAX_S)
             self.assertLessEqual(k["peak_dbfs"], -9.5)  # the 6a level, well under the -6 dBFS cap
             self.assertTrue(k["text"].startswith("DE AAM402 "))
         ids = [o["id"] for k in man["keys"] for o in k["bursts"]]

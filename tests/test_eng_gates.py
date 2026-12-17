@@ -158,7 +158,7 @@ class Gangleri(Base):
         p = unittest.mock.patch.dict(os.environ, env)
         p.start()
         self.addCleanup(p.stop)
-        self.hc = types.SimpleNamespace(state_dir=self.gk_state, max_key_s=10.0, key_per_hour=120,
+        self.hc = types.SimpleNamespace(state_dir=self.gk_state,
                                         radio_table=None, channels_dir=None, audio_card="FAKECARD")
         self.interlock_why = None
         self.station = self.make()
@@ -199,7 +199,7 @@ class Gangleri(Base):
             self.assertEqual((r["by"], r["kind"], r["service"], r["channel"], r["ptt"]),
                              ("eng-gates", "eng", "amateur", "TEST2B", "rts"))
         self.assertEqual((recs[1]["exit"], recs[1]["unkey"]), (0, "sent"))
-        self.assertEqual(recs[0]["max_key_s"], 10.0)  # the host file's, under the table's 30
+        self.assertEqual(recs[0]["playback_s"], 1.5)
         evs = self.ptt_events()
         self.assertEqual(evs.count("assert-rts"), 1)
         self.assertGreater(evs.index("clear", evs.index("assert-rts")), evs.index("assert-rts"))
@@ -227,12 +227,12 @@ class Gangleri(Base):
         real = gale_key.start_watchdog
 
         def wd(o, port):
-            seen.append((o.max_key_s, o.tx_dir, port.path))
+            seen.append((o.playback_s, o.tx_dir, port.path))
             return real(o, port)
         with unittest.mock.patch.object(gale_key, "start_watchdog", wd):
             self.assertEqual(self.key()[0], 0)
             self.assertEqual(self.key()[0], 0)
-        self.assertEqual(seen, [(10.0, self.gk_state, self.ptt)] * 2)
+        self.assertEqual(seen, [(1.5, self.gk_state, self.ptt)] * 2)
         pids = [r["watchdog_pid"] for r in self.keylog() if r["event"] == "key-up"]
         self.assertEqual(len(set(pids)), 2)
 
@@ -322,51 +322,9 @@ class Gangleri(Base):
         os.unlink(os.path.join(self.services, "amateur.json"))
         self.assertIn("exactly one service table", self.refused())
 
-    def test_the_maximum_key_time(self):
-        write_wav(self.wav, 9.5)  # 9.5 s plus the 1 s margin is over the host file's 10 s
-        self.assertIn("over the maximum key time 10 s", self.refused())
-        self.hc.max_key_s = 120.0  # the table's 30 s still holds
-        write_wav(self.wav, 29.5)
-        self.assertIn("over the maximum key time 30 s", self.refused())
-
-    def test_max_key_s_off(self):
-        self.hc.max_key_s = None
+    def test_long_audio_passes(self):
         write_wav(self.wav, 34)
         self.assertEqual(eng_gates.check(self.station, self.wav, "TEST2B")[0], eng_gates.EXIT_OK)
-
-    def test_the_hourly_cap_counts_every_key_up_in_the_keylog(self):
-        log = gale_key.KeyLog(os.path.join(self.gk_state, gale_key.LOG_NAME))  # gale-key's own keys count
-        self.hc.key_per_hour = 3
-        for _ in range(3):
-            log.write("key-up", service="test-svc")
-        with self.assertRaises(eng_gates.Refused) as cm:
-            self.station.cap({"service": "amateur", "keying": {"keys_per_hour": 120}}, time.time())
-        self.assertIn("hourly key cap is reached (3 of 3", str(cm.exception))
-        self.assertIsNone(self.station.cap({"service": "amateur", "keying": {"keys_per_hour": 120}},
-                                           time.time() + 3601))  # over an hour old: not counted
-
-    def test_the_service_cap(self):
-        log = gale_key.KeyLog(os.path.join(self.gk_state, gale_key.LOG_NAME), who=eng_gates.ENG_WHO)
-        log.write("key-up", service="amateur", kind="eng")
-        log.write("key-up", service="test-svc", kind="eng")
-        t = {"service": "amateur", "keying": {"keys_per_hour": 1}}
-        with self.assertRaises(eng_gates.Refused) as cm:
-            self.station.cap(t, time.time())
-        self.assertIn("cap of service amateur", str(cm.exception))
-        self.assertIsNone(self.station.cap(dict(t, service="test-svc", keying={"keys_per_hour": 2}), time.time()))
-
-    def test_the_cap_refuses_a_keylog_that_is_not_a_plain_file(self):
-        os.mkfifo(os.path.join(self.gk_state, gale_key.LOG_NAME))
-        with self.assertRaises(eng_gates.Refused) as cm:
-            self.station.cap({"service": "amateur", "keying": {"keys_per_hour": 120}}, time.time())
-        self.assertIn("not a plain file", str(cm.exception))
-
-    def test_a_key_counts_in_the_cap(self):
-        self.hc.key_per_hour = 1
-        self.assertEqual(self.key()[0], 0)
-        code, why = self.key()
-        self.assertEqual(code, eng_gates.EXIT_REFUSED)
-        self.assertIn("hourly key cap", why)
 
     def test_the_level(self):
         write_wav(self.wav, 0.5, amp=23000)  # about -3 dBFS
@@ -394,12 +352,11 @@ class Gangleri(Base):
         self.assertEqual(down[0]["exit"], code)
         return why, down[0]
 
-    def test_the_maximum_key_time_cuts_a_key(self):
-        self.hc.max_key_s = 2.0
+    def test_stalled_playback_cuts_a_key(self):
         os.environ["PLAY_S"] = "10"
         t = time.monotonic()
         why, down = self.cut()
-        self.assertIn("cut: maximum key time 2 s", why)
+        self.assertIn("cut: playback deadline 1.5 s", why)
         self.assertLess(time.monotonic() - t, 6)
         self.assertEqual(down["unkey"], "sent")
         self.assertTrue(self.lines_low())
@@ -487,7 +444,7 @@ class FakeUnit:
     def send(self, wav, timeout_s):
         with wave.open(wav, "rb") as w:
             rate = w.getframerate()
-        self.sends.append({"rate": rate, "timeout_s": timeout_s, "keys": len(gale_rx.read_unit_keys(self.t.keys)),
+        self.sends.append({"rate": rate, "timeout_s": timeout_s,
                            "mode": os.stat(wav).st_mode & 0o777})
         time.sleep(self.send_s)
         return self.outcome
@@ -496,11 +453,9 @@ class FakeUnit:
 class Har(Base):
     def setUp(self):
         super().setUp()
-        self.pdir = os.path.join(self.d, "private")  # made by the first key, 0700
-        self.keys = os.path.join(self.pdir, gale_rx.UNIT_KEYS_FILE)
         self.unit = FakeUnit(self)
         self.pi = (0, "draws-txwav --check exit 0")
-        self.station = eng_gates.Har(self.session, self.unit, 120, pdir=self.pdir, pi_check=lambda: self.pi,
+        self.station = eng_gates.Har(self.session, self.unit, pi_check=lambda: self.pi,
                                      **self.common())
 
     def refused(self, code=eng_gates.EXIT_REFUSED, **kw):
@@ -519,12 +474,8 @@ class Har(Base):
         self.assertEqual(self.key(), (0, "played"))
         self.assertEqual(len(self.unit.sends), 1)
         s = self.unit.sends[0]
-        self.assertEqual((s["keys"], s["rate"], s["mode"]), (1, 8000, 0o600))  # counted before; the WAV's own rate
-        self.assertEqual(s["timeout_s"], 30 + eng_gates.SEND_MARGIN_S)  # the table's max_key_s, under TX_MAX_SECONDS
-        rows = jsonl(self.keys)
-        self.assertEqual(rows[-1]["service"], "amateur")
-        self.assertEqual(os.stat(self.pdir).st_mode & 0o777, 0o700)
-        self.assertEqual(os.stat(self.keys).st_mode & 0o777, 0o600)
+        self.assertEqual((s["rate"], s["mode"]), (8000, 0o600))
+        self.assertEqual(s["timeout_s"], 1.5 + eng_gates.SEND_MARGIN_S)
         self.assertEqual(os.listdir(self.scratch), [])
 
     def test_the_session_heartbeats_while_the_pi_keys(self):
@@ -561,7 +512,6 @@ class Har(Base):
         self.refused()
         self.pi = (255, "draws-txwav --check exit 255")
         self.refused()
-        self.assertFalse(os.path.exists(self.keys))
 
     def test_the_default_pi_check_runs_draws_txwav_check_over_the_units_ssh(self):
         unit = types.SimpleNamespace(upstream_env="/nonexistent/upstream.env",
@@ -590,56 +540,9 @@ class Har(Base):
         self.refused(label="TEST1")
         self.refused(label="TESTPH")
 
-    def test_tx_max_seconds(self):
-        st = eng_gates.Har(self.session, self.unit, 5, pdir=self.pdir, pi_check=lambda: self.pi, **self.common())
-        write_wav(self.wav, 4.5)
-        code, why = eng_gates.key(st, self.wav, "TEST2B", self.scratch)
-        self.assertEqual(code, eng_gates.EXIT_REFUSED)
-        self.assertIn("maximum key time 5 s", why)
-        st.hc = types.SimpleNamespace(max_key_s=3.0)  # gale-key's host file, when there is one
-        self.assertEqual(st.max_key_s({"keying": {"max_key_s": 30}}), 3.0)
-
-    def test_max_key_s_off_keeps_the_pi_limit(self):
-        gale_rx.ensure_private(self.pdir)
-        gale_rx.write_private(os.path.join(self.pdir, "gale-rx.conf"), "max-key-s = off\n")
-        st = eng_gates.Har(self.session, self.unit, 60, pdir=self.pdir, **self.common())
-        self.assertEqual(st.max_key_s({"keying": {"max_key_s": 30}}), 60)
-
-    def test_the_unit_keys_cap_counts_only_the_services_own_keys(self):
-        gale_rx.ensure_private(self.pdir)
-        now = time.time()
-        a, b = {"service": "AMARS", "keying": {"keys_per_hour": 3}}, {"service": "AFMARS", "keying": {"keys_per_hour": 3}}
-        # AMARS's three keys fill its cap; AFMARS has one; two old lines with no service count for neither
-        gale_rx.write_unit_keys(self.keys, [(now - 10, "AMARS")] * 3 + [(now - 9, "AFMARS"), (now - 8, None),
-                                                                       (now - 7, None)])
-        with self.assertRaises(eng_gates.Refused) as cm:
-            self.station.cap(a, now)
-        self.assertIn("keys_per_hour (3) is used up", str(cm.exception))
-        self.assertIsNone(self.station.cap(b, now))
-        # a send keeps every earlier key's service in the rewritten file
-        self.assertEqual(self.key()[0], 0)
-        rows = jsonl(self.keys)
-        self.assertEqual([r.get("service") for r in rows][:6], ["AMARS"] * 3 + ["AFMARS", None, None])
-        self.assertTrue(rows[-1].get("service"))
-
-    def test_the_unit_keys_cap(self):
-        gale_rx.ensure_private(self.pdir)
-        now = time.time()
-        gale_rx.write_unit_keys(self.keys, [(now - 4000, "amateur")] + [(now - 10, "amateur")] * 119)
-        self.assertEqual(self.key()[0], 0)  # 119 in the hour: room for one
-        self.unit.sends.clear()
-        self.assertIn("keys_per_hour (120) is used up", self.refused())
-
     def test_the_level(self):
         write_wav(self.wav, 0.5, amp=23000)
         self.assertIn("-6 dBFS cap", self.refused())
-
-    def test_a_count_that_cannot_be_written_is_no_send(self):
-        os.makedirs(self.keys)  # a directory at the name
-        code, why = self.key()
-        self.assertEqual(code, eng_gates.EXIT_REFUSED)
-        self.assertIn("could not be written", why)
-        self.assertEqual(self.unit.sends, [])
 
 
 class RealSession(Base):
@@ -681,7 +584,7 @@ class RealSession(Base):
         p = unittest.mock.patch.dict(os.environ, env)
         p.start()
         self.addCleanup(p.stop)
-        self.hc = types.SimpleNamespace(state_dir=self.gk_state, max_key_s=10.0, key_per_hour=120,
+        self.hc = types.SimpleNamespace(state_dir=self.gk_state,
                                         radio_table=None, channels_dir=None, audio_card="FAKECARD")
         self.station = eng_gates.Gangleri(self.session, hc=self.hc, line="rts",
                                           player=[sys.executable, "-I", self.player], interlock=lambda: None,
@@ -729,9 +632,7 @@ class RealSession(Base):
     def test_har_on_the_real_session(self):
         unit = FakeUnit(self)
         unit.send_s = 0.3
-        pdir = os.path.join(self.d, "private")
-        self.keys = os.path.join(pdir, gale_rx.UNIT_KEYS_FILE)
-        st = eng_gates.Har(self.session, unit, 120, pdir=pdir, pi_check=lambda: (0, "ok"), **self.common())
+        st = eng_gates.Har(self.session, unit, pi_check=lambda: (0, "ok"), **self.common())
         with unittest.mock.patch.object(eng_gates, "CHECK_S", 0.05):
             self.assertEqual(eng_gates.key(st, self.wav, "TEST2B", self.scratch), (0, "played"))
         self.assertGreater(self.beats(), 0)

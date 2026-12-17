@@ -73,7 +73,6 @@ export function opTable(): OpRow[] {
     op('handling', 'Traffic', 'Handling times', 'list', '10,30,180,360', 'Minutes before an unsent FLASH, IMMEDIATE, PRIORITY and ROUTINE message is logged as late (four numbers; 0 turns one off).'),
     num('expire-h', 'Traffic', 'Expire after', 0, 720, 'h', '0', 'Hours after filing that a message still queued, held or unacked expires; 0 never.'),
     num('parts-hold-h', 'Traffic', 'Hold incomplete parts', 0, 720, 'h', '72', 'Hours to hold a message sent in parts for its missing parts; 0 holds forever.'),
-    num('parts-resend-per-hour', 'Traffic', 'Parts sent again per hour', 0, 600, '', '12', 'Parts sent again from the resend queue, at most this many an hour; 0 no cap.'),
     pick('raw-rx-log', 'Traffic', 'Keep every burst heard', ['on', 'off'], 'on', 'Keep each burst as heard, one file a day.'),
     ...['db-dir', 'outbox', 'captures', 'gale-dir', 'words', 'own-address', 'store-root', 'keying-file', 'web-root'].map((k) => locked(k, 'Paths')),
     ...['api-port', 'web-port', 's5066-port', 'appa-port'].map((k) => locked(k, 'Ports', 'int')),

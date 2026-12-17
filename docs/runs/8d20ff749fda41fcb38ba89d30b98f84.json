@@ -1,0 +1,112 @@
+{
+  "run_id": "8d20ff749fda41fcb38ba89d30b98f84",
+  "kind": "ale_leg",
+  "start_utc": "2026-12-15T15:55:37.820814Z",
+  "end_utc": "2026-12-15T16:05:56.539370Z",
+  "commits": [
+    "3d17d37c731d8b71a8b25effdddaedfb9051215a"
+  ],
+  "counts": {
+    "Payload": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 2,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "ARQ": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 1,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "Voice": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "Link setup": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 4,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    }
+  },
+  "results": {
+    "PASS": [
+      [
+        "ale",
+        "B>A"
+      ],
+      [
+        "ale",
+        "B>A"
+      ],
+      [
+        "ale",
+        "B>A"
+      ],
+      [
+        "ale",
+        "B>A"
+      ]
+    ],
+    "FAIL": [
+      [
+        "600S",
+        "B>A"
+      ],
+      [
+        "600S",
+        "B>A"
+      ],
+      [
+        "ARQ 600S",
+        "B>A"
+      ]
+    ],
+    "LINK QUALITY": [],
+    "NOT RUN": [],
+    "NOT APPLICABLE": []
+  }
+}

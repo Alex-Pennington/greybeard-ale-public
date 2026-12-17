@@ -196,6 +196,22 @@ class LinkSend(ale_leg.LinkSend):
         return dict(super().env(), GALE_RT_SERVICE=self.service, GALE_RT_FOLLOW_ON=self.sender)
 
 
+def failed_step(step):
+    """Expose the compose stage without copying kiosk text into proof evidence."""
+    name = step["name"]
+    if name == "A sends to B":
+        error = step.get("error") or ""
+        for phrase, stage in (("To field has the focus", "focus"),
+                              ("COMPOSE has its form", "form readiness"),
+                              ("queued the message and no question", "queued without confirmation question"),
+                              ("or the help line saying", "confirmation question"),
+                              ("help line names the queued message", "queued message id"),
+                              ("the y question", "confirmation details")):
+            if phrase in error:
+                return f"{name} ({stage})"
+    return name
+
+
 def direction(ios, service, calling, traffic, pair, base, out):
     x, y = (ios[k] for k in pair)
     case = LiveCase(service, out)
@@ -215,7 +231,7 @@ def direction(ios, service, calling, traffic, pair, base, out):
         air = {k: bursts(before[k], snapshot(k), service, traffic) for k in pair}
         ok = code == 0 and (result or {}).get("ok") is True
         miss = air_miss(result, pair) if result and not ok and code == 1 else None
-        failed = [s["name"] for s in (result or {}).get("steps", []) if not s.get("ok")]
+        failed = [failed_step(s) for s in (result or {}).get("steps", []) if not s.get("ok")]
         return ok, air, [f"kiosk round trip: exit {code}", *failed], miss
 
     def prepare():
@@ -257,6 +273,8 @@ def walk(ios, service, base, out):
             case.ready(io, calling, True)
             out(f"PASS {k}: AQC on for {service}, on {calling}")
         for pair in (PAIR, PAIR[::-1]):
+            if not mode_table.selected("ale_follow_on", pair[0]):
+                continue
             rc = direction(ios, service, calling, traffic, pair, base, out) or rc
     finally:
         with finish_change():

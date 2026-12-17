@@ -1,5 +1,6 @@
 /**
  * \file Modem/word_grid_tracker.cpp
+ * greybeard-ale: 64-bit sample positions from upstream 45a5c61 (#251).
  * \brief A.5.2.6.3 grid-lock state machine — WordGridTracker implementation.
  *
  * Logic extracted verbatim from ALE2GModem::Demodulator. Mechanical changes:
@@ -33,7 +34,7 @@ void WordGridTracker::reset()
     op_.restore_base();
 }
 
-void WordGridTracker::process_candidate(const DecodedCandidate& c, uint32_t write_pos)
+void WordGridTracker::process_candidate(const DecodedCandidate& c, uint64_t write_pos)
 {
     // Boundary refinement: REFINE_SAMPLES past first passing candidate, the true
     // boundary is bracketed — commit best candidate.
@@ -76,7 +77,7 @@ void WordGridTracker::on_silence_gap()
     aqc_command_words_left_ = 0;
 }
 
-bool WordGridTracker::gate_word_(const DecodedCandidate& c, uint32_t write_pos) const
+bool WordGridTracker::gate_word_(const DecodedCandidate& c, uint64_t write_pos) const
 {
     // A.5.2.6.3 criterion 1: unanimous-vote threshold
     // greybeard-ale: a soft decode has passed the decoder's soft quality gate
@@ -121,7 +122,7 @@ bool WordGridTracker::gate_word_(const DecodedCandidate& c, uint32_t write_pos) 
 
     // Continuing sync: ignore candidates within ~1 full word of the previous
     // committed word boundary.
-    const uint32_t samples_since = write_pos - grid_anchor_;
+    const uint64_t samples_since = write_pos - grid_anchor_;
     const uint32_t min_spacing   = WORD_SAMPLES - SAMPLES_PER_SYMBOL;
     // greybeard-ale: after a silence gap, a window straddling the gap noise and the
     // first symbols of the next transmission can pass as an address word with Golay
@@ -138,7 +139,7 @@ bool WordGridTracker::gate_word_(const DecodedCandidate& c, uint32_t write_pos) 
 
     // FEC-corrected decode: accept only on-grid (within 1 symbol of an
     // expected boundary — A.5.2.6.3 criterion 9).
-    const uint32_t phase = samples_since % WORD_SAMPLES;
+    const uint32_t phase = static_cast<uint32_t>(samples_since % WORD_SAMPLES);
     // Appendix A A.5.8.1.6.1 puts a seven-symbol PSK segment only
     // after AQC PART2 (baseline FROM's preamble value). Each accepted
     // word reanchors the grid, so the displaced slot does not persist.
@@ -151,7 +152,7 @@ bool WordGridTracker::gate_word_(const DecodedCandidate& c, uint32_t write_pos) 
 }
 
 void WordGridTracker::try_emit_decoded_(const ALEWord& word, float word_energy,
-                                        uint8_t unanimous_votes, uint32_t write_pos)
+                                        uint8_t unanimous_votes, uint64_t write_pos)
 {
     // Do NOT accept the first passing offset: decode is shift-tolerant to
     // ~half a symbol, so the earliest offset precedes the true word boundary
@@ -179,17 +180,17 @@ void WordGridTracker::try_emit_decoded_(const ALEWord& word, float word_energy,
     }
 }
 
-void WordGridTracker::try_emit_uncorrectable_(const ALEWord& word, uint32_t write_pos)
+void WordGridTracker::try_emit_uncorrectable_(const ALEWord& word, uint64_t write_pos)
 {
     // Grid-locked, quality-thresholded NON-decoded word: report via word_cb_
     // with word.valid=false so downstream sees every on-grid word. Fire only
     // at phase==0 (exact grid slot) — straddles at phase 4 / WORD_SAMPLES-4
     // are Golay-uncorrectable mashes of two adjacent words, not real words,
     // and would inflate BER by 48 per spurious fire (A.5.4.1.1).
-    const uint32_t samples_since = write_pos - grid_anchor_;
+    const uint64_t samples_since = write_pos - grid_anchor_;
     const uint32_t min_sp        = WORD_SAMPLES - SAMPLES_PER_SYMBOL;
     if (samples_since < min_sp) return;
-    const uint32_t phase = samples_since % WORD_SAMPLES;
+    const uint32_t phase = static_cast<uint32_t>(samples_since % WORD_SAMPLES);
     if ((phase == 0u) && (write_pos - uncorr_anchor_ >= min_sp)) {
         uncorr_anchor_ = write_pos;
         if (word_cb_) word_cb_(word);

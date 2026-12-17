@@ -108,8 +108,7 @@ escaped in its body.
 
 The stub's W2 calls follow the real core's logic. `search` reads `%` wildcards and ORs the filters,
 and its `filter` line is the core's. `log` streams and `activity_counters` read `core.logLines`. A
-`report` has pages, and COMTRAFICSUM has a draft. The `parts_queue` calls pool, keep row states, cap
-by the hour and hold for a net slot, as `api_server.cpp` does.
+`report` has pages, and COMTRAFICSUM has a draft. The `parts_queue` calls pool, keep row states, and hold for a net slot.
 
 In dev, `window.__galeStub` is the stub link. Tests use these controls on it:
 - `setDown(true)` takes the link down and fails every pending request at once, as the real
@@ -122,8 +121,8 @@ In dev, `window.__galeStub` is the stub link. Tests use these controls on it:
   `core.failReload` makes the next reload fail, as the real core's can;
 - `core.guide` (W4, `src/core/stub-guide.ts`) answers the guide calls in the real core's shapes,
   from practice pages in the core's page format. It answers in setup mode too;
-- `core.emcon`, `core.partsPerHour`, `core.nets` and `core.partAsks` change EMCON, the resend
-  cap, the net schedules and the resend queue, and `core.addLog(text, id, dir)` adds a log line;
+- `core.emcon`, `core.nets` and `core.partAsks` change EMCON,
+  the net schedules and the resend queue, and `core.addLog(text, id, dir)` adds a log line;
 - `core.radio` (`src/core/stub-radio.ts`) answers the radio-side calls in 80f5721's shapes:
   `socket` and `answering` take the scanner away, `storeMounted` false says the store drive is not
   mounted, `health` changes the health parts, `orders` lists every scanner order, `failNext`
@@ -299,10 +298,9 @@ The four W2 screens require F8 first (spec section 8). F11 works in both layers.
     outside the core's export area.
 - **RESENDS: the screen.**
   - One row per request a station sent, open ones first.
-  - Line 3 is the core's summary and this hour's room. The cap is on the status strip, as on every
-    screen.
+  - Line 3 is the core's summary.
   - The list is read again after every act (one pooled send can clear other rows), on `g`, and when
-    the counters, EMCON or the cap move.
+    the counters or EMCON move.
   - The selection is the operator's, by request id.
 - **RESENDS: `s` and `A` are traffic** (`calls.ts` TRAFFIC).
   - Their ask carries `gate: 'traffic'` and writes first, so it is a send through the y dialog
@@ -319,18 +317,10 @@ The four W2 screens require F8 first (spec section 8). F11 works in both layers.
     names it, and `parts_queue_send` carries it. A station with no service known is refused
     before any question. `A` refuses requests of two services: one send is one service.
   - Under EMCON a send now is refused before any question. A net-slot send is held for the slot.
-  - The core sends up to this hour's room and keeps the rest (HELD-CAP), and the question says how
-    many go now.
-  - What the cap holds back does not go by itself (W3 review N5). The question, `A`'s headline and
-    the result line say "N waits: press s or A again after HH:MMZ". The question takes the time
-    from the core's status cap (`cap.sources` parts_resend `resets_at`), and the result line from
-    the send's `room_at`.
-  - With no flagged list from the core, `s` reads `parts_list` for each part's own state, so a part
-    already sent or held is never counted as still to go.
 - **RESENDS: `A` is protected and exact.** The core's send-all takes no ids, so `A` works the way
   W1's mark-all does:
   - Its question reads the queue and names exactly which requests go, how many pooled sends that
-    is, and this hour's room.
+    is.
   - After the y, the act sends each named request by its id. It reads the queue again before each
     one, so a request an earlier pooled send already answered is not sent twice.
   - A request that arrives after the question is not sent. A pooled send still answers every
@@ -391,7 +381,7 @@ All four are Station screens (spec section 8): F8 first, then the letter or the 
       (W4 review N2).
     - Training flipping after the y is refused by the Confirmer, as for every act (W4 review B1).
 - **The number ranges are the core's** (W3 review N6, `screens/bbs/fields.ts`, cited to
-  `bbs.cpp` lines at 76390b1): `max_errors` 0 to 100, `auto_per_hour` 0 to 120, `data_rate_bps`
+  `bbs.cpp` lines at 76390b1): `max_errors` 0 to 100, `data_rate_bps`
   50 to 9600, `duty_s` 5 to 3600, and `zee_max_bytes` 0 or 256 to 8192. The stub refuses the same
   values.
 - **BBS-GUARD.** Every add, edit and remove asks. `guard_set` replaces the list whole, so its act
@@ -750,8 +740,6 @@ question. Traffic acts carry the gate.
 
 RESENDS after the W2 review:
 - `s` and `d` read the queue in their own check, so the question shows the row as it is now (N3).
-- With no room this hour, `s` says nothing goes now and it will wait for the hourly cap. A's
-  headline says how many go now and how many wait (N2).
 - `d` reads `parts_list` (a read: every request a station sent, each part's own state) in its
   check and names exactly the parts the core drops (waiting, flagged, unchecked, not ours), and the
   rest as not touched. It is right even when one station asked twice for the same part.
@@ -1524,10 +1512,6 @@ fresh pair):
   parts again with signed `PNA PARTS REQUEST TAPE TAG` / `MISSING n` / `END REQUEST` messages.
 - On those rows, `s`, `A` and `d` each run after a keyboard y. Under EMCON a send now is refused
   before any question. At the net slot the core answers "no net is scheduled".
-- The real hourly cap is checked too. A request for one more part than the hour has room for makes
-  `A` say how many go now and how many wait (HELD-CAP). The result names when room opens.
-- The RESENDS walk needs 3 sends of room in the hour and skips with a plain reason without it. The
-  cap walk runs whatever the room.
 - Each run drops the open requests an earlier run left.
 
 Where the stub differed and now matches (W2): the COMTRAFICSUM `draft.text` is the report without

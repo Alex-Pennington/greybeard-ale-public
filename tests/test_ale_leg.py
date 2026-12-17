@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1907,6 +1908,80 @@ class Walk(unittest.TestCase):
         self.assertTrue(any(x.startswith("MEASURED gangleri: ") and x.endswith("from the link up to its end, before r")
                             for x in lines), lines)
 
+    def test_mapped_live_peer(self):
+        a, b = pair()
+        for station, peer in ((a, "har"), (b, "gangleri")):
+            addr, label = ADDR[peer], CALL[peer]
+            station.peer_addresses = {"svc": [addr, label]}
+            def mapped(req, api=station.api, label=label):
+                result = api(req)
+                for link in result.get("linked", []):
+                    link["to"] = label
+                return result
+            station.api = mapped
+            def draw(lines, els, original=station.draw, addr=addr, label=label):
+                for el in els:
+                    if el.get("tid") in ("main-ale-up", "book-ale-link"):
+                        el["text"] = el["text"].replace(addr, label)
+                return original(lines, els)
+            station.draw = draw
+        rc, lines = run(a, b)
+        self.assertEqual(rc, 0, lines)
+        self.assertIn(MAIN_UP[0].replace(ADDR["har"], CALL["har"]), lines)
+        self.assertIn(MAIN_UP[1].replace(ADDR["gangleri"], CALL["gangleri"]), lines)
+
+    def test_mapped_live_row_blocks_last_call(self):
+        a, _ = pair()
+        peer, label = ADDR["har"], CALL["har"]
+        a.peer_addresses = {"svc": [peer, label]}
+        a.calls = [("", label, "linked", "")]
+        up = a.main_link()
+        last = W("main-last-call", {"peer": peer, "role": W("main-ale-role.caller"),
+                                    "where": W("main-ale-where", {"channel": a.api_channel, "service": "svc"}),
+                                    "at": "", "why": ""})
+        a.calls = []
+        a.main_link = lambda: up + [("main-last-call", last, "main-last-call")]
+        with self.assertRaises(aw.DriverError):
+            aw.main_link_walk(a, a, "ended", peer, "this station called", 0)
+        self.assertFalse(aw.link_peer(a, peer, label, "other"))
+        self.assertFalse(aw.link_peer(a, peer, "UNRELATED", "svc"))
+
+    def test_live_row_beside_last_call_needs_no_strip(self):
+        a, b = pair()
+        rows = a.main_link
+        last = W("main-last-call", {"peer": "TESTHA1", "role": W("main-ale-role.caller"),
+                                    "where": W("main-ale-where", {"channel": "N1", "service": "svc"}),
+                                    "at": "", "why": ""})
+        a.main_link = lambda: rows() + [("main-last-call", last, "main-last-call")] if a.calls and not a.ended else rows()
+        rc, lines = run(a, b)
+        self.assertIn(MAIN_UP[0], lines)
+        self.assertEqual(rc, 0, lines)
+
+    def test_ready_book_skips_extra_poll(self):
+        a, b = pair()
+        b.links = [ADDR["gangleri"]]
+        with patch.object(aw, "BOOK_READ_S", 2.5), patch.object(aw.time, "sleep") as sleep:
+            self.assertEqual(ale_leg.called_book_read("gangleri", "har", {"har": b}, ADDR, kiosk, lambda _: None), 0)
+            self.assertNotIn((2.5,), [c.args for c in sleep.call_args_list])
+            b.links = []
+            self.assertEqual(ale_leg.called_book_read("gangleri", "har", {"har": b}, ADDR, kiosk, lambda _: None), 1)
+            self.assertIn((2.5,), [c.args for c in sleep.call_args_list])
+
+    def test_slow_live_reads_fail_but_release_traffic_inside_twa(self):
+        a, b = pair()
+        traffic = FakeTraffic([a, b])
+        original = ale_leg.main_reads
+        def slow(*args):
+            if args[4] == "up":
+                time.sleep(0.25)
+            return original(*args)
+        with patch.object(ale_leg, "LINK_READ_S", 0.05, create=True), patch.object(ale_leg, "main_reads", slow):
+            rc, lines = run(a, b, traffic)
+        self.assertEqual(rc, 1)
+        self.assertTrue(any("live link checks timed out" in line for line in lines))
+        self.assertIn("go", traffic.events)
+        self.assertLess(ale_leg.LINK_READ_S, ale_leg.TWA_S)
+
     def test_receipt_timeout_does_not_hide_the_live_link(self):
         a, b = pair()
         class Timeout(FakeTraffic):
@@ -2972,17 +3047,147 @@ class ScanPickWait(unittest.TestCase):
         self.assertEqual(slept, [])
 
 
+class LqaSweep(unittest.TestCase):
+    plan = ["ZULU", "ALPHA", "BRAVO"]
+    quality = [(4, 25), (1, 20), (1, 10)]
+
+    def sweep(self, silent=(), *, reuse=None, seed=False, defect=None, payload=False, expected=0):
+        scanner = dict(state="scan", trim_channels=self.plan, channel_labels=self.plan[:1])
+        scan = {"receivers": [dict(services=["svc"], scanner=scanner)]}
+        status = {"radios": [dict(transmit=True, radioChannel=self.plan[1])]}
+        ios = {st: SimpleNamespace(station=st, ctl=True, ctl_status=lambda: status) for st in ADDR}
+        calls = dict(ale=dict(lqa_poll=True, lqa_select=True))
+        stores = {st: {} for st in ADDR}
+        if seed:
+            for st, peer in (("har", "gangleri"), ("gangleri", "har")):
+                for pick, (ber, sinad) in zip(self.plan, self.quality):
+                    age = 12 if st == "gangleri" and pick == "BRAVO" else 5
+                    stores[st][pick] = dict(service="svc", to=ADDR[peer], channel=pick, age_s=age,
+                                            rx=dict(ber=ber, sinad=sinad), tx=dict(ber=ber, sinad=sinad))
+            if defect:
+                st, change = defect
+                stores[st]["BRAVO"].update(change)
+        self.events, self.lines = [], []
+
+        def control(io, req):
+            store = stores[io.station]
+            if req["cmd"] == "status":
+                return {"ale": {"lqa": list(store.values()), "lqa_max_age_s": 60 if io.station == "gangleri" else 90}}
+            self.assertEqual(req, dict(cmd="ale_lqa_channel", service="svc", to=ADDR["gangleri"]))
+            self.events.append("rank")
+            return dict(ok=True, ranked=True, channel=min(store, key=lambda ch: aw.lqa_score(store[ch])))
+
+        def walk(io, drv, to, channel, asked, polled=False):
+            if polled:
+                self.assertTrue(channel.startswith("poll:"))
+                pick = channel[5:]
+                self.events.append(pick)
+                asked.append(("ale.confirm-poll", {}))
+                state = "failed" if pick in silent else "polled"
+                if state == "polled":
+                    ber, sinad = self.quality[self.plan.index(pick)]
+                    for st, peer in (("har", "gangleri"), ("gangleri", "har")):
+                        stores[st][pick] = dict(service="svc", to=ADDR[peer], channel=pick, age_s=0,
+                                                rx=dict(ber=ber, sinad=sinad), tx=dict(ber=ber, sinad=sinad))
+            else:
+                self.assertEqual(channel, "lqa-ranked")
+                pick = min(stores["har"], key=lambda ch: aw.lqa_score(stores["har"][ch]))
+                stores["har"][pick]["age_s"] = 0
+                self.events.append(("call", pick))
+                asked.extend([("ale.confirm-ranked", {}), ("ale.confirm-line", {"channel": pick})])
+                state = "linked"
+            calls["calls"] = [dict(to=to, state=state, channel=pick,
+                                   why="no response (2 calls)" if state == "failed" else "")]
+            line = SimpleNamespace(slots={"_id": "ale.call-" + state, "lqa": stores["har"].get(pick)},
+                                   text=f"{pick} ID-991 7100000 Hz")
+            return (state, line), [pick]
+
+        with (patch.object(aw, "line_call", return_value=scan),
+              patch.object(aw, "ale_calls_read", return_value=calls),
+              patch.object(aw, "ale_answers_walk", return_value=("ON", [])),
+              patch.object(aw, "ale_call_walk", side_effect=walk),
+              patch.object(aw, "ale_end_walk", return_value=("ALPHA 7100000 Hz", [])),
+              patch.object(aw, "book_lqa", side_effect=lambda x: x),
+              patch.object(aw, "lines_show", side_effect=lambda lines, tag: dict(lines).get(tag)),
+              patch.object(ale_leg, "ctl", side_effect=control),
+              patch.object(ale_leg.mode_table, "record") as record):
+            with patch.dict(os.environ, GALE_ALE_CALLER="har", GALE_ALE_CALLED="gangleri"):
+                os.environ.pop("GALE_LQA_REUSE_S", None)
+                if reuse is not None:
+                    os.environ["GALE_LQA_REUSE_S"] = reuse
+                if payload:
+                    import payload_modes_leg
+                    with (patch.object(aw, "on_kiosk", side_effect=lambda io, fn: fn(None)),
+                          patch("builtins.print", side_effect=self.lines.append)):
+                        if expected == 2:
+                            with self.assertRaisesRegex(payload_modes_leg.Refused, "GALE_LQA_REUSE_S"):
+                                payload_modes_leg.poll_channel(ios, ADDR, "svc")
+                        else:
+                            self.assertEqual(payload_modes_leg.poll_channel(ios, ADDR, "svc"), "ALPHA")
+                else:
+                    rc = ale_leg.lqa_leg("har", "gangleri", ios, ADDR, lambda io, fn: fn(None), self.lines.append)
+                    self.assertEqual(rc, expected, self.lines)
+        self.record = record
+        for private in self.plan + ["ID-991", "7100000"]:
+            self.assertNotIn(private, str(self.lines) + str(record.call_args_list))
+
+    def test_reuse_calls_stored_best_and_payload_selects_it(self):
+        for payload in (False, True):
+            with self.subTest(payload=payload):
+                with patch.object(ale_leg.time, "monotonic", return_value=100), patch.object(ale_leg.time, "time", return_value=112):
+                    self.sweep(seed=True, reuse="60", payload=payload)
+                self.assertEqual(self.events, ["rank"] if payload else ["rank", ("call", "ALPHA")])
+                lines = [line for line in self.lines if line.startswith("REUSE")]
+                self.assertEqual(len(lines), 1)
+                self.assertEqual(lines[0], "REUSE LQA poll 1970-01-01T00:01:40Z (oldest channel 3, age 12.0 s)")
+
+    def test_reuse_requires_the_whole_plan_on_both_stations(self):
+        for station in ADDR:
+            for change in (dict(age_s=60), dict(to="other"), dict(tx={}), dict(failed=True)):
+                for payload in (False, True):
+                    with self.subTest(station=station, change=change, payload=payload):
+                        self.sweep(seed=True, reuse="60", defect=(station, change), payload=payload)
+                        self.assertEqual(self.events, self.plan + ["rank"] + ([] if payload else [("call", "ALPHA")]))
+                        self.assertFalse(any(line.startswith("REUSE") for line in self.lines))
+
+    def test_reuse_refuses_invalid_or_excessive_age(self):
+        for value in ("61", "0", "-1", "nan", ""):
+            with self.subTest(value=value):
+                self.sweep(seed=True, reuse=value, expected=2)
+                self.assertEqual(self.events, [])
+                self.assertIn("GALE_LQA_REUSE_S", self.lines[-1])
+                self.sweep(seed=True, reuse=value, payload=True, expected=2)
+                self.assertEqual(self.events, [])
+
+    def test_plan_order_and_stored_best(self):
+        self.sweep(seed=True)
+        self.assertEqual(self.events, self.plan + ["rank", ("call", "ALPHA")])
+        self.assertEqual([line for line in self.lines if "BER" in line], [
+            f"PASS LQA channel {i}: rx BER {ber} SINAD {sinad}, tx BER {ber} SINAD {sinad}, 0 s old"
+            for i, (ber, sinad) in enumerate(self.quality, 1)])
+
+    def test_silent_channel_does_not_stop_sweep(self):
+        self.sweep(["ALPHA"])
+        self.assertIn("LQA channel 2: no answer", self.lines)
+        self.assertEqual(self.events, self.plan + ["rank", ("call", "BRAVO")])
+        self.assertFalse(any(line.startswith(("FAIL", "LINK QUALITY")) for line in self.lines))
+
+    def test_all_silent_is_link_quality_without_ranked_call(self):
+        self.sweep(self.plan)
+        self.assertEqual(self.events, self.plan)
+        for i in range(1, 4):
+            self.assertIn(f"LQA channel {i}: no answer", self.lines)
+        self.assertTrue(ale_leg.lq.is_line(self.lines[-1]))
+        self.assertFalse(any(line.startswith("FAIL") for line in self.lines))
+        self.record.assert_called_once_with("ale", "har", False, miss=self.lines[-1])
+
+
 class LqaConfScript(unittest.TestCase):
     def test_the_restart_skips_the_scanners_opening_wwv_block(self):
-        """gale-rx's restart restarts the scanner, whose opening WWV block hears no call (choice 6, 2026-12-09:
-        "its scanner reads state wwv, not scan"): the one-shot skip file is written first, as --fresh writes it."""
         for on in (True, False):
-            lines = ale_leg.lqa_conf_script(on).splitlines()
-            skip = next(i for i, x in enumerate(lines) if "wwv-defer-once" in x)
-            restart = next(i for i, x in enumerate(lines) if "systemctl restart gale-rx" in x)
-            self.assertLess(skip, restart)
-            self.assertIn("echo 30 >", lines[skip])
-            self.assertIn("test -d", lines[skip], "a station with no scanner checkout gets no file")
+            script = ale_leg.lqa_conf_script(on)
+            self.assertIn(ale_leg.LEG_SCAN_PY, script)
+            self.assertLess(script.index("raise SystemExit(leg_scan("), script.index("systemctl restart gale-rx"))
 
     def test_the_restart_is_preceded_by_a_reset_failed_so_it_cannot_trip_the_start_limit(self):
         """#202: choice 6 restarted gale-rx past StartLimitBurst=5 in 10 min; the harness resets the unit first."""
@@ -3094,6 +3299,64 @@ class LqaUndo(unittest.TestCase):
     def test_a_clean_undo_keeps_the_walk_s_own_result(self):
         rc, calls, lines = self.walk([True, True, True, True], [self.OFF, self.ON, self.OFF, self.ON, self.OFF, self.OFF])
         self.assertEqual(rc, ale_leg.EXIT_NOT_RUN, lines)
+
+
+class CollectiveCalls(unittest.TestCase):
+    def test_kiosk_walk_records_fresh_outcomes_and_link_quality(self):
+        statuses = {st: dict(last=[], answer_keys=0) for st in ("a", "b")}
+        ios = {st: types_ns(ctl_status=lambda self, st=st: dict(ok=True, ale=dict(statuses[st]))) for st in statuses}
+        def call(io, driver, to, **kwargs):
+            self.assertEqual(kwargs["book_address"], "DEF")
+            kind = {"ABC,DEF": "group", "@@?": "anycall", "@?@": "allcall"}[to]
+            silent = kind == "allcall"
+            state = "ended" if silent else "linked"
+            statuses["a"].update(last=[dict(role="caller", to=to, result="released" if silent else state, call=kind)])
+            if kind == "anycall":
+                return ("failed", ""), []
+            statuses["b"].update(last=[dict(role="called", to="ABC", result="received" if silent else state,
+                                            call=kind, slot=None if silent else 1, in_slot=True, addresses=to)])
+            statuses["b"]["answer_keys"] += int(not silent)
+            return (state, ""), []
+
+        ios["a"].peer_addresses = {"svc": ["DEF", "BOOKDEF"]}
+        link = aw.Shown("placed", what="link", slots=dict(to="BOOKDEF", role="placed", service="svc"))
+        with patch.object(ale_leg, "answers_read", return_value=("ON", 0)), \
+                patch.object(aw, "ale_call_walk", side_effect=call), patch.object(aw, "ale_end_walk") as end, \
+                patch.object(aw, "ale_book_read", return_value=([link], [])), \
+                patch.object(ale_leg, "watch_call") as watch, \
+                patch.object(ale_leg.time, "monotonic", side_effect=[0, 0, 7, 7]), \
+                patch.object(ale_leg.mode_table, "record") as record:
+            watch.return_value.judge.return_value = "LINK QUALITY"
+            self.assertEqual(ale_leg.collective_leg("a", "b", ios, {"a": "ABC", "b": "DEF"}, kiosk, lambda _: None), 0)
+            self.assertEqual([r.args[2] for r in record.call_args_list], [True, False, True])
+            self.assertEqual(record.call_args_list[1].args[-1], "LINK QUALITY")
+            end.assert_called_once()
+            self.assertEqual(end.call_args.args[2], "BOOKDEF")
+
+    def test_appendix_a_outcomes(self):
+        for kind, target, slot in (("group", "ABC,DEF", 1), ("anycall", "@@?", 16), ("allcall", "@?@", None)):
+            silent = kind == "allcall"
+            sent = dict(role="caller", call=kind, to=target, result="released" if silent else "linked")
+            received = dict(role="called", call=kind, to="ABC", result="received" if silent else "linked",
+                            slot=slot, in_slot=not silent, addresses=target)
+            def judge(keys, **changes):
+                return ale_leg.collective_judge(kind, "ABC", "DEF", "ended" if silent else "linked",
+                                                [sent], [dict(received, **changes)], keys)
+            self.assertTrue(judge(int(not silent)))
+            self.assertFalse(judge(int(silent)))
+            self.assertFalse(judge(int(not silent), to="XYZ"))
+            self.assertFalse(judge(int(not silent), slot=2 if kind == "group" else 17))
+            if not silent:
+                self.assertFalse(judge(1, in_slot=False))
+                self.assertFalse(judge(1, result="refused"))
+
+    def test_anycall_over_five_words_requires_proven_silence(self):
+        sent = [dict(role="caller", call="anycall", to="@@?", result="failed", why="no slotted response")]
+        heard = [dict(role="called", call="anycall", to="ABCD", result="silent")]
+        args = ("anycall", "ABCD", "EFGH", "failed", sent)
+        self.assertTrue(ale_leg.collective_judge(*args, heard, 0))
+        self.assertFalse(ale_leg.collective_judge(*args, [], 0))
+        self.assertFalse(ale_leg.collective_judge(*args, heard, 1))
 
 
 class StationIOReopens(unittest.TestCase):

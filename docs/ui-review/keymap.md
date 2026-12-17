@@ -30,14 +30,14 @@ Predecessor context only (Message Machine Operator Instruction Manual, GRSS 2020
 
 | # | Severity | Finding | Where | What it says | What it is there for | Standard basis |
 |---|---|---|---|---|---|---|
-| K1 | high | A letter drawn on the key rail does something else on the screen you are on | all screens with a rail ; apps/gale-web/src/screens/Station.tsx:139, apps/gale-web/src/screens/bbs/BbsGuard.tsx:113, apps/gale-web/src/screens/bbs/BbsRoutes.tsx:181, apps/gale-web/src/screens/bbs/BbsRoutes.tsx:190 | The rail draws each start-screen letter beside its screen on every screen, but a letter opens a screen only on MAIN (keys.ts frameKey, MAIN only). On 34 screens, 111 rail letter and layer pairings are also a different action there; 59 of them change state at once (examples: BBS-GUARD: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'Waiting to send (OUTBOX)' = o, here 'Routing OFF \| Routing ON'; BBS-SETUP: rail 'Find a message (SEARCH)' = s, here 'Save'). | The rail is the click-and-learn map of the start screen (gale-web-screens.md:40 section 2 item 2: the key map is always visible); its letters are the gale-term start-screen keys (gale-term-mm-bbs-screens.md section 2). | none found |
+| K1 | high | A letter drawn on the key rail does something else on the screen you are on | all screens with a rail ; apps/gale-web/src/screens/Station.tsx:139, apps/gale-web/src/screens/bbs/BbsGuard.tsx:113, apps/gale-web/src/screens/bbs/BbsRoutes.tsx:181, apps/gale-web/src/screens/bbs/BbsRoutes.tsx:190 | The rail draws each start-screen letter beside its screen on every screen, but a letter opens a screen only on MAIN (keys.ts frameKey, MAIN only). On 34 screens, 112 rail letter and layer pairings are also a different action there; 59 of them change state at once (examples: BBS-GUARD: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'Waiting to send (OUTBOX)' = o, here 'Routing OFF \| Routing ON'; BBS-SETUP: rail 'Find a message (SEARCH)' = s, here 'Save'). | The rail is the click-and-learn map of the start screen (gale-web-screens.md:40 section 2 item 2: the key map is always visible); its letters are the gale-term start-screen keys (gale-term-mm-bbs-screens.md section 2). | none found |
 | K2 | high | Rail letters that do nothing off the start screen | all screens with a rail ; apps/gale-web/src/keys.ts:113 | Across 50 screen and layer pairs the rail draws 993 letters that are bound to nothing on that screen (on average 20 per screen of the 9-28 letters drawn); pressed there the key does nothing and says nothing (frameKey returns none). Press q first, then the letter. | Same as K1. | none found |
 | K8 | medium | One command shown in more than one place, under different keys | CALLS, DETAILS, FORMS, MAIN, MSG-INBOX, MSG-OUTBOX ; see json: duplicates | 46 screen and layer pairs show a command on the action bar and again on the rail or F-key bar; 15 of them under different keys. Examples: MSG-INBOX (operate): MSG-COMPOSE = rail c, F-key bar F2, action bar n; MSG-INBOX (station): MSG-COMPOSE = rail c, F-key bar F2, action bar n; MAIN (operate): MSG-COMPOSE = rail c, F-key bar F2, action bar c. On MAIN every letter is drawn twice, on the rail and on the action bar, and five are drawn a third time in the sentence under the title. | The rail and F-key bar are the frame (gale-web-screens.md:36-46 section 2 items 2 and 6); the action bar is the screen's own. | none found |
 | K6 | medium | Start-screen letters with no mnemonic | MAIN (and the rail) ; apps/gale-web/src/screens/Main.tsx:132 | 14 of MAIN's 28 letters pass no mnemonic test: m (Received), z (Run a net), 0 (Duty and station log), 1 (Monthly station report), 2 (Plain chat), b (Answer by itself), l (Antenna tuner), k (Calls heard), w (Stations heard), v (Recordings), y (Modem receive log), n (Details), x (Settings), j (Keymasters and cards). Weak: i (This station), u (Pass traffic on), e (Parts asked for again), d (The scanner). | screens.ts comments say several are free letters picked for gale-term parity (v recordings, x settings, f forms, n details); the core spec lists only m p o c s a r b g u e for the start screen (gale-web-screens.md:53-54). | none found; the start-screen letters m p o c s a r b g u e come from the core spec (gale-term-mm-bbs-screens.md section 2), not a standard |
 | K5 | high | Two actions differ only in letter case, and the pair is unrelated | MAIN, MSG-VIEW, RX-LOG, guide ; apps/gale-web/src/screens/Main.tsx:146, apps/gale-web/src/screens/msg/View.tsx:304, apps/gale-web/src/screens/msg/View.tsx:299, apps/gale-web/src/screens/rxlog/RxLog.tsx:214 | MAIN: t 'Practice traffic' / T 'Trim off \| Trim the scan'; MSG-VIEW: e 'Export' / E 'Correct'; MSG-VIEW: t 'Tag' / T 'Send again'; RX-LOG: s 'Stream' / S 'Stop'; guide: n 'Next step' / N 'New conversation'. With Caps Lock on, one does the other's job. screens.ts says no two start-screen keys differ only in case; MAIN has t (TRAINING) and T (trim the scan). | MAIN t: Practice traffic (TRAINING): Practice traffic: a practice store of made-up traffic where nothing goes on the air. Turn it on or off, or start the practice over. \| MAIN T: <dynamic: trim.help>; MSG-VIEW e: The core writes it to the station's export folder, at once. \| MSG-VIEW E: Type a corrected copy. The message as received is kept.; MSG-VIEW t: Set or clear the operator tag (one line). \| MSG-VIEW T: Send it again (RETRANSMIT): pick the values, then one question (press y). Traffic.; RX-LOG s: Show one radio or one of its streams; again for the next, round to all. \| RX-LOG S: Stop playing.; guide n: <dynamic: `The next first-start step: ${nextTitle}.`> \| guide N: Start a new conversation: forget the answers so far and ask a fresh question. | none found |
 | K3 | medium | 4 F-keys require Station setup | all screens ; apps/gale-web/src/screens.ts:154, apps/gale-web/src/screens.ts:156, apps/gale-web/src/screens.ts:157, apps/gale-web/src/screens.ts:160 | F-keys F4, F6, F7, F9 are drawn only in the Station layer. Pressed in Operate each says 'is under Station setup: press F8 first' (frame/guards.ts fkeyCommand; screens.ts fkeyBar). HELP lists 'On every screen' F-keys by the layer in view. F8 changes its own label by layer, F1 is the guide and Shift+F1 is HELP. | The layers keep Operate to inbox, read, compose, send, outbox and status (screens.ts header; gale-web-screens.md section 8). | none found |
 | K10 | medium | Keys that work but are not drawn on the action bar | BBS-SETUP, MSG-INBOX ; apps/gale-web/src/screens/bbs/BbsSetup.tsx:118, apps/gale-web/src/screens/msg/Inbox.tsx:112, apps/gale-web/src/screens/msg/Inbox.tsx:113, apps/gale-web/src/screens/msg/Inbox.tsx:114 | BBS-SETUP   'Flip'; MSG-INBOX M 'Mine only'; MSG-INBOX D 'Hide confirmed delivery'; MSG-INBOX P 'Show done' | Filters and toggles kept off the bar to keep it short (screens/msg/keys.ts: bar false); the help line shows them on hover only. | none found |
-| K7 | low | Action keys on other screens with no mnemonic | see list ; apps/gale-web/src/screens/Compose.tsx:681, apps/gale-web/src/screens/Compose.tsx:682, apps/gale-web/src/screens/Compose.tsx:686, apps/gale-web/src/screens/Compose.tsx:689 | MSG-COMPOSE y 'Leave, drop it'; MSG-COMPOSE n 'Stay'; MSG-COMPOSE Ctrl+V 'Paste copied'; MSG-COMPOSE Alt+p 'Urgency'; DEV-CONFIRM X 'Mark all done'; BBS-ROUTES - 'Up'; DUTY o 'On duty'; FORMS R 'Put back'; FORMS j 'Keymasters'; guide R 'Put back as built'; KEYS x 'Refuse'; MSG-INBOX k 'Got it (QSL)'; MSG-INBOX x 'Done (PROCESSED)'; MSG-INBOX P 'Show done'; MONTHLY g 'Read report'; MSG-OUTBOX x 'Cancel'; MSG-OUTBOX R 'Send again'; MSG-PENDING x 'Done'; MSG-VIEW k 'Got it (QSL)'; MSG-VIEW x 'Done'; MSG-VIEW T 'Send again'; NET i 'Check in'; NET x 'Close net'; DETAILS k 'Calls'; DETAILS w 'Stations'; SETTINGS n 'Schedule'; CALLS x 'All stations'; RADIO a 'Pick a level'; RADIO ] 'Level up'; RADIO [ 'Level down'; BOOK r 'End link'; BOOK t 'Add heard' | Each is an action of its screen; the label says what. | none found for the keys; terms: QSL (ACP 131(F) PDF p.35), Cancel (ACP 127(G) para 424 PDF p.74) |
+| K7 | low | Action keys on other screens with no mnemonic | see list ; apps/gale-web/src/screens/Compose.tsx:681, apps/gale-web/src/screens/Compose.tsx:682, apps/gale-web/src/screens/Compose.tsx:686, apps/gale-web/src/screens/Compose.tsx:689 | MSG-COMPOSE y 'Leave, drop it'; MSG-COMPOSE n 'Stay'; MSG-COMPOSE Ctrl+V 'Paste copied'; MSG-COMPOSE Alt+p 'Urgency'; DEV-CONFIRM X 'Mark all done'; BBS-ROUTES - 'Up'; DUTY o 'On duty'; FORMS R 'Put back'; FORMS j 'Keymasters'; guide R 'Put back as built'; KEYS x 'Refuse'; MSG-INBOX k 'Got it (QSL)'; MSG-INBOX x 'Done (PROCESSED)'; MSG-INBOX P 'Show done'; MONTHLY g 'Read report'; MSG-OUTBOX x 'Cancel'; MSG-OUTBOX R 'Send again'; MSG-PENDING x 'Done'; MSG-VIEW k 'Got it (QSL)'; MSG-VIEW x 'Done'; MSG-VIEW T 'Send again'; NET i 'Check in'; NET x 'Close net'; DETAILS k 'Calls'; DETAILS w 'Stations'; SETTINGS n 'Schedule'; CALLS x 'All stations'; RADIO a 'Pick a level'; RADIO ] 'Level up'; RADIO [ 'Level down'; BOOK t 'Address'; BOOK r 'End link'; BOOK t 'Add heard' | Each is an action of its screen; the label says what. | none found for the keys; terms: QSL (ACP 131(F) PDF p.35), Cancel (ACP 127(G) para 424 PDF p.74) |
 | K9 | low | Esc means Back, Close, Stay or Close, not saved depending on the screen | many | 'back' on 27 screens; 'close \| back' on 9 screens; 'close' on 8 screens; 'back a page' on 1 screens; 'back a page \| back' on 1 screens; 'back to nets \| back' on 1 screens; 'check, leave the field; again: back' on 1 screens; 'close, not saved' on 1 screens; 'done' on 1 screens; 'stay' on 1 screens | A box closes first, then the screen goes back (gale-web-screens.md:57; keys.ts escClosesBox). | none found |
 | K4 | low | Two letter keys are global, which the rule gives to the screen: q and ? | all screens ; apps/gale-web/src/keys.ts:111, apps/gale-web/src/keys.ts:110 | keys.ts takes q (start screen) and ? (guide) on every screen when the screen's own action list does not bind them. Also y is the only yes in a question (confirm/protected.ts), and it is RX LOG's key on MAIN and 'Copy groups' on MSG-VIEW and 'Leave, drop it' on COMPOSE; keys.ts QUESTION_SETTLE_MS exists because of that clash. | q and ? are the escape routes a new operator needs; y is the keyboard-only yes of the safety rule (gale-web-screens.md section 4). | none found |
 | K11 | low | The same action has different keys on different screens | many | done: Escape on CALLS, x on MSG-INBOX/MSG-PENDING/MSG-VIEW; export: X on BOOK, e on MSG-INBOX/MSG-OUTBOX/MSG-REPORTS/MSG-VIEW; import: Ctrl+Enter on BOOK, I on BOOK; release: l on MSG-OUTBOX, r on RADIO; schedule: n on SETTINGS, s on NET; send: Ctrl+Enter on MSG-COMPOSE, s on RESENDS; send again: R on MSG-OUTBOX, T on MSG-VIEW | Each screen's keys were chosen with its own gale-term view (gale-term-mm-bbs-screens.md). | none found |
@@ -52,11 +52,12 @@ Predecessor context only (Message Machine Operator Instruction Manual, GRSS 2020
 | BBS-ROUTES | station | o | Waiting to send (OUTBOX) | Routing OFF \| Routing ON | yes | apps/gale-web/src/screens/bbs/BbsRoutes.tsx:190 |
 | BBS-SETUP | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/bbs/BbsSetup.tsx:121 |
 | BBS-SETUP | station | s | Find a message (SEARCH) | Save | yes | apps/gale-web/src/screens/bbs/BbsSetup.tsx:119 |
-| BOOK | station | a | What happened (ACTIVITY) | Add | yes | apps/gale-web/src/screens/settings/Book.tsx:322 |
-| BOOK | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/settings/Book.tsx:330 |
-| BOOK | station | l | Antenna tuner (TUNER) | ALE call | yes | apps/gale-web/src/screens/settings/Book.tsx:327 |
-| BOOK | station | r | Reports (REPORTS) | End link | yes | apps/gale-web/src/screens/settings/Book.tsx:328 |
-| BOOK | station | t | Practice traffic (TRAINING) | Add heard | yes | apps/gale-web/src/screens/settings/Book.tsx:329 |
+| BOOK | station | a | What happened (ACTIVITY) | Add | yes | apps/gale-web/src/screens/settings/Book.tsx:337 |
+| BOOK | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/settings/Book.tsx:345 |
+| BOOK | station | l | Antenna tuner (TUNER) | ALE call | yes | apps/gale-web/src/screens/settings/Book.tsx:342 |
+| BOOK | station | r | Reports (REPORTS) | End link | yes | apps/gale-web/src/screens/settings/Book.tsx:343 |
+| BOOK | station | t | Practice traffic (TRAINING) | Add heard | yes | apps/gale-web/src/screens/settings/Book.tsx:344 |
+| BOOK | station | t | Practice traffic (TRAINING) | Address | no | apps/gale-web/src/screens/settings/Book.tsx:326 |
 | CALLS | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/radio/Calls.tsx:86 |
 | CALLS | station | s | Find a message (SEARCH) | Stations heard | no | apps/gale-web/src/screens/radio/Calls.tsx:83 |
 | CALLS | station | x | Settings (SETTINGS) | All stations | no | apps/gale-web/src/screens/radio/Calls.tsx:85 |
@@ -129,16 +130,16 @@ Predecessor context only (Message Machine Operator Instruction Manual, GRSS 2020
 | RX-LOG | station | s | Find a message (SEARCH) | Stream | no | apps/gale-web/src/screens/rxlog/RxLog.tsx:219 |
 | SCHEDULE | station | a | What happened (ACTIVITY) | Add | yes | apps/gale-web/src/screens/settings/Schedule.tsx:144 |
 | SCHEDULE | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/settings/Schedule.tsx:147 |
-| SETTINGS | station | a | What happened (ACTIVITY) | ALE answers OFF \| ALE answers ON | yes | apps/gale-web/src/screens/parity/Settings.tsx:295 |
-| SETTINGS | station | b | Answer by itself (MACHINE MODE) | Book | no | apps/gale-web/src/screens/parity/Settings.tsx:303 |
-| SETTINGS | station | c | New message (COMPOSE) | Channels | no | apps/gale-web/src/screens/parity/Settings.tsx:302 |
-| SETTINGS | station | e | Parts asked for again (RESENDS) | Radio silence OFF \| Radio silence ON | yes | apps/gale-web/src/screens/parity/Settings.tsx:298 |
-| SETTINGS | station | f | Forms (FORMS) | ALE follow-on replies OFF \| ALE follow-on replies ON | yes | apps/gale-web/src/screens/parity/Settings.tsx:296 |
-| SETTINGS | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/parity/Settings.tsx:305 |
-| SETTINGS | station | n | Details (DETAILS) | Schedule | no | apps/gale-web/src/screens/parity/Settings.tsx:301 |
-| SETTINGS | station | p | Needs action (PENDING) | Steps | no | apps/gale-web/src/screens/parity/Settings.tsx:304 |
-| SETTINGS | station | r | Reports (REPORTS) | Reset | yes | apps/gale-web/src/screens/parity/Settings.tsx:292 |
-| SETTINGS | station | s | Find a message (SEARCH) | Services | yes | apps/gale-web/src/screens/parity/Settings.tsx:294 |
+| SETTINGS | station | a | What happened (ACTIVITY) | ALE answers OFF \| ALE answers ON | yes | apps/gale-web/src/screens/parity/Settings.tsx:293 |
+| SETTINGS | station | b | Answer by itself (MACHINE MODE) | Book | no | apps/gale-web/src/screens/parity/Settings.tsx:301 |
+| SETTINGS | station | c | New message (COMPOSE) | Channels | no | apps/gale-web/src/screens/parity/Settings.tsx:300 |
+| SETTINGS | station | e | Parts asked for again (RESENDS) | Radio silence OFF \| Radio silence ON | yes | apps/gale-web/src/screens/parity/Settings.tsx:296 |
+| SETTINGS | station | f | Forms (FORMS) | ALE follow-on replies OFF \| ALE follow-on replies ON | yes | apps/gale-web/src/screens/parity/Settings.tsx:294 |
+| SETTINGS | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/parity/Settings.tsx:303 |
+| SETTINGS | station | n | Details (DETAILS) | Schedule | no | apps/gale-web/src/screens/parity/Settings.tsx:299 |
+| SETTINGS | station | p | Needs action (PENDING) | Steps | no | apps/gale-web/src/screens/parity/Settings.tsx:302 |
+| SETTINGS | station | r | Reports (REPORTS) | Reset | yes | apps/gale-web/src/screens/parity/Settings.tsx:290 |
+| SETTINGS | station | s | Find a message (SEARCH) | Services | yes | apps/gale-web/src/screens/parity/Settings.tsx:292 |
 | STATION | station | a | What happened (ACTIVITY) | Service call | yes | apps/gale-web/src/screens/Station.tsx:139 |
 | STATION | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/Station.tsx:140 |
 | STEPS | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/steps/Steps.tsx:183 |
@@ -259,7 +260,7 @@ Predecessor context only (Message Machine Operator Instruction Manual, GRSS 2020
 | p | MAIN opens needs action: MAIN; steps: SETTINGS |
 | r | MAIN opens reports: MAIN; end link: BOOK; recall: TUNER; release: RADIO; reload: CHANNELS; reply: MSG-INBOX/MSG-VIEW; reset: SETTINGS; result: RX-LOG; run test: STEPS |
 | s | MAIN opens find a message: MAIN; save: BBS-SETUP; schedule: NET; send: RESENDS; services: SETTINGS; stations heard: CALLS; store: TUNER; stream: RX-LOG |
-| t | MAIN opens practice traffic: MAIN; add heard: BOOK; leave practice traffic \| enter practice traffic: TRAINING; tag: MSG-VIEW; tune: TUNER |
+| t | MAIN opens practice traffic: MAIN; add heard: BOOK; address: BOOK; leave practice traffic \| enter practice traffic: TRAINING; tag: MSG-VIEW; tune: TUNER |
 | u | MAIN opens pass traffic on: MAIN; undo: BBS-ROUTES/MSG-INBOX/MSG-PENDING/MSG-VIEW |
 | v | MAIN opens recordings: MAIN; service: STEPS |
 | w | MAIN opens stations heard: MAIN; stations: DETAILS; when: now \| when: net slot: RESENDS |
@@ -311,13 +312,14 @@ Rule: pass: a conventional key name (Enter, Esc, Delete, Tab, arrows, Page keys,
 | NET | x | Close net | none | no word of the label starts with or holds 'x' | apps/gale-web/src/screens/net/Net.tsx:215 |
 | DETAILS | k | Calls | none | no word of the label starts with or holds 'k' | apps/gale-web/src/screens/parity/Details.tsx:41 |
 | DETAILS | w | Stations | none | no word of the label starts with or holds 'w' | apps/gale-web/src/screens/parity/Details.tsx:42 |
-| SETTINGS | n | Schedule | none | no word of the label starts with or holds 'n' | apps/gale-web/src/screens/parity/Settings.tsx:301 |
+| SETTINGS | n | Schedule | none | no word of the label starts with or holds 'n' | apps/gale-web/src/screens/parity/Settings.tsx:299 |
 | CALLS | x | All stations | none | no word of the label starts with or holds 'x' | apps/gale-web/src/screens/radio/Calls.tsx:85 |
 | RADIO | a | Pick a level | none | no word of the label starts with or holds 'a' | apps/gale-web/src/screens/radio/Radio.tsx:111 |
 | RADIO | ] | Level up | none | no word of the label starts with or holds ']' | apps/gale-web/src/screens/radio/Radio.tsx:112 |
 | RADIO | [ | Level down | none | no word of the label starts with or holds '[' | apps/gale-web/src/screens/radio/Radio.tsx:113 |
-| BOOK | r | End link | none | no word of the label starts with or holds 'r' | apps/gale-web/src/screens/settings/Book.tsx:328 |
-| BOOK | t | Add heard | none | no word of the label starts with or holds 't' | apps/gale-web/src/screens/settings/Book.tsx:329 |
+| BOOK | t | Address | none | no word of the label starts with or holds 't' | apps/gale-web/src/screens/settings/Book.tsx:326 |
+| BOOK | r | End link | none | no word of the label starts with or holds 'r' | apps/gale-web/src/screens/settings/Book.tsx:343 |
+| BOOK | t | Add heard | none | no word of the label starts with or holds 't' | apps/gale-web/src/screens/settings/Book.tsx:344 |
 | MAIN | i | This station | weak | 'i' is inside 'station' | apps/gale-web/src/screens/Main.tsx:132 |
 | MAIN | u | Pass traffic on | weak | 'u' is inside 'ROUTING' | apps/gale-web/src/screens/Main.tsx:132 |
 | MAIN | e | Parts asked for again | weak | 'e' is inside 'asked' | apps/gale-web/src/screens/Main.tsx:132 |
@@ -346,9 +348,9 @@ Rule: pass: a conventional key name (Enter, Esc, Delete, Tab, arrows, Page keys,
 | NET | a | Open by hand | weak | 'a' is inside 'hand' | apps/gale-web/src/screens/net/Net.tsx:207 |
 | NET | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/net/Net.tsx:216 |
 | DETAILS | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/parity/Details.tsx:44 |
-| SETTINGS | e | Radio silence OFF \| Radio silence ON | weak | 'e' is inside 'silence' | apps/gale-web/src/screens/parity/Settings.tsx:298 |
-| SETTINGS | p | Steps | weak | 'p' is inside 'Steps' | apps/gale-web/src/screens/parity/Settings.tsx:304 |
-| SETTINGS | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/parity/Settings.tsx:305 |
+| SETTINGS | e | Radio silence OFF \| Radio silence ON | weak | 'e' is inside 'silence' | apps/gale-web/src/screens/parity/Settings.tsx:296 |
+| SETTINGS | p | Steps | weak | 'p' is inside 'Steps' | apps/gale-web/src/screens/parity/Settings.tsx:302 |
+| SETTINGS | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/parity/Settings.tsx:303 |
 | CALLS | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/radio/Calls.tsx:86 |
 | CAPTURES | A | Play | weak | 'A' is inside 'Play' | apps/gale-web/src/screens/radio/Captures.tsx:220 |
 | CAPTURES | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/radio/Captures.tsx:222 |
@@ -360,9 +362,9 @@ Rule: pass: a conventional key name (Enter, Esc, Delete, Tab, arrows, Page keys,
 | RESENDS | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/resends/Resends.tsx:166 |
 | RX-LOG | A | Play | weak | 'A' is inside 'Play' | apps/gale-web/src/screens/rxlog/RxLog.tsx:213 |
 | RX-LOG | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/rxlog/RxLog.tsx:222 |
-| BOOK | X | Export | weak | 'X' is inside 'Export' | apps/gale-web/src/screens/settings/Book.tsx:325 |
-| BOOK | l | ALE call | weak | 'l' is inside 'ALE' | apps/gale-web/src/screens/settings/Book.tsx:327 |
-| BOOK | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/settings/Book.tsx:330 |
+| BOOK | X | Export | weak | 'X' is inside 'Export' | apps/gale-web/src/screens/settings/Book.tsx:340 |
+| BOOK | l | ALE call | weak | 'l' is inside 'ALE' | apps/gale-web/src/screens/settings/Book.tsx:342 |
+| BOOK | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/settings/Book.tsx:345 |
 | SCHEDULE | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/settings/Schedule.tsx:147 |
 | STEPS | v | Service | weak | 'v' is inside 'Service' | apps/gale-web/src/screens/steps/Steps.tsx:181 |
 | STEPS | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/steps/Steps.tsx:183 |
@@ -581,20 +583,21 @@ Layer: station. File: apps/gale-web/src/screens/settings/Book.tsx.
 
 | Key | Action | Changes | Where shown | Mnemonic | Key in spec list | Std | file:line |
 |---|---|---|---|---|---|---|---|
-| Esc | Close \| Back |  | action bar: Esc Close \| Back | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:310 |
-| Enter | Call on it | yes | action bar: Enter Call on it | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:312 |
-| Esc | Close |  | action bar: Esc Close | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:313 |
-| Ctrl+Enter | Import (conditional) | yes | action bar: Ctrl+Enter Import | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:316 |
-| Ctrl+Enter | Save | yes | action bar: Ctrl+Enter Save | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:319 |
-| a | Add | yes | action bar: a Add; body text apps/gale-web/src/screens/settings/Book.tsx:1 | strong (first letter of 'Add') | no | none found | apps/gale-web/src/screens/settings/Book.tsx:322 |
-| Enter | Edit | yes | action bar: Enter Edit | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:323 |
-| Del | Remove | yes | action bar: Del Remove | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:324 |
-| X | Export |  | action bar: X Export | weak ('X' is inside 'Export') | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:325 |
-| I | Import | yes | action bar: I Import | strong (first letter of 'Import') | no | none found | apps/gale-web/src/screens/settings/Book.tsx:326 |
-| l | ALE call | yes | action bar: l ALE call | weak ('l' is inside 'ALE') | no | none found | apps/gale-web/src/screens/settings/Book.tsx:327 |
-| r | End link | yes | action bar: r End link | none (no word of the label starts with or holds 'r') | no | none found | apps/gale-web/src/screens/settings/Book.tsx:328 |
-| t | Add heard | yes | action bar: t Add heard | none (no word of the label starts with or holds 't') | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:329 |
-| g | Read again |  | action bar: g Read again | weak ('g' is inside 'again') | no | none found | apps/gale-web/src/screens/settings/Book.tsx:330 |
+| Esc | Close \| Back |  | action bar: Esc Close \| Back | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:324 |
+| t | Address |  | action bar: t Address | none (no word of the label starts with or holds 't') | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:326 |
+| Enter | Call on it | yes | action bar: Enter Call on it | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:327 |
+| Esc | Close |  | action bar: Esc Close | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:328 |
+| Ctrl+Enter | Import (conditional) | yes | action bar: Ctrl+Enter Import | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:331 |
+| Ctrl+Enter | Save | yes | action bar: Ctrl+Enter Save | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:334 |
+| a | Add | yes | action bar: a Add; body text apps/gale-web/src/screens/settings/Book.tsx:1 | strong (first letter of 'Add') | no | none found | apps/gale-web/src/screens/settings/Book.tsx:337 |
+| Enter | Edit | yes | action bar: Enter Edit | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:338 |
+| Del | Remove | yes | action bar: Del Remove | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:339 |
+| X | Export |  | action bar: X Export | weak ('X' is inside 'Export') | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:340 |
+| I | Import | yes | action bar: I Import | strong (first letter of 'Import') | no | none found | apps/gale-web/src/screens/settings/Book.tsx:341 |
+| l | ALE call | yes | action bar: l ALE call | weak ('l' is inside 'ALE') | no | none found | apps/gale-web/src/screens/settings/Book.tsx:342 |
+| r | End link | yes | action bar: r End link | none (no word of the label starts with or holds 'r') | no | none found | apps/gale-web/src/screens/settings/Book.tsx:343 |
+| t | Add heard | yes | action bar: t Add heard | none (no word of the label starts with or holds 't') | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:344 |
+| g | Read again |  | action bar: g Read again | weak ('g' is inside 'again') | no | none found | apps/gale-web/src/screens/settings/Book.tsx:345 |
 
 ### CALLS (Calls heard (CALLS))
 
@@ -998,22 +1001,22 @@ Layer: station. File: apps/gale-web/src/screens/parity/Settings.tsx.
 
 | Key | Action | Changes | Where shown | Mnemonic | Key in spec list | Std | file:line |
 |---|---|---|---|---|---|---|---|
-| Esc | Close \| Back |  | action bar: Esc Close \| Back | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:280 |
-| Space | Off / on |  | action bar: Space Off / on | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:283 |
-| Ctrl+Enter | Set | yes | action bar: Ctrl+Enter Set | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:284 |
-| Ctrl+Enter | Set | yes | action bar: Ctrl+Enter Set | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:288 |
-| Enter | Change | yes | action bar: Enter Change | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:291 |
-| r | Reset | yes | action bar: r Reset | strong (first letter of 'Reset') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:292 |
-| s | Services | yes | action bar: s Services | strong (first letter of 'Services') | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:294 |
-| a | ALE answers OFF \| ALE answers ON | yes | action bar: a ALE answers OFF \| ALE answers ON | strong (first letter of 'ALE') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:295 |
-| f | ALE follow-on replies OFF \| ALE follow-on replies ON (conditional) | yes | action bar: f ALE follow-on replies OFF \| ALE follow-on replies ON | ok (first letter of 'follow') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:296 |
-| e | Radio silence OFF \| Radio silence ON | yes | action bar: e Radio silence OFF \| Radio silence ON | weak ('e' is inside 'silence') | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:298 |
-| / | Find (conditional) |  | action bar: / Find; body text apps/gale-web/src/screens/parity/Settings.tsx:328 | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:300 |
-| n | Schedule |  | action bar: n Schedule | none (no word of the label starts with or holds 'n') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:301 |
-| c | Channels |  | action bar: c Channels | strong (first letter of 'Channels') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:302 |
-| b | Book |  | action bar: b Book | strong (first letter of 'Book') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:303 |
-| p | Steps |  | action bar: p Steps | weak ('p' is inside 'Steps') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:304 |
-| g | Read again |  | action bar: g Read again | weak ('g' is inside 'again') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:305 |
+| Esc | Close \| Back |  | action bar: Esc Close \| Back | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:278 |
+| Space | Off / on |  | action bar: Space Off / on | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:281 |
+| Ctrl+Enter | Set | yes | action bar: Ctrl+Enter Set | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:282 |
+| Ctrl+Enter | Set | yes | action bar: Ctrl+Enter Set | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:286 |
+| Enter | Change | yes | action bar: Enter Change | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:289 |
+| r | Reset | yes | action bar: r Reset | strong (first letter of 'Reset') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:290 |
+| s | Services | yes | action bar: s Services | strong (first letter of 'Services') | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:292 |
+| a | ALE answers OFF \| ALE answers ON | yes | action bar: a ALE answers OFF \| ALE answers ON | strong (first letter of 'ALE') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:293 |
+| f | ALE follow-on replies OFF \| ALE follow-on replies ON (conditional) | yes | action bar: f ALE follow-on replies OFF \| ALE follow-on replies ON | ok (first letter of 'follow') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:294 |
+| e | Radio silence OFF \| Radio silence ON | yes | action bar: e Radio silence OFF \| Radio silence ON | weak ('e' is inside 'silence') | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:296 |
+| / | Find (conditional) |  | action bar: / Find; body text apps/gale-web/src/screens/parity/Settings.tsx:326 | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:298 |
+| n | Schedule |  | action bar: n Schedule | none (no word of the label starts with or holds 'n') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:299 |
+| c | Channels |  | action bar: c Channels | strong (first letter of 'Channels') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:300 |
+| b | Book |  | action bar: b Book | strong (first letter of 'Book') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:301 |
+| p | Steps |  | action bar: p Steps | weak ('p' is inside 'Steps') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:302 |
+| g | Read again |  | action bar: g Read again | weak ('g' is inside 'again') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:303 |
 
 ### STATION (This station (STATION))
 
@@ -1123,10 +1126,11 @@ Layer: both. File: apps/gale-web/src/screens/guide/Guide.tsx.
 | MSG-REPORTS | Enter | `onChange={(e) => setPer(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), e.current` | apps/gale-web/src/screens/msg/Reports.tsx:214 |
 | MSG-SEARCH | Enter | `if (e.key === 'Enter' && !e.ctrlKey && !e.altKey && !e.metaKey) {` | apps/gale-web/src/screens/msg/Search.tsx:134 |
 | MSG-VIEW | Enter | `if (e.key === 'Enter' && !e.ctrlKey) {` | apps/gale-web/src/screens/msg/View.tsx:409 |
-| SETTINGS | Enter | `onChange={(e) => setFilter(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />` | apps/gale-web/src/screens/parity/Settings.tsx:330 |
+| SETTINGS | Enter | `onChange={(e) => setFilter(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />` | apps/gale-web/src/screens/parity/Settings.tsx:328 |
 | CALLS | Enter | `onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), setFiltering(false), (e.currentTarget as HTMLInput` | apps/gale-web/src/screens/radio/Calls.tsx:125 |
 | RADIO | Enter | `if (e.key === 'Enter' && !e.ctrlKey) {` | apps/gale-web/src/screens/radio/Radio.tsx:176 |
-| RESENDS | Enter | `onChange={(e) => setWhen({ when: 'NET', net: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && (e.prev` | apps/gale-web/src/screens/resends/Resends.tsx:186 |
+| RESENDS | Enter | `onChange={(e) => setWhen({ when: 'NET', net: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && (e.prev` | apps/gale-web/src/screens/resends/Resends.tsx:185 |
+| BOOK | Enter | `if (e.key === 'Enter') {` | apps/gale-web/src/screens/settings/Book.tsx:380 |
 | (shared: screens/settings/Identity.tsx) | Enter | `onKeyDown={(e) => { if (e.key === 'Enter' && !e.ctrlKey) { e.preventDefault(); go(); } }} />` | apps/gale-web/src/screens/settings/Identity.tsx:121 |
 | (shared: screens/settings/parts.tsx) | Enter | `if (e.key === 'Enter' && !e.ctrlKey) {` | apps/gale-web/src/screens/settings/parts.tsx:64 |
 | (shared: screens/settings/parts.tsx) | Enter | `if (e.key === 'Enter' && !e.ctrlKey) {` | apps/gale-web/src/screens/settings/parts.tsx:105 |
@@ -1172,14 +1176,14 @@ Predecessor context only (Message Machine Operator Instruction Manual, GRSS 2020
 
 | # | Severity | Finding | Where | What it says | What it is there for | Standard basis |
 |---|---|---|---|---|---|---|
-| K1 | high | A letter drawn on the key rail does something else on the screen you are on | all screens with a rail ; apps/gale-web/src/screens/Station.tsx:139, apps/gale-web/src/screens/bbs/BbsGuard.tsx:113, apps/gale-web/src/screens/bbs/BbsRoutes.tsx:181, apps/gale-web/src/screens/bbs/BbsRoutes.tsx:190 | The rail draws each start-screen letter beside its screen on every screen, but a letter opens a screen only on MAIN (keys.ts frameKey, MAIN only). On 34 screens, 117 rail letter and layer pairings are also a different action there; 61 of them change state at once (examples: BBS-GUARD: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'Waiting to send (OUTBOX)' = o, here 'Routing OFF \| Routing ON'; BBS-SETUP: rail 'Find a message (SEARCH)' = s, here 'Save'). | The rail is the click-and-learn map of the start screen (gale-web-screens.md:40 section 2 item 2: the key map is always visible); its letters are the gale-term start-screen keys (gale-term-mm-bbs-screens.md section 2). | none found |
+| K1 | high | A letter drawn on the key rail does something else on the screen you are on | all screens with a rail ; apps/gale-web/src/screens/Station.tsx:139, apps/gale-web/src/screens/bbs/BbsGuard.tsx:113, apps/gale-web/src/screens/bbs/BbsRoutes.tsx:181, apps/gale-web/src/screens/bbs/BbsRoutes.tsx:190 | The rail draws each start-screen letter beside its screen on every screen, but a letter opens a screen only on MAIN (keys.ts frameKey, MAIN only). On 34 screens, 118 rail letter and layer pairings are also a different action there; 61 of them change state at once (examples: BBS-GUARD: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'What happened (ACTIVITY)' = a, here 'Add'; BBS-ROUTES: rail 'Waiting to send (OUTBOX)' = o, here 'Routing OFF \| Routing ON'; BBS-SETUP: rail 'Find a message (SEARCH)' = s, here 'Save'). | The rail is the click-and-learn map of the start screen (gale-web-screens.md:40 section 2 item 2: the key map is always visible); its letters are the gale-term start-screen keys (gale-term-mm-bbs-screens.md section 2). | none found |
 | K2 | high | Rail letters that do nothing off the start screen | all screens with a rail ; apps/gale-web/src/keys.ts:113 | Across 50 screen and layer pairs the rail draws 986 letters that are bound to nothing on that screen (on average 20 per screen of the 9-28 letters drawn); pressed there the key does nothing and says nothing (frameKey returns none). Press q first, then the letter. | Same as K1. | none found |
 | K8 | medium | One command shown in more than one place, under different keys | CALLS, DETAILS, FORMS, MAIN, MSG-INBOX, MSG-OUTBOX ; see json: duplicates | 46 screen and layer pairs show a command on the action bar and again on the rail or F-key bar; 15 of them under different keys. Examples: MSG-INBOX (operate): MSG-COMPOSE = rail c, F-key bar F2, action bar n; MSG-INBOX (station): MSG-COMPOSE = rail c, F-key bar F2, action bar n; MAIN (operate): MSG-COMPOSE = rail c, F-key bar F2, action bar c. On MAIN every letter is drawn twice, on the rail and on the action bar, and five are drawn a third time in the sentence under the title. | The rail and F-key bar are the frame (gale-web-screens.md:36-46 section 2 items 2 and 6); the action bar is the screen's own. | none found |
 | K6 | medium | Start-screen letters with no mnemonic | MAIN (and the rail) ; apps/gale-web/src/screens/Main.tsx:132 | 14 of MAIN's 28 letters pass no mnemonic test: m (Received), z (Run a net), 0 (Duty and station log), 1 (Monthly station report), 2 (Plain chat), b (Answer by itself), l (Antenna tuner), k (Calls heard), w (Stations heard), v (Recordings), y (Modem receive log), n (Details), x (Settings), j (Keymasters and cards). Weak: i (This station), u (Pass traffic on), e (Parts asked for again), d (The scanner). | screens.ts comments say several are free letters picked for gale-term parity (v recordings, x settings, f forms, n details); the core spec lists only m p o c s a r b g u e for the start screen (gale-web-screens.md:53-54). | none found; the start-screen letters m p o c s a r b g u e come from the core spec (gale-term-mm-bbs-screens.md section 2), not a standard |
 | K5 | high | Two actions differ only in letter case, and the pair is unrelated | guide ; apps/gale-web/src/screens/guide/Guide.tsx:359 | guide: n 'Next step' / N 'New conversation'. With Caps Lock on, one does the other's job. screens.ts says no two start-screen keys differ only in case; MAIN has t (TRAINING) and T (trim the scan). | guide n: <dynamic: `The next first-start step: ${nextTitle}.`> \| guide N: Start a new conversation: forget the answers so far and ask a fresh question. | none found |
 | K3 | medium | 4 F-keys require Station setup | all screens ; apps/gale-web/src/screens.ts:154, apps/gale-web/src/screens.ts:156, apps/gale-web/src/screens.ts:157, apps/gale-web/src/screens.ts:160 | F-keys F4, F6, F7, F9 are drawn only in the Station layer. Pressed in Operate each says 'is under Station setup: press F8 first' (frame/guards.ts fkeyCommand; screens.ts fkeyBar). HELP lists 'On every screen' F-keys by the layer in view. F8 changes its own label by layer, F1 is the guide and Shift+F1 is HELP. | The layers keep Operate to inbox, read, compose, send, outbox and status (screens.ts header; gale-web-screens.md section 8). | none found |
 | K10 | medium | Keys that work but are not drawn on the action bar | BBS-SETUP, MSG-INBOX ; apps/gale-web/src/screens/bbs/BbsSetup.tsx:118, apps/gale-web/src/screens/msg/Inbox.tsx:112, apps/gale-web/src/screens/msg/Inbox.tsx:113, apps/gale-web/src/screens/msg/Inbox.tsx:114 | BBS-SETUP   'Flip'; MSG-INBOX M 'Mine only'; MSG-INBOX D 'Hide confirmed delivery'; MSG-INBOX P 'Show done' | Filters and toggles kept off the bar to keep it short (screens/msg/keys.ts: bar false); the help line shows them on hover only. | none found |
-| K7 | low | Action keys on other screens with no mnemonic | see list ; apps/gale-web/src/screens/Compose.tsx:681, apps/gale-web/src/screens/Compose.tsx:682, apps/gale-web/src/screens/Compose.tsx:686, apps/gale-web/src/screens/DevConfirm.tsx:15 | MSG-COMPOSE y 'Leave, drop it'; MSG-COMPOSE n 'Stay'; MSG-COMPOSE Ctrl+V 'Paste copied'; DEV-CONFIRM X 'Mark all done'; BBS-ROUTES - 'Up'; DUTY o 'On duty'; FORMS R 'Put back'; FORMS j 'Keymasters'; guide R 'Put back as built'; KEYS x 'Refuse'; MSG-INBOX k 'Got it (QSL)'; MSG-INBOX x 'Done (PROCESSED)'; MSG-INBOX P 'Show done'; MONTHLY g 'Read report'; MSG-OUTBOX x 'Cancel'; MSG-PENDING x 'Done'; MSG-VIEW k 'Got it (QSL)'; MSG-VIEW x 'Done'; NET i 'Check in'; NET x 'Close net'; DETAILS k 'Calls'; DETAILS w 'Stations'; SETTINGS n 'Schedule'; CALLS x 'All stations'; RADIO a 'Pick a level'; RADIO ] 'Level up'; RADIO [ 'Level down'; BOOK r 'End link'; BOOK t 'Add heard' | Each is an action of its screen; the label says what. | none found for the keys; terms: QSL (ACP 131(F) PDF p.35), Cancel (ACP 127(G) para 424 PDF p.74) |
+| K7 | low | Action keys on other screens with no mnemonic | see list ; apps/gale-web/src/screens/Compose.tsx:681, apps/gale-web/src/screens/Compose.tsx:682, apps/gale-web/src/screens/Compose.tsx:686, apps/gale-web/src/screens/DevConfirm.tsx:15 | MSG-COMPOSE y 'Leave, drop it'; MSG-COMPOSE n 'Stay'; MSG-COMPOSE Ctrl+V 'Paste copied'; DEV-CONFIRM X 'Mark all done'; BBS-ROUTES - 'Up'; DUTY o 'On duty'; FORMS R 'Put back'; FORMS j 'Keymasters'; guide R 'Put back as built'; KEYS x 'Refuse'; MSG-INBOX k 'Got it (QSL)'; MSG-INBOX x 'Done (PROCESSED)'; MSG-INBOX P 'Show done'; MONTHLY g 'Read report'; MSG-OUTBOX x 'Cancel'; MSG-PENDING x 'Done'; MSG-VIEW k 'Got it (QSL)'; MSG-VIEW x 'Done'; NET i 'Check in'; NET x 'Close net'; DETAILS k 'Calls'; DETAILS w 'Stations'; SETTINGS n 'Schedule'; CALLS x 'All stations'; RADIO a 'Pick a level'; RADIO ] 'Level up'; RADIO [ 'Level down'; BOOK t 'Address'; BOOK r 'End link'; BOOK t 'Add heard' | Each is an action of its screen; the label says what. | none found for the keys; terms: QSL (ACP 131(F) PDF p.35), Cancel (ACP 127(G) para 424 PDF p.74) |
 | K9 | low | Esc means Back, Close, Stay or Close, not saved depending on the screen | many | 'back' on 30 screens; 'close' on 11 screens; 'close \| back' on 9 screens | A box closes first, then the screen goes back (gale-web-screens.md:57; keys.ts escClosesBox). | none found |
 | K4 | low | Two letter keys are global, which the rule gives to the screen: q and ? | all screens ; apps/gale-web/src/keys.ts:111, apps/gale-web/src/keys.ts:110 | keys.ts takes q (start screen) and ? (guide) on every screen when the screen's own action list does not bind them. Also y is the only yes in a question (confirm/protected.ts), and it is RX LOG's key on MAIN and 'Copy groups' on MSG-VIEW and 'Leave, drop it' on COMPOSE; keys.ts QUESTION_SETTLE_MS exists because of that clash. | q and ? are the escape routes a new operator needs; y is the keyboard-only yes of the safety rule (gale-web-screens.md section 4). | none found |
 | K11 | low | The same action has different keys on different screens | many | import: Ctrl+Enter on BOOK, I on BOOK; schedule: n on SETTINGS, s on NET; send: Ctrl+Enter on MSG-COMPOSE, s on RESENDS | Each screen's keys were chosen with its own gale-term view (gale-term-mm-bbs-screens.md). | none found |
@@ -1194,12 +1198,13 @@ Predecessor context only (Message Machine Operator Instruction Manual, GRSS 2020
 | BBS-ROUTES | station | o | Waiting to send (OUTBOX) | Routing OFF \| Routing ON | yes | apps/gale-web/src/screens/bbs/BbsRoutes.tsx:190 |
 | BBS-SETUP | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/bbs/BbsSetup.tsx:121 |
 | BBS-SETUP | station | s | Find a message (SEARCH) | Save | yes | apps/gale-web/src/screens/bbs/BbsSetup.tsx:119 |
-| BOOK | station | a | What happened (ACTIVITY) | Add | yes | apps/gale-web/src/screens/settings/Book.tsx:322 |
-| BOOK | station | e | Parts asked for again (RESENDS) | Export | no | apps/gale-web/src/screens/settings/Book.tsx:325 |
-| BOOK | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/settings/Book.tsx:330 |
-| BOOK | station | l | Antenna tuner (TUNER) | ALE call | yes | apps/gale-web/src/screens/settings/Book.tsx:327 |
-| BOOK | station | r | Reports (REPORTS) | End link | yes | apps/gale-web/src/screens/settings/Book.tsx:328 |
-| BOOK | station | t | Practice traffic (TRAINING) | Add heard | yes | apps/gale-web/src/screens/settings/Book.tsx:329 |
+| BOOK | station | a | What happened (ACTIVITY) | Add | yes | apps/gale-web/src/screens/settings/Book.tsx:337 |
+| BOOK | station | e | Parts asked for again (RESENDS) | Export | no | apps/gale-web/src/screens/settings/Book.tsx:340 |
+| BOOK | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/settings/Book.tsx:345 |
+| BOOK | station | l | Antenna tuner (TUNER) | ALE call | yes | apps/gale-web/src/screens/settings/Book.tsx:342 |
+| BOOK | station | r | Reports (REPORTS) | End link | yes | apps/gale-web/src/screens/settings/Book.tsx:343 |
+| BOOK | station | t | Practice traffic (TRAINING) | Add heard | yes | apps/gale-web/src/screens/settings/Book.tsx:344 |
+| BOOK | station | t | Practice traffic (TRAINING) | Address | no | apps/gale-web/src/screens/settings/Book.tsx:326 |
 | CALLS | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/radio/Calls.tsx:86 |
 | CALLS | station | s | Find a message (SEARCH) | Stations heard | no | apps/gale-web/src/screens/radio/Calls.tsx:83 |
 | CALLS | station | x | Settings (SETTINGS) | All stations | no | apps/gale-web/src/screens/radio/Calls.tsx:85 |
@@ -1277,16 +1282,16 @@ Predecessor context only (Message Machine Operator Instruction Manual, GRSS 2020
 | RX-LOG | station | t | Practice traffic (TRAINING) | Stop | no | apps/gale-web/src/screens/rxlog/RxLog.tsx:214 |
 | SCHEDULE | station | a | What happened (ACTIVITY) | Add | yes | apps/gale-web/src/screens/settings/Schedule.tsx:144 |
 | SCHEDULE | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/settings/Schedule.tsx:147 |
-| SETTINGS | station | a | What happened (ACTIVITY) | ALE answers OFF \| ALE answers ON | yes | apps/gale-web/src/screens/parity/Settings.tsx:295 |
-| SETTINGS | station | b | Answer by itself (MACHINE MODE) | Book | no | apps/gale-web/src/screens/parity/Settings.tsx:303 |
-| SETTINGS | station | c | New message (COMPOSE) | Channels | no | apps/gale-web/src/screens/parity/Settings.tsx:302 |
-| SETTINGS | station | e | Parts asked for again (RESENDS) | Radio silence OFF \| Radio silence ON | yes | apps/gale-web/src/screens/parity/Settings.tsx:298 |
-| SETTINGS | station | f | Forms (FORMS) | ALE follow-on replies OFF \| ALE follow-on replies ON | yes | apps/gale-web/src/screens/parity/Settings.tsx:296 |
-| SETTINGS | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/parity/Settings.tsx:305 |
-| SETTINGS | station | n | Details (DETAILS) | Schedule | no | apps/gale-web/src/screens/parity/Settings.tsx:301 |
-| SETTINGS | station | p | Needs action (PENDING) | Steps | no | apps/gale-web/src/screens/parity/Settings.tsx:304 |
-| SETTINGS | station | r | Reports (REPORTS) | Reset | yes | apps/gale-web/src/screens/parity/Settings.tsx:292 |
-| SETTINGS | station | s | Find a message (SEARCH) | Services | yes | apps/gale-web/src/screens/parity/Settings.tsx:294 |
+| SETTINGS | station | a | What happened (ACTIVITY) | ALE answers OFF \| ALE answers ON | yes | apps/gale-web/src/screens/parity/Settings.tsx:293 |
+| SETTINGS | station | b | Answer by itself (MACHINE MODE) | Book | no | apps/gale-web/src/screens/parity/Settings.tsx:301 |
+| SETTINGS | station | c | New message (COMPOSE) | Channels | no | apps/gale-web/src/screens/parity/Settings.tsx:300 |
+| SETTINGS | station | e | Parts asked for again (RESENDS) | Radio silence OFF \| Radio silence ON | yes | apps/gale-web/src/screens/parity/Settings.tsx:296 |
+| SETTINGS | station | f | Forms (FORMS) | ALE follow-on replies OFF \| ALE follow-on replies ON | yes | apps/gale-web/src/screens/parity/Settings.tsx:294 |
+| SETTINGS | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/parity/Settings.tsx:303 |
+| SETTINGS | station | n | Details (DETAILS) | Schedule | no | apps/gale-web/src/screens/parity/Settings.tsx:299 |
+| SETTINGS | station | p | Needs action (PENDING) | Steps | no | apps/gale-web/src/screens/parity/Settings.tsx:302 |
+| SETTINGS | station | r | Reports (REPORTS) | Reset | yes | apps/gale-web/src/screens/parity/Settings.tsx:290 |
+| SETTINGS | station | s | Find a message (SEARCH) | Services | yes | apps/gale-web/src/screens/parity/Settings.tsx:292 |
 | STATION | station | a | What happened (ACTIVITY) | Service call | yes | apps/gale-web/src/screens/Station.tsx:139 |
 | STATION | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/Station.tsx:140 |
 | STEPS | station | g | Calls we deliver for (GUARD LIST) | Read again | no | apps/gale-web/src/screens/steps/Steps.tsx:183 |
@@ -1402,7 +1407,7 @@ Predecessor context only (Message Machine Operator Instruction Manual, GRSS 2020
 | p | MAIN opens needs action: MAIN; steps: SETTINGS |
 | r | MAIN opens reports: MAIN; end link: BOOK; recall: TUNER; release: MSG-OUTBOX/RADIO; reload: CHANNELS; reply: MSG-INBOX/MSG-VIEW; reset: SETTINGS; result: RX-LOG; run test: STEPS |
 | s | MAIN opens find a message: MAIN; save: BBS-SETUP; schedule: NET; send: RESENDS; services: SETTINGS; stations heard: CALLS; store: TUNER; stream: RX-LOG |
-| t | MAIN opens practice traffic: MAIN; add heard: BOOK; leave practice traffic \| enter practice traffic: TRAINING; stop: CAPTURES/RX-LOG; tag: MSG-VIEW; tune: TUNER |
+| t | MAIN opens practice traffic: MAIN; add heard: BOOK; address: BOOK; leave practice traffic \| enter practice traffic: TRAINING; stop: CAPTURES/RX-LOG; tag: MSG-VIEW; tune: TUNER |
 | u | MAIN opens pass traffic on: MAIN; undo: BBS-ROUTES/MSG-INBOX/MSG-PENDING/MSG-VIEW |
 | v | MAIN opens recordings: MAIN; service: STEPS |
 | w | MAIN opens stations heard: MAIN; stations: DETAILS; when: now \| when: net slot: RESENDS |
@@ -1451,13 +1456,14 @@ Rule: pass: a conventional key name (Enter, Esc, Delete, Tab, arrows, Page keys,
 | NET | x | Close net | none | no word of the label starts with or holds 'x' | apps/gale-web/src/screens/net/Net.tsx:215 |
 | DETAILS | k | Calls | none | no word of the label starts with or holds 'k' | apps/gale-web/src/screens/parity/Details.tsx:41 |
 | DETAILS | w | Stations | none | no word of the label starts with or holds 'w' | apps/gale-web/src/screens/parity/Details.tsx:42 |
-| SETTINGS | n | Schedule | none | no word of the label starts with or holds 'n' | apps/gale-web/src/screens/parity/Settings.tsx:301 |
+| SETTINGS | n | Schedule | none | no word of the label starts with or holds 'n' | apps/gale-web/src/screens/parity/Settings.tsx:299 |
 | CALLS | x | All stations | none | no word of the label starts with or holds 'x' | apps/gale-web/src/screens/radio/Calls.tsx:85 |
 | RADIO | a | Pick a level | none | no word of the label starts with or holds 'a' | apps/gale-web/src/screens/radio/Radio.tsx:111 |
 | RADIO | ] | Level up | none | no word of the label starts with or holds ']' | apps/gale-web/src/screens/radio/Radio.tsx:112 |
 | RADIO | [ | Level down | none | no word of the label starts with or holds '[' | apps/gale-web/src/screens/radio/Radio.tsx:113 |
-| BOOK | r | End link | none | no word of the label starts with or holds 'r' | apps/gale-web/src/screens/settings/Book.tsx:328 |
-| BOOK | t | Add heard | none | no word of the label starts with or holds 't' | apps/gale-web/src/screens/settings/Book.tsx:329 |
+| BOOK | t | Address | none | no word of the label starts with or holds 't' | apps/gale-web/src/screens/settings/Book.tsx:326 |
+| BOOK | r | End link | none | no word of the label starts with or holds 'r' | apps/gale-web/src/screens/settings/Book.tsx:343 |
+| BOOK | t | Add heard | none | no word of the label starts with or holds 't' | apps/gale-web/src/screens/settings/Book.tsx:344 |
 | MAIN | i | This station | weak | 'i' is inside 'station' | apps/gale-web/src/screens/Main.tsx:132 |
 | MAIN | u | Pass traffic on | weak | 'u' is inside 'ROUTING' | apps/gale-web/src/screens/Main.tsx:132 |
 | MAIN | e | Parts asked for again | weak | 'e' is inside 'asked' | apps/gale-web/src/screens/Main.tsx:132 |
@@ -1484,9 +1490,9 @@ Rule: pass: a conventional key name (Enter, Esc, Delete, Tab, arrows, Page keys,
 | NET | a | Open by hand | weak | 'a' is inside 'hand' | apps/gale-web/src/screens/net/Net.tsx:207 |
 | NET | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/net/Net.tsx:216 |
 | DETAILS | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/parity/Details.tsx:44 |
-| SETTINGS | e | Radio silence OFF \| Radio silence ON | weak | 'e' is inside 'silence' | apps/gale-web/src/screens/parity/Settings.tsx:298 |
-| SETTINGS | p | Steps | weak | 'p' is inside 'Steps' | apps/gale-web/src/screens/parity/Settings.tsx:304 |
-| SETTINGS | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/parity/Settings.tsx:305 |
+| SETTINGS | e | Radio silence OFF \| Radio silence ON | weak | 'e' is inside 'silence' | apps/gale-web/src/screens/parity/Settings.tsx:296 |
+| SETTINGS | p | Steps | weak | 'p' is inside 'Steps' | apps/gale-web/src/screens/parity/Settings.tsx:302 |
+| SETTINGS | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/parity/Settings.tsx:303 |
 | CALLS | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/radio/Calls.tsx:86 |
 | CAPTURES | A | Play | weak | 'A' is inside 'Play' | apps/gale-web/src/screens/radio/Captures.tsx:220 |
 | CAPTURES | t | Stop | weak | 't' is inside 'Stop' | apps/gale-web/src/screens/radio/Captures.tsx:221 |
@@ -1500,8 +1506,8 @@ Rule: pass: a conventional key name (Enter, Esc, Delete, Tab, arrows, Page keys,
 | RX-LOG | A | Play | weak | 'A' is inside 'Play' | apps/gale-web/src/screens/rxlog/RxLog.tsx:213 |
 | RX-LOG | t | Stop | weak | 't' is inside 'Stop' | apps/gale-web/src/screens/rxlog/RxLog.tsx:214 |
 | RX-LOG | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/rxlog/RxLog.tsx:222 |
-| BOOK | l | ALE call | weak | 'l' is inside 'ALE' | apps/gale-web/src/screens/settings/Book.tsx:327 |
-| BOOK | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/settings/Book.tsx:330 |
+| BOOK | l | ALE call | weak | 'l' is inside 'ALE' | apps/gale-web/src/screens/settings/Book.tsx:342 |
+| BOOK | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/settings/Book.tsx:345 |
 | SCHEDULE | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/settings/Schedule.tsx:147 |
 | STEPS | v | Service | weak | 'v' is inside 'Service' | apps/gale-web/src/screens/steps/Steps.tsx:181 |
 | STEPS | g | Read again | weak | 'g' is inside 'again' | apps/gale-web/src/screens/steps/Steps.tsx:183 |
@@ -1720,20 +1726,21 @@ Layer: station. File: apps/gale-web/src/screens/settings/Book.tsx.
 
 | Key | Action | Changes | Where shown | Mnemonic | Key in spec list | Std | file:line |
 |---|---|---|---|---|---|---|---|
-| Esc | Close \| Back |  | action bar: Esc Close \| Back | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:310 |
-| Enter | Call on it | yes | action bar: Enter Call on it | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:312 |
-| Esc | Close |  | action bar: Esc Close | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:313 |
-| Ctrl+Enter | Import (conditional) | yes | action bar: Ctrl+Enter Import | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:316 |
-| Ctrl+Enter | Save | yes | action bar: Ctrl+Enter Save | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:319 |
-| a | Add | yes | action bar: a Add; body text apps/gale-web/src/screens/settings/Book.tsx:1 | strong (first letter of 'Add') | no | none found | apps/gale-web/src/screens/settings/Book.tsx:322 |
-| Enter | Edit | yes | action bar: Enter Edit | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:323 |
-| Del | Remove | yes | action bar: Del Remove | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:324 |
-| e | Export |  | action bar: e Export | strong (first letter of 'Export') | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:325 |
-| I | Import | yes | action bar: I Import | strong (first letter of 'Import') | no | none found | apps/gale-web/src/screens/settings/Book.tsx:326 |
-| l | ALE call | yes | action bar: l ALE call | weak ('l' is inside 'ALE') | no | none found | apps/gale-web/src/screens/settings/Book.tsx:327 |
-| r | End link | yes | action bar: r End link | none (no word of the label starts with or holds 'r') | no | none found | apps/gale-web/src/screens/settings/Book.tsx:328 |
-| t | Add heard | yes | action bar: t Add heard | none (no word of the label starts with or holds 't') | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:329 |
-| g | Read again |  | action bar: g Read again | weak ('g' is inside 'again') | no | none found | apps/gale-web/src/screens/settings/Book.tsx:330 |
+| Esc | Close \| Back |  | action bar: Esc Close \| Back | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:324 |
+| t | Address |  | action bar: t Address | none (no word of the label starts with or holds 't') | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:326 |
+| Enter | Call on it | yes | action bar: Enter Call on it | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:327 |
+| Esc | Close |  | action bar: Esc Close | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:328 |
+| Ctrl+Enter | Import (conditional) | yes | action bar: Ctrl+Enter Import | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:331 |
+| Ctrl+Enter | Save | yes | action bar: Ctrl+Enter Save | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:334 |
+| a | Add | yes | action bar: a Add; body text apps/gale-web/src/screens/settings/Book.tsx:1 | strong (first letter of 'Add') | no | none found | apps/gale-web/src/screens/settings/Book.tsx:337 |
+| Enter | Edit | yes | action bar: Enter Edit | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:338 |
+| Del | Remove | yes | action bar: Del Remove | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:339 |
+| e | Export |  | action bar: e Export | strong (first letter of 'Export') | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:340 |
+| I | Import | yes | action bar: I Import | strong (first letter of 'Import') | no | none found | apps/gale-web/src/screens/settings/Book.tsx:341 |
+| l | ALE call | yes | action bar: l ALE call | weak ('l' is inside 'ALE') | no | none found | apps/gale-web/src/screens/settings/Book.tsx:342 |
+| r | End link | yes | action bar: r End link | none (no word of the label starts with or holds 'r') | no | none found | apps/gale-web/src/screens/settings/Book.tsx:343 |
+| t | Add heard | yes | action bar: t Add heard | none (no word of the label starts with or holds 't') | yes | none found | apps/gale-web/src/screens/settings/Book.tsx:344 |
+| g | Read again |  | action bar: g Read again | weak ('g' is inside 'again') | no | none found | apps/gale-web/src/screens/settings/Book.tsx:345 |
 
 ### CALLS (Calls heard (CALLS))
 
@@ -2138,22 +2145,22 @@ Layer: station. File: apps/gale-web/src/screens/parity/Settings.tsx.
 
 | Key | Action | Changes | Where shown | Mnemonic | Key in spec list | Std | file:line |
 |---|---|---|---|---|---|---|---|
-| Esc | Close \| Back |  | action bar: Esc Close \| Back | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:280 |
-| Space | Off / on |  | action bar: Space Off / on | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:283 |
-| Ctrl+Enter | Set | yes | action bar: Ctrl+Enter Set | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:284 |
-| Ctrl+Enter | Set | yes | action bar: Ctrl+Enter Set | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:288 |
-| Enter | Change | yes | action bar: Enter Change | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:291 |
-| r | Reset | yes | action bar: r Reset | strong (first letter of 'Reset') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:292 |
-| s | Services | yes | action bar: s Services | strong (first letter of 'Services') | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:294 |
-| a | ALE answers OFF \| ALE answers ON | yes | action bar: a ALE answers OFF \| ALE answers ON | strong (first letter of 'ALE') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:295 |
-| f | ALE follow-on replies OFF \| ALE follow-on replies ON (conditional) | yes | action bar: f ALE follow-on replies OFF \| ALE follow-on replies ON | ok (first letter of 'follow') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:296 |
-| e | Radio silence OFF \| Radio silence ON | yes | action bar: e Radio silence OFF \| Radio silence ON | weak ('e' is inside 'silence') | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:298 |
-| / | Find (conditional) |  | action bar: / Find; body text apps/gale-web/src/screens/parity/Settings.tsx:328 | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:300 |
-| n | Schedule |  | action bar: n Schedule | none (no word of the label starts with or holds 'n') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:301 |
-| c | Channels |  | action bar: c Channels | strong (first letter of 'Channels') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:302 |
-| b | Book |  | action bar: b Book | strong (first letter of 'Book') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:303 |
-| p | Steps |  | action bar: p Steps | weak ('p' is inside 'Steps') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:304 |
-| g | Read again |  | action bar: g Read again | weak ('g' is inside 'again') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:305 |
+| Esc | Close \| Back |  | action bar: Esc Close \| Back | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:278 |
+| Space | Off / on |  | action bar: Space Off / on | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:281 |
+| Ctrl+Enter | Set | yes | action bar: Ctrl+Enter Set | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:282 |
+| Ctrl+Enter | Set | yes | action bar: Ctrl+Enter Set | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:286 |
+| Enter | Change | yes | action bar: Enter Change | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:289 |
+| r | Reset | yes | action bar: r Reset | strong (first letter of 'Reset') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:290 |
+| s | Services | yes | action bar: s Services | strong (first letter of 'Services') | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:292 |
+| a | ALE answers OFF \| ALE answers ON | yes | action bar: a ALE answers OFF \| ALE answers ON | strong (first letter of 'ALE') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:293 |
+| f | ALE follow-on replies OFF \| ALE follow-on replies ON (conditional) | yes | action bar: f ALE follow-on replies OFF \| ALE follow-on replies ON | ok (first letter of 'follow') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:294 |
+| e | Radio silence OFF \| Radio silence ON | yes | action bar: e Radio silence OFF \| Radio silence ON | weak ('e' is inside 'silence') | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:296 |
+| / | Find (conditional) |  | action bar: / Find; body text apps/gale-web/src/screens/parity/Settings.tsx:326 | pass (conventional key name) | yes | none found | apps/gale-web/src/screens/parity/Settings.tsx:298 |
+| n | Schedule |  | action bar: n Schedule | none (no word of the label starts with or holds 'n') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:299 |
+| c | Channels |  | action bar: c Channels | strong (first letter of 'Channels') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:300 |
+| b | Book |  | action bar: b Book | strong (first letter of 'Book') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:301 |
+| p | Steps |  | action bar: p Steps | weak ('p' is inside 'Steps') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:302 |
+| g | Read again |  | action bar: g Read again | weak ('g' is inside 'again') | no | none found | apps/gale-web/src/screens/parity/Settings.tsx:303 |
 
 ### STATION (This station (STATION))
 
@@ -2263,10 +2270,11 @@ Layer: both. File: apps/gale-web/src/screens/guide/Guide.tsx.
 | MSG-REPORTS | Enter | `onChange={(e) => setPer(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), e.current` | apps/gale-web/src/screens/msg/Reports.tsx:214 |
 | MSG-SEARCH | Enter | `if (e.key === 'Enter' && !e.ctrlKey && !e.altKey && !e.metaKey) {` | apps/gale-web/src/screens/msg/Search.tsx:134 |
 | MSG-VIEW | Enter | `if (e.key === 'Enter' && !e.ctrlKey) {` | apps/gale-web/src/screens/msg/View.tsx:409 |
-| SETTINGS | Enter | `onChange={(e) => setFilter(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />` | apps/gale-web/src/screens/parity/Settings.tsx:330 |
+| SETTINGS | Enter | `onChange={(e) => setFilter(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />` | apps/gale-web/src/screens/parity/Settings.tsx:328 |
 | CALLS | Enter | `onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), setFiltering(false), (e.currentTarget as HTMLInput` | apps/gale-web/src/screens/radio/Calls.tsx:125 |
 | RADIO | Enter | `if (e.key === 'Enter' && !e.ctrlKey) {` | apps/gale-web/src/screens/radio/Radio.tsx:176 |
-| RESENDS | Enter | `onChange={(e) => setWhen({ when: 'NET', net: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && (e.prev` | apps/gale-web/src/screens/resends/Resends.tsx:186 |
+| RESENDS | Enter | `onChange={(e) => setWhen({ when: 'NET', net: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && (e.prev` | apps/gale-web/src/screens/resends/Resends.tsx:185 |
+| BOOK | Enter | `if (e.key === 'Enter') {` | apps/gale-web/src/screens/settings/Book.tsx:380 |
 | (shared: screens/settings/Identity.tsx) | Enter | `onKeyDown={(e) => { if (e.key === 'Enter' && !e.ctrlKey) { e.preventDefault(); go(); } }} />` | apps/gale-web/src/screens/settings/Identity.tsx:121 |
 | (shared: screens/settings/parts.tsx) | Enter | `if (e.key === 'Enter' && !e.ctrlKey) {` | apps/gale-web/src/screens/settings/parts.tsx:64 |
 | (shared: screens/settings/parts.tsx) | Enter | `if (e.key === 'Enter' && !e.ctrlKey) {` | apps/gale-web/src/screens/settings/parts.tsx:105 |

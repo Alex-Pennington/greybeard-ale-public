@@ -12,8 +12,15 @@ When a file here is changed, say so in its header and in this list.
 
 Changed files (each change marked `greybeard-ale:` in the code):
 
-- `src/Modem/ale2g_modem.cpp` — the constructor starts stage-1 tone history as `reset()` leaves it
-  (no recent tones), even in reused storage (#172, #179).
+- `include/Modem/ale2g_modem.h`, `src/Modem/ale2g_modem.cpp`,
+  `include/Modem/word_grid_tracker.h`, `src/Modem/word_grid_tracker.cpp` — ported
+  dl3hc/openALE develop `45a5c61` (main `e11225b`, #251). Absolute sample positions
+  are 64-bit so the ring and detector keep working across 2^32 samples. Construction,
+  reset and applied hops share `arm_stage1_()`, preserving the constructor fix
+  (#172, #179). Kept the local refinement, cold-lock, weak-lock takeover, AQC and
+  soft decoding changes. The receiver still gets the low 32 bits of the window
+  end in `audio_end_sample`. Stage1-6, Stage1-7 and AC-SYNC-002-002 are adapted in
+  `tests/ale_stage1_test.cpp`.
 - `src/Modem/word_grid_tracker.cpp`, `include/Modem/word_grid_tracker.h` — the
   word-boundary refinement window stays open up to three symbols (was one) until a
   candidate decodes with no Golay corrections, then closes one symbol after it.
@@ -30,7 +37,7 @@ Changed files (each change marked `greybeard-ale:` in the code):
   5.5 symbols early and gate out the true first word (`tests/replay_lost_word.py`, 2 of 8
   cases lost a word; now 8/8). Vectors 465/475, 0 false; joined-late 67/67, 0 false.
 - `src/Modem/ale2g_modem.cpp` — the `Demodulator` constructor sets `last_triple_pos_` as
-  `reset()` does. Upstream leaves it uninitialised, so a demodulator used without `reset()`
+  `reset()` does. The original snapshot left it uninitialised, so a demodulator used without `reset()`
   (ale-scan builds one per visit) fired stage 1 on noise: 134 of 360 real-noise visits held,
   1 after. Reported upstream as dl3hc/openALE#11.
 - `src/Codec/ale_decoder.cpp`, `include/Codec/ale_decoder.h`, `src/Modem/ale2g_modem.cpp`,

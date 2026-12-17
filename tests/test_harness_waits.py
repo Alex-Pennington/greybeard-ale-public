@@ -16,7 +16,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SUPPORT = """harness test_slot t1_inputs test_service bench_steps step0_keyed deploy_station
-fresh_station key_room link_quality prekey_check station_read station_tables wwv_hold""".split()
+fresh_station link_quality prekey_check station_read station_tables wwv_hold""".split()
 
 
 def sources():
@@ -37,11 +37,11 @@ LONG = {
         "LEG_KEEP_S": 130, "LEG_KEEP_DONE_S": 310,  # outlive the former 120 s claim, then finish traffic
         "LEG_SEND_TIMEOUT_MS": 1800, "LEG_SEND_CAP_S": 1200,  # real-time data, retries and return receipt
         "NPM_CI_S": 900,  # install browser build dependencies
+        "COLLECTIVE_CALL_S": 180,  # a collective call and every member's slotted response
     },
     "idle_cpu_leg": {  # minute samples, including partial intervals and up to 80 min of batch decoding
         "SAMPLE_ALLOWANCE_S": 125, "QUIET_S": 120, "QUIET_WAIT_S": 5400, "REMOTE_CAP_S": 10800,
     },
-    "key_room": {"MAX_WAIT_S": 4200},  # rolling hourly station quota
     "harness": {"UNIT_TIMEOUT": 900},  # a whole test file can compile its own native fixtures
     "voice_leg": {"melpe_library": 600, "NPM_CI_S": 900, "PW_TIMEOUT_S": 1800},  # builds and real-time clips
     "standing_leg": {"NPM_CI_S": 900, "PW_TIMEOUT_S": 900},  # browser build and on-air receipt
@@ -54,7 +54,7 @@ LONG = {
 }
 # Look-back windows, previous behaviour and unit lifetimes are not waits.
 NON_WAITS = {"ale_leg.OLD_BOUND_S", "lqa_service_leg.FRESH_S", "word_label_leg.SINCE_S",
-             "key_room.HOUR_S", "rt_stand.UNIT_MAX_S", "wwv_clock_leg.FIX_AGE_MAX_S"}
+             "rt_stand.UNIT_MAX_S", "wwv_clock_leg.FIX_AGE_MAX_S"}
 OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
        ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv}
 BUDGET = re.compile(r"(?:^|_)(?:timeout|wait|cap|deadline|sleep|poll)(?:_s|_ms)?$", re.I)
@@ -190,6 +190,9 @@ SUPERVISION = {
     # Runner.call polls for interrupts when the supervised process has no overall deadline.
     ('harness', 'call', 'timeout if timeout is not None else 0.2'),
     ('agent_walk', '__init__', 'None'),
+    # T0's saga load guard (harness LoadGuard, Alex 2026-12-14 "just dont overload it") holds a check's start
+    # while the load is high, with a progress line each minute; the harness's tier timeout owns T0.
+    ('agent_walk', 't0_checks', 'cancel'), ('agent_walk', 'run_t0', 'settings.wait()'),
     # Optional overrides leave the socket or the call helper's own timeout in force.
     ('step0_keyed', 'call', 'None'), ('ldg_tune_walk', 'status', 'None'),
     ('agent_walk', 'ale_call_walk', 'None'),
@@ -256,7 +259,8 @@ class Waits(unittest.TestCase):
 
         from unittest.mock import patch
         plan = [('runner tests: unit lifecycle', [], '.'), ('ordinary', [], '.')]
-        with patch.object(agent_walk, '_check', side_effect=lambda *a, **kw: kw.get('timeout', 1800)):
+        with patch.object(agent_walk.os, 'getloadavg', return_value=(0, 0, 0)), \
+                patch.object(agent_walk, '_check', side_effect=lambda *a, **kw: kw.get('timeout', 1800)):
             self.assertEqual(list(agent_walk.t0_checks(plan, '.')), [1800, 1800])
 
     def test_prekey_covers_sequential_walks(self):

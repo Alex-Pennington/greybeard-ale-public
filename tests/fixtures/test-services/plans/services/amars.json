@@ -27,9 +27,7 @@
     "station_id": null,
     "identity_file": "amars/own_address.txt",
     "call_pattern": "^QQM[A-Z]{2}[0-9]$",
-    "listen_only_without_call": false,
-    "max_key_s": 28,
-    "keys_per_hour": 12
+    "listen_only_without_call": false
   },
   "priority": {
     "radio": 20,

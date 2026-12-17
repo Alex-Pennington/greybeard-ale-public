@@ -126,7 +126,7 @@ def burst(fields, stream, origin):
     return {"burst": int(fields["message"]), "waveform": "110D", "mode": "D" + fields["wid"] + il,
             "interleave": il, "rate": int(fields["rate"]), "bf": int(fields["bf"]),
             "complete": complete, "modem_verdict": "accepted" if complete else "no-eom",
-            # Feed quality drives ARQ rate control. Keep EVM journal-only.
+            # Feed quality drives ARQ rate control. Keep EVM diagnostic only.
             "quality_db": None, "data_b64": base64.b64encode(data).decode(),
             "carrier_sample_utc": first, "last_data_sample_utc": end,
             "no_carrier_sample_utc": end, "no_carrier_wall": time.time()}
@@ -144,6 +144,7 @@ def run(a, modem):
             print(json.dumps(rec), flush=True)
 
     feed = Feed(a.feed, a.radio, event)
+    metadata = Feed(a.feed, a.radio, lambda rec: None)
     rtp, rtcp = open_rtp(a.group, a.port, a.iface)
     stream = Stream()
     audio = Audio()
@@ -168,9 +169,20 @@ def run(a, modem):
                 number = int(fields["message"])
                 for line in lines:
                     event({"event": "m110d_rx", "burst": number, "line": line})
-                event(journal(fields, skipped))
+                measures = journal(fields, skipped)
+                event(measures)
                 msg = burst(fields, stream, origin)
+                if not msg and "stream_start_s" in fields and "stream_end_s" in fields and origin is not None:
+                    msg = dict(burst=number, waveform="110D", metadata_only=True,
+                               mode="D" + fields["wid"] if fields.get("wid") else "110D",
+                               carrier_sample_utc=stream.utc(origin + round(float(fields["stream_start_s"]) * RATE)),
+                               no_carrier_sample_utc=stream.utc(origin + round(float(fields["stream_end_s"]) * RATE)))
                 if msg:
+                    msg.update({k: measures[k] for k in ("input_level_dbfs", "snr_db", "evm_db", "wid",
+                                                         "modem_lines_skipped")})
+                    if msg.get("metadata_only"):
+                        metadata.put(msg)
+                        continue
                     pending_events[number] = {
                         "wid": int(fields["wid"]), "interleaver": fields["interleaver"],
                         "eom": msg["complete"], "bytes": int(fields["bytes"]),

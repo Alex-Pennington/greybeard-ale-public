@@ -154,13 +154,33 @@ class Expiry(unittest.TestCase):
         deadline = 11.189 + .920 * 1.1 + (2 * 192 + 1472 + 128) / 2400 + .040
         self.assertAlmostEqual(e.attempt["until"], deadline)
 
+    def test_listen_expiry_reports_sample_evidence(self):
+        e = endpoint(self)
+        for level in (None, NOISE, BUSY + 1):
+            e.command(f"LINK {PEER}")
+            e.attempt["until"] = 0
+            if level is not None:
+                Stream(e, time.time() - 1).blocks(.04, level)
+            else:
+                e.tick()
+            line = e.client.lines[-1]
+            self.assertIn("(listen)", line)
+            if level is None:
+                self.assertIn("no timed levels", line)
+            else:
+                self.assertIn("age_ms=", line)
+                self.assertIn(f"busy_dbfs={BUSY:.1f}", line)
+                self.assertIn("quiet_ms=40" if level == NOISE else "quiet_ms=0", line)
+            self.assertIsNone(e.frame)
+
     def test_expiry_names_the_phase(self):
         e = endpoint(self)
         for phase in ("listen", "answer", "reply"):
             e.attempt = {"peer": PEER, "phase": phase, "until": 0}
             e.tick()
             self.assertIsNone(e.attempt)
-            self.assertEqual(e.client.lines[-1], f"FAILED {PEER} RLSU channel or response window elapsed ({phase})")
+            detail = " no timed levels" if phase == "listen" else ""
+            self.assertEqual(e.client.lines[-1], f"FAILED {PEER} RLSU channel or response window elapsed ({phase}){detail}")
 
 
 class ReplyKeysInItsSlot(unittest.TestCase):

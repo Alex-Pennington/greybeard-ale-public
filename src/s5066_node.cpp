@@ -254,7 +254,7 @@ Config load_config(const char* path) {
         } else if (key == "ack_repeats") {
             c.dts.ack_repeats = unsigned(integer(1, 8));
         } else if (key == "max_tx_ms") {
-            c.dts.max_tx_ms = int(integer(1, 127500));
+            c.dts.max_tx_ms = int(integer(1, arq::EOT_MAX_MS));
         } else if (key == "confirm_wait_ms") {
             c.confirm_wait_ms = int(integer(1, 86400000));
         } else if (key == "default_ttl_s") {

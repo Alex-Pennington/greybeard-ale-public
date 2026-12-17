@@ -95,7 +95,6 @@ UPDU_LEN = 300                                 # two D_PDUs at max_segment 200
 NODE_EXTRA = tm.NODE_EXTRA + "link_idle_ms = 5000\nale_release_ms = 0\n"
 ALE_OPTS = ["--no-lqa"]   # no CMD LQA word: the frames do not depend on the channel measured
 
-KEY_MAX_S = 27.0          # gale-key: max-key-s 30, and the WAV must end 1 s before it
 KEY_DBFS = -10.0          # the 6a level (docs/m8-dummy-load.md section 4, Run 6)
 GAP_S = 1.5               # silence between bursts in a key
 ID_GAP_S = 1.0            # after the identification burst
@@ -661,28 +660,15 @@ def id_burst(text, where):
 
 
 def pack_keys(run, bursts):
-    """Station A's bursts into the pass 1 keys and B's into pass 2, in order, each key at most
-    KEY_MAX_S: PAD, the identification burst, ID_GAP, then bursts GAP_S apart, PAD."""
+    """Station A's bursts into the pass 1 keys and B's into pass 2, in order: PAD, the identification burst, ID_GAP, then bursts GAP_S apart, PAD."""
     keys_dir = os.path.join(run, "keys")
     os.makedirs(keys_dir, exist_ok=True)
     work = scratch("s5066-6a-id.")
     keys, n = [], 0
     try:
         for pas, station in ((1, "a"), (2, "b")):
-            mine = [b for b in bursts if b["station"] == station]
-            groups, cur, length = [], [], 0.0
-            id_s = 4.0  # an upper bound on the 600S identification burst
-            for b in mine:
-                d = len(b["x"]) / RATE
-                need = (GAP_S if cur else 0.0) + d
-                if cur and 2 * PAD_S + id_s + ID_GAP_S + length + need > KEY_MAX_S:
-                    groups.append(cur)
-                    cur, length, need = [], 0.0, d
-                cur.append(b)
-                length += need
-            if cur:
-                groups.append(cur)
-            for g in groups:
+            g = [b for b in bursts if b["station"] == station]
+            if g:
                 n += 1
                 name = f"K{n}"
                 text = f"DE AAM402 S5066 6A {name} PASS {pas} {g[0]['id']}-{g[-1]['id']}"
@@ -700,8 +686,6 @@ def pack_keys(run, bursts):
                     t += len(b["x"]) / RATE
                 parts.append(np.zeros(int(PAD_S * RATE)))
                 x = np.concatenate(parts)
-                if len(x) / RATE > KEY_MAX_S:
-                    raise RuntimeError(f"{name}: {len(x) / RATE:.1f} s, over {KEY_MAX_S} s")
                 f = f"keys/{name}-pass{pas}-{station.upper()}.48k.wav"
                 write_wav(os.path.join(run, f), RATE, x)
                 keys.append({"key": name, "pass": pas, "station": station, "file": f,

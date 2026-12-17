@@ -7,7 +7,7 @@ Gangleri-Har dummy-load link is thin; a step that misses because the far end cou
 logged, cites #190, and does not fail the run. Every other failure fails exactly as it did.
 
 A miss counts as link quality only with both of these, read from the stations (never from the step's own failure):
-  (a) the sender keyed: gale-key's key count rose, the controller recorded the payload keyed, the 857Draws unit
+  (a) the sender keyed: gale-key's last key timestamp rose, the controller recorded the payload keyed, the 857Draws unit
       logged a PTT on, or the peer confirmed the ARQ keys in the step's window;
   (b) the receiver had nothing decodable for it: its decoder delivered fewer bursts (events.jsonl of
       tools/live_110a.py), or logged no called-side outcome for an ALE call (the controller's status.ale.last), than the
@@ -53,7 +53,7 @@ def lines_in(text):
 
 # The station side: one python3 -I script, run on the station (locally when this host is that station). It reads only:
 #   versions      -> the two commits from the current deploy manifest
-#   mark          -> {"t", "key_used", "payloads", "orders", "ale_called", "ale_levels"}: gale-key's key count, the 857Draws
+#   mark          -> {"t", "key_used", "payloads", "orders", "ale_called", "ale_levels"}: gale-key's last key timestamp, the 857Draws
 #                    unit's orders, the called-side ALE outcomes and the ALE frames measured (the controller's status)
 #   arq T0 T1     -> live-burst, arq-withheld and arq-frame-done records in the exchange
 #   window T0 T1  -> {"bursts", "carriers", "gate"}: the live decoder's events in [T0, T1] and the modem's
@@ -63,11 +63,11 @@ import datetime, glob, json, os, socket, sys, time
 mode = sys.argv[1]
 home = os.path.expanduser("~/greybeard-ale")
 
-def ctl_status():
+def ctl_status(path="/run/gale-rx/control.sock"):
     try:
         s = socket.socket(socket.AF_UNIX)
         s.settimeout(10)
-        s.connect("/run/gale-rx/control.sock")
+        s.connect(path)
         s.sendall(b'{"cmd":"status"}\n')
         b = b""
         while not b.endswith(b"\n"):
@@ -95,7 +95,6 @@ if mode == "versions":
 
 if mode == "mark":
     st = ctl_status()
-    cap = st.get("key_cap") if isinstance(st.get("key_cap"), dict) else {}
     payloads = {} if st.get("ok") is True and isinstance(st.get("last"), list) else None
     orders = []
     for e in st.get("last") or []:
@@ -109,7 +108,7 @@ if mode == "mark":
     ale = st.get("ale") if isinstance(st.get("ale"), dict) else {}
     called = [str(e.get("at")) for e in ale.get("last") or [] if isinstance(e, dict) and e.get("role") == "called"]
     levels = [x["at"] for x in ale.get("rx_level") or [] if isinstance(x, dict) and isinstance(x.get("at"), (int, float))]
-    print(json.dumps({"t": time.time(), "key_used": cap.get("used"), "payloads": payloads,
+    print(json.dumps({"t": time.time(), "key_used": ctl_status("/run/gale-key/key.sock").get("last_key_ns"), "payloads": payloads,
                       "orders": orders, "ale_called": called,
                       "ale_levels": levels, "ale": bool(ale)}))
     sys.exit(0)
@@ -224,21 +223,30 @@ if len(paths) == 1 and before and not bursts and not carriers:
 # gale-rx logs the result separately. A socket or core refusal also says ok=False.
 def read_controller():
     check_miss = not bursts or bool(need)
+    measurements = {}
     try:
         for ln in reversed(tail(rx_log, 1 << 20)):
             try:
                 e = json.loads(ln)
-                if not isinstance(e, dict) or e.get("event") != "live-burst":
+                if not isinstance(e, dict) or e.get("event") not in ("live-burst", "appd-meta"):
                     continue
                 at = datetime.datetime.fromisoformat(e["t"].replace("Z", "+00:00")).timestamp()
             except (ValueError, KeyError, AttributeError):
+                continue
+            if e["event"] == "appd-meta":
+                if isinstance(e.get("mode"), str) and type(e.get("carrier_sample_utc")) in (int, float):
+                    measurements[e["mode"], e["carrier_sample_utc"]] = {
+                        k: e[k] for k in ("level_dbfs", "floor_dbfs", "snr_db", "sinad_db")
+                        if type(e.get(k)) in (int, float)}
                 continue
             if not t0 <= at <= t1 or (d and e.get("radio") != os.path.basename(d)):
                 continue
             # Standalone 110D feeds gale-rx directly. Diagnostics only, never
             # count these records as decoder bursts or link-quality evidence.
             if e.get("waveform") == "110D" and e.get("eom") is True:
-                win.setdefault("appd", []).append({k: e.get(k) for k in ("mode", "bytes", "sha256", "delivered")})
+                fields = ("mode", "bytes", "sha256", "delivered", "burst", "lag_s", "carrier_sample_utc",
+                          "snr_db", "evm_db", "input_level_dbfs", "wid", "modem_lines_skipped", "rate", "bf")
+                win.setdefault("appd", []).append({k: e.get(k) for k in fields})
             if not check_miss:
                 continue
             win.pop("before", None)
@@ -257,6 +265,9 @@ def read_controller():
                 continue
             win["live_miss"] = {"burst": n, "waveform": e.get("waveform"), "ok": False, "bytes": 0}
             check_miss = False
+        for rec in win.get("appd", []):
+            if isinstance(rec["mode"], str) and type(rec["carrier_sample_utc"]) in (int, float):
+                rec["burst_meta"] = measurements.get((rec["mode"], rec["carrier_sample_utc"]), {})
     except OSError:
         win.pop("before", None)
         win.pop("after", None)
@@ -297,13 +308,13 @@ class Probe:
 
 
 def _keyed(before, after, payload=None):
-    """Words for the sender's keys between the two marks, or None: a count rise, a new keyed payload or a new unit PTT on."""
+    """Words for the sender's keys between the two marks, or None: a new key timestamp, a new keyed payload or a new unit PTT on."""
     if not isinstance(before, dict) or not isinstance(after, dict):
         return None
     a, b = before.get("key_used"), after.get("key_used")
     if isinstance(a, int) and isinstance(b, int) and not isinstance(a, bool) and b > a:
-        return f"gale-key's key count rose {a} to {b}"
-    # An older key can age out of the rolling hour during the wait. Require a new result for this DEC id.
+        return f"gale-key's last key timestamp rose {a} to {b}"
+    # Require a new result for this DEC id.
     old, new = before.get("payloads"), after.get("payloads")
     if payload and isinstance(old, dict) and payload not in old and isinstance(new, dict) and new.get(payload) == "keyed":
         return f"the controller recorded DEC-{payload} keyed"
@@ -460,6 +471,7 @@ class Watch:
         """The link quality line for a miss, or None (the step fails). expected: the sends of this window the receiver
         should have delivered (bursts, or ALE words for kind "ale")."""
         self.payload_detail = None
+        self.payload_record = None
 
         def unproved(reason):
             if reasons is not None:
@@ -494,10 +506,12 @@ class Watch:
                             continue
                         if sha[:12] == payload:
                             self.payload_detail = None
+                            self.payload_record = None
                             break
                         if self.payload_detail:  # newest first, but keep looking for a match
                             continue
                         delivered = rec["delivered"]
+                        self.payload_record = rec
                         status = f"SIS delivered {delivered}" if type(delivered) is int else "no SIS delivery recorded"
                         self.payload_detail = (f"decoded {size} bytes with EOM, payload mismatch "
                                                f"(DEC-{sha[:12]}, {status})")
@@ -506,7 +520,7 @@ class Watch:
                 if miss and not bursts:
                     bursts = [miss]
                 left = win.get("before", {}).get(payload_waveform(mode)) if mode else None
-                # A count rise cannot override a refusal for this particular DEC id.
+                # A timestamp change cannot override a refusal for this particular DEC id.
                 results = sender_mark.get("payloads") or {}
                 if (expected == 1 and row_missing and payload and results.get(payload, "keyed") == "keyed"
                         and left and left[0] >= (self.matrix_start or 0)
@@ -557,7 +571,7 @@ def judge_send(sender, receiver, what, send, sent, end_ms, probe=None):
     if not (type(start_ms) is int and type(end_ms) is int and 0 < start_ms < end_ms):
         return None, "missing send window"
     before, after = send.get("before"), sent.get("after")
-    # A key can age out of the rolling count. Only one new payload between these marks can identify the send.
+    # Only one new payload between these marks can identify the send.
     old, new = (before or {}).get("payloads"), (after or {}).get("payloads")
     added = new.keys() - old.keys() if isinstance(old, dict) and isinstance(new, dict) else set()
     keyed = _keyed(before, after, added.pop() if len(added) == 1 else None)

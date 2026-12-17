@@ -25,8 +25,8 @@ TEXT = {
     "a": "Alpha words", "b": "Bravo words",
     "row-one": "First row", "row-two": "Second row",
     "fld.ack": "Acknowledge", "fld.ack.help": "What comes back.", "fld.ack.auto": "auto QSL", "fld.ack.off": "off",
-    "fld.cap": "Airtime cap", "fld.cap.help": "Sends an hour.",
-    "set-cap.label": "Airtime cap", "set-poll.label": "Read every",
+    "fld.history": "History size", "fld.history.help": "Rows to retain.",
+    "set-history.label": "History size", "set-poll.label": "Read every",
 }
 SHEET = {
     "formats": {"clock": "{hh}:{mm}Z"},
@@ -199,22 +199,22 @@ class DirectRead(Tree):
                 "}\n"
                 "export const FIELDS = [\n"
                 "  field('ack', 'choice', { choices: ['auto', 'off'] }),\n"
-                "  field('cap', 'num', { min: 0, max: 120 }),\n"
+                "  field('history', 'num', { min: 0, max: 120 }),\n"
                 "];\n")
         out = self.inline(code)
         self.assertEqual(len(out), 1, "the getters' tags are not read once per entry")
         self.assertEqual(len(out[0].split("\n")), len(code.split("\n")))
         self.assertIn("{ key: 'ack', label: 'Acknowledge', kind: 'choice', choices: [['auto', 'auto QSL'], ['off', 'off']], "
                       "help: 'What comes back.' }", out[0])
-        self.assertIn("{ key: 'cap', label: 'Airtime cap', kind: 'num', min: 0, max: 120, help: 'Sends an hour.' }", out[0])
+        self.assertIn("{ key: 'history', label: 'History size', kind: 'num', min: 0, max: 120, help: 'Rows to retain.' }", out[0])
         self.assertIn("get label() { return key; }", out[0])
 
     def test_a_one_word_wrapper_reads_as_its_call(self):
         code = ("import { t } from './sheet';\n"
                 "const lbl = (key: string): string => t(`set-${key}.label`);\n"
-                "const rows = [{ label: lbl('cap') }, { label: lbl('poll') }];\n")
+                "const rows = [{ label: lbl('history') }, { label: lbl('poll') }];\n")
         out = self.inline(code)
-        self.assertIn("const rows = [{ label: 'Airtime cap' }, { label: 'Read every' }];", out[0])
+        self.assertIn("const rows = [{ label: 'History size' }, { label: 'Read every' }];", out[0])
 
     def test_a_spread_key_helper_gives_the_props(self):
         code = ("import { keyDef } from './keydef';\n"

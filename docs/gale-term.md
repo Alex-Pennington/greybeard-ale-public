@@ -518,7 +518,7 @@ plays nothing and keys nothing. Only `k` keys, and only into a dummy load (below
     `tools/gale_key.py` beside gale-term) in a session of its own. The status line then shows
     `6a: keyed NAME for S s, PTT off sent`, or gale-key's reason and exit status.
   - gale-key holds every keying guard itself: the interlock again, the channel list, the level
-    cap, the maximum key time, blocked signals, PTT off on every exit, and its watchdog.
+    cap, blocked signals, PTT off on every exit, and its watchdog.
   - Ctrl-C in gale-term, and quitting, send gale-key SIGINT; it unkeys and exits 4. gale-key's
     own session keeps the terminal's Ctrl-C from reaching it any other way.
   - If gale-key ends by a signal or with an exit status outside 0-4, gale-term runs `gale-key
@@ -810,9 +810,7 @@ and use the core's own calls (its `docs/api.md` at 893ff06: Guide, Training, In 
   one). The last result or refusal goes on line 23, or on line 22 when line 23 holds keys.
   MSG-VIEW keeps its action bar on line 23.
 - **Line 25**: the status strip, from `status`: `queued N  on air ID  failed N  link STATIONS
-  EMCON on/off  cap USED/PER_HOUR`. The cap is `status.cap`, the one cap over every automatic
-  source. It reads `cap none` when `room` is -1, and `cap U/P full until HH:MMZ`
-  (`resets_at`) when `room` is 0.
+  EMCON on/off`.
 - Up and Down move, PgUp and PgDn page, Enter opens, `/` filters the rows shown. The
   selected row is drawn inverse. `?` is the guide for this screen's id. Esc goes back one
   screen, and `q` or F10 goes to the main screen.
@@ -1008,7 +1006,7 @@ its question. `g` asks again. Line 3 gives the core's version, whether automatic
 - `commands_ct_only`, `max_errors` and `accept_malformed`;
 - `zee_multi` and `zee_max_bytes` (0: worked out), with `zee_limit` (fixed), `data_rate_bps` and `duty_s`;
 - `remote_sync` and `duplicates` (fixed: the core refuses remote sync either way);
-- `purge_days`, `auto_mark_days` and `auto_per_hour`.
+- `purge_days` and `auto_mark_days`.
 
 **The save sends only what the member changed on this screen** (finding B2), never a value
 merely read. A setting someone else changed meanwhile is not sent back. If `bbs_get` can't be
@@ -1055,23 +1053,23 @@ controller, and this screen only edits it.
 
 The pooled resend queue: parts of long key tapes and bundles that other stations asked for
 (`parts_queue {limit:100}`).
-- **Line 3** is the core's `summary` and `Room this hour: ROOM of PER_HOUR` (`no cap` at -1),
+- **Line 3** is the core's `summary`
   and EMCON when it is on.
 - **Columns**: `MESSAGE STATION PARTS AGE STATE`, one row per request. STATE is WAIT,
-  HELD-EMCON, HELD-CAP, FLAGGED, HELD-NET, SENT or DROPPED.
+  HELD-EMCON, FLAGGED, HELD-NET, SENT or DROPPED.
 - **Enter** opens the row's `message` in MSG-VIEW.
 - **`s`** sends the row. It asks first Now (Enter) or `n`, the next net slot (a net named, or
-  Enter for the next to sit). Then comes the question, with the row, the pooling and this
-  hour's room. It is traffic: off the pinned route, or in training, nothing is offered. Only the
+  Enter for the next to sit). Then comes the question, with the row and the pooling.
+  It is traffic: off the pinned route, or in training, nothing is offered. Only the
   keyboard's `y` sends (`parts_queue_send {request, when, net}`), with the route checked again
   after it.
 - **`d`** drops the row after a question (`parts_queue_drop {request}`).
 - **`A`** sends every eligible resend. It reads the queue again first, and the question shows
-  the send count, the stations and this hour's room. It is protected: keyboard `y` only,
+  the send count, and the stations. It is protected: keyboard `y` only,
   and a click can't fire it.
 - After every send the screen is redrawn from `parts_queue`, since one pooled send can clear
   other rows. The result line gives the sends and stations, what is held for the net slot,
-  what waits for the cap (until `room_at`) and what failed.
+  and what failed.
 
 `e` on the main screen was free in gale-term's key map, so nothing moved for it.
 

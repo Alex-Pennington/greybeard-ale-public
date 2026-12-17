@@ -78,6 +78,7 @@ clear ~/greybeard-ale/local/*/peer_5066_addresses.txt
 
 # ---- gale-rx.service: tools/gale_rx.py in place, the modules it imports and runs ---------------
 run   greybeard-ale:tools/gale_rx.py
+run   greybeard-ale:tools/burst_meta.py
 run   greybeard-ale:tools/gale_tx.py
 run   greybeard-ale:tools/gale_voice.py
 run   greybeard-ale:tools/gale_melpe.py
@@ -102,7 +103,6 @@ run   greybeard-ale:tools/ldg_tuner_sim.py
 run   greybeard-ale:tools/ldg_tune_target.py
 run   greybeard-ale:tools/ldg_tuner.py
 run   greybeard-ale:tools/ldg_tune_walk.py
-run   greybeard-ale:tools/key_room.py
 run   greybeard-ale:tools/iq_floor.py
 run   greybeard-ale:tools/tx_passband.py
 run   greybeard-ale:tools/step0_keyed.py
@@ -264,7 +264,7 @@ unit system gale-key.service           /etc/greybeard-ale/gale-key.conf /etc/gre
 unit system gale-key.service           /etc/systemd/system/gale-key.service.d/greybeard-tx.conf
 unit system gale-key-approver.service  /usr/local/lib/greybeard-ale/gale_key.py /usr/local/lib/greybeard-ale/services.py /usr/local/lib/greybeard-ale/radio_mode.py /usr/local/lib/greybeard-ale/cat_guard.py /usr/local/lib/greybeard-ale/gale_msg.py
 unit system gale-key-approver.service  /etc/greybeard-ale/gale-key.conf /etc/systemd/system/gale-key-approver.service
-unit system gale-rx.service  greybeard-ale:tools/gale_rx.py greybeard-ale:tools/ale_ctl.py greybeard-ale:tools/ale_rlsu.py greybeard-ale:tools/arq_ctl.py greybeard-ale:tools/ale_schedule.py greybeard-ale:tools/cat_guard.py greybeard-ale:tools/channels.py greybeard-ale:tools/content_check.py greybeard-ale:tools/daylog.py
+unit system gale-rx.service  greybeard-ale:tools/gale_rx.py greybeard-ale:tools/burst_meta.py greybeard-ale:tools/ale_ctl.py greybeard-ale:tools/ale_rlsu.py greybeard-ale:tools/arq_ctl.py greybeard-ale:tools/ale_schedule.py greybeard-ale:tools/cat_guard.py greybeard-ale:tools/channels.py greybeard-ale:tools/content_check.py greybeard-ale:tools/daylog.py
 unit system gale-rx.service  greybeard-ale:tools/alsa_inventory.py greybeard-ale:tools/audio_setup.py greybeard-ale:tools/eng_direct.py greybeard-ale:tools/frontend_set.py greybeard-ale:tools/gale_flac.py greybeard-ale:tools/m110a_check.py greybeard-ale:tools/merge_plan.py greybeard-ale:tools/qrg_plan.py greybeard-ale:tools/radio_drivers.py greybeard-ale:tools/radio_frontend.py greybeard-ale:tools/radio_head.py
 unit system gale-rx.service  greybeard-ale:tools/appa_tx.py greybeard-ale:tools/live_110a.py
 unit system gale-rx.service  greybeard-ale:tools/gale_voice.py greybeard-ale:tools/gale_melpe.py
@@ -276,7 +276,7 @@ unit system gale-rx.service  /etc/systemd/system/gale-rx.service.d/greybeard-tx.
 # live-110a imports content_check.py once, for its content check; the check's tools (gale-rx's bin-dir, the unit's
 # --check-bin-dir) run anew for each burst
 unit system gale-live-110a-ft897d.service  greybeard-ale:tools/live_110a.py greybeard-ale:tools/content_check.py greybeard-ale:build/m110-lan/bin/m110_lan /etc/systemd/system/gale-live-110a-ft897d.service
-unit system gale-live-110d-ft897d.service  greybeard-ale:tools/live_110d.py greybeard-ale:tools/live_110a.py greybeard-ale:tools/gale_rx.py ~/{{gangleri_bin}}/m110d_rx /etc/systemd/system/gale-live-110d-ft897d.service
+unit system gale-live-110d-ft897d.service  greybeard-ale:tools/live_110d.py greybeard-ale:tools/live_110a.py greybeard-ale:tools/gale_rx.py greybeard-ale:tools/burst_meta.py ~/{{gangleri_bin}}/m110d_rx /etc/systemd/system/gale-live-110d-ft897d.service
 unit system gale-appa-tx-ft897d.service  greybeard-ale:tools/appa_tx.py greybeard-ale:tools/live_110a.py greybeard-ale:build/m110-lan/bin/m110_lan /etc/systemd/system/gale-appa-tx-ft897d.service
 unit system gale-rtp-send-ft897d.service   greybeard-ale:tools/rtp_send.py /etc/systemd/system/gale-rtp-send-ft897d.service
 unit system appliance-core.service  phoenix_nest_mars:build/appliance-core-release/appliance-core ~/.local/lib/greybeard-ale/appliance-core-launch ~/greybeard-ale/local/appliance.conf /etc/systemd/system/appliance-core.service
@@ -311,6 +311,7 @@ present /run/gale-roundtrip  {{gangleri_user}}:{{gangleri_user}} 0770
 # (playwright.roundtrip.config.ts over e2e-roundtrip/)
 run   greybeard-ale:tools/frontend_leg.py
 run   greybeard-ale:tools/agent_walk.py
+run   greybeard-ale:tools/load_guard.py
 run   greybeard-ale:tools/harness_preflight.py
 run   greybeard-ale:tools/station_read.py
 run   greybeard-ale:tools/prekey_check.py
@@ -319,6 +320,7 @@ run   greybeard-ale:tools/test_slot.py
 run   greybeard-ale:tools/leg_stop.py
 run   greybeard-ale:tools/link_quality.py
 run   greybeard-ale:tools/mode_table.py
+run   greybeard-ale:tools/harness_paths.py
 run   greybeard-ale:tools/payload_modes_leg.py
 run   greybeard-ale:tools/voice_leg.py
 run   greybeard-ale:tools/t1_inputs.py
@@ -326,6 +328,7 @@ run   greybeard-ale:tools/ale_leg.py
 run   greybeard-ale:tools/fresh_station.py
 run   greybeard-ale:tools/standing_leg.py
 run   greybeard-ale:tools/rlsu_leg.py
+run   greybeard-ale:tools/ale_off.py
 run   greybeard-ale:tools/emcon_leg.py
 run   greybeard-ale:tools/power_primitive.py
 run   greybeard-ale:tools/gale_sheet.py
@@ -387,9 +390,9 @@ run   greybeard-ale:apps/gale-web/e2e-roundtrip/strip-fit.spec.ts
 # ---- the on-demand units: while one runs, each file it runs from must be older than its start (#39) ----
 # gale-roundtrip.service (t3) runs the Playwright round trip; gale-roundtrip-preflight.service (t2) does not
 job system gale-roundtrip.service  greybeard-ale:tools/harness_preflight.py greybeard-ale:tools/station_read.py greybeard-ale:tools/t1_inputs.py
-job system gale-roundtrip.service  greybeard-ale:tools/agent_walk.py greybeard-ale:tools/frontend_leg.py greybeard-ale:scripts/deploy_station.sh greybeard-ale:tools/deploy_station.py /etc/systemd/system/gale-roundtrip.service /etc/greybeard-ale/gale-roundtrip.env
+job system gale-roundtrip.service  greybeard-ale:tools/agent_walk.py greybeard-ale:tools/load_guard.py greybeard-ale:tools/frontend_leg.py greybeard-ale:scripts/deploy_station.sh greybeard-ale:tools/deploy_station.py /etc/systemd/system/gale-roundtrip.service /etc/greybeard-ale/gale-roundtrip.env
 job system gale-roundtrip.service  greybeard-ale:tools/ale_leg.py greybeard-ale:tools/fresh_station.py greybeard-ale:tools/link_quality.py greybeard-ale:tools/mode_table.py greybeard-ale:tools/test_slot.py
-job system gale-roundtrip.service  greybeard-ale:tools/standing_leg.py greybeard-ale:tools/rlsu_leg.py greybeard-ale:tools/emcon_leg.py greybeard-ale:tools/power_primitive.py
+job system gale-roundtrip.service  greybeard-ale:tools/standing_leg.py greybeard-ale:tools/rlsu_leg.py greybeard-ale:tools/ale_off.py greybeard-ale:tools/emcon_leg.py greybeard-ale:tools/power_primitive.py
 job system gale-roundtrip.service  greybeard-ale:tools/gale_sheet.py greybeard-ale:apps/gale-web/src/sheet.ts greybeard-ale:apps/gale-web/sheets/classic/bbs.json
 job system gale-roundtrip.service  greybeard-ale:apps/gale-web/sheets/classic/compose.json greybeard-ale:apps/gale-web/sheets/classic/frame.json greybeard-ale:apps/gale-web/sheets/classic/msg.json
 job system gale-roundtrip.service  greybeard-ale:apps/gale-web/sheets/classic/radio.json greybeard-ale:apps/gale-web/sheets/classic/settings.json greybeard-ale:apps/gale-web/sheets/new/bbs.json
@@ -413,9 +416,9 @@ job system gale-roundtrip.service  greybeard-ale:apps/gale-web/e2e-roundtrip/str
 job system gale-roundtrip.service  greybeard-ale:apps/gale-web/e2e-roundtrip/services.spec.ts
 job system gale-roundtrip.service  greybeard-ale:apps/gale-web/e2e-roundtrip/screenshots.spec.ts greybeard-ale:apps/gale-web/e2e-roundtrip/screenshots.ts
 job system gale-roundtrip-preflight.service  greybeard-ale:tools/harness_preflight.py greybeard-ale:tools/station_read.py greybeard-ale:tools/t1_inputs.py
-job system gale-roundtrip-preflight.service  greybeard-ale:tools/agent_walk.py greybeard-ale:tools/frontend_leg.py greybeard-ale:scripts/deploy_station.sh greybeard-ale:tools/deploy_station.py /etc/systemd/system/gale-roundtrip-preflight.service /etc/greybeard-ale/gale-roundtrip.env
+job system gale-roundtrip-preflight.service  greybeard-ale:tools/agent_walk.py greybeard-ale:tools/load_guard.py greybeard-ale:tools/frontend_leg.py greybeard-ale:scripts/deploy_station.sh greybeard-ale:tools/deploy_station.py /etc/systemd/system/gale-roundtrip-preflight.service /etc/greybeard-ale/gale-roundtrip.env
 job system gale-roundtrip-preflight.service  greybeard-ale:tools/ale_leg.py greybeard-ale:tools/fresh_station.py greybeard-ale:tools/link_quality.py greybeard-ale:tools/mode_table.py greybeard-ale:tools/test_slot.py
-job system gale-roundtrip-preflight.service  greybeard-ale:tools/standing_leg.py greybeard-ale:tools/rlsu_leg.py greybeard-ale:tools/emcon_leg.py greybeard-ale:tools/power_primitive.py
+job system gale-roundtrip-preflight.service  greybeard-ale:tools/standing_leg.py greybeard-ale:tools/rlsu_leg.py greybeard-ale:tools/ale_off.py greybeard-ale:tools/emcon_leg.py greybeard-ale:tools/power_primitive.py
 job system gale-roundtrip-preflight.service  greybeard-ale:tools/gale_sheet.py greybeard-ale:apps/gale-web/src/sheet.ts greybeard-ale:apps/gale-web/sheets/classic/bbs.json
 job system gale-roundtrip-preflight.service  greybeard-ale:apps/gale-web/sheets/classic/compose.json greybeard-ale:apps/gale-web/sheets/classic/frame.json greybeard-ale:apps/gale-web/sheets/classic/msg.json
 job system gale-roundtrip-preflight.service  greybeard-ale:apps/gale-web/sheets/classic/radio.json greybeard-ale:apps/gale-web/sheets/classic/settings.json greybeard-ale:apps/gale-web/sheets/new/bbs.json

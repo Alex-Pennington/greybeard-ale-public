@@ -695,7 +695,6 @@ class FakeKeyer:
         self.key_end = []  # time.monotonic() as each key ends, before the answer
         self.play_start = []  # time.time() as each WAV begins
         self.grants = set()  # (service, mode), as gale-key keeps them
-        self.key_cap = None
         outer = self
 
         class H(socketserver.StreamRequestHandler):
@@ -728,8 +727,6 @@ class FakeKeyer:
 
     def answer(self, req):
         cmd = req.get("cmd")
-        if cmd == "key_room":
-            return {"ok": self.key_cap is not None, "cap": self.key_cap}
         kind = req.get("kind") or ""
         if cmd == "prepare" and (kind in ("bench", "first") or kind.startswith("step:")):
             if self.refuse_prepare:
@@ -6548,14 +6545,6 @@ class Controller(Base):
         self.assertEqual(self.bad_opens(), [])
         return out, err
 
-    def test_key_room_tracks_the_keyer_and_clears_an_unavailable_count(self):
-        cap = {"per_hour": 6, "used": 6, "resets_at": 3660}
-        self.keyer.key_cap = cap
-        self.start()
-        self.wait(lambda: self.status().get("key_cap") == cap, "the keyer's count reaches controller status")
-        self.keyer.key_cap = None
-        self.wait(lambda: "key_cap" not in self.status(), "the missing key count clears")
-
     def ask(self, obj):
         return ask_unix(self.sock, obj)
 
@@ -7605,18 +7594,6 @@ class StepsOnARadioHead(unittest.TestCase):
         r.conf["draws-dry-run"] = "yes"
         self.assertEqual(gale_rx.Runner.req_steps(r, {"cmd": "steps"})["note"], gale_rx.UNIT_DRY_NOTE)
 
-    def test_radio_head_key_room_uses_the_active_service_and_all_recent_orders(self):
-        r = self.runner("radios-har.json")
-        r.at = {"service": SVC_A}
-        r.tables = {SVC_A: {"keying": {"keys_per_hour": 2}}}
-        now = time.time()
-        r.unit_keys = [(now - 11, SVC_A), (now - 50, SVC_A), (now - 30, SVC_A), (now - 3800, SVC_A),
-                       (now - 5, "other"), (now - 6, None)]
-        self.assertEqual(r.unit_key_room(),
-                         {"per_hour": 2, "used": 3, "resets_at": now - 30 + 3600})
-        r.at = None
-        self.assertIsNone(r.unit_key_room())
-
     def test_only_the_dummy_load_step_is_made_on_a_radio_head(self):
         r = self.runner("radios-har.json")
         for step in ("bench", "ptt_line", "first_on_air"):
@@ -7656,87 +7633,18 @@ class StepsOnARadioHead(unittest.TestCase):
         self.assertEqual(out[:2], ("ask", {"cmd": "steps"}))
 
 
-class UnitKeysFile(unittest.TestCase):
-    """The radio head's hourly count on disk (UNIT_KEYS_FILE): unit_key_note and unit_key_times, through the
-    module-level read_unit_keys and write_unit_keys the engineering kiosk (tools/eng_gates.py) shares. The file's
-    form, mode and rename are as before the move."""
-
-    def setUp(self):
-        self.d = tempfile.mkdtemp(prefix="gale-rx-unit-keys-", dir=os.environ.get("TMPDIR"))
-        self.addCleanup(shutil.rmtree, self.d, True)
-        self.pdir = os.path.join(self.d, "private")
-        gale_rx.ensure_private(self.pdir)
-        self.path = os.path.join(self.pdir, gale_rx.UNIT_KEYS_FILE)
-        self.events = []
-
-    def runner(self):
-        r = types.SimpleNamespace(pdir=self.pdir, unit_keys=None, log=lambda ev, **kw: self.events.append((ev, kw)))
-        r.unit_key_times = lambda: gale_rx.Runner.unit_key_times(r)
-        return r
-
-    def lines(self):
-        with open(self.path, encoding="utf-8") as f:
-            return [json.loads(ln) for ln in f]
-
-    def test_a_note_writes_the_file_0600_by_rename_and_names_the_service_on_its_own_line(self):
-        r = self.runner()
-        gale_rx.Runner.unit_key_note(r, "svc-a")
-        gale_rx.Runner.unit_key_note(r, "svc-b")
-        rows = self.lines()
-        self.assertEqual([sorted(x) for x in rows], [["service", "t", "utc"], ["service", "t", "utc"]])
-        self.assertEqual([x["service"] for x in rows], ["svc-a", "svc-b"])
-        self.assertRegex(rows[0]["utc"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$")
-        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
-        self.assertFalse(os.path.exists(self.path + ".tmp"))
-        self.assertEqual(os.stat(self.pdir).st_mode & 0o777, 0o700)
-
-    def test_a_restart_counts_the_file_and_drops_lines_over_an_hour_old(self):
-        now = time.time()
-        with open(self.path, "w", encoding="utf-8") as f:
-            f.write(json.dumps({"t": now - 4000}) + "\n" + json.dumps({"t": now - 10}) + "\nnot json\n"
-                    + json.dumps({"t": True}) + "\n" + json.dumps([1]) + "\n")
-        r = self.runner()
-        self.assertEqual(len(gale_rx.Runner.unit_key_times(r)), 1)
-        gale_rx.Runner.unit_key_note(r, "svc-a")
-        self.assertEqual(len(self.lines()), 2)
-        self.assertEqual(len(gale_rx.Runner.unit_key_times(self.runner())), 2)
-
-    def test_the_shared_writer_is_counted_by_gale_rx(self):
-        now = time.time()
-        self.assertTrue(gale_rx.write_unit_keys(self.path, [(now - 5, "svc-b"), (now, "svc-a")]))
-        self.assertEqual(gale_rx.read_unit_keys(self.path), [(round(now - 5, 3), "svc-b"), (round(now, 3), "svc-a")])
-        self.assertEqual(len(gale_rx.Runner.unit_key_times(self.runner())), 2)
-
-    def test_a_rewrite_keeps_every_earlier_key_s_service_and_an_old_line_counts_for_none(self):
-        now = time.time()
-        with open(self.path, "w", encoding="utf-8") as f:
-            f.write(json.dumps({"t": now - 20}) + "\n")  # a line from before services were named
-        r = self.runner()
-        gale_rx.Runner.unit_key_note(r, "svc-a")
-        gale_rx.Runner.unit_key_note(r, "svc-b")
-        self.assertEqual([x.get("service") for x in self.lines()], [None, "svc-a", "svc-b"])
-        keys = gale_rx.Runner.unit_key_times(self.runner())
-        self.assertEqual([gale_rx.unit_keys_used(keys, s) for s in ("svc-a", "svc-b", "svc-c")], [1, 1, 0])
-
-    def test_an_unreadable_or_unwritable_file_is_logged_not_raised(self):
-        os.mkdir(self.path)  # a directory at the name: reading and the rename both fail
-        r = self.runner()
-        self.assertEqual(gale_rx.Runner.unit_key_times(r), [])
-        gale_rx.Runner.unit_key_note(r, "svc-a")
-        self.assertEqual([e for e, _ in self.events], ["unit-keys-unreadable", "unit-keys-unwritten"])
-        self.assertFalse(gale_rx.write_unit_keys(self.path, [(time.time(), "svc-a")]))
-        self.assertEqual(gale_rx.read_unit_keys(os.path.join(self.d, "none.jsonl")), [])
-
-
 class UnitAleGrant(unittest.TestCase):
     """A radio head's grant of ale (Alex, 2026-12-01): the controller makes ALE ANSWER and holds the grant,
     gated by the operator's DUMMY LOAD attestation read back from the Pi, the held-open ssh connection, the
-    table, EMCON, max_key_s and keys_per_hour; revoked by revoke, EMCON and the attestation; and only the
-    answer to an individual call to the station's own address keys (docs/station-controller.md, "The called
+    table, EMCON; revoked by revoke, EMCON and the attestation; and only the
+    station's own individual or selected, slotted answer keys (docs/station-controller.md, "The called
     station's answer on a radio head"). The answer frame reads nothing back (Alex, 2026-12-01: "Drop the DUMMY
     LOAD Attestetion READBACK and see if that works. Its a gimic anyway"): every other gate still refuses it."""
 
     OWN = "TESTOWN1"
+    COLLECTIVES = ("@?@", "@A@", "@@?", "@@A", "@AB", "TEST1,TEST2", "@A@,@B@", "@@A,@AB")
+    INVALID_TARGETS = ("TEST?", "test1", "A" * 16, "@@@", "?@?", "@A?", "TEST1,@A@", "@@A,@B@",
+                       "@?@,@A@", "@@?,@AB")
 
     def setUp(self):
         self.d = tempfile.mkdtemp(prefix="gale-rx-ale-unit-", dir=os.environ.get("TMPDIR"))
@@ -7745,14 +7653,14 @@ class UnitAleGrant(unittest.TestCase):
         r.pdir = os.path.join(self.d, "private")
         os.makedirs(r.pdir, mode=0o700)
         r.lock = threading.Lock()
-        r.grants, r.unit_tokens, r.unit_halt, r.unit_keys, r.unit_ale_t = {}, {}, None, None, {}
+        r.grants, r.unit_tokens, r.unit_halt, r.unit_ale_t = {}, {}, None, {}
         r.unit_ale_call = {}
         r.emcon_busy, r.emcon_next = False, 0.0
         r.done, r.cat = [], None
         r.conf.update({"ale-link": "/usr/local/bin/ale-link", "ale-audio-source": "rtp:239.0.0.1:5004",
                        "draws-ssh-hold": "yes"})
         r.tables = {SVC_A: {"service": SVC_A, "transmit": True, "messages": {"automatic_modes": ["ale"]},
-                            "keying": {"max_key_s": 10, "keys_per_hour": 3}, "priority": {"automatic": 5}}}
+                            "keying": {}, "priority": {"automatic": 5}}}
         self.emcon, self.attest, self.events = None, None, []
         r.emcon_refusal = lambda: self.emcon
         self.reads = []
@@ -7782,18 +7690,9 @@ class UnitAleGrant(unittest.TestCase):
         self.assertIn("draws-ssh-hold", self.call("unit_ale_gate", SVC_A))
 
     # ---- each gate ----
-    def test_max_key_s_off(self):
-        table = self.r.tables[SVC_A]
-        table["keying"]["max_key_s"] = 30
-        why = "the burst is 34.0 s, over the svc-a table's max_key_s (30 s)"
-        self.r.conf.pop("max-key-s", None)
-        self.assertEqual(self.call("unit_key_refusal", table, 34), why)
-        self.r.conf["max-key-s"] = "120"
-        self.assertEqual(self.call("unit_key_refusal", table, 34), why)
-        self.r.conf["max-key-s"] = "off"
-        self.assertIsNone(self.call("unit_key_refusal", table, 34))
-        self.r.unit_keys = [(time.time(), SVC_A)] * 3
-        self.assertIn("keys_per_hour", self.call("unit_key_refusal", table, 34))
+    def test_long_frame_passes_unit_gate(self):
+        self.assertIsNone(self.call("unit_ale_gate", SVC_A, 9.0))
+        self.assertIsNone(self.call("unit_ale_gate", SVC_A, 121.0))
 
     def test_each_gate_refuses_with_its_reason(self):
         self.assertIsNone(self.call("unit_ale_gate", SVC_A))
@@ -7804,13 +7703,6 @@ class UnitAleGrant(unittest.TestCase):
         t["messages"]["automatic_modes"] = []
         self.assertIn("allows no ale sends", self.call("unit_ale_gate", SVC_A))
         t["messages"]["automatic_modes"] = ["ale"]
-        self.assertIn("over the svc-a table's max_key_s", self.call("unit_ale_gate", SVC_A, 11.0))
-        self.r.unit_keys = [(time.time(), SVC_A)] * 3
-        self.assertIn("keys_per_hour (3) is used up", self.call("unit_ale_gate", SVC_A))
-        self.assertIn("keys_per_hour (3) is used up", self.call("unit_ale_gate", SVC_A, 1.0))
-        self.r.unit_keys = [(time.time(), SVC_B)] * 3 + [(time.time(), None)] * 3  # not SVC_A's
-        self.assertNotIn("used up", self.call("unit_ale_gate", SVC_A) or "")
-        self.r.unit_keys = []
         self.r.unit_halt = "the burst may have gone out"
         self.assertIn("until gale-rx is restarted", self.call("unit_ale_gate", SVC_A))
         self.r.unit_halt = None
@@ -7959,7 +7851,7 @@ class UnitAleGrant(unittest.TestCase):
         c = {"radio": "test"}
         r.finish, r.after_send = unittest.mock.Mock(), unittest.mock.Mock()
         r.start_payload_copy, r.note_last = unittest.mock.Mock(), unittest.mock.Mock()
-        r.key_on, r.unit_key_note = unittest.mock.Mock(), unittest.mock.Mock()
+        r.key_on = unittest.mock.Mock()
 
         def readback(_operation):
             self.call("unit_revoke", "turned off", "machine", SVC_A)
@@ -8009,20 +7901,30 @@ class UnitAleGrant(unittest.TestCase):
         self.assertIn("individual call to this station's own address",
                       self.refused(self.order(f, to="TESTGRP")), "a group call: not to this station's own address")
 
+    @unittest.mock.patch.object(time, "time", new=lambda: 100.0)
+    def test_collective_answer_requires_selection_and_an_open_slot(self):
+        self.grant()
+        f = self.frame()
+        # With a one-word peer, the first group slot starts at tick 14 and AnyCall at 20.
+        for kind, addresses, ticks in (("group", "ABC,TESTOWN1", 14), ("anycall", "@@?", 20),
+                                       ("anycall", "@@1", 20), ("anycall", "@N1", 20)):
+            order = self.order(f, peer="XYZ")
+            answer = order["ale_answer"]
+            answer.update(call=kind, addresses=addresses, slot=1, end=time.time() - ticks * .392 / 3 - .01, lqa=False)
+            self.assertIn("driver is not open", self.refused(order), addresses)
+            for bad in (dict(slot=2), dict(end=1), dict(addresses="ABC,DEF" if kind == "group" else "@@X"),
+                        dict(call="allcall", addresses="@?@"), dict(call="allcall", addresses="@1@")):
+                self.assertIn("invalid or missed ALE response slot",
+                              self.refused(dict(order, ale_answer=dict(answer, **bad))), (addresses, bad))
+
     def test_a_frame_needs_the_grant_and_every_gate(self):
         f = self.frame()
         self.assertIn("no standing grant for ale", self.refused(self.order(f)))
         self.grant()
-        self.r.tables[SVC_A]["keying"]["max_key_s"] = 0.5
-        self.assertIn("max_key_s", self.refused(self.order(f)))
-        self.r.tables[SVC_A]["keying"]["max_key_s"] = 10
         o = self.order(f)
         o["wav_sha256"] = "0" * 64
         self.assertIn("not the one built", self.refused(o))
         self.assertIn("driver is not open", self.refused(self.order(f)))
-        self.r.unit_keys = [(time.time(), SVC_A)] * 3
-        self.assertIn("keys_per_hour (3) is used up", self.refused(self.order(f)))
-        self.r.unit_keys = []
         self.r.unit_halt = "the burst may have gone out"
         self.assertIn("until gale-rx is restarted", self.refused(self.order(f)))
         self.r.unit_halt = None
@@ -8086,7 +7988,6 @@ class UnitAleGrant(unittest.TestCase):
                 return True
         flags = []
         self.r.cat = Drv()
-        self.r.unit_key_note = lambda svc: None
         self.call("unit_ale_order", 7, self.claim(), self.order(f))
         self.assertEqual(commands, ["LOCAL-TX ON"])
         end = time.time() + 5
@@ -8145,7 +8046,6 @@ class UnitAleGrant(unittest.TestCase):
             def hold_check(self):
                 return True
         self.r.cat = Drv()
-        self.r.unit_key_note = lambda svc: None
         self.r.ale.rlsu_ready = lambda frame, claim: ready(frame, claim)
         self.r.ale.rlsu_listen = lambda frame: listen
         now = time.time()
@@ -8342,12 +8242,6 @@ class UnitAleGrant(unittest.TestCase):
         self.assertIn("driver is not open", self.call_refused(self.call_claim(), self.call_order(f)),
                       "no ale grant and no attestation asked: past every gate, to the driver")
         self.assertEqual(self.reads, [], "the call read nothing back")
-        self.r.tables[SVC_A]["keying"]["max_key_s"] = 0.5
-        self.assertIn("max_key_s", self.call_refused(self.call_claim(), self.call_order(f)))
-        self.r.tables[SVC_A]["keying"]["max_key_s"] = 10
-        self.r.unit_keys = [(time.time(), SVC_A)] * 3
-        self.assertIn("keys_per_hour (3) is used up", self.call_refused(self.call_claim(), self.call_order(f)))
-        self.r.unit_keys = []
         self.r.unit_halt = "the burst may have gone out"
         self.assertIn("until gale-rx is restarted", self.call_refused(self.call_claim(), self.call_order(f)))
         self.r.unit_halt = None
@@ -8364,7 +8258,10 @@ class UnitAleGrant(unittest.TestCase):
         f = self.frame()
         why = "keys only the answer to a call to this station, and the frames of an operator's call"
         self.assertIn(why, self.call_refused(self.call_claim(kind="automatic"), self.call_order(f)))
-        for to in ("@?@", "@@?", "TEST?"):  # AllCall, AnyCall, a wildcard
+        for to in self.COLLECTIVES:
+            self.assertIn("driver is not open", self.call_refused(self.call_claim(to=to), self.call_order(f)), to)
+            self.assertIn(why, self.call_refused(self.call_claim(to=to, kind="automatic"), self.call_order(f)), to)
+        for to in self.INVALID_TARGETS:
             self.assertIn(why, self.call_refused(self.call_claim(to=to), self.call_order(f)), to)
         self.assertIn(why, self.call_refused(self.call_claim(), self.call_order(f), state="responding"))
         o = self.call_order(f)
@@ -8392,7 +8289,6 @@ class UnitAleGrant(unittest.TestCase):
             def hold_check(self):
                 return True
         self.r.cat = Drv()
-        self.r.unit_key_note = lambda svc: None
         for n, state in enumerate(("calling", "acknowledging", "terminating"), 1):
             self.r.ale.frames = {n: {"state": state}}
             self.r.done.clear()
@@ -8567,7 +8463,6 @@ class UnitAleGrant(unittest.TestCase):
             def hold_check(self):
                 return True
         self.r.cat = Drv()
-        self.r.unit_key_note = lambda svc: None
         self.r.grant = lambda: None
         return m, c, lines, go, sent
 
@@ -8719,15 +8614,12 @@ class UnitAleGrant(unittest.TestCase):
         self.assertNotIn("draws857", self.r.claims)
         self.assertEqual(sent, [], "nothing keyed")
 
-    def test_a_twas_that_never_ends_releases_the_claim_within_the_bound(self):
+    def test_a_long_twas_keeps_the_claim(self):
         m, c, lines, go, sent = self.twa_rig()
         self.twas_tx(m)
         m.on_line("UNLINKED TESTCALL2 no activity for Twa")
-        self.call("release_deferred", time.monotonic() + gale_rx.KEYED_RELEASE_BOUND_S - 5)
+        self.call("release_deferred", time.monotonic() + 3600)
         self.assertIs(self.r.claims.get("draws857"), c)
-        self.call("release_deferred", time.monotonic() + gale_rx.KEYED_RELEASE_BOUND_S + 1)
-        self.assertNotIn("draws857", self.r.claims)
-        self.assertTrue(any(ev == "claim-release-forced" for ev, _ in self.events))
         go.set()
 
     def test_a_twas_refused_still_releases_the_claim(self):
@@ -8877,16 +8769,9 @@ class UnitAleGrant(unittest.TestCase):
         self.assertNotIn("draws857", self.r.claims)
         self.assertEqual(m.view()["last"][0]["result"], "failed")
 
-    def test_the_key_caps_are_unchanged(self):
-        """The bound on a single transmission stays: gale-key's cap and the table's max_key_s refuse an over-long
-        frame on the radio head's path (as gale-key's tests refuse and cut one on its own)."""
-        import gale_key
-        self.assertEqual((gale_key.MAX_KEY_CAP_S, gale_rx.CLAIM_MAX_CAP_S), (120.0, 120))
-        self.assertIn("over the svc-a table's max_key_s", self.call("unit_ale_gate", SVC_A, 11.0))
-        self.assertIsNone(self.call("unit_ale_gate", SVC_A, 9.0))
-
     def test_a_claim_with_no_link_is_still_released_at_hold_s(self):
         """Only a link's claim is free of hold_s: a claim still being set up, or holding no link, ends at it."""
+        self.assertEqual(gale_rx.CLAIM_MAX_CAP_S, 120)
         m, c, lines, go, sent, run, held = self.life_rig()
         c.update(ale="tuner", caller=False)  # a link not yet asked of ale-link (claims() leaves it be)
         run(c["hold_s"] - 1)
@@ -8951,7 +8836,7 @@ class UnitAleGrant(unittest.TestCase):
         self.assertEqual(os.stat(ram).st_mode & 0o777, 0o700)
         self.r.conf["unit-spool"] = ""
         # Har places the call while Gangleri scans (Alex, 2026-12-01): the operator's call is not refused for the
-        # radio head; an automatic one is, and so is any address that is not an individual's.
+        # radio head; automatic calls and malformed destinations are refused.
         self.r.tables[SVC_A]["radio"] = {"waveforms": ["ale"]}
         self.r.tables[SVC_A]["keying"]["identity_file"] = None
         self.r.host = {"station-dir": self.d}
@@ -8959,7 +8844,14 @@ class UnitAleGrant(unittest.TestCase):
         self.assertNotIn("857Draws", why)
         self.assertIn("names no identity file", why, "refused for the table here, not for the radio head")
         self.assertIn("only the operator places a call", m.claim_refusal(SVC_A, "automatic", "TESTCALL1"))
-        for to in ("@?@", "TEST?", "test1"):
+        self.r.tables[SVC_A]["keying"].update(identity_file="identity", call_pattern=self.OWN)
+        os.makedirs(self.r.local_dir(), exist_ok=True)
+        with open(os.path.join(self.r.local_dir(), "identity"), "w") as identity:
+            identity.write(self.OWN)
+        for to in ("TESTCALL1", *self.COLLECTIVES):
+            self.assertIsNone(m.claim_refusal(SVC_A, "operator", to), to)
+            self.assertIn("only the operator places a call", m.claim_refusal(SVC_A, "automatic", to), to)
+        for to in self.INVALID_TARGETS:
             self.assertIn("individual ALE address", m.claim_refusal(SVC_A, "operator", to), to)
         self.r.conf["draws-ssh-hold"] = "no"
         self.assertEqual(m.radio(), (None, gale_rx.UNIT_ALE_UNHELD))
@@ -9282,16 +9174,14 @@ class ArqRadio(unittest.TestCase):
         import io
 
         r = self.runner(unit=True)
-        table = {"service": "private-service", "keying": {"max_key_s": 30}}
-        # 218 bytes plus 110A EOM and flush need six long blocks at 75 bps.
-        why = r.unit_key_refusal(table, 4.8 + 6 * 4.8 + 0.4)
-        self.assertIn("max_key_s", why)
+        table = {"service": "private-service"}
+        why = "tuner unavailable for " + table["service"]
         journal = io.StringIO()
         with tempfile.TemporaryDirectory() as root, contextlib.redirect_stderr(journal):
             r.log = gale_rx.Log(os.path.join(root, "events"))
             m = gale_rx.arq_ctl.Manager(r)
             m.radio_done({"frames": []}, None, False, why)
-        self.assertIn("arq-refused why_code=max_key_s burst_s=34.0 limit_s=30", journal.getvalue())
+        self.assertIn("arq-refused why_code=tuner", journal.getvalue())
         self.assertNotIn(table["service"], journal.getvalue())
 
     def test_whole_burst_ack_allowance(self):
@@ -9415,7 +9305,6 @@ class ArqRadio(unittest.TestCase):
         self.addCleanup(shutil.rmtree, root)
         r = self.runner(unit=True)
         r.unit_arq_gate = lambda c, order, seconds: None
-        r.unit_key_note = lambda svc: None
         sends = []
         gate = threading.Event()
 
@@ -9455,7 +9344,6 @@ class ArqRadio(unittest.TestCase):
         r = self.runner(unit=True)
         r.cat_radio = lambda: "r1"
         r.unit_arq_gate = lambda c, order, seconds: None
-        r.unit_key_note = lambda svc: None
         r.remove_spool = lambda path: None
         r.sha256_of = lambda path: "ab" * 32
         r.at = {"channel": "N1", "service": SVC_A}
@@ -9766,10 +9654,13 @@ class Heard(unittest.TestCase):
         r = self.runner(lambda _, svc, sap, payload: received.append((svc, sap, payload)) or 1)
         r.arq = types.SimpleNamespace(heard_burst=lambda *args: self.fail("Appendix D payload entered 5066"))
         msg = dict(self.MSG, waveform="110D", mode="D7M", rate=4800, bf=9216, complete=True,
+                   snr_db=12.5, evm_db=-8,
                    modem_verdict="accepted", data_b64=base64.b64encode(data).decode())
         self.assertEqual(r.live_burst(msg), (True, None))
         self.assertEqual(received, [(SVC_A, 13, data)])
         event, record = r.events[-1]
+        self.assertEqual((record["snr_db"], record["evm_db"], record["carrier_sample_utc"]),
+                         (12.5, -8, msg["carrier_sample_utc"]))
         self.assertEqual((event, record["mode"], record["eom"], record["bytes"], record["sha256"], record["delivered"]),
                          ("live-burst", "D7M", True, 26, hashlib.sha256(data).hexdigest()[:16], 1))
         self.assertEqual((r.heard[0]["waveform"], r.heard[0]["mode"], r.heard[0]["interleave"]),
@@ -11084,6 +10975,10 @@ class WwvHold(unittest.TestCase):
         r.stop, r.scan, r.arq, r.ale, r.sends, r.sis, r.live = True, None, arq, None, {}, None, None
         r.control, r.rec, r.others, r.refresher, r.mover, r.mover_paused = None, None, [], None, None, False
         r.frozen, r.audio = "gale-rx-decode", None  # a Runner without audio setup (#188: run_loop reads self.audio)
+        if not getattr(r, "pdir", None):  # run_loop starts the burst metadata collector, which spools under pdir
+            pdir = tempfile.TemporaryDirectory()
+            self.addCleanup(pdir.cleanup)
+            r.pdir = pdir.name
         write(self.state, "frozen\n")
         handlers = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
         self.addCleanup(lambda: [signal.signal(s, h) for s, h in handlers.items()])
@@ -11373,6 +11268,74 @@ class AleOutcomes(unittest.TestCase):
         m.proc.send = m.proc.sent.append
         m.radio = lambda: ("ft897d", None)
         return m, r, claims
+
+    def test_slotted_order_and_silent_allcall(self):
+        m, r, _ = self.manager()
+        m.on_line("LINKED XYZ called call=allcall")
+        self.assertEqual(m.last[0]["result"], "received")
+        self.assertEqual(m.proc.sent, [])
+        m.on_line("UNLINKED XYZ expired")
+        ordered = []
+        m.answer_claim = lambda peer: (dict(owner="ale", to=peer, ale="answering"), None)
+        m.frame_refusal = lambda *_: None
+        m.order_frame = lambda n, c, *args: ordered.append(c["slotted"])
+        end = time.time() - 2
+        m.on_line(f"TX 1 responding slotted/XYZ/group/1/0/OTHER,TESTOWN1/{end:.6f} frame 1960")
+        self.assertEqual(ordered[0]["slot"], 1)
+        self.assertEqual(ordered[0]["peer"], "XYZ")
+        m.on_line(f"TX 2 responding slotted/XYZ/group/2/0/OTHER,TESTOWN1/{end:.6f} frame 1960")
+        self.assertEqual(len(ordered), 1)
+        self.assertTrue(m.proc.sent[-1].startswith("TXFAIL 2"))
+
+    def test_claim_preserves_individual_and_carries_collective_kind(self):
+        m, r, claims = self.manager()
+        r.conf = {"claim-max-s": 60, "ale-link": "ale-link", "ale-rlsu-addresses": "configured"}
+        r.ale, r.unit = m, lambda: False
+        r.service_table = lambda req: dict(service=SVC_A, transmit=True, priority={"operator": 1})
+        r.pick_radio = lambda *a, **kw: ("radio", None)
+        m.outbox, m.service_refusal = lambda: True, lambda svc: None
+        def add(*args, **kw):
+            claims["C"] = dict(claim="C", granted=True, **kw)
+            return claims["C"]
+        r.add_claim = add
+        request = lambda **kw: gale_rx.Runner.req_claim(r, dict(kind="operator", confirmed=True, **kw))
+        self.assertEqual(request(to="ABC"), dict(ok=True, claim="C", granted=True, radio="radio", linked=[]))
+        self.assertEqual(claims["C"], dict(claim="C", granted=True, channel=None, to="ABC", generation="3g"))
+        for to, kind in (("A,B", "group"), ("@?@", "allcall"), ("@@?", "anycall")):
+            request(to=to, call=kind, amd="QST")
+            self.assertEqual(claims["C"]["generation"], "2g")
+            self.assertEqual(gale_rx.Runner.claim_view(r, claims["C"])["call"], kind)
+            for bad in (dict(call="individual"), dict(follow_on="data"), dict(lqa_select=True),
+                        dict(lqa_poll=True), dict(generation="3g")):
+                with self.assertRaises(gale_rx.Refused):
+                    request(to=to, **bad)
+
+    def test_collective_addresses(self):
+        import ale_ctl
+        for kind, values in {
+            "individual": ["A", "A" * 15],
+            "group": ["A,B", "AAA1,AAA2,AAA3,AAA4,AAA5,AAA6"],
+            "allcall": ["@?@", "@A@", "@1@,@B@"],
+            "anycall": ["@@?", "@@A", "@AB", "@@1,@B2"],
+            None: [None, [], "", "a", "A" * 16, "A?", "@@@", "?@?", "@A?", "@?B", "@??", "A,B,",
+                   ",A", "A,,B", "A, B", "A,A", "@A@,@A@", "A,@A@", "@@A,@B@", "@?@,@A@", "@@?,@AB",
+                   "A,B,C,D,E,F", "AAA1,AAA2,AAA3,AAA4,AAA5,AAA6,B"],
+        }.items():
+            for to in values:
+                self.assertEqual(ale_ctl.call_kind(to), kind, to)
+
+    def test_collective_claim_tracks_each_link(self):
+        m, r, claims = self.manager()
+        c = {"claim": "C", "to": "A,B", "service": SVC_A, "kind": "operator",
+             "owner": "core", "ale": "linking", "call": "group"}
+        r.claims["ft897d"] = claims["C"] = c
+        for peer in "BA":
+            m.on_line(f"LINKED {peer} caller")
+        self.assertEqual(m.claim_linked(c), ["B", "A"])
+        m.release(c, "done")
+        self.assertEqual(m.proc.sent, ["RELEASE B", "RELEASE A"])
+        m.on_line("UNLINKED B released")
+        self.assertEqual(m.claim_linked(c), ["A"])
 
     def test_outgoing_follow_on_holds_link_until_channel_exchange(self):
         m, r, claims = self.manager()
@@ -11745,6 +11708,7 @@ class AleOutcomes(unittest.TestCase):
         now = [100.0]
         m.clock = lambda: now[0]
         r.conf["ale-lqa-max-age-s"] = "30"
+        self.assertEqual(m.view()["lqa_max_age_s"], 30)
         records = {label: {"service": SVC_A, "label": label} for label in ("park", "better", "weak", "blocked")}
         r.chans = {label: [row] for label, row in records.items()}
         r.tables = {SVC_A: {}}
@@ -12399,7 +12363,7 @@ class AleLinkControl(AleLinkBase):
         self.assertIn("no claim of this controller asks for a link", next(l for l in self.ale_lines() if l.startswith("TXFAIL")))
         self.assertEqual(self.keys(), [])
         # A claim's own refusals.
-        for req, why in (({"to": "TEST2?"}, "individual ALE address"), ({"to": "@?@"}, "individual ALE address"),
+        for req, why in (({"to": "TEST2?"}, "individual ALE address"), ({"to": "@@@"}, "individual ALE address"),
                          ({"to": self.PEER, "kind": "receive"}, "an operator or automatic claim"),
                          ({"to": self.PEER, "kind": "automatic"}, "the ale grant covers only the answer")):
             r = self.ask(dict({"cmd": "claim", "service": SVC_A, "kind": "operator"}, **req))

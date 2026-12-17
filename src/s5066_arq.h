@@ -41,6 +41,16 @@ using TimePoint = Clock::time_point;
 using Ms = std::chrono::milliseconds;
 using dts::Bytes;
 
+// STANAG 5066 Annex C v1.2, C.3.2.3 End Of Transmission (EOT):
+// "The 8-bit EOT field shall (1) provide an approximation of the time remaining in the
+// current transmission interval specified by the transmitting node."
+// "The number in this field shall (2) be a binary number expressing the number of half
+// (1/2) second intervals remaining in the current transmission from the beginning of the
+// current D_PDU including sync bytes."
+// 8 bits of half-seconds: at most 255 x 0.5 s = 127.5 s.
+// "... within the maximum EOT value of 127.5 seconds ..."
+constexpr int EOT_MAX_MS = 127500;
+
 struct Config {
     uint32_t address = 0;          // this node, at most dts::MAX_UNICAST
     size_t max_segment = 200;      // bytes of C_PDU per D_PDU, 1 to 1023 (MX C-0503, C-0520)
@@ -52,7 +62,7 @@ struct Config {
     int link_timeout_ms = 60000;   // no answer for this long while one is awaited: link lost (MX C-1250)
     unsigned ack_repeats = 2;      // acknowledgement copies per transmission (MX C-0214)
     unsigned data_rate_bps = 600;  // the channel's user data rate, for EOT and the length limit
-    int max_tx_ms = 127500;        // longest transmission (MX C-0106, C-0784)
+    int max_tx_ms = EOT_MAX_MS;    // longest transmission (MX C-0106, C-0784)
     bool drc_enabled = false;
     unsigned drc_retries = 3; // §C.6.4.2
     int rx_guard_ms = 0;           // wait after the channel goes quiet before transmitting

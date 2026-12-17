@@ -25,11 +25,11 @@ import test_step0_keyed as t0  # noqa: E402
 
 
 class AirIO(t0.BenchIO):
-    """BenchIO with the first on-air step: its row, its prepare and its key, and gale-key's count of keys."""
+    """BenchIO with the first on-air step: its row, its prepare and its key, and gale-key's last key timestamp."""
 
     def __init__(self, recorded=True, offered_again=False, first_done_after=True, head=False):
         super().__init__()
-        self.gk = dict(t0.GOOD_GK, cap={"per_hour": 120, "used": 10})
+        self.gk = dict(t0.GOOD_GK, last_key_ns=10)
         self.rows["first_on_air"] = {"ok": recorded, "why": "" if recorded else "not recorded",
                                      "attested": "agent" if recorded else None}
         if head:
@@ -63,7 +63,7 @@ class AirIO(t0.BenchIO):
                     if io.first_done_after:
                         io.rows["first_on_air"] = {"ok": True, "why": "", "attested": "agent"}
                 if rep.get("keyed"):
-                    io.gk = dict(io.gk, cap={"per_hour": 120, "used": io.gk["cap"]["used"] + 1})
+                    io.gk = dict(io.gk, last_key_ns=io.gk["last_key_ns"] + 1)
                 return rep
 
             def cancel(self, pid):
@@ -113,12 +113,12 @@ class StationSide(unittest.TestCase):
         first = io.first_prepare
 
         def keyed(service):
-            io.gk = dict(io.gk, cap={"per_hour": 120, "used": io.gk["cap"]["used"] + 1})
+            io.gk = dict(io.gk, last_key_ns=io.gk["last_key_ns"] + 1)
             return first(service)
         io.first_prepare = keyed
         rc, out = side(io)
         self.assertEqual(rc, 1, out)
-        self.assertIn("keys this hour 11 before and 12 after", out)
+        self.assertIn("last key timestamp 11 before and 12 after", out)
 
     def test_not_recorded_the_step_is_walked_into_the_dummy_load(self):
         io = AirIO(recorded=False)

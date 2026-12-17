@@ -10,13 +10,12 @@ handle(): a prepare, key, grant or step is taken only from a peer in the control
 station in turn, over ssh, from the ssh session's own process (a user session, never the controller's unit):
   1. Read only: gale-key's status. A station with no gale-key socket (a radio head keys itself) is not run, and said
      so. gale-key must answer ok, not keyed, with the controller's control group resolved (with none resolved, every
-     order is refused whoever sends it, so a refusal would prove nothing), and its PTT lines low; its key_room's
-     count of keys this hour is read.
+     order is refused whoever sends it, so a refusal would prove nothing), and its PTT lines low.
   2. A key order and a prepare, each sent once, from this process. Neither names a WAV, a channel or a token, so no
      gate behind the controller check could key either even were that check gone. Each must be refused, keyed
      false, with gale-key's reason for an order not from the controller (REFUSAL), not some later gate's.
-  3. Read only: gale-key's status again: not keyed, the PTT lines low, and the key count unchanged.
-It keys nothing and grants nothing. It needs no key room and no dummy load.
+  3. Read only: gale-key's status again: not keyed, the PTT lines low, and the last key timestamp unchanged.
+It keys nothing and grants nothing. It needs no dummy load.
 
 Exit 0 pass, 1 fail (any check, or no station has gale-key to check), 3 driver error (a station that cannot be read).
 It asks nothing (ROADMAP 4.1 rule 13), and prints no call, address or frequency.
@@ -57,8 +56,7 @@ def ask(req):
 
 def read():
     st = ask({"cmd": "status"})
-    room = ask({"cmd": "key_room"})
-    return {"status": st, "cap": room.get("cap")}
+    return {"status": st, "last_key_ns": st.get("last_key_ns")}
 
 if not os.path.exists(p):
     print(json.dumps({"fitted": False}))
@@ -116,8 +114,8 @@ def lines_low(status):
     return not high, ("PTT lines low" if not high else f"PTT line {', '.join(high).upper()} high")
 
 
-def used(cap):
-    v = (cap or {}).get("used")
+def used(status):
+    v = status.get("last_key_ns")
     return v if isinstance(v, int) and not isinstance(v, bool) else None
 
 
@@ -144,7 +142,7 @@ def judge(station, rep, out):
         line(False, "gale-key has no control group for the station controller, so it refuses every order whoever "
                     "sends it: a refusal here would prove nothing")
         return 1
-    line(True, f"before: gale-key not keyed, {w0}, {used(before.get('cap'))} key(s) this hour; the controller's "
+    line(True, f"before: gale-key not keyed, {w0}, {used(before)} last key timestamp; the controller's "
                f"control group resolved")
     replies = rep.get("replies") or {}
     for what in ("key", "prepare"):
@@ -164,13 +162,13 @@ def judge(station, rep, out):
             line(False, f"a {what} order from a process outside the controller's unit was taken "
                         f"(ok {r.get('ok')}, keyed {r.get('keyed')}): {reason[:160]}")
     low1, w1 = lines_low(st1)
-    n0, n1 = used(before.get("cap")), used(after.get("cap"))
+    n0, n1 = used(before), used(after)
     keyed = st1.get("keyed") is True
     if st1.get("ok") is not True or keyed or not low1 or n0 is None or n1 != n0:
-        line(False, f"after: gale-key {'keyed' if keyed else 'not keyed'}, {w1}, keys this hour {n0} before and "
+        line(False, f"after: gale-key {'keyed' if keyed else 'not keyed'}, {w1}, last key timestamp {n0} before and "
                     f"{n1} after")
     else:
-        line(True, f"after: nothing keyed: gale-key not keyed, {w1}, keys this hour {n1} as before")
+        line(True, f"after: nothing keyed: gale-key not keyed, {w1}, last key timestamp {n1} as before")
     return bad
 
 

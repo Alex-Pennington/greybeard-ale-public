@@ -6,14 +6,14 @@
 //    asked again after the y.
 //  - A (askResendAll): every eligible row. Protected, traffic, and exact (W1 B1's rule): the
 //    core's send-all takes no ids and sends whatever waits when it runs, so the question reads
-//    the queue inside its own flight, names exactly which rows it sends and this hour's room,
+//    the queue inside its own flight, names exactly which rows it sends,
 //    and the act sends each of those by its request id. A request that comes in after the
 //    question is not sent by it (a pooled send still answers every station that asked for
 //    that same part: that is one transmission).
 //  - d (askDrop): one row's parts are dropped and never resent. Asked; not traffic.
 // EMCON: a send NOW is refused here before any question (the core refuses it too); a send at
-// the next net slot is held for the slot. The cap: the core sends up to this hour's room and
-// keeps the rest (HELD-CAP); the question says how many go now. Training: the traffic gate
+// the next net slot is held for the slot.
+// Training: the traffic gate
 // refuses the sends.
 // Services (greybeard-ale roadmap #18, stage 1; the core's docs/api.md, "Services"): the parts
 // calls take `service`, and a pooled send to ALL is refused without one. A resend goes in the
@@ -66,9 +66,9 @@ export interface When {
 }
 
 /** Rows A sends: they have a part waiting in the queue (the core's send-all sends those). */
-export const ELIGIBLE = ['WAIT', 'HELD-CAP', 'HELD-EMCON'] as const;
+export const ELIGIBLE = ['WAIT', 'HELD-EMCON'] as const;
 /** Rows with something left to drop: a part waiting or flagged. */
-export const DROPPABLE = ['WAIT', 'HELD-CAP', 'HELD-EMCON', 'FLAGGED'] as const;
+export const DROPPABLE = ['WAIT', 'HELD-EMCON', 'FLAGGED'] as const;
 /** The most rows one read of the queue holds (the core's limit; A names them all). */
 export const QUEUE_READ = 1000;
 
@@ -82,52 +82,14 @@ export function rowText(r: ResendRow): string {
   return t('resends-acts.row', { what: r.title || `${r.kind ?? ''} ${r.tag ?? ''}`.trim() || r.request, word: t(parts.includes(' ') ? 'resends-acts.parts' : 'resends-acts.part'), parts: parts || '?', station: r.station ?? '?' });
 }
 
-/** "Room this hour: 3 of 12", or no cap. */
-export function roomText(q: CoreReply | null): string {
-  if (!q) return t('resends-acts.room-unknown');
-  if (q.room === -1) return t('resends-acts.room-no-cap');
-  return t('resends-acts.room', { room: String(q.room ?? '?'), per: String(q.per_hour ?? '?') });
-}
-
 export function whenText(w: When): string {
   return w.when === 'NOW' ? t('resends-acts.when-now') : t('resends-acts.when-net', { net: w.net || t('resends.next-to-sit') });
-}
-
-/** The core's room_at (YYYYMMDDHHMMZ) as HH:MMZ. */
-function atText(v: unknown): string {
-  const s = String(v ?? '');
-  return /^\d{12}Z$/.test(s) ? `${s.slice(8, 10)}:${s.slice(10, 12)}Z` : s;
-}
-
-/** The core's status cap resets_at (unix seconds) as HH:MMZ, or '' when it names no time. */
-export function resetsText(v: unknown): string {
-  const n = Number(v);
-  if (!Number.isFinite(n) || n <= 0) return '';
-  const d = new Date(n * 1000);
-  return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}Z`;
-}
-
-/** When the resend cap opens again, from a status reply: the parts_resend source's resets_at, else the cap's. */
-export function resetsAt(st: CoreReply): string {
-  const cap = (st.cap && typeof st.cap === 'object' ? st.cap : {}) as { resets_at?: unknown; sources?: { source?: unknown; resets_at?: unknown }[] };
-  const src = Array.isArray(cap.sources) ? cap.sources.find((x) => x && x.source === 'parts_resend') : undefined;
-  return resetsText(src?.resets_at) || resetsText(cap.resets_at);
-}
-
-/**
- * W3 review N5: parts the cap holds back do not go by themselves. They wait until the operator
- * presses s or A again after the hour's oldest send ages out. "1 waits: press s or A again after
- * 14:05Z".
- */
-export function waitWords(n: number, at: string): string {
-  return t('resends-acts.wait', { n, verb: t(n === 1 ? 'resends-acts.waits' : 'resends-acts.wait-pl'), at: at || t('resends-acts.room-opens') });
 }
 
 /** What a send did, in one line (gale-term resend_result). */
 export function sendResult(r: CoreReply, what: string): string {
   const parts = [t('resends-acts.result', { what, sends: String(r.sends ?? 0), stations: String(r.stations ?? 0) })];
   if (r.held === true) parts.push(t('resends-acts.result-held', { net: r.net ? t('resends-acts.result-net', { net: String(r.net) }) : '' }));
-  if (Number(r.left_for_cap) > 0) parts.push(waitWords(Number(r.left_for_cap), r.room_at ? atText(r.room_at) : ''));
   if (Array.isArray(r.failed) && r.failed.length) parts.push(t('resends-acts.result-failed', { list: r.failed.map(String).join('; ') }));
   return parts.join('; ');
 }
@@ -145,7 +107,7 @@ function rowsOf(q: CoreReply): ResendRow[] {
 }
 
 /** Rows s may send: a part waiting or flagged. */
-export const SENDABLE = ['WAIT', 'HELD-CAP', 'HELD-EMCON', 'FLAGGED'] as const;
+export const SENDABLE = ['WAIT', 'HELD-EMCON', 'FLAGGED'] as const;
 
 /**
  * Where a request's parts stand in one fresh read of the queue (W2 review N6): `waiting` are in a
@@ -169,30 +131,13 @@ export function partsOf(row: ResendRow, q: CoreReply): { waiting: number[]; flag
 const partWord = (ns: number[]) => t('resends-acts.part-word', { word: t(ns.length === 1 ? 'resends-acts.part' : 'resends-acts.parts'), list: ns.join(' ') });
 
 /**
- * This hour's room against `sends` (W2 review N2): "Room this hour: 3 of 12", and when not all go
- * now, how many go and how many wait for the cap. At the net slot the cap is counted when the
- * slot comes, so only the room now is named.
- */
-export function capWords(sends: number, q: CoreReply | null, w: When, at = ''): string {
-  const base = roomText(q);
-  if (w.when !== 'NOW' || q?.room === -1) return base;
-  const room = Number(q?.room ?? 0);
-  if (room <= 0) return t('resends-acts.cap-none', { base, wait: waitWords(sends, at) });
-  if (sends > room) return t('resends-acts.cap-some', { base, room, wait: waitWords(sends - room, at) });
-  return base;
-}
-
-/**
  * s: send one row's parts (its flagged ones too: the operator chose to). Traffic. The question
  * reads the queue inside its own check (W2 review N3), so what it says (the row's state, its
- * parts, this hour's room, EMCON) is the queue as it is when the question opens, not as the
+ * parts, EMCON) is the queue as it is when the question opens, not as the
  * screen last read it.
  */
 export function askResend(ask: Ask, api: Api, row: ResendRow, w: When, after: () => void, serviceOf: ServiceOf): void {
   let cur: ResendRow = row;
-  let q: CoreReply | null = null;
-  let sends = 0;
-  let at = '';
   let service = '';
   let serviceText = '';
   ask({
@@ -214,20 +159,7 @@ export function askResend(ask: Ask, api: Api, row: ResendRow, w: When, after: ()
       if ('why' in sv) return { ok: false, text: t('resends-acts.not-sent', { why: sv.why }) };
       service = sv.service;
       serviceText = sv.text;
-      const p = partsOf(now, r);
       cur = now;
-      q = r;
-      // One pooled send per part still to go: its waiting parts, and its flagged ones (s sends those too).
-      if (p.known) sends = p.waiting.length + p.flagged.length;
-      else {
-        // No flagged list: the parts not waiting can't be told apart here, so parts_list names
-        // each part's own state. Sent and held parts are never counted as still to go; if the
-        // list can't be read, only the waiting parts count.
-        const pl = await api.parts_list({ all: true });
-        const states = pl.ok ? requestParts(pl, row.request) : null;
-        sends = states ? states.filter((x) => x.state === 'waiting' || x.state === 'flagged').length : p.waiting.length;
-      }
-      at = resetsAt(await api.status());
       return { ok: true };
     },
     lines: (modem) => [
@@ -236,7 +168,7 @@ export function askResend(ask: Ask, api: Api, row: ResendRow, w: When, after: ()
       t('resends-acts.send-pooled'),
       t('resends-acts.send-service', { service: serviceText }),
       ...(cur.state === 'FLAGGED' ? [t('resends-acts.send-flagged')] : []),
-      t('resends-acts.send-cap', { cap: capWords(sends, q, w, at), when: whenText(w) }),
+      whenText(w),
       t('resends-acts.send-route', { modem: String(modem) }),
     ],
     question: t('resends-acts.send-question'),
@@ -325,7 +257,7 @@ function leftWords(l: ResendRow, named: readonly ResendRow[], q: CoreReply): str
 
 /**
  * A: send every eligible row, protected. The question reads the queue first and names the rows,
- * the sends and this hour's room; the act sends each named row by its request id, reading the
+ * the sends; the act sends each named row by its request id, reading the
  * queue again before each so a row an earlier pooled send already answered is not sent twice.
  */
 export function askResendAll(ask: Ask, api: Api, w: When, after: () => void, serviceOf: ServiceOf): void {
@@ -335,7 +267,6 @@ export function askResendAll(ask: Ask, api: Api, w: When, after: () => void, ser
   let left: ResendRow[] = [];
   let q: CoreReply | null = null;
   let sends = 0;
-  let at = '';
   ask({
     title: t('resends-acts.all-title'),
     gate: 'traffic',
@@ -364,24 +295,17 @@ export function askResendAll(ask: Ask, api: Api, w: When, after: () => void, ser
       }
       q = r;
       sends = sendsFor(rows, Array.isArray(r.items) ? (r.items as ResendItem[]) : []).length;
-      at = resetsAt(await api.status());
       return { ok: true };
     },
     lines: (modem) => {
-      const room = q?.room === -1 ? Infinity : Math.max(0, Number(q?.room ?? 0));
       const named = t('resends-acts.all-named', { n: rows.length, list: rows.slice(0, 6).map((x) => t('resends-acts.all-row', { request: x.request, row: rowText(x) })).join(', '), more: rows.length > 6 ? t('resends-acts.all-more', { more: rows.length - 6 }) : '' });
       // W2 review N2: the headline says how many go now and how many wait.
       const head = w.when === 'NET'
         ? t('resends-acts.all-head-net', { sends, named })
-        : room <= 0
-          ? t('resends-acts.all-head-none', { wait: waitWords(sends, at), named })
-          : sends > room
-            ? t('resends-acts.all-head-some', { room, wait: waitWords(sends - room, at), named })
-            : t('resends-acts.all-head-all', { sends, named });
+        : t('resends-acts.all-head-all', { sends, named });
       return [
         keyingLine(modem ?? ''),
         head,
-        t('resends-acts.all-room', { room: roomText(q) }),
         t('resends-acts.send-service', { service: [...new Set(rows.map((x) => services.get(x.request)?.text ?? t('resends.unknown')))].join('; ') }),
         t('resends-acts.all-pooled'),
         ...(left.length ? [t('resends-acts.all-left', { list: left.map((x) => leftWords(x, rows, q!)).join('; ') })] : []),
@@ -393,9 +317,7 @@ export function askResendAll(ask: Ask, api: Api, w: When, after: () => void, ser
     write: async () => {
       const ids: string[] = [];
       let sent = 0;
-      let capped = 0;
       let answered = 0;
-      let roomAt = '';
       const failed: string[] = [];
       for (const row of rows) {
         // Read the queue again: a pooled send may already have answered this row, and a row
@@ -428,13 +350,10 @@ export function askResendAll(ask: Ask, api: Api, w: When, after: () => void, ser
         }
         sent += Number(r.sends ?? 0);
         ids.push(...resendIds(r, w));
-        capped += Number(r.left_for_cap ?? 0);
-        if (r.room_at) roomAt = atText(r.room_at);
       }
       after();
       const parts = [t('resends-acts.all-done', { sent, held: w.when === 'NET' ? t('resends-acts.all-done-held') : '' })];
       if (answered) parts.push(t('resends-acts.all-answered', { n: answered }));
-      if (capped) parts.push(waitWords(capped, roomAt));
       if (failed.length) parts.push(t('resends-acts.all-failed', { list: failed.join(', ') }));
       return { text: parts.join('; '), error: failed.length > 0, ids };
     },

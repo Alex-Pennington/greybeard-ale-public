@@ -1,5 +1,6 @@
 /**
  * \file Modem/word_grid_tracker.h
+ * greybeard-ale: 64-bit sample positions from upstream 45a5c61 (#251).
  * \brief A.5.2.6.3 grid-lock state machine extracted from ALE2GModem::Demodulator.
  *
  * WordGridTracker accepts decoded word candidates (DecodedCandidate) and runs
@@ -102,7 +103,7 @@ public:
 
     /// Feed one decoded candidate at write-pointer position write_pos.
     /// May fire word_cb_ (via commit_refined_word_ or try_emit_uncorrectable_).
-    void process_candidate(const DecodedCandidate& c, uint32_t write_pos);
+    void process_candidate(const DecodedCandidate& c, uint64_t write_pos);
 
     /// Call when a silence gap (>100 ms below threshold) has been detected.
     /// Commits any pending refinement word, releases the grid lock, and
@@ -159,8 +160,8 @@ private:
     // ── Word-boundary refinement state ────────────────────────────────────────
     struct Refinement {
         bool     active      = false;
-        uint32_t first_pos   = 0;     ///< write_pos of first passing candidate
-        uint32_t best_pos    = 0;     ///< write_pos of highest-energy candidate so far
+        uint64_t first_pos   = 0;     ///< write_pos of first passing candidate
+        uint64_t best_pos    = 0;     ///< write_pos of highest-energy candidate so far
         float    best_energy = 0.0f;
         uint8_t  best_votes  = 0;
         ALEWord  best_word{};
@@ -170,22 +171,22 @@ private:
     // ── Grid state ────────────────────────────────────────────────────────────
     WordCallback word_cb_;
     bool         grid_locked_   = false;
-    uint32_t     grid_anchor_   = 0;
+    uint64_t     grid_anchor_   = 0;
     bool         anchor_aqc_part2_ = false;
     bool         anchor_aqc_command_intro_ = false;
     unsigned     aqc_command_words_left_ = 0;
     // greybeard-ale: the grid was cold-locked by a word that needed Golay
     // corrections; a clean decode inside its min-spacing window may take it over.
     bool         anchor_weak_   = false;
-    uint32_t     uncorr_anchor_ = 0;
+    uint64_t     uncorr_anchor_ = 0;
     Refinement   ref_;
     OperatingPoint op_;
 
     // ── Internal helpers (logic unchanged from Demodulator) ──────────────────
-    bool gate_word_(const DecodedCandidate& c, uint32_t write_pos) const;
+    bool gate_word_(const DecodedCandidate& c, uint64_t write_pos) const;
     void try_emit_decoded_(const ALEWord& word, float energy,
-                           uint8_t votes, uint32_t write_pos);
-    void try_emit_uncorrectable_(const ALEWord& word, uint32_t write_pos);    void commit_refined_word_();
+                           uint8_t votes, uint64_t write_pos);
+    void try_emit_uncorrectable_(const ALEWord& word, uint64_t write_pos);    void commit_refined_word_();
 };
 
 } // namespace ALE2GModem

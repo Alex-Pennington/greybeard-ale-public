@@ -17,9 +17,7 @@
     "station_id": null,
     "identity_file": "drill/own_address.txt",
     "call_pattern": "^DRL[0-9]{2}$",
-    "listen_only_without_call": true,
-    "max_key_s": 30,
-    "keys_per_hour": 12
+    "listen_only_without_call": true
   },
   "priority": {"radio": 15, "operator": 55, "automatic": 15},
   "messages": {

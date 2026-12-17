@@ -9,9 +9,9 @@ unnumbered cases need their subtest numbers checked against the original.
 | 35 / 5 | Protocols, individual call, both operators see `up` (A.5.5.3.4) | T1 `tools/agent_walk.py::run_ale_case`, station `tools/ale_leg.py::after_grant`, stub `apps/gale-web/src/screens/main/link.test.tsx` |
 | 35 / 6 | Manual release, both operators see `ended` (A.5.5.3.5) | T1 `tools/agent_walk.py::run_ale_case`, station `tools/ale_leg.py::after_grant`, stub `apps/gale-web/src/screens/main/link.test.tsx` |
 | Scan | Ten channels at both 2 and 5 channels per second | Partial (offline) — `tests/test_ale_scan_source.py::Source.test_jitc_ten_channel_scan`, `tests/control_socket_test.cpp::cue`, `tests/test_gale_rx.py::ScanCue.test_jitc_scan_release` |
-| Group call | Each response in its assigned slot | GAP |
-| AllCall | Reception without a keyed response | GAP |
-| AnyCall | Slotted responses | GAP |
+| Group call | Each response in its assigned slot | Tested at T0 `tests/ale_link_test.cpp::test_star_group` |
+| AllCall | Reception without a keyed response | Tested at T0 `tests/ale_link_test.cpp::test_allcall` |
+| AnyCall | Slotted responses | Tested at T0 `tests/ale_link_test.cpp::test_anycall` |
 
 [The link analysis](../ale-link.md) relates Table B-1 references 135 and 136 to
 Table C-35.1. Steps 5 and 6 provide the observation points. The result column
@@ -44,9 +44,31 @@ settling time, signal acquisition within the dwell, and continuous operation
 from a received call through the next physical tune. The CAT audio plan
 refuses 5 channels/s because 200 ms cannot hold a full word.
 
-## Remaining call procedures
+## Collective call procedures
 
 The [stage 4 roadmap](../../ROADMAP.md) lists the three call procedures.
-Refusing a call does not demonstrate the specified response.
+The three call rows cover the observations available here. The missing
+Appendix C prevents checking step numbers or claiming additional steps.
+No radio, operator display, or hardware slot latency was measured.
+
+Run `build/ale_link_test --collective` after building the `ale_link_test`
+target. The following checks use Appendix A of MIL-STD-188-141B.
+
+- Group call checks the scan rotation and repeated leading list, reverse
+  slots at 14, 31 and 48 Tw, and the subset ACK at 62 Tw
+  (A.5.5.4.3.1–7). The initiating call waits through busy and Twt (A.5.4.7.1).
+- AllCall checks global and selective reception, TIS, TWAS and silent
+  Twa expiry (A.5.2.4.7 and A.5.5.4.4).
+- AnyCall checks both suffix lengths, the response address budget,
+  16 random slots of 20 or 23 Tw, collision selection and a multiple-member
+  ACK (A.5.2.4.8 and A.5.5.4.5). Collision candidates are injected at
+  decoded-word level. Equal-power overlapping audio capture remains untested.
+
+`tests/ale_link_test.cpp::test_collective_audio` exercises the three
+procedures through the modem. `tests/test_ale_link.py::TxDirTest.test_collective_commands`
+checks the operator socket and WAV orders. Use `LINK` with comma-separated
+individual addresses or selectors, optional `SCAN` in milliseconds, and
+optional `TWAS` to return to scan. The station's individual-answer grant
+does not authorize a slotted reply.
 
 Run `python3 -I tests/test_jitc_coverage.py` at T0 after changing a citation or mapping.

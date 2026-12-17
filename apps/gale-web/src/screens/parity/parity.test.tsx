@@ -268,7 +268,7 @@ describe('the start screen and the frame, in the App', () => {
   });
   it('settingRows: a source is set, not set or not served, never its path (review B1)', () => {
     const full = settingRows({
-      status: { station: 'AAM491', modem: 'loopback', link: { source: 'ale-scan', socket: '/run/user/1000/ale-scan.sock', plan: 'day.plan' }, cap: { room: 3, per_hour: 12 } },
+      status: { station: 'AAM491', modem: 'loopback', link: { source: 'ale-scan', socket: '/run/user/1000/ale-scan.sock', plan: 'day.plan' } },
       feed: { ok: true, source: 'words-20261125.jsonl', own_address_file: true, store: { root: '/srv/store', mounted: true } },
       heard: { ok: true, source: 'lqa', favourites_file: true, stations: [] },
       health: { ok: true, sources: { wwv_dir: '/var/lib/gale/wwv', gps: '', health: 'health.json' } },

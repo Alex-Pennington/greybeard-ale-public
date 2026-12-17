@@ -992,6 +992,7 @@ def run(a):
             ev.write(json.dumps(rec, sort_keys=True) + "\n")
 
     feed = Feed(a.feed, a.radio, event) if a.feed else None
+    metadata = Feed(a.feed, a.radio, lambda rec: None) if a.feed else None
     ring = Ring()
     appc_path = getattr(a, "appc_rx", "")
     appc = AppC(appc_path, out, event) if os.access(appc_path, os.X_OK) else None
@@ -1069,7 +1070,9 @@ def run(a):
             elif burst is not None:
                 finish_burst(burst, wall, sample)
                 if feed is not None:
-                    feed.put({"carrier": False, "burst": burst.n, "failed": not burst.data, "rate": burst.rate})
+                    feed.put({"carrier": False, "burst": burst.n, "failed": not burst.data, "rate": burst.rate,
+                              "waveform": "110A", "mode": mode_of(burst.rate, burst.bf)[0],
+                              "carrier_sample_utc": burst.s_carrier, "no_carrier_sample_utc": sample})
                 burst = None
         elif cmd == C_DATA_TRANSFER and len(p) >= 13 and burst is not None:
             order, data = p[0], p[13:]
@@ -1121,9 +1124,14 @@ def run(a):
                "last_data_wall": b.t_last and round(b.t_last, 3), "last_data_sample_utc": b.s_last,
                "no_carrier_wall": round(wall, 3), "no_carrier_sample_utc": sample,
                "file": os.path.basename(path) if path else None, **appd_metadata})
+        if metadata is not None and appc_report is not None and not b.data:
+            metadata.put(dict(metadata_only=True, waveform=waveform, mode=mode,
+                              snr_db=sum(snr) / len(snr) if snr else None,
+                              carrier_sample_utc=b.s_carrier, no_carrier_sample_utc=sample))
         if feed is not None and b.data:
             feed.put({"burst": b.n, "waveform": waveform, "complete": complete, "rate": b.rate, "bf": b.bf, "mode": mode, "interleave": il,
                       "quality_db": quality, "modem_verdict": verdict,
+                      "snr_db": sum(snr) / len(snr) if appc_report and snr else None,
                       "data_b64": base64.b64encode(b.data).decode(),
                       "carrier_sample_utc": b.s_carrier, "last_data_sample_utc": b.s_last,
                       "no_carrier_sample_utc": sample, "no_carrier_wall": round(wall, 3)})

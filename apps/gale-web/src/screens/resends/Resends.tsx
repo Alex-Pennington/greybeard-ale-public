@@ -2,12 +2,12 @@
 // draw_resends as built; docs/api.md parts_queue). A Station screen (spec section 8).
 //
 // The pooled resend queue: one row per request a station sent for parts of a long tape or
-// bundle, open ones first. Line 3 is the core's summary and this hour's room; the status strip
-// shows the combined cap as on every screen. Enter opens the message the row is about. s sends
+// bundle, open ones first. Line 3 is the core's summary.
+// Enter opens the message the row is about. s sends
 // the selected row, A every eligible row, d drops the selected row: each asks one question,
 // keyboard y only (acts.ts). w picks when a send goes: now, or at the next net slot. The list
 // is read again after every act (one send can clear other rows: pooling), on g, and when the
-// core's counters, EMCON or the cap move. The selection is the operator's, by request id.
+// core's counters or EMCON move. The selection is the operator's, by request id.
 //
 // Services (greybeard-ale roadmap #18, stage 1; the core's docs/api.md, "Services"): a resend goes
 // in the service of the station that asked: its address book entry's, else the operator's pick in
@@ -21,14 +21,14 @@ import css from '../../frame/frame.module.css';
 import { moveActions, refreshKey, selectionGone } from '../msg/common';
 import { MsgList, useRemembered, type Column } from '../msg/MsgList';
 import type { CoreReply } from '../../core/types';
-import { askDrop, askResend, askResendAll, DROPPABLE, emconNow, QUEUE_READ, roomText, type ResendRow, type ServiceOf, type When } from './acts';
+import { askDrop, askResend, askResendAll, DROPPABLE, emconNow, QUEUE_READ, type ResendRow, type ServiceOf, type When } from './acts';
 import { choiceText, sendable, serviceChoice } from '../compose/service';
 import { listsRead, useServiceLists } from '../compose/lists';
 import { keyDef } from '../bbs/keydef';
-import { fmt, layoutOf, t, textIdOf, tt } from '../../sheet';
+import { fmt, layoutOf, t, tt } from '../../sheet';
 
 /** Row states, plain words first and the core's word second. */
-const RESEND_STATES = ['WAIT', 'HELD-EMCON', 'HELD-CAP', 'FLAGGED', 'HELD-NET', 'SENT', 'DROPPED'];
+const RESEND_STATES = ['WAIT', 'HELD-EMCON', 'FLAGGED', 'HELD-NET', 'SENT', 'DROPPED'];
 
 export function resendStateText(s: string | undefined): string {
   const k = String(s ?? '?').toUpperCase();
@@ -82,7 +82,7 @@ export function Resends() {
   }, [api]);
 
   const st = state.status;
-  const key = `${refreshKey(state)}|${String(st?.emcon)}|${String(st?.cap?.used)}|${String(st?.cap?.room)}`;
+  const key = `${refreshKey(state)}|${String(st?.emcon)}`;
   useEffect(() => {
     live.current = true;
     void load();
@@ -138,7 +138,7 @@ export function Resends() {
       ...keyDef('resends', 'send'), changes: true,
       run: () => {
         if (!cur) return none();
-        if (!['WAIT', 'HELD-CAP', 'HELD-EMCON', 'FLAGGED'].includes(String(cur.state))) return say(t('resends.nothing-to-send', { request: cur.request, state: resendStateText(cur.state) }), true);
+        if (!['WAIT', 'HELD-EMCON', 'FLAGGED'].includes(String(cur.state))) return say(t('resends.nothing-to-send', { request: cur.request, state: resendStateText(cur.state) }), true);
         if (emconOn) return say(t('resends-acts.not-sent', { why: emconNow() }), true);
         askResend(ask, api, cur, when, after, serviceOf);
       },
@@ -174,7 +174,6 @@ export function Resends() {
       <h1 data-testid="resends-title" className={css.h1} {...tt('resends-title')} />
       <div className={css.bar} data-testid="resends-summary">
         <span data-testid="resends-summary-text" data-text-id={q?.summary ? 'core' : undefined}>{String(q?.summary ?? t('resends-summary-text'))}</span>
-        <span data-testid="resends-room" data-text-id={textIdOf(roomText(q))}>{roomText(q)}</span>
         {(q?.emcon === true || st?.emcon === true) && <span data-testid="resends-emcon" className={css.errorText} {...tt('resends-emcon')} />}
       </div>
       <div className={css.bar}>

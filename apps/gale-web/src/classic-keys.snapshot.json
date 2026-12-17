@@ -245,6 +245,11 @@
     "key": "Ctrl+Enter",
     "label": "Import"
    },
+   "pick-to": {
+    "help": "Type an ALE address, a comma-separated group, AllCall or AnyCall. Enter returns to channel selection.",
+    "key": "t",
+    "label": "Address"
+   },
    "pick-ask": {
     "help": "Asks one question for a call on the picked channel, then y.",
     "key": "Enter",

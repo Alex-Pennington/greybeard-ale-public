@@ -121,10 +121,8 @@ test('RESENDS on the real core: real rows; s and A send by request id after a y;
   // Requests left open by an earlier run on this core are dropped first, so A names only this run's.
   const old = await line(API, { cmd: 'parts_queue', limit: '1000' });
   for (const r of old.rows as { request: string; state: string }[]) {
-    if (['WAIT', 'HELD-CAP', 'HELD-EMCON', 'FLAGGED'].includes(r.state)) await line(API, { cmd: 'parts_queue_drop', request: r.request });
+    if (['WAIT', 'HELD-EMCON', 'FLAGGED'].includes(r.state)) await line(API, { cmd: 'parts_queue_drop', request: r.request });
   }
-  const start = await line(API, { cmd: 'parts_queue' });
-  test.skip(start.room !== -1 && Number(start.room) < 3, 'the hourly resend cap has less than 3 sends of room: the cap test below covers this hour; a new scratch core runs this one');
   await cards();
   // AAM491 sends the parts of a practice tape; AAM492 asks for parts 2 3, then for part 1.
   await sendParts(TAG, 3);
@@ -137,10 +135,6 @@ test('RESENDS on the real core: real rows; s and A send by request id after a y;
   const row = (id: string) => page.locator(`[data-testid^="resends-row-"][data-id="${id}"]`);
   await expect(row(r23)).toContainText(`tape ${TAG}`);
   await expect(row(r23)).toContainText('Waiting (WAIT)');
-  const q0 = await line(API, { cmd: 'parts_queue' });
-  const room0 = Number(q0.room);
-  const per = Number(q0.per_hour);
-  await expect(page.getByTestId('resends-room')).toHaveText(`Room this hour: ${room0} of ${per}`);
 
   // s on the part-1 request, by click and a keyboard y.
   await row(r1).click();
@@ -149,9 +143,9 @@ test('RESENDS on the real core: real rows; s and A send by request id after a y;
   await expect(page.getByTestId('help-line')).toHaveText(`request ${r1}: 1 send(s) for 1 station(s)`);
   await expect(row(r1)).toContainText('Sent (SENT)');
 
-  // A names exactly the other request and the room, then sends it by id.
+  // A names exactly the other request, then sends it by id.
   await page.keyboard.press('A');
-  await yes(page, new RegExp(`2 send\\(s\\) go now, for these 1 request\\(s\\), and only these: ${r23} \\(tape ${TAG} parts 2 3 for ${PEER}\\)\\..*Room this hour: ${room0 - 1} of ${per}\\.`));
+  await yes(page, new RegExp(`2 send\\(s\\) go now, for these 1 request\\(s\\), and only these: ${r23} \\(tape ${TAG} parts 2 3 for ${PEER}\\)\\.`));
   await expect(page.getByTestId('help-line')).toHaveText('resend all: 2 send(s)');
   await expect(row(r23)).toContainText('Sent (SENT)');
 
@@ -191,33 +185,5 @@ test('RESENDS on the real core: real rows; s and A send by request id after a y;
   } finally {
     await line(API, { cmd: 'emcon', on: 'N' });
     await line(API, { cmd: 'parts_queue_drop', request: more });
-  }
-});
-
-test('RESENDS cap on the real core: A with more sends than this hour\'s room says how many go now; the rest wait', async ({ page }) => {
-  const start = await line(API, { cmd: 'parts_queue', limit: '1000' });
-  test.skip(start.room === -1, 'this core has no resend cap (--parts-resend-per-hour 0)');
-  for (const r of start.rows as { request: string; state: string }[]) {
-    if (['WAIT', 'HELD-CAP', 'HELD-EMCON', 'FLAGGED'].includes(r.state)) await line(API, { cmd: 'parts_queue_drop', request: r.request });
-  }
-  await cards();
-  const room = Number(start.room);
-  const per = Number(start.per_hour);
-  const tag = `C${TAG.slice(1)}`;
-  const n = room + 1; // one more send than the hour has room for
-  await sendParts(tag, n);
-  const ask = await peerSends(`PNA PARTS REQUEST TAPE ${tag}\nMISSING ${Array.from({ length: n }, (_, i) => i + 1).join(' ')}\nEND REQUEST`);
-  await expect.poll(async () => (await queueRow(ask))?.state).toMatch(/^(WAIT|HELD-CAP)$/);
-  try {
-    await station(page, 'e', 'RESENDS');
-    await page.keyboard.press('A');
-    // W2 review N2: the headline says how many go now; with no room at all, that nothing does.
-    // W3 review N5: what waits doesn't go by itself: press s or A again after the reset.
-    const head = room === 0 ? `Nothing goes now \\(HELD-CAP\\): 1 waits: press s or A again after \\d\\d:\\d\\dZ\\.` : `${room} send\\(s\\) go now; 1 waits: press s or A again after \\d\\d:\\d\\dZ \\(HELD-CAP\\)\\.`;
-    await yes(page, new RegExp(`${head} For these 1 request\\(s\\), and only these: ${ask} .*Room this hour: ${room} of ${per}\\.`));
-    await expect(page.getByTestId('help-line')).toHaveText(new RegExp(`^resend all: ${room} send\\(s\\); 1 waits: press s or A again after \\d\\d:\\d\\dZ$`));
-    expect((await queueRow(ask))?.state).toBe('HELD-CAP');
-  } finally {
-    await line(API, { cmd: 'parts_queue_drop', request: ask });
   }
 });

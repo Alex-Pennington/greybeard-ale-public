@@ -1,7 +1,7 @@
 // BOOK's ALE call (stage 4; the core's docs/api.md, "ALE calls"): l on the picked station asks one
 // question naming the address, the service and the channel, the core prepares it first, and only
-// the keyboard y places the call (ale_call_confirm); every other close cancels it. A collective, a
-// group, AllCall or AnyCall address is never called. The panel shows each call's state, the links,
+// the keyboard y places the call (ale_call_confirm); every other close cancels it. Collective calls
+// have a separate set of options. The panel shows each call's state, the links,
 // and the calls this station did not answer and why. r ends the call that is up, after its y.
 // Against the stub core: nothing keys.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -43,14 +43,25 @@ const addressWhy = (name: string, call: string) => sheetText('ale.no-ale-address
 });
 
 describe('the ALE address an entry is called at', () => {
-  it('its ALE address, else its call when that is an individual address; never a group', () => {
+  it('its ALE address, else its call when that is an individual address; refuse invalid collectives', () => {
     expect(aleAddress(PEER)).toEqual({ to: 'STAB1' });
     expect(aleAddress({ ...PEER, ale: 'STAB9' })).toEqual({ to: 'STAB9' });
     expect(aleAddress({ ...PEER, kind: 'collective' })).toEqual({ why: collectiveWhy(PEER.name) });
-    for (const ale of ['@?@', '@@?', 'NET@', 'STA?']) {
+    for (const ale of ['@A?', '@@@', 'NET@', 'STA?']) {
       expect(aleAddress({ ...PEER, ale })).toEqual({ why: sheetText('ale.group-address', { ale, note: groupNote() }) });
     }
     expect(aleAddress({ ...PEER, call: 'STA-B' })).toEqual({ why: addressWhy(PEER.name, 'STA-B') });
+  });
+
+  it('accepts collective destinations without offering or accepting individual options', () => {
+    expect(aleAddress({ ...PEER, kind: 'collective', members: 'B;A' })).toEqual({ to: 'B,A' });
+    for (const to of ['B,A', '@?@', '@A@', '@@?', '@@A', '@AB']) {
+      const entry = { ...PEER, ale: to };
+      expect(aleCallSpec(entry, String, () => {})).toMatchObject({ ale: { to } });
+      expect(pickRows(null, entry.service, { to, lqaSelect: true, lqaPoll: true })).toEqual(pickRows(null, entry.service));
+      for (const option of [{ followOn: 'voice' as const }, { lqaPoll: true }, { lqaSelect: true }])
+        expect(aleCallSpec(entry, String, () => {}, '', option)).toBe(sheetText('ale.options'));
+    }
   });
 
   it('ends the current RLSU claim even without a placed call in history', async () => {
@@ -415,6 +426,23 @@ describe('BOOK on the screen', () => {
     fireEvent.keyDown(window, { key: 'Enter' });
     await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain('Data follow-on'));
     expect(core.calls.filter((x) => x.cmd === 'ale_call_prepare').at(-1)?.follow_on).toBe('data');
+    expect(core.ale.sent).toEqual([]);
+  });
+
+  it('edits a destination in BOOK and shows the collective kind before confirmation', async () => {
+    const core = new StubCore();
+    book(core);
+    await waitFor(() => expect(screen.getByTestId('book').textContent).toContain(PEER.name));
+    fireEvent.keyDown(window, { key: 'Home' });
+    fireEvent.keyDown(window, { key: 'l' });
+    await screen.findByTestId('book-ale-pick');
+    fireEvent.keyDown(window, { key: 't' });
+    const input = await screen.findByTestId('book-to');
+    fireEvent.change(input, { target: { value: '@?@' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.keyDown(window, { key: 'Enter' });
+    await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(sheetText('ale.allcall')));
+    expect(core.calls.find(x => x.cmd === 'ale_call_prepare')?.to).toBe('@?@');
     expect(core.ale.sent).toEqual([]);
   });
 

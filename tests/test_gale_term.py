@@ -3721,7 +3721,7 @@ FAKE_BBS = {"machine_mode": False, "suffix": "-CM", "machine_call": "AAM499-CM",
             "ack_delay_ms": 2000, "ack_to": "", "commands_ct_only": True, "max_errors": 3, "accept_malformed": False,
             "zee_multi": False, "zee_max_bytes": 0, "data_rate_bps": 600, "duty_s": 120, "zee_limit": 8192,
             "remote_sync": False, "duplicates": "an exact copy (fake)", "purge_days": 30, "auto_mark_days": 0,
-            "auto_per_hour": 12, "auto_sent_last_hour": 0, "routing": False, "broadcast_ri": "",
+            "auto_sent_last_hour": 0, "routing": False, "broadcast_ri": "",
             "version": "FAKE BBS 1", "auto_send": False, "auto_send_why_not": "machine mode is off"}
 FAKE_RULES = [{"id": 1, "pos": 1, "match": "RAAM*", "route": "FAKESTREAM", "ale": ["AAM496", "AAM495"],
                "key": "FAKEK01", "sched": "", "compress": True, "mark_processed": False},
@@ -3739,8 +3739,6 @@ class FakeGuideCore(FakeFormsCore):
         self.bbs = dict(FAKE_BBS)
         self.rules = [dict(r) for r in FAKE_RULES]
         self.guard, self.aliases = ["AAM499", "RAAMFK"], [{"ri": "RAAMCOL", "members": ["AAM498", "AAM497"]}]
-        self.cap = {"per_hour": 12, "used": 0, "room": 12, "resets_at": 0, "covers": ["parts_resend", "bbs_auto"],
-                    "sources": []}
         self.pages_put = []
         self.resends = [{"request": "AAM497-20", "message": "AAM498-12", "kind": "tape", "tag": "4HNPQ2XR",
                          "title": "tape 4HNPQ2XR", "station": "AAM497", "parts": "2 4", "asked": 1700000000,
@@ -3912,7 +3910,7 @@ class FakeGuideCore(FakeFormsCore):
         if cmd == "parts_queue":
             return {"ok": True, "summary": f"Resend queue: {len(self.resends)} sends (fake)", "sends": len(self.resends),
                     "stations": 2, "items": [], "flagged": [], "held": [], "unchecked": 0, "not_ours": 0,
-                    "per_hour": 12, "sent_last_hour": 3, "room": 9, "emcon": False,
+                    "emcon": False,
                     "rows": [dict(r) for r in self.resends]}
         if cmd == "parts_queue_send":
             rows = [r for r in self.resends if r["state"] == "WAIT" and r["request"] == req.get("request", r["request"])]
@@ -3974,7 +3972,7 @@ class FakeGuideCore(FakeFormsCore):
             if r is not None:
                 return r
         if cmd == "status" and not self.setup:
-            return dict(super().answer(req), cap=dict(self.cap), emcon=getattr(self, "emcon", False))
+            return dict(super().answer(req), emcon=getattr(self, "emcon", False))
         if self.spec_ops and not self.setup:
             r = self.spec_answer(req)
             if r is not None:
@@ -4273,18 +4271,14 @@ class InBox(GuideBase):
         self.assertIn("  12 221623Z  O    AAM498     AAM499     AAM498-12        NEW", body)
         self.assertIn("AAM497-5", body)
         self.assertNotIn("AAM499-3", body)
-        for part in ("queued 0", "on air -", "failed 0", "EMCON off", "cap 0/12"):
+        for part in ("queued 0", "on air -", "failed 0", "EMCON off"):
             self.assertIn(part, out[-1])
 
-    def test_cap_and_emcon_on_the_strip(self):
+    def test_emcon_on_the_strip(self):
         self.open_inbox()
-        self.fc.cap = {"per_hour": 12, "used": 12, "room": 0, "resets_at": 1795391460}
         self.fc.emcon = True
         strip = self.screen().splitlines()[-1]
-        self.assertIn("cap 12/12 full until ", strip)
         self.assertIn("EMCON ON", strip)
-        self.fc.cap = {"per_hour": 0, "used": 3, "room": -1, "resets_at": 0}
-        self.assertIn("cap none", self.screen().splitlines()[-1])
 
     def test_toggles_and_paging(self):
         self.fc.messages = [dict(FAKE_MESSAGES[0], id=f"AAM498-{i}", record=100 - i) for i in range(5)]
@@ -5410,7 +5404,6 @@ class RealCoreScreens(RealCore):
             self.assertNotIn("not in this core yet", out, sid)
             self.assertTrue(out.splitlines()[0].startswith(" " + sid))
             self.assertIn("AAM499", out.splitlines()[0])
-            self.assertIn("cap 0/12", out.splitlines()[-1])
             gale_term.key(a, None, ord("?"))
             self.assertTrue(a._guide["page"]["found"], sid)  # the core has a page for each
             self.assertEqual(a._guide["page"]["id"], sid)
@@ -5497,7 +5490,7 @@ class Resends(MouseBase):
         self.open_resends()
         self.assertEqual(self.fc.cmds("parts_queue")[-1], {"cmd": "parts_queue", "limit": 100})
         out = self.screen()
-        self.assertIn("Resend queue: 2 sends (fake)   Room this hour: 9 of 12", out)
+        self.assertIn("Resend queue: 2 sends (fake)", out)
         self.assertIn(" tape 4HNPQ2XR        AAM497       2 4          1h     WAIT", out)
         self.assertIn("FLAGGED", out)
         self.g(10)
@@ -5528,13 +5521,12 @@ class Resends(MouseBase):
         self.assertEqual(self.fc.cmds("parts_queue_send")[-1]["when"], "NET")
         self.assertEqual(self.fc.cmds("parts_queue_send")[-1]["net"], "TUESDAY NET")
 
-    def test_send_all_is_protected_and_shows_the_room(self):
+    def test_send_all_is_protected(self):
         self.open_resends()
         gale_term.mm_key(self.a, ord("A"), lambda t, n: "")
         out = self.screen()
         self.assertIn("Send every eligible resend: 2 send(s) for 2 station(s).", " ".join(
             ln.strip(" |") for ln in out.splitlines()))
-        self.assertIn("Room this hour: 9 of 12", out)
         self.click("key", "y")  # never a click
         self.click("row", ("RESENDS", 1))  # nor a row under the question
         self.assertEqual(self.fc.cmds("parts_queue_send"), [])
@@ -5668,7 +5660,6 @@ class RealCoreResendsPurge(RealCore):
         gale_term.key(a, None, ord("e"))
         out = gale_term.render(a, time.time(), 80, 25).text()
         self.assertIn("Resend queue: empty", out)
-        self.assertIn("Room this hour: 12 of 12", out)
         gale_term.mm_key(a, ord("A"), lambda t, n: "")
         gale_term.key(a, None, ord("y"))
         self.assertIn("the resend queue is empty", gale_term.render(a, time.time(), 80, 25).text())

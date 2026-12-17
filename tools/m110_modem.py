@@ -50,9 +50,11 @@ def build_once(build, env):
         if 'HARNESS_UNIT_DIR' in env:
             jobs = min(jobs, int(env.get('GALE_UNIT_WORKERS', '1')))
             options.append('-DM110_SERIAL_TESTS=ON')
-        subprocess.run(['cmake', '-S', SOURCE, '-B', build, '-DCMAKE_BUILD_TYPE=Release',
-                        f'-DPython3_EXECUTABLE={sys.executable}', *options], check=True, env=env)
-        subprocess.run(['cmake', '--build', build, '--parallel', str(jobs)], check=True, env=env)
+        from load_guard import guarded_build
+        with guarded_build(env, SOURCE.parents[1], 'm110-modem', jobs, unit=True) as cap:
+            subprocess.run(['cmake', '-S', SOURCE, '-B', build, '-DCMAKE_BUILD_TYPE=Release',
+                            f'-DPython3_EXECUTABLE={sys.executable}', *options], check=True, env=env)
+            subprocess.run(['cmake', '--build', build, '--parallel', str(cap)], check=True, env=env)
         (build / 'ready').touch()
 
 

@@ -10,7 +10,6 @@
 //   duty_s          5 to 3600          bbs.cpp:361
 //   purge_days      1 to 3650          bbs.cpp:364
 //   auto_mark_days  0 to 3650          bbs.cpp:367
-//   auto_per_hour   0 to 120           bbs.cpp:370
 import { stationProblem } from '../../core/addresses';
 import { t } from '../../sheet';
 
@@ -68,7 +67,6 @@ export const BBS_FIELDS: BbsField[] = [
   field('duplicates', 'fixed'),
   field('purge_days', 'num', { min: 1, max: 3650 }),
   field('auto_mark_days', 'num', { min: 0, max: 3650 }),
-  field('auto_per_hour', 'num', { min: 0, max: 120 }),
 ];
 
 /** The fields the screen may change (not fixed). */

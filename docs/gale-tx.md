@@ -244,31 +244,25 @@ messages", "The send sequence" step 6 and "What gale-key keeps".
 3. **EMCON is off**, by the core's own `status` on its local API (127.0.0.1:4100). A core that
    does not answer means nothing keys.
 4. **The service** has a table, and its table has `transmit`.
-5. **The hourly caps** have room. There are two: gale-key's own over every key (`key-per-hour`,
-   at most 120), and the service's `keys_per_hour` inside it. Both are counted from the key log,
-   bench keys too, so the counts survive a restart.
-6. **The ID call.** When the table sets `station_id` or `listen_only_without_call`, the service's
+5. **The ID call.** When the table sets `station_id` or `listen_only_without_call`, the service's
    `identity_file` (under the station's `local/`) must hold an address that matches its
    `call_pattern`. Without one the service listens only. A net address never matches. A MARS key
    never needs the amateur identity file.
-7. **The markers.** A bench key needs the dummy-load interlock, written within the last hour. An
+6. **The markers.** A bench key needs the dummy-load interlock, written within the last hour. An
    on-air key needs `PTT_CONFIRMED` for the PTT line in use, and `ON_AIR_ENABLED` (see Files).
-8. **The channel** is in the channel table of record (the core's channel plan) as a channel of
+7. **The channel** is in the channel table of record (the core's channel plan) as a channel of
    the order's service, and inside HF. All digital traffic is upper sideband, and the radio's DIG/U
    menu is the operator's (Alex, 2026-11-26): only a row declaring `USB` keys, in DIG (the DATA
    jack), which must be the table's `default_mode`. A row declaring LSB, AM, DATA or anything else
    is refused, "channel L is not a USB channel", as the controller refuses it.
-9. **The table's radio rules.** The passband (the dial, and `passband_hz` above it) lies inside
+8. **The table's radio rules.** The passband (the dial, and `passband_hz` above it) lies inside
    `bands_hz` and `data_segments_hz`. An automatically controlled key's passband also lies inside
    `auto_segments_hz`. A bench key and the first on-air key are local.
-10. The order names the controller's `claim` on the radio.
-11. The audio is mono 16-bit at 8 or 48 kHz, and peaks at no more than -6 dBFS (louder is refused,
-    never scaled). With the ID added, it ends 1 s inside the maximum key time. That time is the
-    table's `max_key_s`, inside `max-key-s` and the 120 s hard cap.
+9. The order names the controller's `claim` on the radio.
+10. The audio is mono 16-bit at 8 or 48 kHz, and peaks at no more than -6 dBFS (louder is refused,
+    never scaled).
 
-On the dev stations, Alex's instruction of 2026-12-07 was "during dev there is no key limit on dummy loads".
-Gangleri's `gale-key.conf` takes `max-key-s = off` to lift all three time limits independently of
-`key-per-hour = off`. The playback deadline then follows the measured WAV length including any ID plus
+The playback deadline follows the measured WAV length including any ID plus
 1 s. The watchdog keeps its extra 2 s. Where a service requires a CW ID, every key includes it because
 the next key has no known upper bound.
 
@@ -281,7 +275,7 @@ Any change cuts the key (exit 4, PTT off sent).
 **Lean SIS** (Alex, #18 D11 and D13): the operator's y is checked in the kiosk and the core. The
 controller orders an operator's send as `{"cmd":"key","kind":"air","control":"local","final":true,
 "wav","wav_sha256","service","channel","claim"}` with no token, and gale-key runs every other gate
-on it: the table, EMCON, the caps, the maximum key time, the approvals, the ID and the radio check
+on it: the table, EMCON, the approvals, the ID and the radio check
 before PTT. A token-less order is taken only from the controller's unit, only as kind `air` under
 `control: local`; anything else needs a token or a standing grant. The bench and first on-air
 steps keep their token.
@@ -313,16 +307,15 @@ played.
 A standing grant is per service and per mode. The modes are `machine`, `routing` and `auto_qsl`,
 and a service may be granted only a mode its table lists in `messages.automatic_modes`. The
 controller sends `{"cmd":"prepare","kind":"standing:M","service":S}` when the operator turns the
-mode on. The gates are: the PTT port, the keying file, EMCON off, room under the core's airtime
-cap and both hourly caps, the ID call, and the PTT and on-air markers. After the y the controller
+mode on. The gates are: the PTT port, the keying file, EMCON off,
+the ID call, and the PTT and on-air markers. After the y the controller
 sends `{"cmd":"grant","mode":M,"service":S,"token":T}`, under the same token rules as a send.
 A key then names `"standing": M` in place of a token. It must be an on-air key under automatic
 control, in the grant's service, and it still passes every other gate.
 
 `{"cmd":"revoke","mode":M|"all"}` revokes, in every service or in the one `service` names.
-gale-key also revokes on its own, on every request and every 2 s. EMCON on, a silent core, an
-unreadable keying file, or the core's cap or gale-key's own reached revokes every grant. A
-service's own cap reached revokes that service's grants. Grants live in memory, so a restart drops
+gale-key also revokes on its own, on every request and every 2 s. EMCON on, a silent core, or an
+unreadable keying file each revoke every grant. Grants live in memory, so a restart drops
 them. The `amateur_auto` grant is gone: the table's segments and `automatic_modes` decide.
 
 ## The station ID
@@ -332,18 +325,15 @@ sounding identifies the station (MIL-STD-188-141B). What follows is what gale-ke
 that sets one.
 
 When the service's table sets `station_id`, the call from its identity file goes out at the end of
-a key. It goes when the order says the ID is due (`id_due`, decided in Data link by the
-controller). It also goes when gale-key's own count from the table says so: this key plus the
-longest key that could follow would pass `interval_s - margin_s` since the service's last ID, the
-key is marked `final`, or there has been no ID yet. Only the key kinds in `counts` count as an ID,
+every key because the next key has no known length. Only the key kinds in `counts` count as an ID,
 so a bench ID never does. The ID is stamped when it is sent, at the end of a key that ran whole,
 on the monotonic clock. The form is `cw`, at the table's `wpm`, `tone_hz` and `level_dbfs` (at
 most -6 dBFS), after `gap_s` of silence. A form gale-key cannot make is refused.
 
-**The watchdog, the bounded unkey and the maximum key time** work as in stage 6a. While the radio
+**The watchdog and the bounded unkey** work as in stage 6a. While the radio
 is keyed, every catchable signal is blocked and taken in the wait loop, which unkeys. PTT off has
 a 1 s budget. The watchdog holds a duplicate of the PTT port's descriptor and never opens the
-port. If the service ends without saying "unkeyed", or the maximum key time plus 2 s passes, the
+port. If the service ends without saying "unkeyed", or the playback deadline plus 2 s passes, the
 watchdog clears both lines. The service stops cleanly on SIGTERM: a key in progress is cut, the
 lines are cleared, then the service exits.
 
@@ -384,7 +374,7 @@ socket = /run/gale-key/key.sock
 unkey-socket = /run/gale-key/unkey.sock
 rx-socket = /run/gale-rx/control.sock          # the controller's control socket: its radio request
 outbox = /var/lib/gale-rx/outbox               # the controller's spool (the installer's default; --outbox)
-# optional: controller-unit (gale-rx.service), max-key-s (120 or off), key-per-hour (120 or off), keying, core-api,
+# optional: controller-unit (gale-rx.service), keying, core-api,
 #   approver-socket (/run/gale-key-approver/approve.sock), keyer-unit (gale-key.service),
 #   keyed-dir (STATE-DIR/keyed: where the 48 kHz copy each key plays is written, and removed after the key)
 ```
@@ -419,9 +409,9 @@ at a new size) and enables it ("A fresh station" in `docs/deploy-station.md`). g
 transmitter need it (`RequiresMountsFor=/run/greybeard/tx`), so none of them starts before it.
 
 **Its size.** The size is the bare file's `size=`, and `--fresh` refuses anything outside 16M to 256M
-(`fresh_station.py`, `TX_RAM_MIN_MB` and `TX_RAM_MAX_MB`). The stations use 64M. With the default hard cap,
-120 s (`MAX_KEY_CAP_S`) at 48 kHz, 16-bit mono, is 11.5 MB, plus its source WAV. A burst leaves the outbox once its
-send or frame is answered (`remove_spool`, also from `ale_ctl.py` and `arq_ctl.py`), so 64M holds several such bursts at once. tmpfs takes RAM only for what it holds.
+(`fresh_station.py`, `TX_RAM_MIN_MB` and `TX_RAM_MAX_MB`). The stations use 64M.
+A burst leaves the outbox once its
+send or frame is answered (`remove_spool`, also from `ale_ctl.py` and `arq_ctl.py`). tmpfs takes RAM only for what it holds.
 No minimum RAM for the appliance is stated anywhere in this repo, so the size is not derived from one. A full tmpfs
 fails the next burst's write, and that burst is not keyed: a message from the core is refused with the reason (the
 build's `OSError`, in `build`). Nothing else on the station shares the tmpfs, so nothing else is affected.
@@ -466,7 +456,7 @@ file", core ask 36): `GALE-DIR/keying.json`, that is `~/greybeard-ale/local/keyi
 - Missing, not JSON, not version 1, with no PTT line, or with `cat_ptt` true: nothing keys.
 
 **EMCON** is the core's `{"cmd":"status"}` reply on 127.0.0.1:4100 (`core-api`): `emcon` must be
-`false`. Its `cap` (the airtime cap over the core's automatic sources) gates the standing grants.
+`false`.
 
 **The channels** come from the channel table of record, the core's channel plan (appliance-core
 `src/channels.cpp`): a `PNA CHANNEL PLAN 1` line, then
@@ -554,7 +544,7 @@ step said where the extra time went.
   | Step | What it times |
   |---|---|
   | `handle` | the request's read, and what `handle()` runs before the key: `refresh_grants` (the keying file, the core's status), the order's source and a pending outbox result |
-  | `gates` | the order's gates: the grant or token, and `plan` (the PTT port's lines, the keying file, EMCON from the core's status, the caps, the ID call, the markers, the channel) |
+  | `gates` | the order's gates: the grant or token, and `plan` (the PTT port's lines, the keying file, EMCON from the core's status, the ID call, the markers, the channel) |
   | `gates_controller` | inside `gates`, not added to the total: the station controller's channel report (`rx_radio`) |
   | `wav_read` | the burst WAV read once from the outbox, and its sha256 |
   | `checks` | the order's `wav_sha256` and binding checks, and the outbox burst |
@@ -570,7 +560,7 @@ step said where the extra time went.
 The local keyer queues the key-up record over a nonblocking socket. A writer started with the service syncs it,
 so a slow log device cannot hold up the PTT lead, playback or watchdog. Once unkeyed, the
 keyer waits for the writer before recording key-down. A restarted service waits for the
-previous writer before restoring rate caps or reconciling outbox results.
+previous writer before reconciling outbox results.
 
 - **`key-down`, `t_post_ms`:** after PTT on, `keyup_queue` (queuing the key-up record for its own writer), `lead`
   (the rest of the PTT lead, `PTT_SETTLE_S`), and `player_start` (the player's start). `t_post_total_ms` is
@@ -633,8 +623,8 @@ the controller's unit. The controller's own interface, to the core, is in
   gale-key read.
   A `first` key's reply also carries `marker`: `{"name":"ON_AIR_ENABLED","written"}` when the
   approver wrote it, or `null` with `marker_why`.
-  `id_due` is the controller's word that the station ID is due; missing, it is false, and
-  gale-key's own count from the table decides. Fields gale-key does not read, such as `to`, are
+  The controller may supply `id_due`. The service table determines whether gale-key appends an ID.
+  Fields gale-key does not read, such as `to`, are
   ignored.
 - `{"cmd":"prepare","kind":"standing:MODE","service":"S"}`, `{"cmd":"grant","mode","service","token"}`
   and `{"cmd":"revoke","mode"[,"service"]}`: the standing grants above.
@@ -714,7 +704,7 @@ controller's either way.
   key's is. A `ptt_line` token is bound to the PTT method and the bench key it confirms. A wrong
   answer refuses and spends the token, and nothing is written or keyed.
 - **A step's key is a key.** It passes every gate: the PTT port, the keying file, EMCON off, the
-  service's table, both hourly caps (bench keys count), the maximum key time, the ID call, the
+  service's table, the ID call, the
   channel and the radio check just before PTT on. EMCON on keys nothing. PTT stays the hardware
   line on the controller's order, never VOX and never CAT, and nothing here writes 0xBE.
 - **The tone** is 1000 Hz for 5 s at -10 dBFS, as install step 6 always keyed it. The controller
@@ -825,7 +815,7 @@ no call and no frequency:
   done, in the order of the table above. A later step holding skips nothing: a cleared or voided
   interlock, or a bench over an hour old, is next again after `PTT_CONFIRMED` is written.
 - **On air** (`first_on_air.ok` true, the coordinator's ruling, 2026-11-29): the dummy-load and
-  bench steps are needed only for bench work, since a bench key counts for an hour and an air key
+  bench steps are needed only for bench work, since an air key
   needs neither. So `next` skips them: it is null while
   `ptt_line.ok` holds. When the PTT line is no longer confirmed (another line was set in the
   kiosk), confirming it again is bench work, and `next` is the first step not done in table order,

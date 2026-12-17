@@ -114,7 +114,7 @@ flight). [--testers-root DIR] goes before the command, as --private-root does.
           job carries them, cat.port, ptt.port (--ptt-port overrides), ptt.method and sound_card.device
           (--audio-device overrides), and e9's tone. Before any ssh: the checklist's radio_cat and keyed conditions
           apply to the profile, the second frequency (the one keyed) is inside the Step 0 service table's segments
-          (plans/services, services.key_refusal), and the tone fits that table's max_key_s. On the station:
+          (plans/services, services.key_refusal). On the station:
           identify, DIG set and read back on both frequencies, a key into the dummy load on the second, and the
           saved dial restored, always (tools/radio_walk.py). It fills radio_identify (identify, DIG, restore) and,
           when the key ran, ptt. Its exit code is the walk's: 0 passed, 1 a step failed, 5 PTT off not confirmed;
@@ -1756,7 +1756,7 @@ WALK_SCRIPT = "tools/station_char.py record LABEL walk --ssh"
 WALK_TOOL = "radio_walk"  # tools/radio_walk.py, run on the station
 WALK_REMOTE_MAKE = 'd=$(mktemp -d "$HOME/gale-walk.XXXXXX") && mkdir "$d/tools" "$d/radios" && printf "%s\\n" "$d"'
 WALK_SCRATCH_RE = re.compile(r"^/[A-Za-z0-9._/-]+/gale-walk\.[A-Za-z0-9]{6,}$")
-WALK_TIMEOUT_S = 300  # the walk's run: two tunes, one key of at most gale-key's MAX_KEY_CAP_S, the restore
+WALK_TIMEOUT_S = 300  # the walk's run: two tunes, one key of the test tone, the restore
 WALK_STEPS = ("identify", "dig", "key", "restore")
 WALK_STATUS = ("pass", "fail", "not run")
 RX_WALK_STEPS = ("identify", "set", "audio", "measure", "scan", "restore")  # tools/radio_walk.py RX_STEPS
@@ -1985,7 +1985,7 @@ def cmd_record_walk(root, label, hz_text, out=print, ptt_port=None, audio_device
             raise Refused(f"the key's frequency (the second): {why}; nothing was recorded")
         job = json.dumps({"cat_port": cat_port, "ptt_port": ptt_p, "ptt_line": line, "audio_device": device,
                           "hz": hz, "tone_hz": eng_direct.TONE_HZ, "tone_s": eng_direct.TONE_S,
-                          "tone_dbfs": eng_direct.TONE_DBFS, "max_key_s": table["keying"]["max_key_s"]})
+                          "tone_dbfs": eng_direct.TONE_DBFS})
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     r = remote or walk_ssh(host)

@@ -19,7 +19,7 @@ import { sendQuestion } from '../src/screens/msg/text';
 import { KioskRelay, RelayUI } from './relay';
 import { COMPOSE_READY_EXPR } from './roundtrip';
 import {
-  ACTIVE_EXPR, body, decodeCheck, decodedId, MARK, optionsExpr, payloadModes, runTag, savePayload, sendInMode, TEMPLATE, usesHeard, valueExpr,
+  ACTIVE_EXPR, body, decodeCheck, decodedId, MARK, optionsExpr, payloadModes, runTag, savePayload, sendInMode, TEMPLATE, valueExpr,
 } from './payload-air';
 import { lineApi, type Reply, type Station, type StationAPI, type StationUI } from './station';
 import { words } from './sheet';
@@ -38,7 +38,11 @@ function selectedModes(selection: string, listed: string[]): string[] {
   return modes;
 }
 
-async function heardByDigest(path: string, service: string, sha: string): Promise<Record<string, unknown> | undefined> {
+async function controllerStatus(path: string): Promise<{
+  heard?: Record<string, unknown>[];
+  radios?: Record<string, unknown>[];
+  send_channel?: Record<string, string>;
+}> {
   const reply = await new Promise<string>((resolve, reject) => {
     const socket = createConnection(path);
     socket.setEncoding('utf8');
@@ -56,7 +60,11 @@ async function heardByDigest(path: string, service: string, sha: string): Promis
     });
     socket.once('close', () => reject(new Error('controller closed before replying')));
   });
-  const status = JSON.parse(reply) as { heard?: Record<string, unknown>[] };
+  return JSON.parse(reply);
+}
+
+async function heardByDigest(path: string, service: string, sha: string): Promise<Record<string, unknown> | undefined> {
+  const status = await controllerStatus(path);
   return status.heard?.find((row) => row.sha256 === sha && row.service === service && Number(row.delivered) > 0);
 }
 
@@ -74,9 +82,19 @@ test('T3 payload modes: A keys each payload mode of its table to B, and B decode
     const listed = (list.services as { service: string; payload_modes?: string[] }[]).find((r) => r.service === service)?.payload_modes ?? [];
     const modes = selectedModes(env('GALE_RT_PAYLOAD_MODES'), listed);
     const ctl = env('GALE_RT_PAYLOAD_RX_CTL');
-    if (modes.some(usesHeard) && !ctl) throw new Error('Appendix C and Appendix D require the receiver controller status socket');
+    const tx = env('GALE_RT_PAYLOAD_TX_CTL');
+    const channel = env('GALE_RT_PAYLOAD_CHANNEL');
+    if (!ctl || !tx || !channel) throw new Error('payload modes require the LQA choice and both controller sockets');
+    // A schedule or a scanner cue can move a radio during a long walk.
+    const checkChannel = async () => {
+      const pair = await Promise.all([controllerStatus(tx), controllerStatus(ctl)]);
+      if (!pair.every((s) => s.send_channel?.[service] === channel &&
+        s.radios?.some((r) => r.transmit && r.service === service && r.radioChannel === channel))) {
+        throw new Error('both radios must still be on the LQA choice before sending');
+      }
+    };
     const r = await payloadModes(a, b, modes, W, join(OUT(), 'payload-air'), undefined,
-      ctl ? (sha) => heardByDigest(ctl, service, sha) : undefined);
+      (sha) => heardByDigest(ctl, service, sha), checkChannel);
     savePayload(OUT(), 'payload-air', r);
     expect(r.steps.filter((s) => !s.ok).map((s) => s.name)).toEqual([]);
   } finally {
@@ -324,6 +342,16 @@ test.describe('payload walk logic', () => {
     expect((await payloadModes(a, b, ['600S'], 2_000, undefined, 'RUN1')).ok).toBe(true);
     expect((await payloadModes(a, b, ['600S'], 2_000, undefined, 'RUN2')).ok).toBe(true);
     expect(new Set(p.sent.map((s) => decodedId(s.text))).size).toBe(2);
+  });
+
+  test('a radio leaving the LQA choice after the first mode stops the next confirmation', async () => {
+    const p = new Pair();
+    const [a, b] = p.stations();
+    const r = await payloadModes(a, b, MODES, 2_000, undefined, 'TAG', undefined, async () => {
+      if (p.sent.length) throw new Error('channel changed');
+    });
+    expect(p.sent.map((s) => s.mode)).toEqual([MODES[0]]);
+    expect(r.steps[1].error).toBe('channel changed');
   });
 
   test('a station that keys its first mode whatever is picked: no y, and the walk stops', async () => {

@@ -99,7 +99,6 @@ class Limits:
         self.tone_s = 5.0  # the bench step's tone, as the prepare must say
         self.arm_s = 0.6  # past the core's 0.5 s arming time
         self.read_at_s = (1.5, 3.5)  # the meter reads of a polled carrier, after the confirm
-        self.cap_s = 60.0  # one carrier's keyed phase
         self.abort_wait_s = 3.0  # after the unkey or the key's end: gale-key unkeyed within this
         self.status_timeout_s = 1.0
         self.hang_check_s = 10.0  # the read-only walk starts within this of the key's end
@@ -853,8 +852,8 @@ class Protocol:
                 self.rep("PASS", step, f"{name}: meters", d)
             rec["swr_max"] = max(r["swr"] for r in rec["reads"])
             rec["fwd_max"] = max(r["fwd_w"] for r in rec["reads"])
-        if not self.confirmer.done.wait(max(0.0, t0 + lim.cap_s - self.clock())):
-            return self._abort(name, f"the {lim.cap_s:g} s cap: the bench key has not ended"), self.clock()
+        if not self.confirmer.done.wait(max(0.0, t0 + lim.tone_s + lim.abort_wait_s - self.clock())):
+            return self._abort(name, "the bench key has not ended after the tone"), self.clock()
         key_end = self.clock()
         r = self.confirmer.reply
         rec["step"] = tw._step_reply(r)

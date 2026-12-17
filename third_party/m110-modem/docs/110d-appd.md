@@ -1,5 +1,81 @@
 # MIL-STD-188-110D Appendix D receiver (3 kHz)
 
+## Moving carrier, 2026-12-15 (#244)
+
+A single carrier estimate can be stale by the end of a long preamble.
+The receiver now estimates frequency separately on each nine-symbol
+fixed section. It uses local estimates for count and WID votes and as
+the final reference when at least two sections are strong (correlation
+≥ 0.94), at least 90% of present sections qualify and the span including
+the initial lock exceeds 1.1 Hz. Weak sections retain the initial lock.
+
+For waveforms with probes, the receiver unwraps phase steps over about
+two seconds and compares three whole-cycle alternatives by correlating
+within each probe. If every probe scores at least 0.90 and the steps
+span at least 0.85 Hz, the first resolved step seeds the frequency loop
+and the message uses gains 0.75 and 0.35. Otherwise the previous loop
+settings apply. These thresholds are receiver choices.
+
+At **3 kHz**, D.6.5 passed on WID 10 Long, K=7, 20 superframes, AWGN
+24 dB and a ±75 Hz triangle at 3.5 Hz/s. Six different one-hour starts
+gave zero errors in 207,360,000 bits, including both edges and a turn
+inside the preamble. Sixty random three-minute starts and three starts
+each at 1, 3, 5, 6, 7, 20 and 32 superframes also had zero errors.
+D.6.4 held sync and full length in four five-minute Poor runs at each
+of ±75 Hz, 30 dB. D.6.4 imposes no BER limit.
+
+In one-hour tests from zero at 24 dB, 10, 11, 12 and 14 Hz/s had no
+errors. BER was 6.77e-6 at 16 Hz/s and 5.53e-5 at 17 Hz/s. Acquisition
+failed at 18, 20 and 24 Hz/s. Each rate used one seed. These results
+do not establish a general tracking limit, performance at other
+bandwidths, or performance under simultaneous sweep and fading.
+
+With the same Long framing and no sweep, all 444 Table D-LXIV bursts
+matched the #243 receiver byte for byte. Each Poor cell covered five
+hours and each AWGN cell one hour. None ended early. The worst Poor
+BER was 4.72e-6 on WID 10. AWGN returned 238,770,000 correct bits.
+All 123 non-Long comparisons also matched, including 12 shared early
+endings. The receiver retained all 448 clean and 422 Poor traffic
+passes. Swept passes rose from 55 to 417 out of 449. No previously
+correct individual message was lost.
+
+At 24 dB, 6 dB below the WID 12 AWGN test point, swept stream seed
+15392 now recovers two headers but delivers corrupt data. One message
+retains EOM and the other returns a full 20,480-byte block. Header
+checks and EOM cannot verify payload integrity. D.5.4.3 allows omitted
+EOM, so the receiver still delivers completed blocks without it.
+
+See the [measurements and reproduction commands](../../../docs/analysis/110d-core-2026-12-14/fix-244/report.md).
+
+## Long interleaver performance, 2026-12-14 (#243)
+
+On Long, the receiver votes on the last preamble frame, uses the slower
+frequency loop (0.15 and 0.01), and tracks shifted probes on the D.5.2.2
+grid. It measures path support over at least one block when available.
+The residual check can still correct the probe variant.
+
+D.5.4.3 permits omission of EOM. At a complete Long block boundary the
+receiver tests the next two half-second windows together. If their mean
+fit falls below half the noise cutoff, reception ends at the final mini-probe
+(D.5.4.4). This rejects isolated noise peaks between messages. The consecutive
+loss check still allows a weak tail to complete a block. The windows and
+thresholds are receiver choices. The D.5.4.5 EOM scan is unchanged.
+
+With K=7 and 20 preamble superframes, all Table D-LXIV cells passed.
+Each Poor cell used 30 ten-minute bursts and each AWGN cell used six.
+All returned full payloads and EOM. The worst Poor BER was 3.8484e-6
+on WID 10. All 238,770,000 AWGN bits were correct. Three additional
+one-hour Poor bursts per WID on 3, 7 and 10 met the BER target without
+early endings. WID 10 held sync for four five-minute Poor bursts at
+each D.6.4 offset (±75 Hz, 30 dB). Before #244, D.6.5 failed at 24 dB with
+BER 0.59273 and one missed acquisition in six bursts. See the retest above.
+
+All 123 non-Long comparisons matched. The receiver passed 866 of 928
+short-message and stream cases, including all 805 baseline passes and
+all 32 additional WID 2 Poor pairs. Seed 6140 with a 0.2 s gap produced
+two correct padded 384-byte records. The 62 shared failures limit claims
+of reliable short-message delivery. See the [measurements and commands](../../../docs/analysis/110d-core-2026-12-14/fix-243/round3/report.md).
+
 ## Handoff
 
 This section describes the receiver as imported into greybeard-ale (`third_party/m110-modem`,

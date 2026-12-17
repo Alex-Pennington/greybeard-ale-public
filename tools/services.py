@@ -44,6 +44,50 @@ AQC_ALE_WAVEFORM = "aqc-ale"
 AUTOMATIC_MODES = ("routing", "machine", "auto_qsl", "ale", ALE_FOLLOW_ON_MODE)
 TRIMS = ("auto_only",)
 
+
+def ale_slot_fits(answer, now, seconds):
+    """Check ale-link's decoded TIS and selected response slot at both keying paths.
+    Appendix A A.5.5.4.3.4 and .5, matching slot_edges in ale_link.h.
+    """
+    if set(answer) != {"to", "peer", "call", "slot", "addresses", "end", "lqa"}:
+        return False
+    own, peer, slot = answer["to"], answer["peer"], answer["slot"]
+    end, lqa, addresses = answer["end"], answer["lqa"], answer["addresses"]
+    if (type(slot) is not int or type(lqa) is not bool or type(end) not in (int, float)
+            or not 0 < end <= now or seconds is None or seconds <= 0
+            or not isinstance(addresses, str) or not 1 <= len(addresses) <= 47
+            or own == peer or not all(isinstance(a, str) and re.fullmatch("[A-Z0-9]{1,15}", a)
+                                      for a in (own, peer))):
+        return False
+    members = addresses.split(",")
+    def words(a):
+        return (len(a) + 2) // 3
+    if sum(map(words, members)) > 12 or len({a[:3] for a in members}) > 5:
+        return False
+    if answer["call"] == "group":
+        # Late acquisition can leave only the suffix. Last occurrence wins.
+        reverse = members[::-1]
+        if (not all(re.fullmatch("[A-Z0-9]{1,15}", a) for a in members)
+                or own not in reverse or slot != reverse.index(own) + 1):
+            return False
+        base = 5 + 6 * words(peer) + 3 * lqa
+        start = slot * base + 3 * (words(peer) + sum(map(words, reverse[:slot-1])))
+        stop = start + base + 3 * words(own)
+    elif answer["call"] == "anycall":
+        if not 1 <= slot <= 16 or 2 * words(peer) + words(own) > 5:
+            return False
+        if addresses != "@@?" and not (
+                all(re.fullmatch("@[@A-Z0-9][A-Z0-9]", a) for a in members)
+                and any(own.endswith(a.lstrip("@")) for a in members)):
+            return False
+        width = 23 if lqa else 20
+        start, stop = slot * width, (slot + 1) * width
+    else:
+        return False
+    tw = 0.392 / 3
+    return end + start * tw <= now and now + seconds <= end + stop * tw
+
+
 log = logging.getLogger("greybeard.services")
 
 # Column -> kind. A trailing "?" allows null. A dict is a group whose keys are all required and
@@ -62,7 +106,7 @@ SCHEMA = {
     },
     "keying": {
         "step0_bench": "bool", "station_id": "station_id?", "identity_file": "text?", "call_pattern": "regex",
-        "listen_only_without_call": "bool", "max_key_s": "posnum", "keys_per_hour": "posint",
+        "listen_only_without_call": "bool",
     },
     "priority": {"radio": "int", "operator": "int", "automatic": "int"},
     "messages": {
@@ -225,6 +269,10 @@ def _parse(data, stem, caller):
             raise Refused("carries `service` and `world` with different values")
         obj.setdefault("service", world)
         _note_alias(caller)
+    # Older installed tables still carry the caps retired by #254.
+    if isinstance(obj.get("keying"), dict):
+        obj["keying"].pop("max_key_s", None)
+        obj["keying"].pop("keys_per_hour", None)
     _check(obj, SCHEMA, "")
     if obj["service"] != stem:
         raise Refused("`service` does not equal the file name")

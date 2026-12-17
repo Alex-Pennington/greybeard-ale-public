@@ -83,10 +83,10 @@ class TestServices(unittest.TestCase):
 
     def test_the_template_refuses_a_missing_or_an_unknown_value(self):
         good = mts.VALUES[rt_stand.SERVICE]["table"]
-        with self.assertRaisesRegex(mts.TemplateError, "no value for column keying.max_key_s"):
-            mts.fill(services.SCHEMA["keying"], {k: v for k, v in good["keying"].items() if k != "max_key_s"}, "keying.")
-        with self.assertRaisesRegex(mts.TemplateError, "a value for no column: keying.max_keys"):
-            mts.fill(services.SCHEMA["keying"], dict(good["keying"], max_keys=1), "keying.")
+        with self.assertRaisesRegex(mts.TemplateError, "no value for column keying.identity_file"):
+            mts.fill(services.SCHEMA["keying"], {k: v for k, v in good["keying"].items() if k != "identity_file"}, "keying.")
+        with self.assertRaisesRegex(mts.TemplateError, "a value for no column: keying.extra"):
+            mts.fill(services.SCHEMA["keying"], dict(good["keying"], extra=1), "keying.")
 
     def test_the_values_differ_between_services(self):
         """Its own address rule, channels, calling channel and keys, in each."""
@@ -94,8 +94,6 @@ class TestServices(unittest.TestCase):
         for what, get in (("address rule", lambda t: t["keying"]["call_pattern"]),
                           ("identity file", lambda t: t["keying"]["identity_file"]),
                           ("calling channel", lambda t: t["receive"]["park_channel"]),
-                          ("key time", lambda t: t["keying"]["max_key_s"]),
-                          ("key cap", lambda t: t["keying"]["keys_per_hour"]),
                           ("priority", lambda t: json.dumps(t["priority"]))):
             got = [get(t) for t in rows.values()]
             self.assertEqual(len(set(got)), len(got), f"{what}: {got}")
@@ -142,16 +140,7 @@ class TestServices(unittest.TestCase):
         self.assertEqual(len(seen), 2 * len(rt_stand.SERVICES))
 
 
-class StandKeyCap(unittest.TestCase):
-    """The stand keys into no transmitter, so no hourly key cap holds there (Alex, 2026-12-07: "during dev there is
-    no key limit on dummy loads"): both stations' gale-key host file and gale-rx.conf say key-per-hour = off. Without
-    it the radio head counts the earlier phases' keys against the second service's keys_per_hour, and the case's
-    receipt is refused."""
-
-    @staticmethod
-    def conf(path):
-        with open(path, encoding="utf-8") as f:
-            return dict(ln.split(" = ", 1) for ln in f.read().splitlines() if " = " in ln)
+class StandPaths(unittest.TestCase):
 
     def test_deep_stand_keeps_only_sockets_in_runtime_directory(self):
         with tempfile.TemporaryDirectory(prefix="d" * 70) as root:
@@ -167,18 +156,18 @@ class StandKeyCap(unittest.TestCase):
                 st.close()
             self.assertFalse(os.path.exists(st.run_dir))
 
-    def test_both_stations_write_key_per_hour_off(self):
+    def test_both_stations_build_without_key_limits(self):
         units = rt_stand.Units("captest", {}, os.environ.get("TMPDIR") or ".")
         with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as d:
             st = [rt_stand.Station(s, d, rt_stand.STATIONS[1 - i], "core", d, d, units) for i, s in enumerate(rt_stand.STATIONS)]
             try:
                 for x in st:
                     x.build()
-                    self.assertEqual(self.conf(x.p("gk/gale-key.conf"))["key-per-hour"], "off", x.k)
-                    self.assertEqual(self.conf(x.p("priv/gale-rx.conf"))["key-per-hour"], "off", x.k)
-                    # every other gate stays: the key-time cap is still set
-                    self.assertEqual(self.conf(x.p("gk/gale-key.conf"))["max-key-s"], "30", x.k)
-                self.assertTrue(any(x.head for x in st), "the stand has a radio head, whose count this turns off")
+                    for rel in ("gk/gale-key.conf", "priv/gale-rx.conf"):
+                        with open(x.p(rel), encoding="utf-8") as f:
+                            settings = {line.partition("=")[0].strip() for line in f}
+                        self.assertTrue(settings.isdisjoint({"max-key-s", "key-per-hour"}))
+                self.assertTrue(any(x.head for x in st), "the stand has a radio head")
             finally:
                 for x in st:
                     x.close()

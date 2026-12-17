@@ -1,5 +1,6 @@
 /**
  * \file Modem/ale2g_modem.h
+ * greybeard-ale: 64-bit sample positions and shared stage-1 arming from upstream 45a5c61 (#251).
  * \brief ALE 2G Modem — Modulator and Demodulator.
  *
  * namespace ale::ALE2GModem contains:
@@ -139,7 +140,11 @@ private:
 
 // ── Demodulator ───────────────────────────────────────────────────────────────
 
+struct DemodulatorTestAccess;
+
 class Demodulator {
+    friend struct DemodulatorTestAccess;  // Set absolute positions in tests only.
+
 public:
     using WordCallback = std::function<void(const ALEWord&)>;
 
@@ -303,7 +308,7 @@ private:
     static constexpr uint32_t HOP_GUARD_SAMPLES  = SAMPLES_PER_SYMBOL;      // 64 = 8ms ring-refill guard
     std::function<void()>     ale_energy_cb_;
     std::atomic<bool>         hop_pending_ {false};  // controller signals hop; audio thread applies it
-    uint32_t                  hop_offset_    = 0;
+    uint64_t                  hop_offset_    = 0;
     bool                      energy_fired_  = false;
     uint32_t                  subblk_accum_  = 0;
     uint8_t                   subblk_tone_[TRIPLE_LEN] = {0xFF, 0xFF, 0xFF};   // last TRIPLE_LEN sub-block winners
@@ -325,7 +330,8 @@ private:
     // ── Signal-extraction working set ──────────────────────────────────────
     bool                 enabled_       = true;
     std::vector<int16_t> ring_;
-    uint32_t             write_pos_     = 0;
+    // A 32-bit wrap would alias ring slots and make stale tones look recent.
+    uint64_t             write_pos_     = 0;
     uint32_t             step_accum_    = 0;
     uint32_t             silence_count_ = 0;
 
@@ -345,7 +351,7 @@ private:
     static uint8_t symbol_from_block(const int16_t* block, float& sinad_db_out,
                                      float& win_power_out, double& total_energy,
                                      double& residual_energy, float* tone_powers_out = nullptr);
-    int16_t        ring_at(uint32_t abs_pos) const { return ring_[abs_pos % BUF_CAP]; }
+    int16_t        ring_at(uint64_t abs_pos) const { return ring_[abs_pos % BUF_CAP]; }
 
     // Produce a DecodedCandidate from the current ring buffer position.
     // Uses tracker_.golay_mode() for the FEC operating point.
@@ -358,6 +364,8 @@ private:
     // floor, whether or not the block is tonal).
     bool subblock_tonal_(uint8_t& winner, float& tonal_pow) const;
 
+    // Start the hop guard and clear the latch, sub-block history and recent tones.
+    void arm_stage1_(uint64_t now);
     void check_silence_reset_(int16_t s);
 };
 

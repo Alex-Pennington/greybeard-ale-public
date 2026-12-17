@@ -147,7 +147,7 @@ export function settingOf(x: unknown): Setting | null {
 
 /** settings_list's `settings` as rows (the core's docs/api.md, 6397d05). */
 /** Rows the core has retired: never drawn, whatever the core sends (the core's docs/api.md, "settings_list"). */
-export const RETIRED = new Set(['world', 'tx-world']);
+export const RETIRED = new Set(['world', 'tx-world', 'parts-resend-per-hour']);
 
 export function settingsOf(r: CoreReply | null): Setting[] {
   if (!r?.ok || !Array.isArray(r.settings)) return [];

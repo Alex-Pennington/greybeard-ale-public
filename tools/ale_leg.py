@@ -44,7 +44,7 @@ and always clears it (arq_test_drop; Alex, 2026-12-01: only choice 6 sets it). N
      called station from MSG-COMPOSE, and the called station's kiosk shows it in MSG-INBOX, opens it and sends its
      receipt, which the caller's MSG-OUTBOX shows: the round trip T1 and T3 walk (e2e-roundtrip/roundtrip.ts), one
      way, both kiosks through their relays, env as t3_env builds it (roundtrip.spec.ts, "ALE leg: ..."). Its runner
-     starts before the call and touches no relay until the leg writes its go, after step 4 confirms the live link; the
+     starts before the call and touches no relay until the leg writes its go, after the time-limited step 4 checks; the
      leg touches no kiosk until it ends. Each of its steps is a PASS or FAIL line.
   4. MAIN on both kiosks, read only, shows the link up (docs/ale-link.md, "MAIN's link line"; MIL-STD-188-141B
      A.5.5.3.4, the operator alerted on the link at both ends): the caller's "ALE link up: <called> (this station
@@ -120,6 +120,7 @@ Exit 0 pass, 1 fail (any check), 2 refused before anything was asked of a statio
 import argparse
 import datetime
 import json
+import math
 import os
 import signal
 import subprocess
@@ -130,6 +131,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+from test_service import LEG_SCAN_PY  # noqa: E402
 import mode_table  # noqa: E402
 
 import agent_walk as aw  # noqa: E402
@@ -205,10 +207,14 @@ RX_GAP_MS = 500
 CAS_SETUP = (('caller', 'PHYSICAL LINK REQUEST', 'PLR'), ('called', 'PHYSICAL LINK ACCEPTED', 'PLA'),
              ('caller', 'FULL RESET CMD', 'FRC'), ('called', 'FULL RESET ACK', 'FRA'))
 TWA_S = 30  # ale-link's Twa (Table A-XV): the longest gap between frames the link survives
+# Reserve half of Twa for relay handoff, compose and the first transmission.
+LINK_READ_S = TWA_S / 2
 now = time.time  # 6b's clock: how long the link has been up (the tests give their own)
 LEG_GO_MS = 60 * 1000          # the test's wait for the leg's go: the call is placed and links inside it
 LEG_SEND_TIMEOUT_MS = 30 * 60 * 1000  # the test's cap: the go and the round trip
 LEG_SEND_CAP_S = 20 * 60            # the leg's wait for the test once it wrote its go
+COLLECTIVE_CALL_S = 180            # a collective call's walk, placed to linked or failed: the slotted
+                                   # responses of every member follow the call (141B App. A)
 NPM_CI_S = 15 * 60
 
 
@@ -240,6 +246,8 @@ def main_reads(caller, called, ios, addrs, state, on_kiosk, out):
     rc = 0
     for st, peer, role in ((caller, addrs[called], 'this station called'), (called, addrs[caller], 'it called this station')):
         cap = aw.MAIN_END_S if state != 'up' and st == called else aw.MAIN_LINK_S
+        if state == 'up':
+            cap = min(cap, 3)  # MAIN polls every 2 s. Leave time for the other kiosk and BOOK.
         try:
             ok, said = on_kiosk(ios[st], lambda d, st=st, peer=peer, role=role, cap=cap: aw.main_link_check(ios[st], d, state, peer, role, cap))
         except FAILURES as e:
@@ -270,10 +278,8 @@ def utc_s(text):
         return None
 
 
-def scan_pick(io):
-    """The channel the caller calls the scanning station on (Alex, 2026-12-01: "BOOK picks the channel"): one of
-    its scan plan's automatic-control channels that is not the channel its transceiver is parked on, read from its
-    station controller (status and scan_status, read only). (channel, park, service, why): channel None with why."""
+def scan_plan(io):
+    """Automatic-control channels across all windows in plan order, park, service and refusal reason."""
     st = io.ctl_status()
     ss = aw.line_call(io.ctl, {"cmd": "scan_status"})
     rx = ((ss or {}).get("receivers") or [{}])[0]
@@ -292,6 +298,16 @@ def scan_pick(io):
     # the labels of the plan's automatic-control channels across every window; channel_labels holds only the window
     # it is on now; service_channels and service_auto_channels are counts, not labels.
     auto = [c for c in sc.get("trim_channels") or [] if isinstance(c, str) and c]
+    return auto, park, svc, "" if auto else f"its scanner names no automatic-control {svc} channel"
+
+
+def scan_pick(io):
+    """The channel the caller calls the scanning station on (Alex, 2026-12-01: "BOOK picks the channel"): one of
+    its scan plan's automatic-control channels that is not the channel its transceiver is parked on, read from its
+    station controller (status and scan_status, read only). (channel, park, service, why): channel None with why."""
+    auto, park, svc, refusal = scan_plan(io)
+    if auto is None:
+        return None, park, svc, refusal
     # The next automatic-control channel after the park, in the plan's order (wrapping), so a park on a higher band
     # puts the call on the next band up (Alex, 2026-12-11: "lets setup on some higher frews and see if that helps")
     at = auto.index(park) if park in auto else -1
@@ -303,12 +319,12 @@ def scan_pick(io):
 SCAN_WAIT_S = 60   # ROADMAP 4.1 rule 5; the restart that leads here skips the opening WWV block (lqa_conf_script)
 
 
-def scan_pick_wait(io, wait_s=SCAN_WAIT_S, sleep=time.sleep, clock=time.time):
-    """scan_pick, read again while the scanner is not yet scanning: the LQA step restarts gale-rx itself, past the
-    scanner's opening WWV block (the one-shot skip), and the controller takes a moment to read it scanning. Any other refusal comes back at once. The same tuple as scan_pick."""
+def scan_pick_wait(io, wait_s=SCAN_WAIT_S, sleep=time.sleep, clock=time.time, *, full_plan=False):
+    """Wait for scanning after the LQA restart. Return the entire plan for the sweep or one payload probe.
+    Any refusal other than the scanner not yet scanning comes back at once."""
     t0 = clock()
     while True:
-        got = scan_pick(io)
+        got = scan_plan(io) if full_plan else scan_pick(io)
         if got[0] or "not scan," not in got[3] or clock() - t0 >= wait_s:
             return got
         sleep(5)
@@ -387,6 +403,8 @@ def leg(caller, called, ios, addrs, on_kiosk=aw.on_kiosk, out=print, scanning=Fa
         arq_mode=None, arq_only=False):
     """The walk; its exit code. ios: {station: StationIO}; addrs: {station: its address in the run's service};
     on_kiosk(io, fn) runs fn(driver) on that station's kiosk. traffic, keep and arq: the runners of 3t, 6b and 6c."""
+    if not arq_only and not mode_table.selected("ale", caller):
+        caller, called = called, caller
     # 1. each kiosk's ALE answers line, read from SETTINGS
     seen, na = {}, []
     for st in (caller, called):
@@ -438,7 +456,7 @@ def leg(caller, called, ios, addrs, on_kiosk=aw.on_kiosk, out=print, scanning=Fa
     try:
         rc = after_grant(caller, called, ios, addrs, on_kiosk, out, scanning, pick, traffic, keep, arq,
                          reply_windows=reply_windows, **mode_arg)
-        if rc or not reply_windows:
+        if rc or not reply_windows or not mode_table.selected("ale", called):
             return rc
         # The configured scanning leg already exercised one direction. Key the
         # reverse call on the partner's park, with the same gate: the message by
@@ -482,6 +500,8 @@ def arq_matrix_case(caller, called, ios, addrs, on_kiosk, out, seen, pick, mode,
     """Run just 6c in both call directions, with the same SIS checks as choice 6."""
     rc = 0
     for src, dst, channel in ((caller, called, pick), (called, caller, None)):
+        if not mode_table.selected("ARQ " + mode, src):
+            continue
         if dst == caller:
             grant = grant_answer(dst, ios, on_kiosk, out, seen[dst])
             if grant:
@@ -600,6 +620,14 @@ def lead_checks(ios, since, out):
     return rc
 
 
+class LiveReadTimeout(Exception):
+    """Escape all per-screen retries while still unwinding the relay owners."""
+
+
+def live_read_timeout(signum, frame):
+    raise LiveReadTimeout()
+
+
 def after_grant(caller, called, ios, addrs, on_kiosk, out, scanning, pick, traffic, keep, arq, reply_windows=False,
                 arq_mode=None):
     """Steps 3 to 8 (the module's docstring): every check runs and prints its line; the exit code."""
@@ -635,15 +663,25 @@ def after_grant(caller, called, ios, addrs, on_kiosk, out, scanning, pick, traff
         rc = 1
     else:
         out(f"PASS {caller}: BOOK: {aw.mask(line)} (pressed {' '.join(keys)})")
-        if reply_windows:
-            rc = read_ale_reply_window(caller, called, ios, addrs, t_leg, out) or rc
-        else:
-            rc = reply_checks(caller, called, ios, addrs, line, out) or rc
-    if linked:
-        # 4. the link up on MAIN at both ends, and the called station's BOOK
+        # The CLI owns the real-time timer. A stalled relay must fail the
+        # proof without spending the whole idle interval before the first send.
+        previous = signal.signal(signal.SIGALRM, live_read_timeout)
         t_reads = now()
-        rc = main_reads(caller, called, ios, addrs, 'up', on_kiosk, out) or rc
-        rc = called_book_read(caller, called, ios, addrs, on_kiosk, out) or rc
+        try:
+            signal.setitimer(signal.ITIMER_REAL, max(0.001, LINK_READ_S - (t_reads - t_up)))
+            if reply_windows:
+                rc = read_ale_reply_window(caller, called, ios, addrs, t_leg, out) or rc
+            else:
+                rc = reply_checks(caller, called, ios, addrs, line, out) or rc
+            # 4. the link up on MAIN at both ends, and the called station's BOOK
+            rc = main_reads(caller, called, ios, addrs, 'up', on_kiosk, out) or rc
+            rc = called_book_read(caller, called, ios, addrs, on_kiosk, out) or rc
+        except LiveReadTimeout:
+            out(f"FAIL {caller}: live link checks timed out before traffic ({LINK_READ_S:g} s budget)")
+            rc = 1
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
         out(f"MEASURED {caller}: the link-up reads took {now() - t_reads:.0f} s, ending "
             f"{now() - t_up:.0f} s after BOOK showed the link")
         # The runner owns both kiosks until it returns. Its receipt wait can outlast Twa.
@@ -705,12 +743,12 @@ def reply_checks(caller, called, ios, addrs, line, out):
 def called_book_read(caller, called, ios, addrs, on_kiosk, out):
     """4. The called station's BOOK, read only: the link to the caller, and its answer phase by phase (MEASURED)."""
     try:
-        lines, _ = on_kiosk(ios[called], lambda d: aw.ale_book_read(ios[called], d))
+        lines, _ = on_kiosk(ios[called], lambda d: aw.ale_book_read(ios[called], d, caller=addrs[caller]))
     except FAILURES as e:
         out(f"FAIL {called}: BOOK: {why(e)}{screen_note(ios[called], 'book read', e)}")
         return 1
     rc = 0
-    link = aw.book_links(lines, to=addrs[caller], role="called")   # book-ale-link: the caller called this station
+    link = aw.book_links(lines, to=addrs[caller], role="called", io=ios[called])   # book-ale-link: the caller called this station
     if link:
         out(f"PASS {called}: BOOK: {aw.mask(link[0])}")
     else:
@@ -2071,9 +2109,8 @@ def lqa_conf_script(on):
             lines.append(f'echo "{key} = {val}" >> "$f"')
     if not on:
         lines.append('cat "$s" >> "$f" || exit 6; rm -f "$s"')
-    # The scanner restarts with gale-rx and opens with a WWV block, in which it hears no call. --fresh skips that block the
-    # same way (fresh_station.WWV_DEFER_ONCE: the launcher takes this one-shot file at the start and removes it).
-    lines.append('d="$HOME/greybeard-ale/local/scan"; test -d "$d" && echo 30 > "$d/wwv-defer-once"')
+    lines.extend(["python3 -I - <<'PYSCAN' || exit 7", LEG_SCAN_PY,
+                  'raise SystemExit(leg_scan(os.path.expanduser("~/greybeard-ale/local/scan")) or 0)', "PYSCAN"])
     # reset-failed first: the run's earlier restarts of gale-rx must not trip its start limit (#202); the unit's limits stay
     lines.append("sudo -n systemctl reset-failed gale-rx.service")
     lines.append("sudo -n systemctl restart gale-rx.service")
@@ -2113,6 +2150,43 @@ def lqa_store(io, svc, to, channel):
     return None
 
 
+class LqaReuseRefused(ValueError):
+    """The requested reuse interval exceeds the verified station limit."""
+
+
+def lqa_reusable(caller, called, ios, addrs, svc, channels, limit, out):
+    """Check both controllers' current LQA memory. Validate both limits even on a cache miss."""
+    snapshots = []
+    for station, peer in ((caller, called), (called, caller)):
+        started = time.monotonic()
+        status = ctl(ios[station], {"cmd": "status"}).get("ale") or {}
+        maximum = status.get("lqa_max_age_s")
+        if not isinstance(maximum, (float, int)) or not math.isfinite(maximum) or limit > maximum:
+            raise LqaReuseRefused("GALE_LQA_REUSE_S requires ale-lqa-max-age-s at least as large on both stations")
+        entries = {e.get("channel"): e for e in status.get("lqa") or []
+                   if e.get("service") == svc and e.get("to") == addrs[peer]}
+        snapshots.append((started, entries))
+
+    # Include time spent reading both stations. The store reports ages, not wall-clock timestamps.
+    now = time.monotonic()
+    oldest = -1
+    for ordinal, channel in enumerate(channels, 1):
+        for started, entries in snapshots:
+            entry = entries.get(channel)
+            age = (entry or {}).get("age_s")
+            if not isinstance(age, (int, float)) or not 0 <= age < limit or not aw.lqa_measured(entry):
+                return False
+            age += now - started
+            # lqa_view rounds to tenths. Poll if the actual age could reach the limit.
+            if age + 0.05 >= limit:
+                return False
+            if age > oldest:
+                oldest, oldest_channel = age, ordinal
+    stamp = datetime.datetime.fromtimestamp(time.time() - oldest, datetime.timezone.utc)
+    out(f"REUSE LQA poll {stamp:%Y-%m-%dT%H:%M:%SZ} (oldest channel {oldest_channel}, age {oldest:.1f} s)")
+    return True
+
+
 def lqa_undo(io, out, was):
     """Put the station's gale-rx.conf back (lqa_conf_script(False)) and read its core again. True only when the undo ran
     and the core advertises LQA polling and choice by LQA as it did before the step (`was`, a (poll, select) pair)."""
@@ -2131,24 +2205,25 @@ def lqa_undo(io, out, was):
     return True
 
 
-def lqa_leg(caller, called, ios, addrs, on_kiosk=aw.on_kiosk, out=print):
-    """The LQA step's result: _lqa_walk's, or 1 when a station's gale-rx.conf was not put back as it was."""
+def lqa_leg(caller, called, ios, addrs, on_kiosk=None, out=print, *, selection=None):
+    """With a selection dict, return the ranked label by service for a plain
+    payload walk. The standalone step also tests linking on the ranked channel."""
     undo_failed = []
-    rc = _lqa_walk(caller, called, ios, addrs, on_kiosk, out, undo_failed)
+    rc = _lqa_walk(caller, called, ios, addrs, on_kiosk or aw.on_kiosk, out, undo_failed, selection=selection)
     if undo_failed:
         out(f"HARNESS FAULT {', '.join(undo_failed)}: gale-rx.conf's LQA lines were not put back as they were "
             f"(the step's fixture, not what it tests)")
-        return EXIT_HARNESS if rc in (0, EXIT_NOT_RUN, EXIT_HARNESS) else rc
+        return EXIT_HARNESS if selection is not None or rc in (0, EXIT_NOT_RUN, EXIT_HARNESS) else rc
     return rc
 
 
-def _lqa_walk(caller, called, ios, addrs, on_kiosk, out, undo_failed):
+def _lqa_walk(caller, called, ios, addrs, on_kiosk, out, undo_failed, *, selection=None):
     """The LQA step (docs/test-procedure.md, "Choice 6: LQA polling"; 0, 1, or EXIT_NOT_RUN). The called station scans;
-    the caller calls on a channel of its scan plan that is not its park (the ALE leg's scan_pick). In order:
+    the caller polls every automatic-control channel in plan order. Payload selection retains its single probe.
       1. Both stations opt in to LQA polling and keeping measurements (gale-rx.conf, a step the leg walks: the lines
          put there when the core does not advertise them, gale-rx restarted, and taken out again at the end).
       2. ALE ANSWER on the called station, from its kiosk (as the ALE leg grants it).
-      3. The caller's BOOK, l, the pick's poll on the channel, y: the question says it measures and ends, BOOK's line
+      3. The caller's BOOK, l, each channel's poll, y: the question says it measures and ends, BOOK's line
          is the poll's with the measurement both ways (rx BER and SINAD heard here, tx BER and SINAD heard there), and
          it equals the caller's controller's stored LQA for the called station on that channel, ale_calls reads it
          polled there, and the called station's store holds the caller there, measured both ways.
@@ -2162,6 +2237,16 @@ def _lqa_walk(caller, called, ios, addrs, on_kiosk, out, undo_failed):
         if not ok:
             bad[0] = True
         return ok
+
+    reuse = os.getenv("GALE_LQA_REUSE_S")
+    if reuse is not None:
+        try:
+            reuse = float(reuse)
+            if not math.isfinite(reuse) or reuse <= 0:
+                raise ValueError
+        except ValueError:
+            out("refused: GALE_LQA_REUSE_S must be a positive number of seconds")
+            return 2
 
     changed = []
     was = {}
@@ -2205,70 +2290,114 @@ def _lqa_walk(caller, called, ios, addrs, on_kiosk, out, undo_failed):
         if rc:
             return rc
         try:
-            pick, park, svc, nowhy = scan_pick_wait(ios[called])
+            if selection is None or reuse is not None:
+                channels, _, svc, nowhy = scan_pick_wait(ios[called], full_plan=True)
+            else:
+                probe, _, svc, nowhy = scan_pick_wait(ios[called])
+                channels = [probe] if probe else []
         except FAILURES as e:
-            out(f"FAIL {called}: its station controller's scan plan and park could not be read: {why(e)}")
+            out(f"FAIL {called}: cannot read the scan plan ({type(e).__name__})")
             return 1
-        if not pick:
+        if not channels:
             out(f"FAIL {called}: no channel to poll it on: {nowhy}")
             return 1
-        out(f"PASS {called}: scans {svc}; parked on {park}; {caller} polls it on {pick}, in its scan plan and not its park")
-        # 3. the poll
-        asked = []
-        w = watch_call(caller, called)
-        try:
-            ((state, line), keys) = on_kiosk(ios[caller], lambda d: aw.ale_call_walk(
-                ios[caller], d, addrs[called], channel="poll:" + pick, asked=asked, polled=True))
-        except aw.NotApplicable as e:
-            out(f"not run: {caller}: {e}")
-            return EXIT_NOT_RUN
-        except FAILURES as e:
-            out(f"FAIL {caller}: the poll: {why(e)}{screen_note(ios[caller], 'book poll', e)}")
+
+        # 3. BOOK performs the complete individual exchange, including its retries, for each channel.
+        answered = {}
+        if reuse is not None:
+            try:
+                if lqa_reusable(caller, called, ios, addrs, svc, channels, reuse, out):
+                    answered = {channel: i for i, channel in enumerate(channels, 1)}
+            except LqaReuseRefused as exc:
+                out(f"refused: {exc}")
+                return 2
+            except FAILURES as exc:
+                out(f"FAIL GALE_LQA_REUSE_S cannot verify controller status ({type(exc).__name__})")
+                return 1
+        to_poll = [] if answered else channels
+        for ordinal, pick in enumerate(to_poll, 1):
+            label = f"LQA channel {ordinal}"
+            asked = []
+            w = watch_call(caller, called)
+            try:
+                ((state, line), _) = on_kiosk(ios[caller], lambda d: aw.ale_call_walk(
+                    ios[caller], d, addrs[called], channel="poll:" + pick, asked=asked, polled=True))
+            except aw.NotApplicable:
+                out(f"not run: {caller}: {label} poll unavailable")
+                return EXIT_NOT_RUN
+            except FAILURES as e:
+                out(f"FAIL {caller}: {label} poll ({type(e).__name__})")
+                return 1
+            call = next((c for c in aw.ale_calls_read(ios[caller]).get("calls") or []
+                         if c.get("to") == addrs[called]), {})
+            if state != "polled":
+                miss = call_miss(w, caller, called, f"{label}: no answer")
+                if miss or (state == "failed" and call.get("channel") == pick
+                            and (call.get("why") or "").startswith("no response")):
+                    out(f"{label}: no answer")
+                    continue
+                if selection is None:
+                    mode_table.record("ale", caller, False, f"{label}: poll failed")
+                out(f"FAIL {label}: poll failed")
+                return 1
+
+            shown = aw.book_lqa(line.slots.get("lqa"))
+            kept = lqa_store(ios[caller], svc, addrs[called], pick)
+            theirs = lqa_store(ios[called], svc, addrs[caller], pick)
+            if not (aw.lines_show(asked, "ale.confirm-poll") is not None
+                    and line.slots.get("_id") == "ale.call-polled"
+                    and call.get("state") == "polled" and call.get("channel") == pick
+                    and shown and aw.lqa_measured(kept) and aw.lqa_measured(theirs)
+                    and shown["rx"] == kept["rx"] and shown["tx"] == kept["tx"]):
+                chk(False, f"{label}: BOOK, ale_calls and both LQA stores did not confirm the poll")
+                continue
+            answered[pick] = ordinal
+            out(f"PASS {label}: {aw.lqa_text(kept)}")
+        if bad[0]:
+            if selection is None:
+                mode_table.record("ale", caller, False, "LQA poll verification failed")
             return 1
-        miss = call_miss(w, caller, called, "the LQA poll was not answered and the called station logged no call") \
-            if state != "polled" else None
-        mode_table.record("ale", caller, state == "polled", line, miss)
-        if miss:   # the measurement reads below depend on the poll's answer
+        if not answered:
+            miss = lq.line(f"{caller} to {called}", "no answer to any LQA poll",
+                           f"{len(channels)} channels polled")
+            if selection is None:
+                mode_table.record("ale", caller, False, miss=miss)
             out(miss)
             return 0
-        shown = aw.book_lqa(line.slots.get("lqa"))
-        kept = lqa_store(ios[caller], svc, addrs[called], pick)
-        theirs = lqa_store(ios[called], svc, addrs[caller], pick)
-        chk(aw.lines_show(asked, "ale.confirm-poll") is not None,
-            f"{caller}: the question says the call measures link quality and ends")
-        chk(state == "polled" and line.slots.get("_id") == "ale.call-polled",
-            f"{caller}: BOOK: {aw.mask(str(line))} (pressed {' '.join(keys)}): the poll's line")
-        same = (shown is not None and aw.lqa_measured(kept) and shown["rx"] == kept["rx"] and shown["tx"] == kept["tx"])
-        chk(same, f"{caller}: BOOK's measurement is its controller's stored LQA for {called} on {pick}: "
-                  f"rx={shown['rx'] if shown else None} tx={shown['tx'] if shown else None}; {aw.lqa_text(kept)}")
-        chk(aw.lqa_measured(theirs), f"{called}: its controller stores {caller} on {pick}, measured both ways: "
-                                      f"{aw.lqa_text(theirs)}")
-        call = next((c for c in aw.ale_calls_read(ios[caller]).get("calls") or [] if c.get("to") == addrs[called]), {})
-        chk(call.get("state") == "polled" and call.get("channel") == pick,
-            f"{caller}: ale_calls reads the call polled on {pick} (state {call.get('state')}, channel {call.get('channel')})")
-        if bad[0]:
+
+        # Resolve the controller's ranking before undo can restart it. Never accept the park fallback.
+        ranked = ctl(ios[caller], {"cmd": "ale_lqa_channel", "service": svc, "to": addrs[called]})
+        pick = ranked.get("channel")
+        if ranked.get("ok") is not True or ranked.get("ranked") is not True or not pick:
+            out(f"FAIL {caller}: no stored LQA ranking")
             return 1
+        if selection is not None:
+            selection[svc] = pick
+            return 0
+        if pick not in answered:
+            out(f"FAIL {caller}: the stored best did not answer this sweep")
+            return 1
+        label = f"LQA channel {answered[pick]}"
         # 4. the call on the channel its stored LQA ranks best
         asked = []
         t_call = time.time()
         w = watch_call(caller, called)
         try:
-            ((state, line), keys) = on_kiosk(ios[caller], lambda d: aw.ale_call_walk(
+            ((state, _), _) = on_kiosk(ios[caller], lambda d: aw.ale_call_walk(
                 ios[caller], d, addrs[called], channel="lqa-ranked", asked=asked))
         except FAILURES as e:
-            out(f"FAIL {caller}: the call by LQA: {why(e)}{screen_note(ios[caller], 'book ranked call', e)}")
+            out(f"FAIL {caller}: the call by LQA ({type(e).__name__})")
             return 1
         miss = call_miss(w, caller, called, "the call on the LQA-ranked channel did not link and the called station "
                                             "logged no call") if state != "linked" else None
-        mode_table.record("ale", caller, state == "linked", line, miss)
         if miss:   # the stored measurement of a call that never linked is not read
+            mode_table.record("ale", caller, False, miss=miss)
             out(miss)
             return 0
         picked = (aw.lines_show(asked, "ale.confirm-line") or {}).get("channel")
         chk(aw.lines_show(asked, "ale.confirm-ranked") is not None and picked == pick,
-            f"{caller}: the question says the channel was selected from link quality measurements, and names {picked}"
-            f" (the stored best: {pick})")
-        chk(state == "linked", f"{caller}: BOOK: {aw.mask(str(line))} (pressed {' '.join(keys)})")
+            f"{caller}: BOOK confirms the stored best, {label}")
+        chk(state == "linked", f"{caller}: ranked call linked")
         # The core's calls entry carries a measurement for a poll only (api_ale.cpp write_state: lqa is null for any other
         # state). A call that links measures the channel too (ale-link's LINKED rx=/tx=, ale_ctl.on_linked): the caller's
         # controller stores it, in the entry for the called station on this channel, measured both ways and newer than
@@ -2278,19 +2407,104 @@ def _lqa_walk(caller, called, ios, addrs, on_kiosk, out, undo_failed):
         age = (kept or {}).get("age_s")
         fresh = isinstance(age, (int, float)) and age <= time.time() - t_call + 2
         chk(call.get("channel") == pick and aw.lqa_measured(kept) and fresh,
-            f"{caller}: ale_calls: the call linked on {call.get('channel')}; its controller's LQA for {called} there is "
-            f"{aw.lqa_text(kept)}, {'newer' if fresh else 'NOT newer'} than the call ({age} s old)")
+            f"{caller}: ale_calls and a fresh two-way measurement confirm the link on {label}")
         if state == "linked":
             try:
-                said, keys = on_kiosk(ios[caller], lambda d: aw.ale_end_walk(ios[caller], d, addrs[called]))
-                out(f"PASS {caller}: BOOK: {aw.mask(said)} (pressed {' '.join(keys)})")
+                on_kiosk(ios[caller], lambda d: aw.ale_end_walk(ios[caller], d, addrs[called]))
+                out(f"PASS {caller}: BOOK ended the ranked link")
             except FAILURES as e:
-                chk(False, f"{caller}: BOOK r did not end its link: {why(e)}")
+                chk(False, f"{caller}: BOOK r did not end its link ({type(e).__name__})")
+        mode_table.record("ale", caller, not bad[0], "ranked call verification failed" if bad[0] else None)
         return 1 if bad[0] else 0
     finally:
         for st in changed:
             if not lqa_undo(ios[st], out, was[st]):
                 undo_failed.append(st)
+
+
+def collective_judge(kind, source, destination, state, sent, received, answers):
+    """Check fresh status.ale.last rows and the change in keyed response count."""
+    target = {"group": source + "," + destination, "anycall": "@@?", "allcall": "@?@"}[kind]
+    placed = next((e for e in sent if e.get("role") == "caller" and e.get("to") == target
+                   and e.get("call") == kind), {})
+    heard = next((e for e in received if e.get("role") == "called" and e.get("to") == source
+                  and e.get("call") == kind), {})
+    if kind == "allcall":
+        return (state == "ended" and placed.get("result") == "released" and heard.get("result") == "received"
+                and answers == 0 and not heard.get("slot"))
+    if kind == "anycall" and 2 * ((len(source) + 2) // 3) + (len(destination) + 2) // 3 > 5:
+        return (state == "failed" and placed.get("why") == "no slotted response"
+                and heard.get("result") == "silent" and answers == 0)
+    slot = heard.get("slot")
+    return (state == "linked" and placed.get("result") == heard.get("result") == "linked" and answers == 1
+            and heard.get("in_slot") is True and type(slot) is int and 1 <= slot <= (1 if kind == "group" else 16)
+            and (heard.get("addresses") == target or (kind == "group" and heard.get("addresses") == destination)))
+
+
+def collective_leg(caller, called, ios, addrs, on_kiosk=aw.on_kiosk, out=print, scanning=False):
+    """Use only the two stations' identities. Last member answers first. AllCall leaves a receive-only Twa."""
+    source, destination = addrs[caller], addrs[called]
+    if source == destination or len(source) > 6:
+        out("FAIL collective calls require distinct addresses and an AnyCall caller of at most two words")
+        return 1
+    seen, rc = answers_read(called, ios, on_kiosk, out)
+    rc = rc or grant_answer(called, ios, on_kiosk, out, seen)
+    if rc:
+        return rc
+
+    def read(st):
+        status = ios[st].ctl_status()
+        ale = status.get("ale") or {}
+        if not status.get("ok") or type(ale.get("answer_keys")) is not int or not isinstance(ale.get("last"), list):
+            raise aw.DriverError("no ALE outcome or response count")
+        return ale
+
+    failed = False
+    for kind, to in (("group", source + "," + destination), ("anycall", "@@?"), ("allcall", "@?@")):
+        linked = False
+        ok, miss = False, None
+        reason = "unexpected Appendix A outcome"
+        try:
+            channel = None
+            if scanning:
+                # A collective need not cue an individual-address scanner. Call on its actual park.
+                auto, channel, _, _ = scan_plan(ios[called])
+                if not channel or channel not in (auto or []):
+                    raise aw.DriverError("park is not an automatic-control channel in the scan plan")
+            before = {st: read(st) for st in (caller, called)}
+            watch = watch_call(caller, called)
+            (state, _), _ = on_kiosk(ios[caller], lambda d: aw.ale_call_walk(
+                ios[caller], d, to, channel=channel, book_address=destination, cap_s=COLLECTIVE_CALL_S))
+            linked = state == "linked"
+            # The caller may report its ACK before the called station finishes decoding.
+            until = time.monotonic() + 6
+            while True:
+                after = {st: read(st) for st in (caller, called)}
+                fresh = {st: [e for e in after[st]["last"] if e not in before[st]["last"]] for st in after}
+                answers = after[called]["answer_keys"] - before[called]["answer_keys"]
+                ok = collective_judge(kind, source, destination, state, fresh[caller], fresh[called], answers)
+                if ok or time.monotonic() >= until:
+                    break
+                time.sleep(.25)
+            if not ok and not linked and not fresh[called] and answers == 0:
+                miss = call_miss(watch, caller, called, f"{kind} not decoded")
+        except FAILURES as e:
+            reason = why(e)
+        finally:
+            if linked:
+                try:
+                    # BOOK can name the responder by its service's book label.
+                    io = ios[caller]
+                    lines, _ = on_kiosk(io, lambda d: aw.ale_book_read(io, d))
+                    links = aw.book_links(lines, to=destination, role="placed", io=io)
+                    end_to = links[0].slots["to"] if links else destination
+                    on_kiosk(io, lambda d: aw.ale_end_walk(io, d, end_to))
+                except FAILURES as e:
+                    reason, ok = why(e), False
+        mode_table.record("ale", caller, ok, None if ok else f"{kind}: {reason}", miss)
+        out(miss or (f"PASS {kind} Appendix A" if ok else f"FAIL {kind}: {reason}"))
+        failed |= not ok and not miss
+    return int(failed)
 
 
 def main(argv=None):
@@ -2301,6 +2515,7 @@ def main(argv=None):
     ap.add_argument("--scanning", action="store_true", help="the called station scans: its MAIN must show the call")
     ap.add_argument("--reply-windows", action="store_true", help="require live ALE and 5066 timing in both directions")
     ap.add_argument("--sis-delivery", action="store_true", help="require SIS delivery and local send states both ways")
+    ap.add_argument("--collective", action="store_true", help="group, AnyCall and AllCall exchange checks")
     ap.add_argument("--lqa", action="store_true", help="the LQA step: a poll across the scan channels, then the call on the best")
     ap.add_argument("--bare-from", default=fresh_station.DEFAULT_BARE)
     ap.add_argument("--arq-mode", help="fixed 5066 transmit mode for step 6c")
@@ -2315,7 +2530,8 @@ def main(argv=None):
     if a.lqa and a.arq_mode:
         ap.error("--arq-mode applies to the ARQ step")
     try:
-        env = fresh_station.t2_env(fresh_station.read_bare(a.bare_from))
+        sets = fresh_station.read_bare(a.bare_from)
+        env = fresh_station.t2_env(sets)
     except fresh_station.Refused as e:
         print(f"refused: {e}")
         return 2
@@ -2334,10 +2550,17 @@ def main(argv=None):
         # called station's scan plan, park and status.scan_cue; in 6c both stations' status.arq. Its one act: 6c sets
         # the called station's test drop and always clears it (arq_test_drop; Alex, 2026-12-01: only choice 6 sets it).
         ios[st] = aw.StationIO(st, d, ctl=True)
+        peer = a.called if st == a.caller else a.caller
+        ios[st].peer_addresses = {svc: addresses for svc, (_, addresses) in fresh_station.identities(sets[peer])[0].items()
+                                  if addrs[peer] in addresses}
+        for addresses in ios[st].peer_addresses.values():
+            aw.learn_values(addresses)
     print(f"== the ALE leg: {a.caller} calls {a.called}{', which scans' if a.scanning else ''}, walked on both kiosks")
     global WATCH
     WATCH = lq.Watch
     try:
+        if a.collective:
+            return collective_leg(a.caller, a.called, ios, addrs, scanning=a.scanning, out=lambda s: print(aw.mask(str(s))))
         if a.lqa:
             return lqa_leg(a.caller, a.called, ios, addrs, out=lambda s: print(aw.mask(str(s))))
         return leg(a.caller, a.called, ios, addrs, out=lambda s: print(aw.mask(str(s))), scanning=a.scanning,

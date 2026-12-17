@@ -29,6 +29,12 @@ import agent_walk as aw  # noqa: E402
 
 
 def setUpModule():
+    # Mocked checks must not wait on the outer gate's real host load.
+    env = patch.dict(os.environ)
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+    os.environ.pop("GALE_UNIT_WORKERS", None)
+    os.environ.pop("GALE_LOAD_LIMIT", None)
     # Mocked CLI calls exercise entry points without joining the host's test queue.
     scratch = tempfile.TemporaryDirectory()
     unittest.addModuleCleanup(scratch.cleanup)
@@ -374,6 +380,39 @@ class Tiers(unittest.TestCase):
             aw._check, aw.run_t0_e2e = real_check, real_e2e
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_t0_pool_width_and_standalone_defaults(self):
+        plan = [("independent", [], ROOT)]
+        for env, width in [({}, 4), ({"GALE_UNIT_WORKERS": "2"}, 2)]:
+            with self.subTest(env=env), patch.dict(os.environ, env, clear=True), \
+                    patch.object(aw, "ThreadPoolExecutor", wraps=aw.ThreadPoolExecutor) as pool, \
+                    patch.object(os, "getloadavg", return_value=(0, 0, 0)) as load, \
+                    patch.object(aw, "_check", return_value="done"):
+                self.assertEqual(list(aw.t0_checks(plan, ".")), ["done"])
+                pool.assert_called_once_with(max_workers=width)
+                self.assertEqual(load.call_count, int(bool(env)))
+
+    def test_t0_waits_between_build_and_vitest(self):
+        clock, starts, lines = 0, [], []
+
+        def sleep(seconds):
+            nonlocal clock
+            clock += seconds
+
+        def check(label, *args, **kwargs):
+            starts.append((label, clock))
+            return label
+
+        labels = ["build: vite build", "unit tests: vitest"]
+        plan = [(label, [], ROOT) for label in labels]
+        loads = [(0, 0, 0)] + [(2.5, 0, 0)] * 61 + [(2.4, 0, 0)]
+        with patch.dict(os.environ, GALE_UNIT_WORKERS="1", GALE_LOAD_LIMIT="2.5"), \
+                patch.object(os, "getloadavg", side_effect=loads), \
+                patch.object(time, "monotonic", lambda: clock), patch.object(time, "sleep", sleep), \
+                patch.object(aw, "_check", check):
+            self.assertEqual(list(aw.t0_checks(plan, ".", aw.T0Settings(lines.append))), labels)
+        self.assertEqual(starts, [(labels[0], 0), (labels[1], 61)])
+        self.assertEqual(lines, ["waiting: load 2.50 >= 2.5"] * 2)
+
     def test_t0_checks_overlap_and_vitest_waits_for_build(self):
         independent_started = threading.Event()
         build_finished = threading.Event()
@@ -393,7 +432,9 @@ class Tiers(unittest.TestCase):
 
         labels = ["build: vite build", "unit tests: vitest", "independent"]
         plan = [(label, [], ROOT) for label in labels]
-        with tempfile.TemporaryDirectory() as summary_dir, patch.object(aw, "_check", check), \
+        with patch.dict(os.environ, GALE_UNIT_WORKERS="2"), patch.object(os, "getloadavg", return_value=(0, 0, 0)), \
+                patch.object(aw.test_slot, "clean_commit", return_value=None), \
+                tempfile.TemporaryDirectory() as summary_dir, patch.object(aw, "_check", check), \
                 patch.object(aw, "t0_plan", return_value=plan), \
                 patch.object(aw, "run_t0_e2e", return_value=result(aw.T0_E2E)):
             self.assertEqual(aw.run_t0(summary_dir, out=lambda *_: None), 0)

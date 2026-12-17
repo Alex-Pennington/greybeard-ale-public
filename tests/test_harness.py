@@ -31,12 +31,14 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
+sys.path.insert(0, HERE)
 
 import agent_walk  # noqa: E402
 import fresh_station  # noqa: E402
 import harness  # noqa: E402
 import m110_modem  # noqa: E402
 import prekey_check  # noqa: E402
+import station_fixture  # noqa: E402
 
 MENU = os.path.join(ROOT, 'scripts', 'test-menu.sh')
 
@@ -234,12 +236,14 @@ class Plans(unittest.TestCase):
                                'unit batch (up to 3 processes)', 'unit:emcon', 't1:emcon'])
 
     def test_gate_plan_shows_local_order_and_remote_overlap(self):
-        for flags, before, after in [
-                ([], ['t0'], ['t1']),
-                (['--remote'], ['remote (alongside local)  t1', 'local in order', 't1:station-tables', 't0'], [])]:
+        # --unit-workers sets the local pool; a remote host keeps its own default (docs/harness.md).
+        for flags, before, workers, after in [
+                ([], ['t0'], 2, ['t1']),
+                (['--remote'], ['remote (alongside local)', 't0'], harness.UNIT_WORKERS,
+                 ['t1', 'local in order', 't1:station-tables'])]:
             out = []
             self.assertEqual(harness.main(['plan', *flags, '--unit-workers', '2', '--paths', 'tools/harness.py'], out.append), 0)
-            self.assertEqual(out[1:], [*before, 'unit batch (up to 2 processes)', *all_units(), *after])
+            self.assertEqual(out[1:], [*before, f'unit batch (up to {workers} processes)', *all_units(), *after])
 
     def test_install_core_groups_keep_component_and_path_coverage(self):
         groups = harness.expand(self.m, ['unit:install-core'])
@@ -578,6 +582,10 @@ class UnitBuild(unittest.TestCase):
         self.enterContext(mock.patch.object(harness.preflight, 'ROOT', self.root))
         self.enterContext(mock.patch.object(harness, 'SUMMARY_DIR', scratch.name))
         self.enterContext(mock.patch.object(harness.test_slot, 'clean_commit', return_value=None))
+        self.load = self.enterContext(mock.patch.object(os, 'getloadavg', return_value=(0, 0, 0)))
+        self.host = self.enterContext(mock.patch.object(socket, 'gethostname', return_value='saga'))
+        self.enterContext(mock.patch.object(harness.test_slot, 'slot_path', return_value=self.root / 'slot.lock'))
+        self.enterContext(mock.patch.object(harness.test_slot, 'stop_dead_rt_units'))
         self.core = self.enterContext(mock.patch.object(harness.preflight, 'local_core'))
         self.units = self.enterContext(mock.patch.object(harness.Runner, 'run_unit'))
         self.enterContext(mock.patch.dict(os.environ, clear=True, PATH=scratch.name + ':' + os.environ['PATH'],
@@ -595,16 +603,69 @@ for target do
 done
 """)
         self.builder('scripts/rehearse_sis.sh', """
-[ "$1" = --build-only ] && [ "$3" != "" ] && [ "$5" = saga/feat/appliance-core ] || exit 1
-for target in appliance-core m110a_tx_file; do
-    install -D /bin/true "$GALE_REHEARSE_BUILD/$target"
-done
+[ "$1" = "--build-only=${1#*=}" ] && [ "$3" != "" ] && [ "$5" = saga/feat/appliance-core ] || exit 1
+install -D /bin/true "$GALE_REHEARSE_BUILD/${1#*=}"
 """)
 
     def builder(self, path, body):
         script = self.root / path
         script.write_text('#!/bin/sh\nset -e\necho "$0 $*" >> calls\n' + body)
         script.chmod(0o755)
+
+    def status(self):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            harness.test_slot.status()
+        return output.getvalue().strip()
+
+    def test_build_waits_then_caps_jobs_without_taking_slot(self):
+        programs = [('unit:ale', self.root / 'ale-link', 'repo')]
+        self.load.side_effect = [(5, 0, 0), (6, 0, 0), (2.2, 0, 0)]
+        events = []
+
+        def run(args, **kwargs):
+            events.append(args[1])
+            self.assertEqual(self.status(), f'Free; building: {self.root} ale-link')
+            if args[1] == '--build':
+                self.assertEqual(args[-1], '-j2')
+
+        with mock.patch.object(time, 'sleep', side_effect=events.append), \
+                mock.patch.object(subprocess, 'run', side_effect=run):
+            self.assertIsNone(harness.build_units(programs, {'GALE_LOAD_LIMIT': '5'}, self.output.append))
+        self.assertEqual(events, [1, 1, '-S', '--build'])
+        self.assertEqual(self.output, ['waiting: load 5.00 >= 5'])
+        self.assertFalse(list((self.root / 'slot.queue').glob('*.build')))
+        self.assertEqual(self.status(), 'Free')
+
+    def test_rehearsal_resamples_for_each_target(self):
+        programs = [('unit:5066', self.root / name, 'rehearsal') for name in ('appliance-core', 'm110a_tx_file')]
+        self.load.side_effect = [(0.1, 0, 0), (3.4, 0, 0)]
+        with mock.patch.object(subprocess, 'run') as run:
+            self.assertIsNone(harness.build_units(programs, {'GALE_LOAD_LIMIT': '3.5', 'GALE_JOBS': '8'}))
+        self.assertEqual([(c.args[0][1], c.kwargs['env']['GALE_JOBS']) for c in run.call_args_list],
+                         [('--build-only=appliance-core', '3'), ('--build-only=m110a_tx_file', '1')])
+
+    def test_choice6_core_build_outside_slot(self):
+        inputs = harness.preflight.inputs
+        ops = inputs.Ops(self.output.append, guard_core=True)
+        self.load.return_value = (4.8, 0, 0)
+
+        def build(logdir, jobs, env, **kwargs):
+            self.assertEqual(jobs, 1)
+            self.assertEqual(self.status(), f'Free; building: {inputs.REPO} appliance-core')
+            return {'fail': False}, str(self.root)
+
+        with mock.patch.dict(os.environ, GALE_LOAD_LIMIT='5'), mock.patch.object(ops, '_ci') as ci:
+            ci.return_value.core_build.side_effect = build
+            ops.core_build('src', 'build', str(self.root))
+            ci.return_value.core_build.assert_called_once()
+        self.assertEqual(self.status(), 'Free')
+
+    def test_remote_build_keeps_default_jobs(self):
+        self.host.return_value = 'ondemand-1'
+        with mock.patch.object(subprocess, 'run') as run:
+            self.assertIsNone(harness.build_units([('unit:ale', self.root / 'ale-link', 'repo')], {}))
+        self.load.assert_not_called()
+        self.assertEqual(run.call_args.args[0][-1], '-j8')
 
     def test_controller_layers_needs_fixtures_without_a_native_build(self):
         target = 'unit:controller-layers'
@@ -619,7 +680,7 @@ done
         def pool(tids):
             self.assertEqual(set(tids), set(targets))
             for directory, expected in [
-                ('build', 'ale-link ale-scan ale-engine ale-rx s5066-node s5066-channel appc_rx appc_tx'),
+                ('build', 'ale-link ale-scan ale_stage1_test ale-engine ale-rx s5066-node s5066-channel appc_rx appc_tx'),
                 ('local/modem-build/bin', 'm110a_rx m110_lan'),
                 ('rehearse', 'appliance-core m110a_tx_file'),
             ]:
@@ -632,14 +693,16 @@ done
         self.assertEqual(harness.main(['run', *targets], self.output.append), 0, self.output)
         self.units.assert_called_once()
         calls = (self.root / 'calls').read_text()
-        self.assertEqual(calls.count('--build-only'), 1)
+        self.assertEqual(calls.count('--build-only=appliance-core'), 1)
+        self.assertEqual(calls.count('--build-only=m110a_tx_file'), 1)
         self.assertEqual(calls.count('--target'), 2)
 
     def test_explicit_program_is_not_a_build_target(self):
         os.environ['ALE_LINK'] = '/bin/true'
         self.units.return_value = {'unit:ale': ('PASS', 1, '')}
         self.assertEqual(harness.main(['run', 'unit:ale'], self.output.append), 0)
-        self.assertEqual([p.name for p in (self.root / 'build').iterdir()], ['ale-scan'])
+        # ALE_LINK names ale-link's program; unit:ale still builds its other targets (ale_stage1_test: #251)
+        self.assertEqual(sorted(p.name for p in (self.root / 'build').iterdir()), ['ale-scan', 'ale_stage1_test'])
         self.core.assert_not_called()
 
     def test_missing_ref_precedes_build(self):
@@ -653,6 +716,7 @@ done
         self.builder('cmake', 'echo first; echo middle; echo last >&2; exit 7')
         rc = harness.main(['gate', '--paths', 'tests/test_ale_link.py'], self.output.append)
         self.assertEqual(rc, 1, self.output)
+        self.assertEqual(self.status(), 'Free')
         log, = self.root.glob('unit-build-*.log')
         self.assertEqual(log.read_text().splitlines(), ['first', 'middle', 'last'])
         for line in (self.output[0], self.output[-1], (self.root / 'last.txt').read_text()):
@@ -744,7 +808,7 @@ class Running(unittest.TestCase):
         self.assertEqual(r.env[harness.test_slot.SLOT_FD], '99')
         self.assertEqual(r.fds, (99,))
 
-    def test_table_only_deployment(self):
+    def test_docs_only_deployment(self):
         repo = Path(self.tmp.name)
 
         def git(*args):
@@ -762,21 +826,42 @@ class Running(unittest.TestCase):
             self.assertEqual(manifest.called, expected == 0)
 
         git('init', '-q')
-        git('commit', '-qm', 'base', '--allow-empty')
+        maps = repo / 'deploy/stations'
+        maps.mkdir(parents=True)
+        for station in ('gangleri', 'har'):
+            name = station + '.map'
+            (maps / name).write_bytes((Path(ROOT) / 'deploy/stations' / name).read_bytes())
+        with (maps / 'har.map').open('a') as f:
+            f.write('\nrun greybeard-ale:docs/har-only.json\n')
+        (repo / 'station_private').mkdir()
+        (repo / 'station_private/config.json').write_text(json.dumps(station_fixture.CONFIG))
+        git('add', 'deploy/stations')
+        git('commit', '-qm', 'base')
         base = git('rev-parse', 'HEAD')
-        (repo / 'docs').mkdir()
+        (repo / 'docs/runs').mkdir(parents=True)
+        (repo / 'docs/runs/123.json').write_text('{}')
         for ext in ('md', 'jsonl'):
             (repo / 'docs' / f'mode-table.{ext}').write_text('table')
         git('add', 'docs')
         git('commit', '-qm', 'tables')
-        check(base, [], 0, 'table-only')
+        check(base, [], 0, 'docs-only difference')
         check(base, ['docs/mode-table.md'], 2, 'checkout differs')
+        with mock.patch.dict(os.environ, GALE_DEPLOY_COMMIT=git('rev-parse', 'HEAD')):
+            check(base, [], 2, 'checkout differs')
         sibling = git('commit-tree', f'{base}^{{tree}}', '-p', base, '-m', 'diverged')
         check(sibling, [], 2, 'checkout differs')
-        (repo / 'docs' / 'other.md').write_text('other')
-        git('add', 'docs/other.md')
-        git('commit', '-qm', 'other')
-        check(base, [], 2, 'checkout differs')
+
+        for path, expected in [('docs/analysis/report.md', 0), ('PROGRESS.md', 0),
+                               ('docs/har-only.json', 2), ('docs/references/cisa/AUXFOG-1.1.pdf', 2),
+                               ('docs/station-build-voror/store/setup.sh', 2),
+                               ('tools/gale_rx.py', 2)]:
+            with self.subTest(path=path):
+                before = git('rev-parse', 'HEAD')
+                (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                (repo / path).write_text('changed')
+                git('add', path)
+                git('commit', '-qm', path)
+                check(before, [], expected, 'checkout differs' if expected else 'docs-only difference')
 
     def test_stale_deploy_refuses_before_slot_or_any_tier(self):
         head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
@@ -937,6 +1022,12 @@ class Running(unittest.TestCase):
         rc, res, _, _ = self.go(['st:ale', 'st:word-label'], {'station': [(0, text)]})
         self.assertEqual(res, {'st:ale': 'PASS', 'st:word-label': 'NOT RUN'})
         self.assertEqual(rc, 2)
+
+    def test_payload_poll_refusal_is_a_refused_station_step(self):
+        text = ('== steps (name: exit code, or - when not run: outcome)\n'
+                'payload-modes: 2: refused (exit 2): LQA poll found no usable channel\n')
+        rc, res, _, _ = self.go(['st:payload-modes'], {'station': [(2, text)]})
+        self.assertEqual((rc, res), (2, {'st:payload-modes': 'REFUSED'}))
 
     def test_refused_station_run(self):
         rc, res, _, _ = self.go(['st:ale'], {'station': [(2, 'refused: Gangleri busy; nothing was changed')]})
@@ -1144,7 +1235,10 @@ class GateReuse(unittest.TestCase):
     def test_combined_remote_summary(self):
         rows = [{'target': 't1', 'result': 'PASS'}, {'target': 't1:station-tables', 'result': 'PASS'}]
         self.record('harness/remote', targets=rows)
-        self.assertEqual(self.gate('--remote'), ['t0', *all_units()])
+        passed = {t: ('PASS', 1, '') for t in ['t0', *all_units()]}
+        with mock.patch.object(harness.RemoteT1, 'execute', return_value=passed) as execute:
+            self.assertEqual(self.gate('--remote'), [])
+            execute.assert_called_once_with(['t0', *all_units()])
 
 
 class Remote(unittest.TestCase):
@@ -1159,10 +1253,13 @@ class Remote(unittest.TestCase):
         self.omit_summary = False
         self.on_run = lambda: None
         self.local_call = mock.Mock(return_value=(0, '', 1))
+        Path(tmp.name, 'harness').mkdir()
         self.archive_remote = 'example.invalid:/example/core'
+        self.enterContext(mock.patch.object(fresh_station, 'DEFAULT_BARE', tmp.name))
         for patch in (mock.patch.dict(os.environ, XDG_STATE_HOME=tmp.name),
                       mock.patch('deploy_station.station_config', return_value={'core_archive': self.archive_remote}),
-                      mock.patch.object(harness, 'SUMMARY_DIR', tmp.name),
+                      mock.patch.object(harness, 'SUMMARY_DIR', str(Path(tmp.name, 'harness'))),
+                      mock.patch.object(harness.RemoteT1, 'core_pack'),
                       mock.patch.object(harness.preflight, 't0'),
                       mock.patch.object(harness.preflight, 't1'),
                       mock.patch.object(harness.preflight, 'unit'),
@@ -1181,7 +1278,7 @@ class Remote(unittest.TestCase):
         if cmd[:2] == ['git', 'ls-remote']:
             self.assertEqual(cmd[3:], [self.archive_remote, 'refs/heads/feat/appliance-core'])
             return
-        self.assertEqual(cmd[:2], ['git', 'archive'])
+        self.assertEqual(cmd[:3], ['git', 'bundle', 'create'])
         self.calls.append(cmd)
 
     def compute(self, verb, *args, check=True, probe=False):
@@ -1206,12 +1303,33 @@ class Remote(unittest.TestCase):
             self.live[args[0]] = job
         elif verb == 'down':
             self.assertIn(self.live.pop(args[0]), (job, 'not_recorded'))
+        elif verb == 'run' and 'tools/harness.py' in args[1]:
+            self.on_run()
+            rc = self.rc
+            targets = harness.load()['by_id']
+            self.bench_targets = [t for t in args[1].split() if t in targets]
+            if rc == 2:
+                text = 'REFUSED: fixture'
         elif verb == 'run' and 'agent_walk.py' in args[1]:
             self.on_run()
             rc = self.rc
+        elif verb == 'pull' and args[1] == '/scratch/results/':
+            self.assertIn(args[0], self.live)
+            for path in ('bench/T0/runs/check.log', 'units/case.stderr.log', 't1/last.txt',
+                         't1/runs/walk.log', 'stands/rs.fixture/core.log'):
+                log = Path(args[2], path)
+                log.parent.mkdir(parents=True, exist_ok=True)
+                log.write_text('partial output')
         elif verb == 'pull' and not self.omit_summary:
             with open(os.path.join(args[2], os.path.basename(args[1])), 'w') as f:
-                json.dump({'result': 'fail' if self.rc else 'pass', 'mode_rows': self.mode_rows}, f)
+                if args[1].endswith('/harness/last.json'):
+                    rows = [dict(target=t, result=harness.rc_result(self.rc), seconds=1.5, note='fixture')
+                            for t in self.bench_targets]
+                    json.dump(dict(exit=self.rc, targets=rows), f)
+                elif '/test-results/T0' in args[1]:
+                    json.dump(dict(tier='T0', result='fail' if self.rc else 'pass'), f)
+                else:
+                    json.dump({'result': 'fail' if self.rc else 'pass', 'mode_rows': self.mode_rows}, f)
         return subprocess.CompletedProcess(args, rc, text, '')
 
     def remote(self, *args):
@@ -1245,33 +1363,79 @@ class Remote(unittest.TestCase):
             self.assertEqual(local.read_bytes(), events)
             self.assertEqual(mt.read(table)['75S', 'self']['result'], 'PASS')
             self.assertNotEqual(paths[1].read_bytes(), before[1])
+            self.mode_rows[0].update(result='FAIL', utc=mt.utc(), cause='failed on channel private')
+            self.assertEqual(self.remote(), 0)
+            failure = mt.read(table)['75S', 'self']['wip']
+            self.assertEqual(failure['cause'], 'cause withheld, see log')
 
-    def test_unit_only_stays_local(self):
-        with mock.patch.object(harness.Runner, 'run_unit', return_value={'unit:ale': ('PASS', 1, '')}) as unit:
-            self.assertEqual(self.remote('run', 'unit:ale'), 0)
-        unit.assert_called_once_with(['unit:ale'])
+    def test_remote_split_keeps_station_work_and_bare_plans(self):
+        local = ['bare-plans', 'st:ale', 't1:station-tables']
+        distant = ['t0', 't0:mode-table', 'unit:ale', 't1:pair', 't1']
+        self.assertEqual(harness.split_plan(harness.load(), local + distant, True), (local, distant))
+
+    def test_remote_bench_exit_and_summary(self):
+        for self.rc in (0, 1, 2, 5):
+            with self.subTest(rc=self.rc):
+                self.assertEqual(self.remote('run', 't0:mode-table', 'unit:harness', '--no-reuse'), self.rc)
+                root = Path(harness.SUMMARY_DIR)
+                doc = json.loads((root / 'last.json').read_text())
+                self.assertEqual(doc['exit'], self.rc)
+                self.assertEqual([r['target'] for r in doc['targets']], ['t0:mode-table', 'unit:harness'])
+                self.assertEqual([r['result'] for r in doc['targets']], [harness.rc_result(self.rc)] * 2)
+                if self.rc in (0, 1):
+                    self.assertIn('unit:harness (1.5 s): fixture', (root / 'last.txt').read_text())
+                    for ext in ('txt', 'json'):
+                        self.assertTrue((root.parent / 'T0-only' / ('last.' + ext)).is_file())
+                self.assertFalse(self.live)
+        self.local_call.assert_not_called()
         harness.test_slot.acquire.assert_not_called()
-        self.assertEqual(self.calls, [])
+
+    def test_unit_only_missing_or_invalid_summary_is_harness_fault(self):
+        for self.rc, self.omit_summary in [(0, True), (99, False)]:
+            self.assertEqual(self.remote('run', 'unit:ale'), 5)
+            self.assertFalse(self.live)
 
     def test_missing_summary_is_a_harness_fault(self):
         self.omit_summary = True
         self.assertEqual(self.remote(), 5)
+        self.assert_collected()
         self.assertEqual(self.live, {})
 
     def test_cases_share_one_host_and_no_slot(self):
         self.assertEqual(self.remote('run', 't1:appa-tx', 't1:pair'), 0)
         harness.test_slot.acquire.assert_not_called()
         self.assertEqual(self.live, {})
-        self.assertTrue(any('--remote=' + self.archive_remote in c for c in self.calls))
+        self.assertTrue(any(c[:3] == ['git', 'bundle', 'create'] for c in self.calls))
         self.assertEqual([c[0] for c in self.calls].count('up'), 1)
-        self.assertEqual([c[0] for c in self.calls].count('pull'), 4)
+        self.assertEqual([c[0] for c in self.calls].count('pull'), 5)
         self.assertTrue(any('--appa-tx' in c[-1] for c in self.calls))
         self.assertEqual(self.calls[-1], ['down', 'ondemand-1'])
+
+    def assert_collected(self):
+        stage, pull, down = self.calls[-3:]
+        self.assertEqual(stage[:2], ['run', down[1]])
+        self.assertIn("rsync -a --exclude='groundzero/' --exclude='profile/' walks/ results/", stage[2])
+        self.assertIn('ale/local/test-results', stage[2])
+        self.assertIn('ale/.t/tmp/rs.*/logs', stage[2])
+        self.assertEqual(pull[:3], ['pull', down[1], '/scratch/results/'])
+        self.assertEqual(down[0], 'down')
+        self.assertTrue(Path(pull[3]).is_relative_to(Path(harness.SUMMARY_DIR) / 'remote'))
+        for path in ('bench/T0/runs/check.log', 'units/case.stderr.log', 't1/last.txt',
+                     't1/runs/walk.log', 'stands/rs.fixture/core.log'):
+            self.assertEqual(Path(pull[3], path).read_text(), 'partial output')
+
+    def test_failed_bench_collects_before_delete(self):
+        self.rc = 1
+        self.assertEqual(self.remote('run', 'unit:rx', 't0'), 1)
+        self.assertTrue(any('/scratch/as-bench env GALE_UNIT_LOGS=/scratch/results/units' in c[-1]
+                            for c in self.calls if c[0] == 'run'))
+        self.assert_collected()
 
     def test_failure_and_leftover(self):
         self.live = {'ondemand-1': 'someone_else', 'ondemand-3': harness.RemoteT1.job.replace(' ', '_')}
         self.rc = 1
         self.assertEqual(self.remote(), 1)
+        self.assert_collected()
         self.assertEqual([c for c in self.calls if c[0] == 'down'],
                          [['down', 'ondemand-3'], ['down', 'ondemand-2']])
         self.assertTrue(any('leftover' in line for line in self.output))
@@ -1281,12 +1445,13 @@ class Remote(unittest.TestCase):
         for sig in (signal.SIGINT, signal.SIGTERM):
             self.on_run = lambda: signal.raise_signal(sig)
             self.assertEqual(self.remote(), 128 + sig)
+            self.assert_collected()
             self.assertEqual(self.output[-1], 'harness: interrupted')
             self.assertEqual(self.calls[-1], ['down', 'ondemand-1'])
             self.assertEqual(self.live, {})
 
     def test_interrupt_prevents_local_harness_retry(self):
-        for target in ('t0', 'unit:emcon'):
+        for target in ('t1:station-tables', 'bare-plans'):
             started, released = threading.Event(), threading.Event()
 
             def fault(*args):
@@ -1309,11 +1474,11 @@ class Remote(unittest.TestCase):
             self.assertFalse(any('running once more' in line for line in self.output))
             self.assertEqual(self.live, {})
 
-    def test_local_t0_fault_still_retries_once_with_remote(self):
-        self.local_call.side_effect = [(5, 'driver', 1), (0, '', 1)]
-        self.assertEqual(self.remote('run', 't0', 't1:pair'), 0)
-        self.assertEqual(self.local_call.call_count, 2)
-        self.assertEqual(sum('running once more' in line for line in self.output), 1)
+    def test_host_harness_owns_t0_retries(self):
+        self.rc = 5
+        self.assertEqual(self.remote('run', 't0'), 5)
+        self.assertEqual(sum('tools/harness.py' in c[-1] for c in self.calls), 1)
+        self.local_call.assert_not_called()
 
     def test_failed_report_keeps_listed_numbers_busy(self):
         self.report_rc = 141
@@ -1425,32 +1590,14 @@ class Remote(unittest.TestCase):
         self.assertIn('--skip-station-tables', commands[0].split())
         self.assertNotIn('--station-tables', commands[0].split())
 
-    def test_gate_overlaps_local_t0_and_remote_whole_t1(self):
-        local, remote = threading.Event(), threading.Event()
-        t0_done, units = threading.Event(), threading.Event()
-
-        def run_t0(tid, tier):
-            self.assertEqual((tid, tier), ('t0', 't0'))
-            local.set()
-            self.assertTrue(remote.wait(5))
-            t0_done.set()
-            return {tid: ('PASS', 1, '')}
-
-        def run_units(tids):
-            self.assertTrue(t0_done.is_set())
-            self.assertEqual(tids, all_units())
-            units.set()
-            return {t: ('PASS', 1, '') for t in tids}
-
-        def run_t1():
-            remote.set()
-            self.assertTrue(local.wait(5))
-            self.assertTrue(units.wait(5))
-
-        self.on_run = run_t1
-        with mock.patch.object(harness.Runner, 'run_whole', side_effect=run_t0), \
-                mock.patch.object(harness.Runner, 'run_unit', side_effect=run_units):
-            self.assertEqual(self.remote('gate', '--paths', 'tools/test_slot.py'), 0)
+    def test_gate_runs_whole_bench_on_one_host(self):
+        self.assertEqual(self.remote('gate', '--paths', 'tools/test_slot.py'), 0)
+        self.assertEqual(self.bench_targets, ['t0', *all_units()])
+        self.assertTrue((Path(harness.SUMMARY_DIR).parent / 'T0/last.json').exists())
+        self.assertEqual(sum(c[0] == 'up' for c in self.calls), 1)
+        self.assertTrue(any('--skip-station-tables' in c[-1] for c in self.calls))
+        self.local_call.assert_called_once()
+        self.assertEqual(self.local_call.call_args.args[0][-1], '--station-tables')
         harness.test_slot.acquire.assert_called_once()
         self.assertEqual(self.live, {})
 
@@ -1620,6 +1767,21 @@ class ParallelUnits(unittest.TestCase):
             for t, classes in groups.items():
                 self.assertEqual(results[t][2], f"{script} exit 1: {' '.join(classes)}")
 
+    def test_5066_uses_rehearsal_backend_and_keeps_unit_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = harness.Runner({'by_id': {'unit:5066': {}}},
+                                    env=dict(GALE_REHEARSE_BUILD=tmp, GALE_UNIT_LOGS=tmp))
+            key = ('unit:5066', 'tests/test_s5066_6a.py')
+            def launch(*args, env, stderr, **kwargs):
+                self.assertEqual(env['GALE_M110A_TX_FILE'], str(Path(tmp, 'm110a_tx_file')))
+                stderr.write('backend failed')
+                return mock.Mock(**{'poll.return_value': 1})
+            with mock.patch.object(harness.test_slot, 'start_command', launch), \
+                    mock.patch.object(harness.test_slot, 'stop_command'):
+                self.assertEqual(runner.unit_files([key])[key][0], 1)
+            log, = Path(tmp).glob('*.stderr.log')
+            self.assertEqual(log.read_text(), 'backend failed')
+
     def test_unit_pool_caps_concurrent_processes(self):
         active = peak = 0
 
@@ -1664,6 +1826,7 @@ class ParallelUnits(unittest.TestCase):
                     clock += seconds
 
                 def launch(cmd, **kwargs):
+                    self.assertEqual(float(kwargs['env']['GALE_LOAD_LIMIT']), limit)
                     events.append(('start', cmd[2], clock))
                     return mock.Mock(**{'poll.return_value': 0})
 
@@ -1672,7 +1835,8 @@ class ParallelUnits(unittest.TestCase):
 
                 self.load.side_effect = [(limit - 0.1, 0, 0)] + [(limit, 0, 0)] * 61 + [(0, 0, 0)]
                 runner = harness.Runner({'by_id': {'unit:x': {}}}, env=env, out=lines.append)
-                with mock.patch.object(harness.os, 'cpu_count', return_value=cores), \
+                with tempfile.TemporaryDirectory() as scratch, mock.patch.object(harness, 'local_scratch', return_value=scratch), \
+                        mock.patch.object(harness.os, 'cpu_count', return_value=cores), \
                         mock.patch.object(harness.time, 'monotonic', lambda: clock), \
                         mock.patch.object(harness.time, 'sleep', sleep), \
                         mock.patch.object(harness.test_slot, 'start_command', launch), \
@@ -1683,7 +1847,8 @@ class ParallelUnits(unittest.TestCase):
 
     def test_modem_harness_limits_build_and_serializes_nested_jobs(self):
         with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.dict(os.environ, HARNESS_UNIT_DIR=tmp, GALE_UNIT_WORKERS='2'), \
+                mock.patch.dict(os.environ, HARNESS_UNIT_DIR=tmp, GALE_UNIT_WORKERS='2', GALE_LOAD_LIMIT='5'), \
+                mock.patch.object(harness.test_slot, 'slot_path', return_value=Path(tmp) / 'slot.lock'), \
                 mock.patch.object(m110_modem.os, 'cpu_count', return_value=8), \
                 mock.patch.object(m110_modem.subprocess, 'run') as run, \
                 mock.patch.object(m110_modem.subprocess, 'check_output', return_value='Total Tests: 9'), \
@@ -1785,13 +1950,13 @@ class SlotProcesses(unittest.TestCase):
                 timer.Thread.side_effect = lambda target, daemon: mock.Mock(start=target)
                 runner.compute(*action)
             compute.assert_called_once()
-            self.assertEqual(output, [f'remote T1: waiting for {label} ondemand-1 ({n}s elapsed)'
+            self.assertEqual(output, [f'remote: waiting for {label} ondemand-1 ({n}s elapsed)'
                                       for n in (60, 120)])
 
     def test_walk_lock_progress_is_visible_before_child_exit(self):
         output = []
         runner = harness.Runner({}, out=output.append)
-        line = 'waiting for the T1 ports lock (60s elapsed)'
+        line = 'waiting for the T1 ports lock (60s elapsed)\nwaiting: load 5.10 >= 5'
         child = mock.Mock()
         cmd = ['fake-walk']
         child.communicate.side_effect = [
@@ -1801,7 +1966,7 @@ class SlotProcesses(unittest.TestCase):
         with mock.patch.object(harness.test_slot, 'start_command', return_value=child), \
                 mock.patch.object(harness.test_slot, 'stop_command'):
             runner.call(cmd)
-        self.assertEqual(output, [line])
+        self.assertEqual(output, line.splitlines())
 
     def test_slot_reports_unchanged_holder_every_minute(self):
         slot = harness.test_slot
@@ -1885,7 +2050,8 @@ signal.signal(signal.SIGINT, harness.terminate)
 harness.plan_preflight = lambda *args: None
 harness.Runner.walk = lambda *args: sys.argv[2:]
 harness.RemoteT1.execute = lambda *args: signal.pause()
-raise SystemExit(harness.main(['gate', '--paths', 'tools/harness.py', *sys.argv[1].split()]))
+# --no-reuse: a real gate pass recorded for this tree (a re-gate) must not stand in for the fake walk.
+raise SystemExit(harness.main(['gate', '--no-reuse', '--paths', 'tools/harness.py', *sys.argv[1].split()]))
 """
         for remote in ('', '--remote'):
             for signum in (signal.SIGTERM, signal.SIGKILL, signal.SIGINT):

@@ -509,6 +509,18 @@ export interface Service {
   [field: string]: unknown;
 }
 
+export interface UsageSource {
+  source: string;
+  active: boolean;
+  used: number;
+}
+
+export interface Usage {
+  used: number;
+  covers: string[];
+  sources: UsageSource[];
+}
+
 /** A block whose keys this contract does not list yet. */
 export interface Object {
   [field: string]: unknown;
@@ -900,7 +912,7 @@ export interface StatusReply {
   acks_waiting: number;
   frames_dropped: number;
   emcon: boolean;
-  cap?: Object;
+  usage?: Usage;
   advisor?: string;
   services_unlocked?: boolean;
   link?: Object;

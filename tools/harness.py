@@ -22,7 +22,7 @@ missing, a station busy) or NOT RUN (a target it needs did not pass, or the run 
 run once more. Independent targets continue. Exit: 1 when any target failed, else 5 when any ended
 HARNESS, else 2 when any was refused or not run, else 0. The exit code is the only gate.
 
-With --remote, T1 runs on a fresh host except for station tables, which run locally alongside it.
+With --remote, T0, units and T1 run on a fresh host except for station tables, which run locally alongside it.
 Both parts must pass for t1 to pass. One test slot (tools/test_slot.py) is held for
 the local run when any local bench target needs it. Station targets never take the test slot: scripts/test-menu.sh steps holds the
 station lock for them. The summary is local/test-results/harness/last.json and last.txt.
@@ -37,6 +37,7 @@ from collections import deque
 import contextlib
 import hashlib
 import fnmatch
+import itertools
 import json
 import math
 import os
@@ -53,13 +54,13 @@ import time
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
+from harness_paths import MANIFEST, glob_re, load, run_files, target_paths  # noqa: E402,F401
 import harness_preflight as preflight  # noqa: E402
 import station_read  # noqa: E402
 import test_slot  # noqa: E402
 
 FIRST_SEND_NOTE = ("first-send-live is never an unattended queue step. Reboot needs a person at the host "
                    "to enter the disk passphrase on encrypted stations.")
-MANIFEST = os.path.join(TOOLS, 'harness_targets.json')
 SUMMARY_DIR = os.path.join(REPO, 'local', 'test-results', 'harness')
 T0_ONLY_SUMMARY = os.path.join(REPO, 'local', 'test-results', 'T0-only', 'last.json')
 PASS, FAIL, HARNESS, REFUSED, NOT_RUN = 'PASS', 'FAIL', 'HARNESS', 'REFUSED', 'NOT RUN'
@@ -67,28 +68,7 @@ UNIT_TIMEOUT = 900
 UNIT_WORKERS = 3
 
 
-class UsageError(Exception):
-    pass
-
-
-def unit_workers(value):
-    try:
-        workers = int(value)
-        if workers > 0:
-            return workers
-    except ValueError:
-        pass
-    raise UsageError('--unit-workers / GALE_UNIT_WORKERS requires a positive integer')
-
-
-def load_limit(env, cores):
-    try:
-        limit = float(env.get('GALE_LOAD_LIMIT', max(5, cores - 1)))
-        if math.isfinite(limit) and limit > 0:
-            return limit
-    except ValueError:
-        pass
-    raise UsageError('GALE_LOAD_LIMIT requires a positive finite number')
+from load_guard import UsageError, unit_workers, load_limit, LoadGuard, guarded_build  # noqa: E402,F401 (shared with T0)
 
 
 def local_scratch(env):
@@ -104,17 +84,6 @@ def local_scratch(env):
     except (OSError, RuntimeError) as exc:
         raise preflight.Refusal('harness', f'cannot prepare TMPDIR: {exc}', 'check scratch permissions') from exc
     return str(path)
-
-
-def load(path=MANIFEST):
-    with open(path) as f:
-        m = json.load(f)
-    m['by_id'] = {t['id']: t for t in m['targets']}
-    for t in m['targets']:
-        if 'paths_from' in t:
-            t['paths'].extend(m['by_id'][t['paths_from']]['paths'])
-    m['order'] = {t['id']: i for i, t in enumerate(m['targets'])}
-    return m
 
 
 def names(m):
@@ -157,42 +126,6 @@ def is_station(m, tid):
 
 
 # --- path map ---------------------------------------------------------------------------------------------------
-
-def glob_re(pattern):
-    out, i = '', 0
-    while i < len(pattern):
-        if pattern.startswith('**', i):
-            out += '.*'
-            i += 2
-            if pattern.startswith('/', i):
-                i += 1
-        elif pattern[i] == '*':
-            out += '[^/]*'
-            i += 1
-        elif pattern[i] == '?':
-            out += '[^/]'
-            i += 1
-        else:
-            out += re.escape(pattern[i])
-            i += 1
-    return re.compile(out + r'\Z')
-
-
-def run_files(t):
-    """The files a target runs (a unit target's run list, any target's files), which map to it as its declared
-    paths do; a unit target's tests/test_X.py also maps tools/X.py, the module it is named for."""
-    if t['kind'] != 'unit':
-        return list(t.get('files', []))
-    files = list(t['run'])
-    for f in t['run']:
-        stem = os.path.basename(f)[len('test_'):-len('.py')]
-        files.append(f'tools/{stem}.py')
-    return files
-
-
-def target_paths(t):
-    return list(t.get('paths', [])) + run_files(t)
-
 
 def select(m, changed, stations=False):
     """Return targets and unmapped paths. run_everything selects t0, t1 and every unit.
@@ -426,7 +359,8 @@ class Runner:
         """Show complete progress lines from captured child output. Return bytes consumed."""
         end = data.rfind(b'\n') + 1
         for line in data[:end].splitlines():
-            if line.startswith(b'waiting for ') and line.endswith(b's elapsed)'):
+            if (line.startswith(b'waiting: load ') or
+                    (line.startswith(b'waiting for ') and line.endswith(b's elapsed)'))):
                 self.out(line.decode(errors='replace'))
         return end
 
@@ -505,8 +439,8 @@ class Runner:
         next_poll = 0
         cores = os.cpu_count() or 1
         capacity = min(unit_workers(self.env.get('GALE_UNIT_WORKERS', UNIT_WORKERS)), cores)
-        limit = load_limit(self.env, cores)
-        retry_at = report_at = 0
+        guard = LoadGuard(self.env, self.out)
+        retry_at = 0
         # Guarded fixtures reject system temp even through the short alias below.
         scratch = local_scratch(self.env)
         with contextlib.ExitStack() as stack:
@@ -522,25 +456,32 @@ class Runner:
                 self.check_interrupt()
                 while pending and len(active) < capacity and time.monotonic() >= retry_at:
                     self.check_interrupt()
-                    load = os.getloadavg()[0]
-                    if load >= limit:
-                        now = time.monotonic()
-                        if now >= report_at:
-                            self.out(f'waiting: load {load:.2f} >= {limit:g}')
-                            report_at = now + 60
-                        retry_at = now + 1
+                    if not guard.ready():
+                        retry_at = time.monotonic() + 1
                         break
                     key = pending.popleft()
                     resources = contextlib.ExitStack()
                     with resources:
                         tmp = resources.enter_context(tempfile.TemporaryDirectory(prefix='u', dir=scratch))
-                        stdout = resources.enter_context(tempfile.TemporaryFile(mode='w+t', dir=tmp))
-                        stderr = resources.enter_context(tempfile.TemporaryFile(mode='w+t', dir=tmp))
+                        logs = self.env.get('GALE_UNIT_LOGS')
+                        if logs:
+                            # Keep partial output even when a unit or its parent is interrupted.
+                            prefix = f'{key[0]}-{Path(key[1]).name}-'
+                            stdout, stderr = (resources.enter_context(tempfile.NamedTemporaryFile(
+                                mode='w+t', dir=logs, prefix=prefix, suffix=suffix, delete=False))
+                                for suffix in ('.stdout.log', '.stderr.log'))
+                        else:
+                            stdout = resources.enter_context(tempfile.TemporaryFile(mode='w+t', dir=tmp))
+                            stderr = resources.enter_context(tempfile.TemporaryFile(mode='w+t', dir=tmp))
                         started = time.monotonic()
                         classes = self.m['by_id'][key[0]].get('classes', [])
+                        env = dict(self.env, TMPDIR=tmp, TMP=tmp, TEMP=tmp, HARNESS_UNIT_DIR=shared)
+                        if key[1] == 'tests/test_s5066_6a.py':
+                            # gale_tx defaults to an installed backend. Use the unit build on a fresh host.
+                            build = env.get('GALE_REHEARSE_BUILD') or Path.home() / '.cache/greybeard-ale/rehearse'
+                            env.setdefault('GALE_M110A_TX_FILE', str(Path(build) / 'm110a_tx_file'))
                         p = test_slot.start_command([sys.executable, '-I', key[1], *classes], cwd=REPO,
-                                                    env=dict(self.env, TMPDIR=tmp, TMP=tmp, TEMP=tmp,
-                                                             HARNESS_UNIT_DIR=shared, GALE_UNIT_WORKERS=str(capacity)),
+                                                    env=dict(env, GALE_UNIT_WORKERS=str(capacity), GALE_LOAD_LIMIT=str(guard.limit)),
                                                     pass_fds=self.fds,
                                                     stdout=stdout, stderr=stderr)
                         resources.callback(test_slot.stop_command, p)
@@ -800,6 +741,7 @@ def write_summary(m, plan, results, wanted, seconds, out_dir=None, *, commit=Non
 
 class RemoteT1(Runner):
     """One host per plan, with a stable job name for recovery in this worktree."""
+    # Keep the original job tag so an interrupted T1-only run can still be recovered.
     job = 'greybeard-ale T1 gate ' + hashlib.sha256(os.fsencode(REPO)).hexdigest()[:10]
 
     @contextlib.contextmanager
@@ -809,7 +751,7 @@ class RemoteT1(Runner):
 
         def report():
             while not done.wait(60):
-                self.out(f'remote T1: waiting for {label} ({time.monotonic() - started:.0f}s elapsed)')
+                self.out(f'remote: waiting for {label} ({time.monotonic() - started:.0f}s elapsed)')
 
         thread = threading.Thread(target=report, daemon=True)
         thread.start()
@@ -825,7 +767,7 @@ class RemoteT1(Runner):
                                   text=True, check=check, timeout=6)
         label = {'up': 'host start', 'down': 'host shutdown'}.get(args[0], args[0])
         if args[0] == 'run':
-            label = 'setup and build' if args[2] == 'bash /scratch/setup.sh' else 'test run'
+            label = 'setup and build' if args[2].startswith('bash /scratch/setup.sh') else 'test run'
         with self.progress(' '.join([label, *args[1:2]])):
             return subprocess.run(['do-compute', *args], cwd=REPO, capture_output=True,
                                   text=True, check=check)
@@ -849,12 +791,43 @@ class RemoteT1(Runner):
                         hosts[fields[0]] = True
         return hosts
 
+    def collect_logs(self, name):
+        # Keep each host separate, including retries of an interrupted gate.
+        parent = Path(SUMMARY_DIR) / 'remote'
+        parent.mkdir(parents=True, exist_ok=True)
+        dest = tempfile.mkdtemp(prefix=name + '-', dir=parent)
+        self.out(f'remote: saving logs to {dest}')
+        try:
+            self.compute('run', name, """set -e
+cd /scratch
+mkdir -p results/stands
+if [ -d walks ]; then
+    # Ground Zero stores generated station state beside the walk diagnostics.
+    rsync -a --exclude='groundzero/' --exclude='profile/' walks/ results/
+fi
+if [ -d ale/local/test-results ]; then
+    cp -aT ale/local/test-results results/bench
+fi
+for d in ale/.t/tmp/rs.*/logs; do
+    [ -d "$d" ] || continue
+    cp -aT "$d" "results/stands/$(basename "$(dirname "$d")")"
+done
+for f in *.log; do
+    if [ -f "$f" ]; then cp "$f" results/; fi
+done""")
+        finally:
+            # A staging error must not strand the logs already in results.
+            self.compute('pull', name, '/scratch/results/', dest + '/')
+
     def down(self, name):
         # Defer further interrupts until the delete command has finished.
         previous = signal.pthread_sigmask(signal.SIG_BLOCK, (signal.SIGINT, signal.SIGTERM))
         try:
-            self.out(f'remote T1: taking down {name}')
-            self.compute('down', name)
+            try:
+                self.collect_logs(name)
+            finally:
+                self.out(f'remote: taking down {name}')
+                self.compute('down', name)
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
@@ -863,16 +836,16 @@ class RemoteT1(Runner):
         os.makedirs(SUMMARY_DIR, exist_ok=True)
         with open(os.path.join(SUMMARY_DIR, 'remote.lock'), 'a') as lock:
             # Never reap a concurrent run in this worktree.
-            test_slot.wait_lock(lock.fileno(), 'remote T1 host lock', self.out)
+            test_slot.wait_lock(lock.fileno(), 'remote host lock', self.out)
             hosts = self.hosts()
             for name, ours in hosts.items():
                 if ours:
-                    self.out(f'remote T1: found leftover {name} for {self.job}')
+                    self.out(f'remote: found leftover {name} for {self.job}')
                     self.down(name)
             self.name = self.free_host(hosts)
             if not self.name:
                 raise OSError('no free ondemand host')
-            self.out(f'remote T1: starting {self.name} for {self.job}')
+            self.out(f'remote: starting {self.name} for {self.job}')
             # A process signal can reach the local worker thread even if
             # masked here. Defer the Python handler until up has returned.
             pending = []
@@ -904,13 +877,13 @@ class RemoteT1(Runner):
                            cwd=REPO, timeout=6, capture_output=True, check=True, stdin=subprocess.DEVNULL,
                            env=dict(os.environ, GIT_TERMINAL_PROMPT='0'))
         except (ds.MapError, OSError, subprocess.SubprocessError):
-            raise preflight.Refusal('remote T1', f'cannot read {self.branch}', 'check core_archive and its branch')
+            raise preflight.Refusal('remote', f'cannot read {self.branch}', 'check core_archive and its branch')
         try:
             hosts = self.hosts(probe=True)
         except (OSError, subprocess.SubprocessError):
-            raise preflight.Refusal('remote T1', 'do-compute unreachable', 'check do-compute list and report')
+            raise preflight.Refusal('remote', 'do-compute unreachable', 'check do-compute list and report')
         if not self.free_host(hosts):
-            raise preflight.Refusal('remote T1', 'no free ondemand host', 'retry when a host is free')
+            raise preflight.Refusal('remote', 'no free ondemand host', 'retry when a host is free')
 
     @staticmethod
     def free_host(hosts):
@@ -919,40 +892,63 @@ class RemoteT1(Runner):
             if name not in hosts or hosts[name]:
                 return name
 
+    def core_pack(self, tmp):
+        """Send only appliance-core objects, preserving Git ids for T0's pinned UI audits."""
+        from ui_audit import coreref
+
+        def git(*args, **kwargs):
+            return subprocess.run(['git', *args], cwd=tmp, check=True, stderr=subprocess.PIPE,
+                                  **kwargs)
+
+        git('init', '-q', '--bare')
+        git('fetch', '-q', '--no-tags', self.archive, 'refs/heads/' + self.branch)
+        head = git('rev-parse', 'FETCH_HEAD', stdout=subprocess.PIPE).stdout.decode().strip()
+        refs = {head}
+        if self.ui_audit:
+            refs.update(coreref.default_ref(Path(REPO) / 'docs/ui-review' / (name + '.json'))
+                        for name in ('editable', 'keymap'))
+        # Treat each requested snapshot as a root, excluding unrelated history and files.
+        Path(tmp, 'shallow').write_text(''.join(ref + '\n' for ref in refs))
+        # git archive walks sibling trees while resolving a pathspec. Include the
+        # directory metadata but restrict file contents to the core subtree.
+        listing = ('rev-list', '--objects', '--no-object-names')
+        objects = git(*listing, '--filter=blob:none', *refs, stdout=subprocess.PIPE).stdout
+        objects += git(*listing, *refs, '--', 'src/appliance-core', stdout=subprocess.PIPE).stdout
+        with open(Path(tmp, 'core.pack'), 'wb') as pack:
+            git('pack-objects', '--stdout', input=objects, stdout=pack)
+        Path(tmp, 'core.head').write_text(head + '\n')
+
     def prepare(self):
-        remote = self.archive
         with tempfile.TemporaryDirectory() as tmp:
-            for name, args in [('ale', ['HEAD']),
-                               ('core', ['--remote=' + remote,
-                                         self.branch, 'src/appliance-core'])]:
-                path = os.path.join(tmp, name + '.tgz')
-                with self.progress(f'{name} archive for {self.name}'):
-                    subprocess.run(['git', 'archive', '--format=tar.gz', '-o', path, *args],
-                                   cwd=REPO, check=True)
-                self.compute('push', self.name, path, f'/scratch/{name}.tgz')
+            with self.progress(f'Git snapshots for {self.name}'):
+                # Unit fixtures compare tracked files with historical commits.
+                subprocess.run(['git', 'bundle', 'create', os.path.join(tmp, 'ale.bundle'), 'HEAD'],
+                               cwd=REPO, check=True)
+                self.core_pack(tmp)
+            for name in ('ale.bundle', 'core.pack', 'core.head'):
+                self.compute('push', self.name, os.path.join(tmp, name), '/scratch/' + name)
         # HEAD already includes tracked MELPe sources. Include any local supplement too.
         melpe = os.path.join(REPO, 'third_party', 'melpe')
         if os.path.isdir(melpe):
             self.compute('push', self.name, melpe + '/', '/scratch/melpe/')
         self.compute('push', self.name, os.path.join(TOOLS, 'remote_t1_host.sh'), '/scratch/setup.sh')
-        self.out(f'remote T1: setting up {self.name} and building appliance-core')
-        self.compute('run', self.name, 'bash /scratch/setup.sh')
+        self.out(f'remote: setting up {self.name}')
+        firmware = ' firmware' if self.firmware else ''
+        self.compute('run', self.name, 'bash /scratch/setup.sh ' + self.setup_kind + firmware)
 
     def run_batch(self, kind, tids):
         tid, = tids
         args = [self.m['by_id'][tid]['run']] if kind == 't1' else []
-        directory = '/scratch/results/' + tid.replace(':', '-')
+        directory = '/scratch/walks/' + tid.replace(':', '-')
         cmd = ['python3', '-I', 'tools/agent_walk.py', 't1', '--skip-station-tables', *args,
                '--core', '/scratch/build/appliance-core',
                '--services-from', '/scratch/src/appliance-core/tests/fixtures/services',
                '--summary-dir', directory]
         started = time.monotonic()
-        self.out(f'remote T1: running {tid} on {self.name}')
+        self.out(f'remote: running {tid} on {self.name}')
         try:
-            # The extracted checkouts have no .git. Both git archives carry their source hashes.
-            provenance = ('GALE_ALE_COMMIT=$(gzip -dc ../ale.tgz | git get-tar-commit-id) '
-                          'GALE_CORE_COMMIT=$(gzip -dc ../core.tgz | git get-tar-commit-id) '
-                          'GALE_REMOTE_MODE_ROWS=1 ')
+            provenance = ('/scratch/as-bench env GALE_ALE_COMMIT=$(/scratch/as-bench git rev-parse HEAD) '
+                          'GALE_CORE_COMMIT=$(cat ../core.head) GALE_REMOTE_MODE_ROWS=1 ')
             p = self.compute('run', self.name, 'cd /scratch/ale && ' + provenance + shlex.join(cmd), check=False)
             result = rc_result(p.returncode)
             note = '' if result == PASS else tail(p.stdout + p.stderr)
@@ -969,19 +965,82 @@ class RemoteT1(Runner):
                     import agent_walk
                     import mode_table
                     with mode_table.recording(agent_walk.mask, env=self.env, kind="t1", tier=summary) as run:
-                        run.rows.extend(summary['mode_rows'])
+                        for row in summary['mode_rows']:
+                            if isinstance(row.get('cause'), str) and row['cause']:
+                                row['cause'] = run.public_cause(row['cause'])
+                            run.rows.append(row)
         except (OSError, subprocess.CalledProcessError, ValueError, KeyError) as e:
             result, note = HARNESS, str(e)
         return {tid: (result, round(time.monotonic() - started, 1), note)}
 
+    def bench(self, tids):
+        """The host harness owns preflight, builds, slot, batching and the one retry."""
+        cmd = ['python3', '-I', 'tools/harness.py', 'run', '--no-reuse', '--slot', self.slot_kind]
+        if self.env.get('GALE_NO_TABLE') == '1':
+            cmd.append('--no-table')
+        self.out(f'remote: running {" ".join(tids)} on {self.name}')
+        root = '/scratch/ale/local/test-results'
+        p = self.compute('run', self.name, 'cd /scratch/ale && '
+                         'rm -f local/test-results/harness/last.json && '
+                         '/scratch/as-bench env GALE_UNIT_LOGS=/scratch/results/units '
+                         + shlex.join(cmd + tids), check=False)
+        if p.returncode == 2 and any(line.startswith('REFUSED:') for line in p.stdout.splitlines()):
+            return {t: (REFUSED, 0, tail(p.stdout)) for t in tids}
+        with tempfile.TemporaryDirectory() as tmp:
+            self.compute('pull', self.name, root + '/harness/last.json', tmp + '/')
+            doc = json.loads(Path(tmp, 'last.json').read_text())
+            rows = doc['targets']
+            got = {r['target']: (r['result'], r['seconds'], r['note']) for r in rows}
+            if (len(rows) != len(tids) or set(got) != set(tids)
+                    or any(status not in (PASS, FAIL, HARNESS, REFUSED, NOT_RUN)
+                           or (secs is not None and not isinstance(secs, (float, int)))
+                           or not isinstance(note, str) for status, secs, note in got.values())
+                    or doc['exit'] != p.returncode or exit_code(got) != p.returncode):
+                raise ValueError('inconsistent remote harness summary')
+            folders = {'T0' if t == 't0' else 'T0-only' for t in tids
+                       if (t == 't0' or t.startswith('t0:')) and got[t][0] in (PASS, FAIL)}
+            for folder in sorted(folders):
+                dest = Path(SUMMARY_DIR).parent / folder
+                dest.mkdir(parents=True, exist_ok=True)
+                for name in ('last.json', 'last.txt'):
+                    self.compute('pull', self.name, f'{root}/{folder}/{name}', tmp + '/')
+                walk = json.loads(Path(tmp, 'last.json').read_text())
+                if walk['tier'] != 'T0' or walk['result'] not in ('pass', 'fail'):
+                    raise ValueError('invalid remote T0 summary')
+                if folder == 'T0' and walk['result'] != got['t0'][0].lower():
+                    raise ValueError('inconsistent remote T0 summary')
+                for name in ('last.json', 'last.txt'):
+                    (dest / name).write_bytes(Path(tmp, name).read_bytes())
+        return got
+
     def execute(self, plan):
+        def is_t1(t):
+            return t == 't1' or self.m['by_id'][t]['kind'] == 't1'
+
+        web = any(t == 't0' or (t.startswith('t0:') and self.m['by_id'][t]['run'] not in preflight.NO_WEB)
+                  for t in plan)
+        self.setup_kind = 't1' if any(map(is_t1, plan)) else 'web' if web else 'bench'
+        self.firmware = 'unit:scan-clock' in plan
+        self.ui_audit = any(t == 't0' or t.startswith('t0:ui-audit') for t in plan)
         try:
             with self.host():
                 self.prepare()
-                results = self.run(plan, deferred=('t1',))
+                results = {}
+                for walk, group in itertools.groupby(plan, is_t1):
+                    tids = list(group)
+                    if walk:
+                        results.update(self.run(tids, deferred=('t1',)))
+                    else:
+                        try:
+                            got = self.bench(tids)
+                        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+                            got = {t: (HARNESS, 0, str(exc)) for t in tids}
+                        for t in tids:
+                            self.report(t, got[t])
+                        results.update(got)
             return results
         except (OSError, subprocess.SubprocessError) as e:
-            self.out(f'remote T1: {e}')
+            self.out(f'remote: {e}')
             return {t: (HARNESS if i == 0 else NOT_RUN, 0, str(e)) for i, t in enumerate(plan)}
 
 
@@ -1019,7 +1078,8 @@ def run_local(m, plan, wanted, slot_kind, out, runner):
 
 def split_plan(m, plan, remote):
     tables = 't1:station-tables'
-    distant = [t for t in plan if remote and t != tables and (t == 't1' or m['by_id'][t]['kind'] == 't1')]
+    distant = [t for t in plan if remote and t != tables
+               and m['by_id'][t]['kind'] in ('tier', 't0', 'unit', 't1')]
     local = [t for t in plan if t not in distant]
     if 't1' in distant and tables not in local:
         local.insert(0, tables)
@@ -1029,8 +1089,10 @@ def split_plan(m, plan, remote):
 def show_plan(m, plan, remote, out, workers=UNIT_WORKERS):
     local, distant = split_plan(m, plan, remote)
     if distant:
-        out('remote (alongside local)  ' + ' '.join(distant))
-        out('local in order')
+        out('remote (alongside local)' if local else 'remote in order')
+        show_plan(m, distant, False, out)
+        if local:
+            out('local in order')
     for kind, tids in batches(m, local):
         if kind == 'unit':
             out(f'unit batch (up to {workers} processes)')
@@ -1063,7 +1125,7 @@ def plan_preflight(m, local, cloud):
     return programs
 
 
-def build_units(programs, env):
+def build_units(programs, env, out=print):
     """One incremental build per source tree, shared across all selected units."""
     groups = {}
     for tier, exe, group in programs:
@@ -1074,11 +1136,11 @@ def build_units(programs, env):
     root = preflight.ROOT
     directory = Path(SUMMARY_DIR)
     directory.mkdir(parents=True, exist_ok=True)
-    jobs = '-j' + (env.get('GALE_JOBS') or '8')
+    jobs = env.get('GALE_JOBS')
     with tempfile.NamedTemporaryFile(dir=directory, prefix='unit-build-', suffix='.log',
                                      mode='w+', errors='replace', delete=False) as log:
-        def run(*args):
-            subprocess.run(args, cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+        def run(*args, build_env=env):
+            subprocess.run(args, cwd=root, env=build_env, stdout=log, stderr=subprocess.STDOUT, check=True)
 
         group = None
         try:
@@ -1087,14 +1149,17 @@ def build_units(programs, env):
                 for group, targets in groups.items():
                     if group == 'rehearsal':
                         ci = preflight.inputs.Ops()._ci()
-                        run('scripts/rehearse_sis.sh', '--build-only', '--core-repo', ci.CORE_REPO,
-                            '--core-ref', ci.DEFAULT_CORE_REF)
+                        for name in targets:
+                            with guarded_build(env, root, name, jobs or 2, out) as cap:
+                                run('scripts/rehearse_sis.sh', f'--build-only={name}', '--core-repo', ci.CORE_REPO,
+                                    '--core-ref', ci.DEFAULT_CORE_REF, build_env=dict(env, GALE_JOBS=str(cap)))
                         continue
                     modem = root / 'local/modem-build'
                     src, obj = (root, root / 'build') if group == 'repo' else (
                         root / 'third_party/m110-modem', modem / 'obj')
-                    run('cmake', '-S', src, '-B', obj)
-                    run('cmake', '--build', obj, '--target', *sorted(targets), jobs)
+                    with guarded_build(env, root, ' '.join(sorted(targets)), jobs or 8, out) as cap:
+                        run('cmake', '-S', src, '-B', obj)
+                        run('cmake', '--build', obj, '--target', *sorted(targets), f'-j{cap}')
                     if group == 'modem':
                         for name, tier in targets.items():
                             source = obj / 'bin' / name
@@ -1130,7 +1195,7 @@ def do_run(m, plan, wanted, slot_kind, out=print, runner=None, remote=False, reu
         if needs_slot(m, local, slot_kind):
             preflight.slot('harness')
         if programs and not check_only:
-            failure = build_units(programs, runner.env)
+            failure = build_units(programs, runner.env, out)
             if failure:
                 failed_group, note = failure
                 out(f'FAIL: {note}')

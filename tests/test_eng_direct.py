@@ -820,9 +820,9 @@ class Walks(T):
         gk = ed.DirectGaleKey(self.s, FakePort())
         core = ed.DirectCore(self.s, gk, station=types.SimpleNamespace(dummy_load=lambda: None, services_dir=None, owner_uid=os.getuid()))
         core.label, core.dial_hz = "TEST2B", 14_070_000
-        with unittest.mock.patch.object(ed.eng_gates, "check", lambda *a: (2, "the hourly key cap is reached")):
+        with unittest.mock.patch.object(ed.eng_gates, "check", lambda *a: (2, "the bench marker is missing")):
             p = core.session().prepare("bench", "amateur")
-        self.assertEqual(p, {"ok": False, "error": "the hourly key cap is reached"})
+        self.assertEqual(p, {"ok": False, "error": "the bench marker is missing"})
         self.assertEqual(self.recorders, [])
 
     def test_dummy_load_is_eng_gates_own(self):
@@ -882,8 +882,8 @@ class E15(T):
     def test_har_says_ready_waits_for_go_then_keys_once(self):
         self.s.station = "har"
         keyed = []
-        st = types.SimpleNamespace(tx_max_s=120.0, last={"tx": {"ptt_on": "2026-01-01T00:00:10.000Z"}},
-                                   max_key_s=lambda table: 30.0, services_dir=None, channels_dir=None,
+        st = types.SimpleNamespace(last={"tx": {"ptt_on": "2026-01-01T00:00:10.000Z"}},
+                                   services_dir=None, channels_dir=None,
                                    owner_uid=os.getuid())
         with unittest.mock.patch.object(ed, "station_cat", lambda: ({}, {}, "x", self.row)), \
                 unittest.mock.patch.object(ed, "read_dial", lambda c, r: 1), \
@@ -895,7 +895,7 @@ class E15(T):
             self.assertEqual(rc, 0)
             ev = [json.loads(ln) for ln in self.text().splitlines()]
             self.assertEqual([e["event"] for e in ev], ["ready", "sent"])
-            self.assertEqual((ev[0]["label"], ev[0]["seconds"], ev[0]["tx_max_s"]), ("TEST2B", 20.0, 120.0))
+            self.assertEqual((ev[0]["label"], ev[0]["seconds"]), ("TEST2B", 20.0))
             self.assertEqual(len(keyed), 1)
             self.assertEqual(ev[1]["last"]["tx"]["ptt_on"], "2026-01-01T00:00:10.000Z")
             self.out.truncate(0)
@@ -911,8 +911,8 @@ class E15(T):
 
     def test_send_builds_its_station_with_make_station_s_real_signature(self):
         self.s.station = "har"
-        st = types.SimpleNamespace(tx_max_s=120.0, last={"tx": {"ptt_on": "2026-01-01T00:00:10.000Z"}},
-                                   max_key_s=lambda table: 30.0, services_dir=None, channels_dir=None,
+        st = types.SimpleNamespace(last={"tx": {"ptt_on": "2026-01-01T00:00:10.000Z"}},
+                                   services_dir=None, channels_dir=None,
                                    owner_uid=os.getuid())
         with unittest.mock.patch.object(ed, "station_cat", lambda: ({}, {}, "x", self.row)), \
                 unittest.mock.patch.object(ed, "read_dial", lambda c, r: 1), \
@@ -923,11 +923,11 @@ class E15(T):
                 unittest.mock.patch.object(ed, "chrony_offset", lambda: 0.001):
             self.assertEqual(ed.c_e15_send(self.s, None, stdin=Pipe("go")), 0, self.text())
 
-    def test_gangleri_keys_for_the_cross_station_coupling_its_longest_key_as_tx_max(self):
+    def test_gangleri_keys_for_the_cross_station_coupling(self):
         self.s.station = "gangleri"
         keyed = []
         st = types.SimpleNamespace(last={"t_on": T0 + 12.0, "t_off": T0 + 32.0, "keyed_s": 20.0},
-                                   max_key_s=lambda table: 30.0, services_dir=None, channels_dir=None,
+                                   services_dir=None, channels_dir=None,
                                    owner_uid=os.getuid())
         with unittest.mock.patch.object(ed, "station_cat", lambda: ({}, {}, "x", self.row)), \
                 unittest.mock.patch.object(ed, "read_dial", lambda c, r: 1), \
@@ -939,7 +939,7 @@ class E15(T):
         self.assertEqual(rc, 0, self.text())
         ev = [json.loads(ln) for ln in self.text().splitlines()]
         self.assertEqual([e["event"] for e in ev], ["ready", "sent"])
-        self.assertEqual((ev[0]["seconds"], ev[0]["tx_max_s"]), (20.0, 30.0))
+        self.assertEqual(ev[0]["seconds"], 20.0)
         self.assertEqual(len(keyed), 1)
         self.assertEqual(ev[1]["last"]["t_on"], T0 + 12.0)
 
@@ -953,11 +953,11 @@ class E15(T):
                 unittest.mock.patch.object(sys.modules[__name__], "T0", start), \
                 unittest.mock.patch.object(iq_leak, "main", lambda argv: seen.append(argv) or 0), \
                 unittest.mock.patch.object(ed, "sleep_beating", lambda s, t: None):
-            a = types.SimpleNamespace(label="TEST2B", tx_max_s=120.0, seconds=20.0, f0=300.0, f1=3000.0,
+            a = types.SimpleNamespace(label="TEST2B", seconds=20.0, f0=300.0, f1=3000.0,
                                       har_clock_s=0.002)
             rc = ed.c_e15_record(self.s, a, stdin=Pipe(json.dumps(sent)), recorder_cls=FakeRecorder)
         self.assertEqual(rc, 0, self.text())
-        self.assertEqual(self.recorders[0].seconds, ed.LEAD_S + 120 + 5 + 30)
+        self.assertEqual(self.recorders[0].seconds, ed.LEAD_S + 20 + 5 + 30)
         w = seen[0][seen[0].index("--window") + 1:][:2]
         self.assertEqual([float(v) for v in w], [9.0, 15.0])
         rec = self.records()[-1]
@@ -974,7 +974,7 @@ class E15(T):
                 unittest.mock.patch.object(iq_leak, "main", lambda argv: seen.append(argv) or 0), \
                 unittest.mock.patch.object(ed, "chrony_offset", lambda: 0.003), \
                 unittest.mock.patch.object(ed, "sleep_beating", lambda s, t: None):
-            a = types.SimpleNamespace(label="TEST2B", tx_max_s=30.0, seconds=20.0, f0=300.0, f1=3000.0,
+            a = types.SimpleNamespace(label="TEST2B", seconds=20.0, f0=300.0, f1=3000.0,
                                       har_clock_s=0.002, keyer="gangleri")
             rc = ed.c_e15_record(self.s, a, stdin=Pipe(json.dumps(sent)), recorder_cls=FakeRecorder)
         self.assertEqual(rc, 0, self.text())
@@ -986,7 +986,7 @@ class E15(T):
         self.assertEqual(self.captures_left(), [])
 
     def test_the_keyer_never_records_its_own_key_here(self):
-        a = types.SimpleNamespace(label="TEST2B", tx_max_s=30.0, seconds=20.0, f0=300.0, f1=3000.0,
+        a = types.SimpleNamespace(label="TEST2B", seconds=20.0, f0=300.0, f1=3000.0,
                                   har_clock_s=None, keyer="gangleri")
         rc = ed.c_e15_record(self.s, a, stdin=Pipe("{}"), recorder_cls=FakeRecorder)
         self.assertEqual(rc, 2)
@@ -996,7 +996,7 @@ class E15(T):
     def test_gangleri_with_no_sweep_from_har_reads_nothing(self):
         with unittest.mock.patch.object(ed, "station_cat", lambda: ({}, {}, "x", self.row)), \
                 unittest.mock.patch.object(ed, "label_dial", lambda c, l: 14_070_000):
-            a = types.SimpleNamespace(label="TEST2B", tx_max_s=1.0, seconds=20.0, f0=300.0, f1=3000.0,
+            a = types.SimpleNamespace(label="TEST2B", seconds=20.0, f0=300.0, f1=3000.0,
                                       har_clock_s=None)
             rc = ed.c_e15_record(self.s, a, stdin=Pipe(json.dumps({"code": 3, "why": "keying is off"})),
                                  recorder_cls=FakeRecorder)
@@ -1014,7 +1014,7 @@ class E15Own(T):
         self.last = {"tx": {"play_start": "2027-01-15T08:00:12.000Z", "ptt_off": "2027-01-15T08:00:31.000Z"}}
         self.seen = []
         import iq_leak
-        st = types.SimpleNamespace(tx_max_s=120.0, last=None, max_key_s=lambda table: 30.0,
+        st = types.SimpleNamespace(last=None,
                                    services_dir=None, channels_dir=None, owner_uid=None)
         for target, name, value in ((ed, "make_station", lambda session, conf=None: st),
                                     (ed.eng_gates, "bench_gate", lambda *_: ({}, {})),
@@ -1084,7 +1084,7 @@ class Pair(unittest.TestCase):
                 return rc_h if self.host == "har" else rc_g
         return Side, log
 
-    READY = {"event": "ready", "label": "TEST 2B", "tx_max_s": 120, "seconds": 20, "f0": 300, "f1": 3000,
+    READY = {"event": "ready", "label": "TEST 2B", "seconds": 20, "f0": 300, "f1": 3000,
              "clock_s": 0.001}
 
     def test_go_goes_to_har_only_after_gangleri_records_and_har_s_result_goes_to_gangleri(self):
@@ -1092,7 +1092,7 @@ class Pair(unittest.TestCase):
         Side, log = self.make([self.READY, sent], [{"event": "recording"}], rc_g=0)
         self.assertEqual(eng_pair.run(out=lambda *a: None, side=Side, ask=lambda h: False), 0)
         self.assertEqual(log[0], ("start", "har", "e15-send"))
-        self.assertEqual(log[1], ("start", "gangleri", "e15-record --label 'TEST 2B' --tx-max-s=120 --seconds=20 "
+        self.assertEqual(log[1], ("start", "gangleri", "e15-record --label 'TEST 2B' --seconds=20 "
                                                        "--f0=300 --f1=3000 --har-clock-s=0.001"))
         self.assertEqual(log[2], ("send", "har", "go"))
         self.assertEqual(log[3], ("send", "gangleri", json.dumps(sent)))
@@ -1130,7 +1130,7 @@ class Pair(unittest.TestCase):
         self.assertEqual(eng_pair.run(out=lambda *a: None, side=Side, ask=lambda h: self.fail("asked"), cross=True), 0)
         self.assertEqual([x for x in log if x[0] == "start"],
                          [("start", "har", "e15-send"),
-                          ("start", "gangleri", "e15-record --label 'TEST 2B' --tx-max-s=120 --seconds=20 "
+                          ("start", "gangleri", "e15-record --label 'TEST 2B' --seconds=20 "
                                                 "--f0=300 --f1=3000 --har-clock-s=0.001")])
         self.assertIn(("send", "har", "go"), log)
 
@@ -1141,7 +1141,7 @@ class Pair(unittest.TestCase):
         class Side:
             def __init__(self, host, args, popen=None, out=None):
                 self.host = host
-                self.events = [dict(Pair.READY, tx_max_s=30), sent] if host == "gangleri" else [{"event": "recording"}]
+                self.events = [dict(Pair.READY), sent] if host == "gangleri" else [{"event": "recording"}]
                 log.append(("start", host, args))
 
             def event(self, timeout):
@@ -1158,7 +1158,7 @@ class Pair(unittest.TestCase):
         self.assertEqual(eng_pair.run(out=lambda *a: None, side=Side, ask=lambda h: self.fail("asked"),
                                       keyer="gangleri", cross=True), 0)
         self.assertEqual(log[0], ("start", "gangleri", "e15-send"))
-        self.assertEqual(log[1], ("start", "har", "e15-record --label 'TEST 2B' --keyer gangleri --tx-max-s=30 "
+        self.assertEqual(log[1], ("start", "har", "e15-record --label 'TEST 2B' --keyer gangleri "
                                                   "--seconds=20 --f0=300 --f1=3000 --keyer-clock-s=0.001"))
         self.assertEqual(log[2], ("send", "gangleri", "go"))
         self.assertEqual(log[3], ("send", "har", json.dumps(sent)))
@@ -1206,23 +1206,23 @@ class Argv(unittest.TestCase):
     def test_e15_record_takes_every_value_har_can_send(self):
         for v in ODD:
             with self.subTest(v=v):
-                ready = {"label": "TEST 2B", "tx_max_s": v, "seconds": v, "f0": v, "f1": v, "clock_s": v}
+                ready = {"label": "TEST 2B", "seconds": v, "f0": v, "f1": v, "clock_s": v}
                 a = self.through_enter(eng_pair.record_args(ready))
                 self.assertEqual((a.choice, a.label), ("e15-record", "TEST 2B"))
-                self.assertEqual((a.tx_max_s, a.seconds, a.f0, a.f1, a.har_clock_s), (float(v),) * 5)
+                self.assertEqual((a.seconds, a.f0, a.f1, a.har_clock_s), (float(v),) * 4)
 
     def test_e15_record_for_gangleri_s_key(self):
         for v in ODD:
             with self.subTest(v=v):
-                ready = {"label": "TEST 2B", "tx_max_s": v, "seconds": v, "f0": v, "f1": v, "clock_s": v}
+                ready = {"label": "TEST 2B", "seconds": v, "f0": v, "f1": v, "clock_s": v}
                 a = self.through_enter(eng_pair.record_args(ready, "gangleri"))
                 self.assertEqual((a.choice, a.label, a.keyer), ("e15-record", "TEST 2B", "gangleri"))
-                self.assertEqual((a.tx_max_s, a.har_clock_s), (float(v), float(v)))
-        a = self.through_enter(eng_pair.record_args({"label": "L", "tx_max_s": 1, "seconds": 1, "f0": 1, "f1": 2}))
+                self.assertEqual(a.har_clock_s, float(v))
+        a = self.through_enter(eng_pair.record_args({"label": "L", "seconds": 1, "f0": 1, "f1": 2}))
         self.assertEqual(a.keyer, "har")
 
     def test_e15_record_without_a_clock(self):
-        ready = {"label": "TEST2B", "tx_max_s": 120, "seconds": 20, "f0": 300, "f1": 3000, "clock_s": None}
+        ready = {"label": "TEST2B", "seconds": 20, "f0": 300, "f1": 3000, "clock_s": None}
         self.assertIsNone(self.through_enter(eng_pair.record_args(ready)).har_clock_s)
 
     def iq_leak_parse(self, argv):

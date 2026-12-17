@@ -3,13 +3,13 @@
   "new": {
    "core_fields": {
     "error": [
-     "apps/gale-web/src/confirm/controller.ts:1017",
-     "apps/gale-web/src/confirm/controller.ts:305",
-     "apps/gale-web/src/confirm/controller.ts:632",
+     "apps/gale-web/src/confirm/controller.ts:1028",
+     "apps/gale-web/src/confirm/controller.ts:306",
+     "apps/gale-web/src/confirm/controller.ts:643",
      "apps/gale-web/src/confirm/gate.ts:28",
      "apps/gale-web/src/confirm/store.ts:48",
      "apps/gale-web/src/confirm/store.ts:64",
-     "apps/gale-web/src/core/ale.ts:71",
+     "apps/gale-web/src/core/ale.ts:78",
      "apps/gale-web/src/frame/radio-state.ts:84",
      "apps/gale-web/src/frame/radio-state.ts:85",
      "apps/gale-web/src/screens/Setup.tsx:57",
@@ -39,7 +39,7 @@
      "apps/gale-web/src/screens/radio/radios.ts:122",
      "apps/gale-web/src/screens/resends/Resends.tsx:74",
      "apps/gale-web/src/screens/rxlog/rx.ts:151",
-     "apps/gale-web/src/screens/settings/Book.tsx:298",
+     "apps/gale-web/src/screens/settings/Book.tsx:312",
      "apps/gale-web/src/screens/settings/rows.ts:234",
      "apps/gale-web/src/screens/settings/rows.ts:75",
      "apps/gale-web/src/screens/steps/Steps.tsx:106",
@@ -59,7 +59,7 @@
      "apps/gale-web/src/screens/msg/View.tsx:248"
     ],
     "reason": [
-     "apps/gale-web/src/confirm/controller.ts:796"
+     "apps/gale-web/src/confirm/controller.ts:807"
     ],
     "source": [
      "apps/gale-web/src/frame/radio-state.ts:154",
@@ -68,16 +68,16 @@
      "apps/gale-web/src/screens/radio/Health.tsx:61"
     ],
     "via coreText()": [
-     "apps/gale-web/src/confirm/controller.ts:1017",
-     "apps/gale-web/src/confirm/controller.ts:216",
-     "apps/gale-web/src/confirm/controller.ts:305",
-     "apps/gale-web/src/confirm/controller.ts:437",
-     "apps/gale-web/src/confirm/controller.ts:457",
-     "apps/gale-web/src/confirm/controller.ts:554",
-     "apps/gale-web/src/confirm/controller.ts:632",
-     "apps/gale-web/src/confirm/controller.ts:782",
-     "apps/gale-web/src/confirm/controller.ts:796",
-     "apps/gale-web/src/confirm/controller.ts:969",
+     "apps/gale-web/src/confirm/controller.ts:1028",
+     "apps/gale-web/src/confirm/controller.ts:217",
+     "apps/gale-web/src/confirm/controller.ts:306",
+     "apps/gale-web/src/confirm/controller.ts:438",
+     "apps/gale-web/src/confirm/controller.ts:458",
+     "apps/gale-web/src/confirm/controller.ts:565",
+     "apps/gale-web/src/confirm/controller.ts:643",
+     "apps/gale-web/src/confirm/controller.ts:793",
+     "apps/gale-web/src/confirm/controller.ts:807",
+     "apps/gale-web/src/confirm/controller.ts:980",
      "apps/gale-web/src/screens/compose/reference.ts:43",
      "apps/gale-web/src/screens/compose/reference.ts:44",
      "apps/gale-web/src/screens/radio/trim.ts:24"
@@ -147,8 +147,8 @@
      "apps/gale-web/src/screens/rxlog/rx.ts:151",
      "apps/gale-web/src/screens/rxlog/rx.ts:152",
      "apps/gale-web/src/screens/rxlog/rx.ts:313",
-     "apps/gale-web/src/screens/settings/Book.tsx:118",
-     "apps/gale-web/src/screens/settings/Book.tsx:298",
+     "apps/gale-web/src/screens/settings/Book.tsx:119",
+     "apps/gale-web/src/screens/settings/Book.tsx:312",
      "apps/gale-web/src/screens/settings/acts.ts:304",
      "apps/gale-web/src/screens/settings/acts.ts:334",
      "apps/gale-web/src/screens/settings/acts.ts:368",
@@ -164,11 +164,11 @@
      "apps/gale-web/src/screens/settings/acts.ts:57"
     ],
     "why": [
-     "apps/gale-web/src/confirm/controller.ts:707",
+     "apps/gale-web/src/confirm/controller.ts:718",
      "apps/gale-web/src/core/steps.ts:283",
      "apps/gale-web/src/core/steps.ts:285",
      "apps/gale-web/src/core/steps.ts:286",
-     "apps/gale-web/src/frame/parts.tsx:367",
+     "apps/gale-web/src/frame/parts.tsx:352",
      "apps/gale-web/src/frame/radio-state.ts:159",
      "apps/gale-web/src/frame/radio-state.ts:84",
      "apps/gale-web/src/screens/Station.tsx:100",
@@ -210,8 +210,8 @@
     },
     "BOOK": {
      "internal": 4,
-     "operator": 84,
-     "standard": 27
+     "operator": 88,
+     "standard": 30
     },
     "CALLS": {
      "internal": 1,
@@ -234,9 +234,9 @@
      "standard": 0
     },
     "CONFIRM-PANEL": {
-     "internal": 44,
+     "internal": 46,
      "operator": 102,
-     "standard": 5
+     "standard": 6
     },
     "CORE-TEXT": {
      "internal": 14,
@@ -365,7 +365,7 @@
     },
     "RESENDS": {
      "internal": 4,
-     "operator": 100,
+     "operator": 91,
      "standard": 14
     },
     "RX-LOG": {
@@ -380,12 +380,12 @@
     },
     "SETTINGS": {
      "internal": 18,
-     "operator": 108,
+     "operator": 104,
      "standard": 17
     },
     "SHARED": {
-     "internal": 90,
-     "operator": 791,
+     "internal": 89,
+     "operator": 790,
      "standard": 65
     },
     "STATION": {
@@ -394,8 +394,8 @@
      "standard": 0
     },
     "STATUS-STRIP": {
-     "internal": 18,
-     "operator": 38,
+     "internal": 16,
+     "operator": 33,
      "standard": 24
     },
     "STEPS": {
@@ -437,14 +437,14 @@
    "internal_terms_ranked": [
     {
      "category": "core internal",
-     "hits": 161,
+     "hits": 163,
      "in_guide": 0,
      "on_every_screen": 10,
-     "on_operate": 81,
+     "on_operate": 83,
      "proposal": "Say 'station program' (or 'the station') in Operate text; keep 'core' in Station setup and the guide.",
      "purpose": "The word for the station program that holds messages and talks to the radio; used so a fault can be told apart from the screen's own.",
      "rule": "core-word",
-     "score": 474,
+     "score": 482,
      "standard_basis": "none found",
      "station_only": 70
     },
@@ -475,19 +475,6 @@
      "station_only": 7
     },
     {
-     "category": "controller internal",
-     "hits": 23,
-     "in_guide": 0,
-     "on_every_screen": 3,
-     "on_operate": 14,
-     "proposal": "Explain the limit ('keys left this hour') and keep 'controller' on engineering screens.",
-     "purpose": "Names the program that owns the keying limit and the radio; it explains why a send is held.",
-     "rule": "controller",
-     "score": 86,
-     "standard_basis": "none found",
-     "station_only": 6
-    },
-    {
      "category": "scanner internal",
      "hits": 16,
      "in_guide": 0,
@@ -499,6 +486,19 @@
      "score": 77,
      "standard_basis": "none found",
      "station_only": 5
+    },
+    {
+     "category": "controller internal",
+     "hits": 21,
+     "in_guide": 0,
+     "on_every_screen": 1,
+     "on_operate": 14,
+     "proposal": "Explain why the send is held and keep 'controller' on engineering screens.",
+     "purpose": "Names the program that controls the radio; it explains why a send is held.",
+     "rule": "controller",
+     "score": 70,
+     "standard_basis": "none found",
+     "station_only": 6
     },
     {
      "category": "controller internal",
@@ -514,19 +514,6 @@
      "station_only": 7
     },
     {
-     "category": "scanner internal",
-     "hits": 27,
-     "in_guide": 0,
-     "on_every_screen": 2,
-     "on_operate": 8,
-     "proposal": "Say 'channel group' with its channels named; keep window numbers on RADIO.",
-     "purpose": "The scanner's unit of dwell: the group of channels it holds on; the Hold state and the h key are in terms of it.",
-     "rule": "scan-window",
-     "score": 65,
-     "standard_basis": "none found",
-     "station_only": 17
-    },
-    {
      "category": "controller internal",
      "hits": 26,
      "in_guide": 0,
@@ -538,6 +525,19 @@
      "score": 62,
      "standard_basis": "none found",
      "station_only": 14
+    },
+    {
+     "category": "scanner internal",
+     "hits": 26,
+     "in_guide": 0,
+     "on_every_screen": 2,
+     "on_operate": 7,
+     "proposal": "Say 'channel group' with its channels named; keep window numbers on RADIO.",
+     "purpose": "The scanner's unit of dwell: the group of channels it holds on; the Hold state and the h key are in terms of it.",
+     "rule": "scan-window",
+     "score": 61,
+     "standard_basis": "none found",
+     "station_only": 17
     },
     {
      "category": "core internal",
@@ -887,11 +887,11 @@
      "layer": "both"
     }
    },
-   "source_digest": "872ab7a1e97fc1f7d60df4381671ff5ff61912a3a4e98f3bd92ae3eda2fe9aee",
+   "source_digest": "4a936789a4ea96c19528bae32c13c2758c5fd24b8b4c9ad4ec35b727c42bfe25",
    "standard_terms": [
     {
      "first_uses": [
-      "apps/gale-web/src/confirm/controller.ts:966",
+      "apps/gale-web/src/confirm/controller.ts:977",
       "apps/gale-web/src/screens/msg/Outbox.tsx:102",
       "apps/gale-web/src/screens/msg/Outbox.tsx:103",
       "apps/gale-web/src/screens/msg/View.tsx:374",
@@ -1013,22 +1013,22 @@
      "predecessor_context": "",
      "standard_basis": "MIL-STD-188-141B Appendix A, A.3.1 Terms (Available, Linking, Linked states; a scanning controller scans in the available state and stops when linking), PDF p.55",
      "term": "ALE and its states (available, linking, linked, scanning)",
-     "uses": 104
+     "uses": 107
     },
     {
      "first_uses": [
-      "apps/gale-web/src/screens/settings/Book.tsx:201",
-      "apps/gale-web/src/screens/settings/Book.tsx:203",
+      "apps/gale-web/src/screens/settings/Book.tsx:148",
+      "apps/gale-web/src/screens/settings/Book.tsx:208",
       "apps/gale-web/src/screens/settings/Book.tsx:210",
-      "apps/gale-web/src/core/ale.ts:62",
-      "apps/gale-web/src/core/ale.ts:63"
+      "apps/gale-web/src/screens/settings/Book.tsx:217",
+      "apps/gale-web/src/confirm/controller.ts:486"
      ],
      "id": "lqa",
      "note": "",
      "predecessor_context": "",
      "standard_basis": "MIL-STD-188-141B, requirement for limited link quality analysis (LQA), PDF p.15",
      "term": "LQA",
-     "uses": 13
+     "uses": 15
     },
     {
      "first_uses": [
@@ -1103,7 +1103,7 @@
      "first_uses": [
       "apps/gale-web/src/screens/radio/Captures.tsx:122",
       "apps/gale-web/src/confirm/other-names.ts:119",
-      "apps/gale-web/src/core/ale.ts:50",
+      "apps/gale-web/src/core/ale.ts:56",
       "apps/gale-web/src/core/records.ts:57",
       "apps/gale-web/src/screens.ts:51"
      ],
@@ -1112,7 +1112,7 @@
      "predecessor_context": "",
      "standard_basis": "AM 6 Net Plan (final, 4 Jan 2021), access control section, PDF p.5 (Free Net, Net Control Station, Directed Net, listen-before-transmit); ACP 131(F) Operating Signals, contents 'Circuit discipline and net control', PDF p.5",
      "term": "net / net control (NCS, Directed Net, Free Net)",
-     "uses": 64
+     "uses": 63
     },
     {
      "first_uses": [
@@ -1195,7 +1195,7 @@
     },
     {
      "first_uses": [
-      "apps/gale-web/lang/en/new/frame.json:214",
+      "apps/gale-web/lang/en/new/frame.json:220",
       "apps/gale-web/sheets/new/frame.json:26",
       "apps/gale-web/src/screens/msg/Reports.tsx:26",
       "apps/gale-web/src/screens/msg/Reports.tsx:27",
@@ -1347,18 +1347,18 @@
      "word": "Idle"
     }
    ],
-   "strings": 3941
+   "strings": 3929
   }
  },
  "core_fields": {
   "error": [
-   "apps/gale-web/src/confirm/controller.ts:1017",
-   "apps/gale-web/src/confirm/controller.ts:305",
-   "apps/gale-web/src/confirm/controller.ts:632",
+   "apps/gale-web/src/confirm/controller.ts:1028",
+   "apps/gale-web/src/confirm/controller.ts:306",
+   "apps/gale-web/src/confirm/controller.ts:643",
    "apps/gale-web/src/confirm/gate.ts:28",
    "apps/gale-web/src/confirm/store.ts:48",
    "apps/gale-web/src/confirm/store.ts:64",
-   "apps/gale-web/src/core/ale.ts:71",
+   "apps/gale-web/src/core/ale.ts:78",
    "apps/gale-web/src/frame/radio-state.ts:84",
    "apps/gale-web/src/frame/radio-state.ts:85",
    "apps/gale-web/src/screens/Setup.tsx:57",
@@ -1388,7 +1388,7 @@
    "apps/gale-web/src/screens/radio/radios.ts:122",
    "apps/gale-web/src/screens/resends/Resends.tsx:74",
    "apps/gale-web/src/screens/rxlog/rx.ts:151",
-   "apps/gale-web/src/screens/settings/Book.tsx:298",
+   "apps/gale-web/src/screens/settings/Book.tsx:312",
    "apps/gale-web/src/screens/settings/rows.ts:234",
    "apps/gale-web/src/screens/settings/rows.ts:75",
    "apps/gale-web/src/screens/steps/Steps.tsx:106",
@@ -1408,7 +1408,7 @@
    "apps/gale-web/src/screens/msg/View.tsx:248"
   ],
   "reason": [
-   "apps/gale-web/src/confirm/controller.ts:796"
+   "apps/gale-web/src/confirm/controller.ts:807"
   ],
   "source": [
    "apps/gale-web/src/frame/radio-state.ts:154",
@@ -1417,17 +1417,17 @@
    "apps/gale-web/src/screens/radio/Health.tsx:61"
   ],
   "via coreText()": [
-   "apps/gale-web/src/confirm/controller.ts:1017",
-   "apps/gale-web/src/confirm/controller.ts:216",
-   "apps/gale-web/src/confirm/controller.ts:305",
-   "apps/gale-web/src/confirm/controller.ts:437",
-   "apps/gale-web/src/confirm/controller.ts:457",
-   "apps/gale-web/src/confirm/controller.ts:554",
-   "apps/gale-web/src/confirm/controller.ts:632",
-   "apps/gale-web/src/confirm/controller.ts:782",
-   "apps/gale-web/src/confirm/controller.ts:796",
-   "apps/gale-web/src/confirm/controller.ts:803",
-   "apps/gale-web/src/confirm/controller.ts:969",
+   "apps/gale-web/src/confirm/controller.ts:1028",
+   "apps/gale-web/src/confirm/controller.ts:217",
+   "apps/gale-web/src/confirm/controller.ts:306",
+   "apps/gale-web/src/confirm/controller.ts:438",
+   "apps/gale-web/src/confirm/controller.ts:458",
+   "apps/gale-web/src/confirm/controller.ts:565",
+   "apps/gale-web/src/confirm/controller.ts:643",
+   "apps/gale-web/src/confirm/controller.ts:793",
+   "apps/gale-web/src/confirm/controller.ts:807",
+   "apps/gale-web/src/confirm/controller.ts:814",
+   "apps/gale-web/src/confirm/controller.ts:980",
    "apps/gale-web/src/screens/compose/reference.ts:43",
    "apps/gale-web/src/screens/compose/reference.ts:44",
    "apps/gale-web/src/screens/radio/trim.ts:24"
@@ -1497,8 +1497,8 @@
    "apps/gale-web/src/screens/rxlog/rx.ts:151",
    "apps/gale-web/src/screens/rxlog/rx.ts:152",
    "apps/gale-web/src/screens/rxlog/rx.ts:313",
-   "apps/gale-web/src/screens/settings/Book.tsx:118",
-   "apps/gale-web/src/screens/settings/Book.tsx:298",
+   "apps/gale-web/src/screens/settings/Book.tsx:119",
+   "apps/gale-web/src/screens/settings/Book.tsx:312",
    "apps/gale-web/src/screens/settings/acts.ts:304",
    "apps/gale-web/src/screens/settings/acts.ts:334",
    "apps/gale-web/src/screens/settings/acts.ts:368",
@@ -1514,11 +1514,11 @@
    "apps/gale-web/src/screens/settings/acts.ts:57"
   ],
   "why": [
-   "apps/gale-web/src/confirm/controller.ts:707",
+   "apps/gale-web/src/confirm/controller.ts:718",
    "apps/gale-web/src/core/steps.ts:283",
    "apps/gale-web/src/core/steps.ts:285",
    "apps/gale-web/src/core/steps.ts:286",
-   "apps/gale-web/src/frame/parts.tsx:367",
+   "apps/gale-web/src/frame/parts.tsx:352",
    "apps/gale-web/src/frame/radio-state.ts:159",
    "apps/gale-web/src/frame/radio-state.ts:84",
    "apps/gale-web/src/screens/Station.tsx:100",
@@ -1560,8 +1560,8 @@
   },
   "BOOK": {
    "internal": 4,
-   "operator": 84,
-   "standard": 27
+   "operator": 88,
+   "standard": 30
   },
   "CALLS": {
    "internal": 1,
@@ -1584,9 +1584,9 @@
    "standard": 0
   },
   "CONFIRM-PANEL": {
-   "internal": 60,
+   "internal": 62,
    "operator": 90,
-   "standard": 3
+   "standard": 4
   },
   "CORE-TEXT": {
    "internal": 14,
@@ -1715,7 +1715,7 @@
   },
   "RESENDS": {
    "internal": 4,
-   "operator": 100,
+   "operator": 91,
    "standard": 14
   },
   "RX-LOG": {
@@ -1730,12 +1730,12 @@
   },
   "SETTINGS": {
    "internal": 18,
-   "operator": 108,
+   "operator": 104,
    "standard": 17
   },
   "SHARED": {
-   "internal": 96,
-   "operator": 779,
+   "internal": 95,
+   "operator": 778,
    "standard": 65
   },
   "STATION": {
@@ -1744,8 +1744,8 @@
    "standard": 0
   },
   "STATUS-STRIP": {
-   "internal": 27,
-   "operator": 30,
+   "internal": 25,
+   "operator": 25,
    "standard": 23
   },
   "STEPS": {
@@ -1787,14 +1787,14 @@
  "internal_terms_ranked": [
   {
    "category": "core internal",
-   "hits": 178,
+   "hits": 180,
    "in_guide": 0,
    "on_every_screen": 16,
-   "on_operate": 93,
+   "on_operate": 95,
    "proposal": "Say 'station program' (or 'the station') in Operate text; keep 'core' in Station setup and the guide.",
    "purpose": "The word for the station program that holds messages and talks to the radio; used so a fault can be told apart from the screen's own.",
    "rule": "core-word",
-   "score": 569,
+   "score": 577,
    "standard_basis": "none found",
    "station_only": 69
   },
@@ -1839,19 +1839,6 @@
   },
   {
    "category": "controller internal",
-   "hits": 29,
-   "in_guide": 0,
-   "on_every_screen": 4,
-   "on_operate": 19,
-   "proposal": "Explain the limit ('keys left this hour') and keep 'controller' on engineering screens.",
-   "purpose": "Names the program that owns the keying limit and the radio; it explains why a send is held.",
-   "rule": "controller",
-   "score": 114,
-   "standard_basis": "none found",
-   "station_only": 6
-  },
-  {
-   "category": "controller internal",
    "hits": 35,
    "in_guide": 0,
    "on_every_screen": 3,
@@ -1862,6 +1849,19 @@
    "score": 110,
    "standard_basis": "none found",
    "station_only": 14
+  },
+  {
+   "category": "controller internal",
+   "hits": 27,
+   "in_guide": 0,
+   "on_every_screen": 2,
+   "on_operate": 19,
+   "proposal": "Explain why the send is held and keep 'controller' on engineering screens.",
+   "purpose": "Names the program that controls the radio; it explains why a send is held.",
+   "rule": "controller",
+   "score": 98,
+   "standard_basis": "none found",
+   "station_only": 6
   },
   {
    "category": "core internal",
@@ -1891,14 +1891,14 @@
   },
   {
    "category": "scanner internal",
-   "hits": 28,
+   "hits": 27,
    "in_guide": 0,
    "on_every_screen": 2,
-   "on_operate": 9,
+   "on_operate": 8,
    "proposal": "Say 'channel group' with its channels named; keep window numbers on RADIO.",
    "purpose": "The scanner's unit of dwell: the group of channels it holds on; the Hold state and the h key are in terms of it.",
    "rule": "scan-window",
-   "score": 69,
+   "score": 65,
    "standard_basis": "none found",
    "station_only": 17
   },
@@ -2241,11 +2241,11 @@
    "layer": "both"
   }
  },
- "source_digest": "872ab7a1e97fc1f7d60df4381671ff5ff61912a3a4e98f3bd92ae3eda2fe9aee",
+ "source_digest": "4a936789a4ea96c19528bae32c13c2758c5fd24b8b4c9ad4ec35b727c42bfe25",
  "standard_terms": [
   {
    "first_uses": [
-    "apps/gale-web/src/confirm/controller.ts:966",
+    "apps/gale-web/src/confirm/controller.ts:977",
     "apps/gale-web/src/screens/msg/Outbox.tsx:102",
     "apps/gale-web/src/screens/msg/Outbox.tsx:103",
     "apps/gale-web/src/screens/msg/View.tsx:374",
@@ -2367,22 +2367,22 @@
    "predecessor_context": "",
    "standard_basis": "MIL-STD-188-141B Appendix A, A.3.1 Terms (Available, Linking, Linked states; a scanning controller scans in the available state and stops when linking), PDF p.55",
    "term": "ALE and its states (available, linking, linked, scanning)",
-   "uses": 102
+   "uses": 105
   },
   {
    "first_uses": [
-    "apps/gale-web/src/screens/settings/Book.tsx:201",
-    "apps/gale-web/src/screens/settings/Book.tsx:203",
+    "apps/gale-web/src/screens/settings/Book.tsx:148",
+    "apps/gale-web/src/screens/settings/Book.tsx:208",
     "apps/gale-web/src/screens/settings/Book.tsx:210",
-    "apps/gale-web/src/core/ale.ts:62",
-    "apps/gale-web/src/core/ale.ts:63"
+    "apps/gale-web/src/screens/settings/Book.tsx:217",
+    "apps/gale-web/src/confirm/controller.ts:486"
    ],
    "id": "lqa",
    "note": "",
    "predecessor_context": "",
    "standard_basis": "MIL-STD-188-141B, requirement for limited link quality analysis (LQA), PDF p.15",
    "term": "LQA",
-   "uses": 13
+   "uses": 15
   },
   {
    "first_uses": [
@@ -2457,7 +2457,7 @@
    "first_uses": [
     "apps/gale-web/src/screens/radio/Captures.tsx:122",
     "apps/gale-web/src/confirm/other-names.ts:119",
-    "apps/gale-web/src/core/ale.ts:50",
+    "apps/gale-web/src/core/ale.ts:56",
     "apps/gale-web/src/core/records.ts:57",
     "apps/gale-web/src/screens.ts:51"
    ],
@@ -2466,7 +2466,7 @@
    "predecessor_context": "",
    "standard_basis": "AM 6 Net Plan (final, 4 Jan 2021), access control section, PDF p.5 (Free Net, Net Control Station, Directed Net, listen-before-transmit); ACP 131(F) Operating Signals, contents 'Circuit discipline and net control', PDF p.5",
    "term": "net / net control (NCS, Directed Net, Free Net)",
-   "uses": 65
+   "uses": 64
   },
   {
    "first_uses": [
@@ -2549,7 +2549,7 @@
   },
   {
    "first_uses": [
-    "apps/gale-web/lang/en/classic/frame.json:214",
+    "apps/gale-web/lang/en/classic/frame.json:220",
     "apps/gale-web/sheets/classic/frame.json:26",
     "apps/gale-web/src/screens/msg/Reports.tsx:26",
     "apps/gale-web/src/screens/msg/Reports.tsx:27",
@@ -2701,5 +2701,5 @@
    "word": "Idle"
   }
  ],
- "strings": 3928
+ "strings": 3916
 }

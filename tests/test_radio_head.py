@@ -178,7 +178,7 @@ class Fakes:
         self.gate_log = os.path.join(d, "gate.jsonl")
         os.makedirs(os.path.dirname(self.tx_file))
         write(os.path.join(self.pi_bin, "sudo"), FAKE_SUDO, 0o755)
-        write(self.pi_env, f"TX_ENABLE_FILE={self.tx_file}\nTX_MAX_SECONDS=120\n", 0o644)
+        write(self.pi_env, f"TX_ENABLE_FILE={self.tx_file}\n", 0o644)
 
     def env(self):
         """The fakes' environment for the gate."""
@@ -890,19 +890,6 @@ class Run(T.Base):
         self.assertEqual(self.sends(), [], "nothing is sent on a channel the unit did not take")
         self.stop()
 
-    def test_a_burst_over_max_key_s_is_refused_before_the_tune(self):
-        self.env["FAKE_TX_SECONDS"] = "25"  # the fixture table's max_key_s is 20
-        self.start(until=self.on_net)
-        n = len(self.tunes())
-        c = self.client(13)
-        c.send(b"long", ttl=30)
-        r = c.read(timeout=30)
-        self.assertEqual(r["type"], sis.S_UNIDATA_REQUEST_REJECTED)
-        self.assertIn("max_key_s", self.status()["last"][0]["why"])
-        self.assertEqual(len(self.tunes()), n)
-        self.assertEqual(self.sends(), [])
-        self.stop()
-
     def set_table(self, **keying):
         t = T.service_table(T.SVC_A, **T.SERVICES[T.SVC_A])
         t["keying"].update(keying)
@@ -948,23 +935,6 @@ class Run(T.Base):
         self.core.silent = False
         c.send(b"frame three", ttl=30)
         self.assertEqual(c.read(timeout=30)["type"], sis.S_MANAGEMENT_MSG_INDICATION)
-        self.stop()
-
-    def test_keys_per_hour_survives_a_restart(self):
-        self.set_table(keys_per_hour=1)
-        self.start(until=self.on_net)
-        c = self.client(13)
-        c.send(b"first", ttl=30)
-        self.assertEqual(c.read(timeout=30)["type"], sis.S_MANAGEMENT_MSG_INDICATION)
-        c.close()
-        self.clients.remove(c)
-        self.stop()
-        self.start(until=self.on_net)
-        c = self.client(13)
-        c.send(b"second", ttl=30)
-        self.assertEqual(c.read(timeout=30)["type"], sis.S_UNIDATA_REQUEST_REJECTED)
-        self.assertIn("keys_per_hour (1) is used up", self.status()["last"][0]["why"])
-        self.assertEqual(len(self.sends()), 1, "the second key is refused after the restart")
         self.stop()
 
     # -- the gate on STEPS: the dummy-load step and its interlock, the Pi's tx-enabled file

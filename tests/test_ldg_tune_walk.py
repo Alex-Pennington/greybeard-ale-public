@@ -70,7 +70,7 @@ def shipped_services(d):
 
 
 def limits(**kw):
-    return tw.Limits(**dict(dict(tone_s=TONE_S, carrier_wait_s=0.9, abort_wait_s=0.8, cap_s=10.0,
+    return tw.Limits(**dict(dict(tone_s=TONE_S, carrier_wait_s=0.9, abort_wait_s=0.8,
                                  status_timeout_s=0.3), **kw))
 
 
@@ -540,10 +540,6 @@ class Scenarios(Base):
     def test_gale_key_fault_before_the_carrier(self):
         self.abort_case(FakeTarget(self.ev, self.carrier), key_fault=True)
         self.assertIn("gale-key fault", self.out)
-
-    def test_the_cap(self):
-        self.abort_case(FakeTarget(self.ev, self.carrier), tune_sent=True, lim=limits(cap_s=2.5), hang_s=5.0)
-        self.assertIn("cap", self.out)
 
     def test_short_carrier_left_skips_step_4(self):
         self.station()

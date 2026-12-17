@@ -12,15 +12,14 @@ ports and audio device, from its private profile. In order:
   preflight  pyserial (radio_drivers opens the port with it), numpy (the tone) and aplay are on the station; the
              data file parses; both frequencies are HF and differ; the CAT port is a by-id link to a serial tty
              (gale_rx.check_row_cat_port), the PTT port passes gale_key.check_ptt_port; the tone passes
-             eng_gates.level_gate and time_gate. Any refusal: exit 2, nothing opened.
+             eng_gates.level_gate. Any refusal: exit 2, nothing opened.
   identify   the radio answers CAT at the data file's address, and its frequency and mode read back
              (radio_identify.check_cat, on the family driver radio_drivers opens). The dial and mode are saved.
   dig        DIG set and read back on each frequency in turn (radio_drivers' tune; the read back compared here).
   key        a tone keyed into the dummy load on the second frequency: eng_gates.Gangleri.send, the engineering
              kiosk's key (the watchdog, PTT on the profile's line, aplay, PTT off and both lines read back low),
              on the PTT port gale_key.PttPort.open holds here. Not eng_gates.key: a tester station has no take-over,
-             no gale-key marker and no root-owned tables, so its take-over, dummy-load marker, bench channel and
-             hourly cap gates have nothing to read. The caller checks the service table's segments and the
+             no gale-key marker and no root-owned tables, so its take-over, dummy-load marker, and bench channel gates have nothing to read. The caller checks the service table's segments and the
              profile's dummy load and grant before it starts the walk.
   restore    always, once anything was set: the saved dial in DIG (the controller sets DIG only, so a saved mode
              other than DIG is not set, and the result says so), read back and compared.
@@ -95,7 +94,7 @@ if HERE not in sys.path:
 EXIT_OK, EXIT_FAIL, EXIT_REFUSED, EXIT_UNKEY = 0, 1, 2, 5
 STEPS = ("identify", "dig", "key", "restore")
 DEVICE_RE = re.compile(r"^[A-Za-z0-9_:=,.-]{1,64}$")  # an ALSA device name, as aplay -D takes it
-JOB_KEYS = {"cat_port", "ptt_port", "ptt_line", "audio_device", "hz", "tone_hz", "tone_s", "tone_dbfs", "max_key_s"}
+JOB_KEYS = {"cat_port", "ptt_port", "ptt_line", "audio_device", "hz", "tone_hz", "tone_s", "tone_dbfs"}
 RX_STEPS = ("identify", "set", "audio", "measure", "scan", "restore")
 RX_JOB_KEYS = {"receive_only", "cat_port", "audio_device", "hz", "audio_s", "tunes", "dwell_s"}
 ROUTE_KEYS = {"route", "scan_s"}  # a route's scan step: route "b" and its seconds (issue #172)
@@ -127,7 +126,7 @@ class Refused(Exception):
 
 class _Session:
     """What eng_gates.Gangleri asks of a take-over session, for a station with none: the walk is the one keyer
-    while it runs, and nothing on the station can end it but the watchdog and the key time."""
+    while it runs, and nothing on the station can end it but the watchdog and the playback deadline."""
 
     def heartbeat(self):
         pass
@@ -187,7 +186,6 @@ def preflight(job, data_file, fakes):
     gale_key.check_ptt_port(job["ptt_port"])
     x = gale_key.make_tone(float(job["tone_hz"]), float(job["tone_s"]), float(job["tone_dbfs"]))
     try:
-        eng_gates.time_gate(x.size / gale_key.OUT_RATE, min(float(job["max_key_s"]), gale_key.MAX_KEY_CAP_S))
         eng_gates.level_gate(x)
     except eng_gates.Refused as e:
         raise Refused(str(e))
@@ -203,17 +201,15 @@ def key(job, x, scratch):
     except (gale_key.Refused, gale_key.Failed) as e:
         return EXIT_FAIL, f"the PTT port was not held: {e}"
     try:
-        hc = types.SimpleNamespace(state_dir=scratch, max_key_s=gale_key.MAX_KEY_CAP_S, audio_card=None,
-                                   key_per_hour=None)
+        hc = types.SimpleNamespace(state_dir=scratch, audio_card=None)
         station = eng_gates.Gangleri(_Session(), hc=hc, port=port, line=job["ptt_line"], device=job["audio_device"],
                                      interlock=lambda: None)
-        max_key_s = min(float(job["max_key_s"]), gale_key.MAX_KEY_CAP_S)
         try:
             path = eng_gates.scratch_file(scratch, x, gale_key.OUT_RATE)
         except eng_gates.Refused as e:
             return EXIT_FAIL, str(e)
         code, why = station.send(types.SimpleNamespace(service="walk", label="walk", path=path,
-                                                       seconds=x.size / gale_key.OUT_RATE, max_key_s=max_key_s,
+                                                       seconds=x.size / gale_key.OUT_RATE, playback_s=x.size / gale_key.OUT_RATE + gale_key.KEY_MARGIN_S,
                                                        peak=gale_key.peak_dbfs(x)))
         return {eng_gates.EXIT_OK: EXIT_OK, eng_gates.EXIT_UNKEY: EXIT_UNKEY}.get(code, EXIT_FAIL), why
     finally:

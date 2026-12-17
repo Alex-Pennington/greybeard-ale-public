@@ -1,5 +1,6 @@
 /**
  * \file Modem/ale2g_modem.cpp
+ * greybeard-ale: 64-bit sample positions and shared stage-1 arming from upstream 45a5c61 (#251).
  * \brief ALE 2G Modem — Modulator and Demodulator implementations.
  *
  * Grid-lock state machine (gate, refinement, adaptive FEC) moved to
@@ -117,11 +118,18 @@ void Modulator::advance_queue_()
 Demodulator::Demodulator()
     : ring_(BUF_CAP, 0)
 {
-    // greybeard-ale: stage-1's per-tone triple times start as reset() leaves them: no tone seen. Left unset, a new demodulator
-    // reads whatever the memory held (in a scanner, often the freed demodulator of the last visit: its tones'
-    // recent triples), so one triple of one tone met MIN_DISTINCT_TONES and fired the detector on noise (#172).
+    arm_stage1_(0);
+}
+
+void Demodulator::arm_stage1_(uint64_t now)
+{
+    hop_offset_    = now;
+    energy_fired_  = false;
+    subblk_accum_  = 0;
+    std::fill(subblk_tone_, subblk_tone_ + TRIPLE_LEN, uint8_t(0xFF));
     for (uint32_t t = 0; t < NUM_TONES; ++t)
-        last_triple_pos_[t] = -static_cast<int64_t>(DIVERSITY_WINDOW) - 1;
+        last_triple_pos_[t] = static_cast<int64_t>(now)
+                              - static_cast<int64_t>(DIVERSITY_WINDOW) - 1;
 }
 
 void Demodulator::reset()
@@ -130,12 +138,7 @@ void Demodulator::reset()
     write_pos_     = 0;
     step_accum_    = 0;
     silence_count_ = 0;
-    hop_offset_    = 0;
-    energy_fired_  = false;
-    subblk_accum_  = 0;
-    std::fill(subblk_tone_, subblk_tone_ + TRIPLE_LEN, uint8_t(0xFF));
-    for (uint32_t t = 0; t < NUM_TONES; ++t)
-        last_triple_pos_[t] = -static_cast<int64_t>(DIVERSITY_WINDOW) - 1;
+    arm_stage1_(0);
     // Full re-init clears the global squelch floor; a per-channel hop does NOT
     // (floor is the audio-path noise level, learned across channels).
     scan_floor_       = 0.0f;
@@ -151,13 +154,7 @@ void Demodulator::push_samples(const int16_t* samples, uint32_t count)
     // mark_channel_hop() (controller thread) only sets hop_pending_; mutable
     // demodulator state is reset here so there's no cross-thread data race.
     if (hop_pending_.exchange(false, std::memory_order_acquire)) {
-        hop_offset_    = write_pos_;
-        energy_fired_  = false;
-        subblk_accum_  = 0;
-        std::fill(subblk_tone_, subblk_tone_ + TRIPLE_LEN, uint8_t(0xFF));
-        for (uint32_t t = 0; t < NUM_TONES; ++t)
-            last_triple_pos_[t] = static_cast<int64_t>(write_pos_)
-                                  - static_cast<int64_t>(DIVERSITY_WINDOW) - 1;
+        arm_stage1_(write_pos_);
         tracker_.reset();
         std::fill(ring_.begin(), ring_.end(), int16_t(0));
     }
@@ -323,7 +320,7 @@ uint8_t Demodulator::symbol_from_block(const int16_t* block, float& sinad_db_out
 DecodedCandidate Demodulator::try_decode_() const
 {
     DecodedCandidate c;
-    const uint32_t base = write_pos_ - WORD_SAMPLES;
+    const uint64_t base = write_pos_ - WORD_SAMPLES;
     int16_t blk[SAMPLES_PER_SYMBOL];
     uint8_t sym[SYMBOLS_PER_WORD];
     float pw[SYMBOLS_PER_WORD * NUM_TONES];
@@ -331,7 +328,7 @@ DecodedCandidate Demodulator::try_decode_() const
     float sinad_sum  = 0.0f;
     float energy_sum = 0.0f;
     for (uint32_t k = 0; k < SYMBOLS_PER_WORD; ++k) {
-        const uint32_t bk = base + k * SAMPLES_PER_SYMBOL;
+        const uint64_t bk = base + k * SAMPLES_PER_SYMBOL;
         for (uint32_t j = 0; j < SAMPLES_PER_SYMBOL; ++j)
             blk[j] = ring_at(bk + j);
         float sym_sinad, sym_power;
@@ -341,7 +338,8 @@ DecodedCandidate Demodulator::try_decode_() const
         energy_sum += sym_power;
     }
     c.word.sinad_db = sinad_sum / static_cast<float>(SYMBOLS_PER_WORD);
-    c.word.audio_end_sample = write_pos_;
+    // AleReceiver reconstructs the window end from the low 32 bits.
+    c.word.audio_end_sample = static_cast<uint32_t>(write_pos_);
     c.word_energy   = energy_sum;
     SoftQuality q;
     c.decoded_ok    = ALEDecoder::decode(sym, c.word, c.fec, &c.unanimous_votes,

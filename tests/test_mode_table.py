@@ -84,6 +84,32 @@ class ModeTable(unittest.TestCase):
         self.assertEqual(mt.read(self.table)["75S", "B>A"]["cause"], cause)
         self.assertEqual(self.table.with_suffix(".md").read_text().count(cause), 2)
 
+    def test_run_withholds_only_unsafe_causes(self):
+        raw = "move failed on channel private"
+        with self.assertRaisesRegex(ValueError, "unsafe frequency or channel in cause"):
+            mt.check_public({"cause": raw})
+        with mt.recording(agent_walk.mask, table=self.table, directory=self.directory, env={}) as run:
+            run.commit, run.core = "aaaaaaa", "bbbbbbb"
+            mt.record("ale", "a", False, raw)
+            mt.record("rlsu", "b", False, "timeout")
+        rows = mt.read(self.table)
+        self.assertEqual(rows["ale", "A>B"]["cause"], "cause withheld, see log")
+        self.assertEqual(rows["rlsu", "B>A"]["cause"], "timeout")
+
+    def test_leg_causes_use_run_mask(self):
+        mask = mock.Mock(wraps=agent_walk.mask)
+        with mt.recording(mask, table=self.table, directory=self.directory, env={}) as run:
+            run.commit, run.core = "aaaaaaa", "bbbbbbb"
+            error = "failed at " + str(10**7)
+            mt.record("ale", "a", False, error)
+            mt.record("rlsu", "b", False, error)
+            mt.record(mt.payload("75S"), "a", False, error)
+            mt.voice({"profile": "melpe-600", "from": "b"}, voice_leg.PROFILES, False, error)
+        self.assertGreaterEqual(len(run.rows), 4)
+        for row in run.rows:
+            self.assertEqual(row["cause"], "failed at <freq>")
+        mask.assert_called_with(error)
+
     def test_public_fields(self):
         row = dict(mt.blank(("75S", "A>B")), result="FAIL", utc="2026-12-01T00:00:00Z",
                    greybeard_ale="abc123de", phoenix_nest_mars="12345678", log="run.log:1",
@@ -197,6 +223,42 @@ class ModeTable(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("no wip", result.stderr)
 
+    def test_merge_and_sync_drop_unoffered_placeholders(self):
+        expected = self.table.read_bytes()
+        base, theirs = self.directory / "base", self.directory / "theirs"
+        stale = [mt.blank((mode, way)) for mode in gale_tx.HARRIS + gale_tx.DIGITAL_VOICE
+                 for way in mt.WAYS]
+        stale.append(dict(mt.blank(("ARQ 75S", "self")), result=""))
+        stale.append(dict(mt.blank(("ARQ 150S", "self")), result=None))
+        old = expected + b"".join((json.dumps(row) + "\n").encode() for row in stale)
+        base.write_bytes(old)
+        theirs.write_bytes(old)
+        result = self.cli("merge", base, self.table, theirs)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.table.read_bytes(), expected)
+
+        self.table.write_bytes(old)
+        result = self.cli("sync")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.table.read_bytes(), expected)
+
+    def test_unoffered_pass_survives_merge_and_sync_for_review(self):
+        key = ("600H", "A>B")
+        passed = dict(mt.blank(key), result="PASS", utc="2026-12-01T00:00:00Z", greybeard_ale="a"*40,
+                      phoenix_nest_mars="b"*40, radio_pair="pair", log="log:1")
+        skipped = dict(passed, result="NOT RUN", cause="skipped", utc="2026-12-02T00:00:00Z")
+        base, theirs = self.directory / "base", self.directory / "theirs"
+        mt.write_table(base, {key: passed}, render=False)
+        mt.write_table(theirs, {key: skipped}, render=False)
+        for args in [("merge", base, self.table, theirs), ("sync",)]:
+            result = self.cli(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(mt.load_rows(self.table)[key], passed)
+        result = self.cli("check")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("unoffered", result.stderr)
+        self.assertIn(str(key), result.stderr)
+
     def test_merge_driver(self):
         base, ours, theirs = [self.directory / p for p in ("base", "ours", "theirs")]
         key = ("75S", "A>B")
@@ -225,6 +287,121 @@ class ModeTable(unittest.TestCase):
                 result = self.cli("merge", base, ours, theirs)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(mt.load_rows(ours), {key: expected})
+
+    def test_pick_changed_builds(self):
+        import harness
+        ci = harness.preflight.inputs.Ops()._ci()
+        ale, core = (self.directory / name for name in ("ale", "core"))
+
+        def commit(repo, path):
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+            if not repo.exists():
+                repo.mkdir()
+                git("init", "-q", "-b", "fixture")
+                git("config", "user.name", "Test")
+                git("config", "user.email", "test@example.invalid")
+            (repo / path).parent.mkdir(exist_ok=True, parents=True)
+            (repo / path).touch()
+            git("add", "--", path)
+            git("commit", "-qm", "fixture")
+            if repo == core:
+                git("update-ref", "refs/remotes/" + ci.DEFAULT_CORE_REF, "HEAD")
+            return git("rev-parse", "HEAD")
+
+        base, pinned = commit(ale, "base"), commit(core, "base")
+        deferred = json.loads((ROOT / "docs/mode-table-deferred.json").read_text())
+        self.enterContext(mock.patch.object(mt, "ROOT", ale))
+        self.enterContext(mock.patch.object(ci, "CORE_REPO", core))
+        keys = [(mt.payload("D10L"), "A>B"), ("rlsu", "B>A")]
+        rows = {key: dict(mt.blank(key), result="FAIL", greybeard_ale=base, phoenix_nest_mars=pinned)
+                for key in keys}
+        rows[keys[1]] = dict(rows[keys[1]], result="PASS", wip={k: rows[keys[1]][k] for k in mt.WIP_FIELDS})
+        commit(ale, "docs/change.md")
+        commit(core, "docs/rlsu.md")
+        commit(core, "src/appliance-core/src/locale.cpp")
+        self.assertEqual(mt.pick(rows, mt.changed_components(), deferred), ([], [], []))
+        commit(ale, "third_party/m110-modem/src/m110d/appd_rx.h")
+        self.assertEqual(mt.pick(rows, mt.changed_components(), deferred)[0], keys[:1])
+        commit(core, "src/appliance-core/rlsu.cpp")
+        self.assertEqual(mt.pick(rows, mt.changed_components(), deferred)[0], keys)
+
+    def test_gate_later_deferred_and_soak(self):
+        deferred = json.loads((ROOT / "docs/mode-table-deferred.json").read_text())
+        fresh, passed, later = ("4800S", "self"), ("75S", "A>B"), ("codec2-1200", "B>A")
+        rows = {passed: dict(mt.blank(passed), result="PASS")}
+        for way in mt.WAYS:
+            for mode, result in (("D8M", "FAIL"), ("D9U", "PASS"), ("600S", "LINK QUALITY")):
+                key = mt.payload(mode), way
+                rows[key] = dict(mt.blank(key), result=result)
+        self.assertEqual(mt.pick(rows, lambda _: True, deferred), ([], [], [passed]))
+        rows[later] = mt.blank(later)
+        rows[fresh] = mt.blank(fresh)
+        self.assertEqual(mt.pick(rows, lambda _: True, deferred), ([fresh], [later], []))
+        keys = [fresh] + [(mode, way) for mode in ("aqc-ale", "codec2-1200") for way in mt.WAYS]
+        mt.write_table(self.table, {key: mt.blank(key) for key in keys})
+        preview = self.cli("pick")
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        t1 = "python3 -I tools/agent_walk.py t1"
+        self.assertIn(f"4800S\tself\t{t1} --payload-modes --skip-station-tables", preview.stdout)
+        for way in mt.WAYS:
+            self.assertIn(f"aqc-ale\t{way}\t{t1} --aqc", preview.stdout)
+            self.assertIn(f"codec2-1200\t{way}\tno service table offers codec2-1200", preview.stdout)
+        for group in ("steps", "matrix"):
+            plan = self.cli("pick", group)
+            self.assertEqual(plan.returncode, 0, plan.stderr)
+            self.assertEqual(plan.stdout, "")
+            self.assertIn(t1, plan.stderr)
+
+    def test_soak_plan_reaches_only_selected_direction(self):
+        key = ("75S", "B>A")
+        row = dict(mt.blank(key), result="PASS", utc=mt.utc(), radio_pair="pair",
+                   log="log:1", greybeard_ale="a"*40, phoenix_nest_mars="b"*40)
+        mt.write_table(self.table, {key: row})
+        plan = self.cli("pick", "matrix")
+        self.assertEqual(plan.returncode, 0, plan.stderr)
+        label, keys, steps, modes, arq, directions = plan.stdout.strip().split("|")
+        self.assertEqual((label, steps, modes, arq, directions), ("soak", "", "75S", "", "Payload:75S:har"))
+        with (mock.patch.dict(mt.os.environ, GALE_MODE_KEYS=keys),
+              mock.patch.object(payload, "opted_in", return_value=("service", dict.fromkeys(mt.PAIR, ["75S"]))),
+              mock.patch.object(payload, "payload_modes", return_value=["75S"]),
+              mock.patch.object(payload, "direction", return_value=(0, 1, False)) as direction):
+            payload.run(dict.fromkeys(mt.PAIR, mock.Mock()), {}, mock.Mock(), selected=("75S",), out=lambda _: None)
+            direction.assert_called_once()
+            self.assertEqual(direction.call_args.args[:2], mt.PAIR[::-1])
+
+    def test_menu_publish_and_soak(self):
+        git, remote, _ = self.prepare_publish()
+        before = git("status", "--short")
+        for soak in (True, False):
+            run_id = mt.uuid.uuid4().hex
+            menu = run_id + "-mode-matrix"
+            start = mt.utc()
+            # The gate sets GALE_NO_TABLE=1. This fixture publishes to its own bare repo.
+            env = dict(GALE_NO_TABLE="0", GALE_MENU_RUN=menu, GALE_MODE_LABEL="soak" if soak else "pick",
+                       GALE_MODE_KEYS=json.dumps([["75S", "A>B"]]))
+            with mock.patch.dict(mt.os.environ, env):
+                with mt.recording(str, table=mt.TABLE, directory=mt.LOCAL) as run:
+                    run.commit, run.core = "c"*40, "b"*40
+                    run.record("75S", "a", "FAIL", "decode")
+                    run.record("75S", "b", "PASS")
+                mt.publish((menu, start, 1))
+            branch = "results/" + run_id
+            path = "docs/runs/" + run_id + ".json"
+            self.assertEqual(git("--git-dir", remote, "rev-parse", branch), git("rev-parse", branch))
+            self.assertEqual(git("--git-dir", remote, "rev-parse", "main"), git("rev-parse", "HEAD"))
+            tables = ["docs/mode-table.jsonl", "docs/mode-table.md"]
+            self.assertEqual(git("diff", "--name-only", "HEAD", branch).splitlines(),
+                             [path] if soak else [*tables, path])
+            summary = json.loads(git("show", branch + ":" + path))
+            self.assertEqual(summary["log"], "local/test-menu/" + menu + ".log")
+            self.assertEqual(summary["results"]["FAIL"], [["75S", "A>B"]])
+            self.assertEqual(summary["results"]["PASS"], [])
+            if soak:
+                self.assertEqual(summary["kind"], "soak")
+                self.assertEqual(summary["changed"], [["75S", "A>B"]])
+                self.assertTrue(json.loads(next((mt.LOCAL / run_id).glob("*.jsonl")).read_text())["soak"])
+            self.assertEqual(git("status", "--short"), before)
 
     def prepare_publish(self):
         root = self.directory / "caller"
@@ -283,6 +460,10 @@ class ModeTable(unittest.TestCase):
 
     def test_publish(self):
         git, remote, rows = self.prepare_publish()
+        incoming = mt.load_rows(mt.TABLE)
+        stale = ("1200V", "B>A")
+        incoming[stale] = mt.blank(stale)
+        mt.write_table(mt.TABLE, incoming)
         with mock.patch("builtins.print") as out:
             mt.publish()
         branch, commit = git("for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads/table/").split()
@@ -508,10 +689,16 @@ class ModeTable(unittest.TestCase):
         self.assertIn("timeout", rows["aqc-ale", "A>B"]["cause"])
 
     def test_aqc_reverse_checks_resource(self):
+        self.check_aqc_reverse(1, "PASS")
+
+    def test_aqc_reverse_rejects_mismatch(self):
+        self.check_aqc_reverse(2, "FAIL")
+
+    def check_aqc_reverse(self, reverse_resource, expected):
         a, b = mock.Mock(k="a"), mock.Mock(k="b")
         summary = {"phases": [], "first_failure": None}
         links = [[{"role": role, "aqc_resource": resource}]
-                 for pair in ((None, None), (1, 1), (1, 2))
+                 for pair in ((None, None), (1, 1), (1, reverse_resource))
                  for role, resource in zip(("caller", "called"), pair)]
         case = agent_walk._AqcCase
         with (self.fake() as run, mock.patch.dict(sys.modules, rt_stand=mock.Mock()),
@@ -530,7 +717,7 @@ class ModeTable(unittest.TestCase):
         self.assertEqual(call.call_args_list, [mock.call(a, id(b))] * 2 + [mock.call(b, id(a))])
         rows = mt.read(self.table)
         self.assertEqual(rows["aqc-ale", "A>B"]["result"], "PASS")
-        self.assertEqual(rows["aqc-ale", "B>A"]["result"], "FAIL")
+        self.assertEqual(rows["aqc-ale", "B>A"]["result"], expected)
 
     def test_t1(self):
         with self.fake() as run:
@@ -539,13 +726,16 @@ class ModeTable(unittest.TestCase):
             mt.phase("aqc-ale", "a", [{"result": "pass"}])
             report = self.directory / "report.json"
             report.write_text(json.dumps({"suites": [{"specs": [{"tests": [{"results": [
-                {"steps": [{"title": "75S"}, {"title": "75L", "error": {"message": "decode"}}]}]}]}]}]}))
+                {"steps": [{"title": "75S"}, {"title": "4800S"},
+                           {"title": "75L", "error": {"message": "decode"}}]}]}]}]}]}))
             mt.compose_report(report)
         rows = mt.read(self.table)
         self.assertEqual(rows["ale_follow_on", "B>A"]["cause"], "move: timeout")
         self.assertEqual(rows["aqc-ale", "A>B"]["result"], "PASS")
         self.assertEqual(rows["75L", "self"]["result"], "FAIL")
         self.assertEqual(rows["75S", "self"]["result"], "PASS")
+        self.assertEqual(rows["4800S", "self"]["result"], "PASS")
+        self.assertEqual(rows["4800S", "A>B"]["result"], "NOT RUN")
 
 
 if __name__ == "__main__":

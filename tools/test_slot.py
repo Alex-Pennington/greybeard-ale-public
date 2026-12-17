@@ -270,10 +270,28 @@ def locked_queue(path, out=print):
         os.close(fd)
 
 
-def waiters(queue):
-    """Called under the queue lock. A ticket with no flock belongs to a dead waiter."""
+@contextlib.contextmanager
+def building(root, target):
+    """Publish under the queue lock without joining the queue or opening the slot."""
+    path = slot_path()
+    with contextlib.ExitStack() as cleanup:
+        with locked_queue(path) as queue:
+            record = queue / f'{os.getpid()}-{time.monotonic_ns()}.build'
+            entry = cleanup.enter_context(record.open('x'))
+            wait_lock(entry.fileno(), 'build record')
+            entry.write(f'{root} {target}')
+            entry.flush()
+        try:
+            yield
+        finally:
+            with locked_queue(path):
+                record.unlink(missing_ok=True)
+
+
+def live_records(queue, pattern):
+    """Called under the queue lock. An unlocked record belongs to a dead process."""
     live = []
-    for ticket in sorted(queue.glob('*.ticket')):
+    for ticket in sorted(queue.glob(pattern)):
         with ticket.open() as entry:
             if try_lock(entry.fileno()):
                 ticket.unlink()
@@ -349,7 +367,7 @@ def acquire(kind, label, out=print, *, check_interrupt=None):
             if check_interrupt is not None:
                 check_interrupt()
             with locked_queue(path, out) as queue:
-                head = waiters(queue)[0]
+                head = live_records(queue, '*.ticket')[0]
                 if head == ticket:
                     if try_lock(slot.fileno()):
                         slot.seek(0)
@@ -374,16 +392,18 @@ def status():
     stop_dead_rt_units()
     path = slot_path()
     with locked_queue(path) as queue, path.open('a+') as slot:
+        builds = [r.read_text() for r in live_records(queue, '*.build')]
+        suffix = '; building: ' + ', '.join(builds) if builds else ''
         if try_lock(slot.fileno()):
-            print('Free')
+            print('Free' + suffix)
         else:
             recorded = holder(slot)
-            print(f'Holding: {recorded}')
+            print(f'Holding: {recorded}{suffix}')
             match = re.search(r', pid (\d+), checkout ', recorded)
             if match and not pid_alive(int(match[1])):
                 pids = ', '.join(map(str, lock_holders(slot.fileno()))) or 'unknown'
                 print(f'holder pid {match[1]} is dead; the slot is held by an orphan: {pids}')
-        for ticket in waiters(queue):
+        for ticket in live_records(queue, '*.ticket'):
             print(f'Waiting: {ticket.read_text()}')
 
 

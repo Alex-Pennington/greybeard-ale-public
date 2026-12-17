@@ -449,16 +449,20 @@ scan_now() {
   /bin/rm -f "$LOCAL/.scan-set.err"
 }
 
-# One start with no opening WWV block (Alex, 2026-12-01: "Skip WWV on --fresh restart"): --fresh leaves
-# local/scan/wwv-defer-once (minutes) when it restarts this unit because its build or launcher changed. This start takes it
-# and removes it, so the next ordinary start carries nothing (ale-scan --wwv-defer-mins; src/wwv_defer.h).
+# One start without an opening WWV block. Older writers leave just minutes.
+# Only report a known reason, never arbitrary marker text.
 DEFER=()
 if [ -f "$SCANDIR/wwv-defer-once" ]; then
-  defer_m=$(head -c 16 "$SCANDIR/wwv-defer-once" | tr -dc 0-9 | head -c 4)
+  read -r -n 32 defer_m defer_source < "$SCANDIR/wwv-defer-once" || true
+  case "${defer_source:-}" in
+    leg) reason="leg WWV deferral" ;;
+    fresh) reason="--fresh restarted it for a new build or launcher" ;;
+    *) reason="one-shot WWV deferral" ;;
+  esac
   /bin/rm -f "$SCANDIR/wwv-defer-once"
-  if [ -n "$defer_m" ] && [ "$defer_m" -gt 0 ]; then
+  if [[ "${defer_m:-}" =~ ^[0-9]{1,4}$ ]] && [ "$defer_m" -gt 0 ]; then
     DEFER=(--wwv-defer-mins "$defer_m")
-    say "this start skips its opening WWV block: none for $defer_m min (--fresh restarted it for a new build)"
+    say "this start skips its opening WWV block: none for $defer_m min ($reason)"
   fi
 fi
 

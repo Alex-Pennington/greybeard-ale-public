@@ -25,6 +25,14 @@ class Coverage(unittest.TestCase):
                 if line.startswith("| ")]
         self.assertEqual([r[0] for r in rows[1:]], ["35 / 5", "35 / 6", "Scan", "Group call", "AllCall", "AnyCall"])
         for procedure, case, evidence in rows[1:]:
+            if procedure in ("Group call", "AllCall", "AnyCall"):
+                name = {"Group call": "star_group", "AllCall": "allcall", "AnyCall": "anycall"}[procedure]
+                path = "tests/ale_link_test.cpp"
+                self.assertEqual(evidence, f"Tested at T0 `{path}::test_{name}`")
+                source = (ROOT / path).read_text()
+                self.assertIn(f"static void test_{name}()", source)
+                self.assertIn(f"test_{name}();", source.split("int main(")[1])
+                continue
             if procedure == "Scan":
                 self.assertIn("Ten channels at both 2 and 5 channels per second", case)
                 self.assertIn("Partial (offline)", evidence)

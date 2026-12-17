@@ -355,7 +355,7 @@ HISTORY = ("ack_timeouts", "requests", "tx", "rx", "refused", "resent", "turnaro
            "link_ends")
 # The node's Annex C and Annex B timers (docs/station-controller.md, "The 5066 node", the parameters and why).
 # gale-rx.conf may set any of them as s5066-<key>.
-NODE_DEFAULTS = {"data_rate": 600, "max_segment": 200, "max_window": 128, "max_tx_ms": 20000, "ack_wait_ms": 9000,
+NODE_DEFAULTS = {"data_rate": 600, "max_segment": 200, "max_window": 128, "ack_wait_ms": 9000,
                  "ack_wait_tx_pct": 0, "rx_guard_ms": 1500, "link_timeout_ms": 120000, "link_idle_ms": 0,
                  "confirm_wait_ms": 60000, "link_tries": 10, "break_tries": 3, "ack_repeats": 2,
                  "shutdown_wait_ms": 3000, "drc_enabled": 0, "drc_retries": 3}
@@ -889,7 +889,8 @@ class Manager:
 
     def node_conf(self):
         out = dict(NODE_DEFAULTS)
-        for k in NODE_DEFAULTS:
+        # Leave EOT timing to the node unless a protocol test specifies a shorter turn.
+        for k in (*NODE_DEFAULTS, "max_tx_ms"):
             v = self.r.conf.get(f"s5066-{k.replace('_', '-')}")
             if v not in (None, ""):
                 try:
@@ -1262,12 +1263,9 @@ class Manager:
 
     def log_refusal(self, entry, why):
         # Only a reason code goes to the public journal. The detail can name a station or channel.
-        code = next((word for word in ("max_key_s", "keys_per_hour", "EOM", "tuner", "outbox", "not keyed",
+        code = next((word for word in ("EOM", "tuner", "outbox", "not keyed",
                                        "not granted", "radio is keyed", "claim", "grant", "channel", "Appendix A",
                                        "D_PDU", "ALE link", "no air", "the air", "node") if word in why), "gate")
-        length = re.fullmatch(r"the burst is ([0-9.]+) s, over the .+ table's max_key_s \(([0-9.]+) s\)", why)
-        if length:
-            code = f"max_key_s burst_s={length[1]} limit_s={length[2]}"
         self.r.log("arq-refused", why_code=code, why=why[:200], frames=len(entry["frames"]))
 
     def channel_sent(self, entry, peer, ok, why):

@@ -416,7 +416,12 @@ def log_events(log, wav, out, m110a, appc):
             wf = v["waveform"]
             count[wf] = n = count.get(wf, 0) + 1
             eom = v.get("eom")
-            base = {"stream": stream, "src": "capture", "waveform": wf, "mode": v.get("mode"),
+            # Unknown interleavers can be reported as "?". Keep the raw
+            # verdict, but omit an unavailable mode from the optional field.
+            mode = v.get("mode")
+            if not isinstance(mode, str) or not rx_events.MODE_RE.fullmatch(mode):
+                mode = None
+            base = {"stream": stream, "src": "capture", "waveform": wf, "mode": mode,
                     "quality_db": v.get("quality_db"), "eom": None if eom is None else bool(eom),
                     "bytes": v.get("bytes"), "ref": f"{ref}#{wf}.{n}", "decoder": dec[wf]}
             if isinstance(v.get("sha256"), str):

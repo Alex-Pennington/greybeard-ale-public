@@ -64,6 +64,11 @@
         "label": "Close",
         "show": "Esc"
       },
+      "pick-to": {
+        "help": "Type an ALE address, a comma-separated group, AllCall or AnyCall. Enter returns to channel selection.",
+        "key": "t",
+        "label": "Address"
+      },
       "remove": {
         "help": "Remove the picked entry: one question.",
         "key": "Delete",

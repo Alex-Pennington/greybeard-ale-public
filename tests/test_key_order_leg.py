@@ -36,9 +36,9 @@ def report(keyed_after=False, used_after=3, reason=f"{kl.REFUSAL}: the peer does
     st = {"ok": True, "keyed": False, "controller_cgroup": cgroup, "lines": {"rts": False, "dtr": False}}
     rep = {"ok": ok, "exit": kl.EXIT_REFUSED, "reason": reason, "keyed": False}
     after = dict(st, keyed=keyed_after, lines=lines_after or {"rts": False, "dtr": False})
-    return {"fitted": True, "before": {"status": st, "cap": {"used": 3}},
+    return {"fitted": True, "before": {"status": st, "last_key_ns": 3},
             "replies": {"key": rep, **({"prepare": dict(rep)} if prepare else {})},
-            "after": {"status": after, "cap": {"used": used_after}}}
+            "after": {"status": after, "last_key_ns": used_after}}
 
 
 class Judge(unittest.TestCase):
@@ -148,7 +148,7 @@ class StationSide(tgk.InProcess):
     def test_gale_key_refuses_an_order_from_outside_the_controller_and_nothing_keys(self):
         rc, out = self.run_leg()
         self.assertEqual(rc, 0, out)
-        self.assertEqual(self.served, ["status", "key_room", "key", "prepare", "status", "key_room"])
+        self.assertEqual(self.served, ["status", "key", "prepare", "status"])
         self.assertIn("PASS gangleri: a key order from a process outside the controller's unit: refused (exit 2)", out)
         self.assertIn("PASS gangleri: a prepare order from a process outside the controller's unit: refused", out)
         self.assertIn("PASS gangleri: after: nothing keyed", out)

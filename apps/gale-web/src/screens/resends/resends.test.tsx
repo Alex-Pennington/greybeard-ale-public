@@ -16,7 +16,6 @@ const stateWords = (state: string) => sheetT('resends.state-text', { state, word
 const resendRow = (station: string, parts: string) => sheetT('resends-acts.row', {
   what: 'tape PRAC1', word: sheetT(parts.includes(' ') ? 'resends-acts.parts' : 'resends-acts.part'), parts, station,
 });
-const room = () => sheetT('resends-acts.room', { room: 12, per: 12 });
 const whenNet = (net: string) => sheetT('resends-acts.when-net', { net });
 const emconRefusal = () => sheetT('resends-acts.not-sent', { why: sheetT('resends-acts.emcon-now') });
 
@@ -59,7 +58,7 @@ describe('RESENDS', () => {
     return setup({ layer: 'station', screen: 'RESENDS' }, core);
   };
 
-  it('rows, open ones first, oldest ask first; the summary and this hour\'s room; nothing selected', async () => {
+  it('rows, open ones first, oldest ask first; the summary; nothing selected', async () => {
     resends();
     await screen.findByTestId('resends-row-3');
     expect([0, 1, 2, 3].map((i) => screen.getByTestId(`resends-row-${i}`).getAttribute('data-id'))).toEqual(['AAM492-41', 'AAM493-12', 'AAM494-8', 'AAM495-30']);
@@ -67,11 +66,10 @@ describe('RESENDS', () => {
     expect(screen.getByTestId('resends-row-0').textContent).toContain(stateWords('WAIT'));
     expect(screen.getByTestId('resends-row-2').textContent).toContain(stateWords('FLAGGED'));
     expect(screen.getByTestId('resends-summary').textContent).toMatch(/Resend queue: 2 sends for 2 stations \(tape PRAC1 parts 2 and 3\)/);
-    expect(screen.getByTestId('resends-room').textContent).toBe(sheetT('resends-acts.room', { room: "12", per: "12" }));
     expect(selected('resends')).toBeUndefined();
   });
 
-  it('s, d and Enter want a selected row; s asks with the route and the room; Enter opens the message', async () => {
+  it('s, d and Enter want a selected row; s asks with the route; Enter opens the message', async () => {
     const { core } = resends();
     await screen.findByTestId('resends-row-0');
     for (const k of ['s', 'd', 'Enter']) {
@@ -81,7 +79,7 @@ describe('RESENDS', () => {
     key('ArrowDown');
     key('s');
     await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(sheetT('resends-acts.send-resend', { row: resendRow('AAM492', '2 3'), request: 'AAM492-41' })));
-    expect(screen.getByTestId('confirm').textContent).toContain(sheetT('resends-acts.send-cap', { cap: room(), when: sheetT('resends-acts.when-now') }));
+    expect(screen.getByTestId('confirm').textContent).toContain(sheetT('resends-acts.when-now'));
     fireEvent.mouseDown(screen.getByTestId('confirm-yes'));
     // The resend was written before the question (gale-key); a click never keys it.
     expect(calls(core, 'parts_queue_send')).toHaveLength(1);
@@ -139,7 +137,7 @@ describe('RESENDS', () => {
     expect(calls(c2, 'parts_queue_send')).toHaveLength(0);
   });
 
-  it('A names exactly which requests and the room, keyboard y only; w moves the sends to the net slot', async () => {
+  it('A names exactly which requests, keyboard y only; w moves the sends to the net slot', async () => {
     const { core } = resends();
     await screen.findByTestId('resends-row-0');
     key('w');
@@ -152,7 +150,6 @@ describe('RESENDS', () => {
     ].join(', ');
     const named = sheetT('resends-acts.all-named', { n: 2, list, more: '' });
     await waitFor(() => expect(screen.getByTestId('confirm').textContent).toContain(sheetT('resends-acts.all-head-net', { sends: 2, named })));
-    expect(screen.getByTestId('confirm').textContent).toContain(sheetT('resends-acts.all-room', { room: room() }));
     expect(screen.getByTestId('confirm').textContent).toContain(whenNet('PRACTICE NET'));
     fireEvent.keyDown(screen.getByTestId('confirm'), { key: 'y' }); // untrusted: not a yes
     fireEvent.click(screen.getByTestId('confirm-yes'));

@@ -395,10 +395,28 @@ def check_public_switch(path, commit):
     src = os.path.join(path, MELPE)
     if os.path.islink(os.path.dirname(src)) or os.path.islink(src) or (os.path.exists(src) and not os.path.isdir(src)):
         raise Refused("unsafe MELPe directory")
-    # The previous deploy may have left the marker before it was ignored.
-    if git_run(path, "ls-files", "--others", "--exclude-standard", "--", ".",
-               f":(exclude){MELPE}", ":(exclude)DEPLOYED_COMMIT")[:2] != (0, ""):
-        raise Refused("public switch would leave unrelated untracked files")
+    # No exclude rules here: ignored files need the same protection. Keep raw
+    # NUL-separated names so whitespace and non-UTF-8 paths compare exactly.
+    def names(*args):
+        result = subprocess.run(["git", "-C", path, *args], capture_output=True)
+        if result.returncode:
+            raise Refused("cannot check untracked paths for public switch")
+        return set(result.stdout.split(b"\0")) - {b""}
+
+    others = names("ls-files", "--others", "-z", "--", ".", f":(exclude){MELPE}")
+    targets = names("ls-tree", "-r", "-z", "--name-only", new)
+    # A local file (including a symlink) can also block a target directory.
+    for target in targets:
+        part = target
+        while part:
+            if part in others:
+                raise Refused("public switch would overwrite an untracked or ignored path")
+            part = os.path.dirname(part)
+        # Git does not list empty directories among untracked files.
+        local = os.path.join(path, os.fsdecode(target))
+        if not os.path.islink(local) and os.path.isdir(local):
+            raise Refused("public switch would overwrite a local directory")
+    return len(others)
 
 
 def switch_public(path, commit, say):
@@ -432,7 +450,7 @@ def switch_public(path, commit, say):
         if tree_sums(src) != sums:
             raise Failed(f"MELPe restore failed SHA256 verification; backup retained at {backup}")
         say("RESTORED untracked MELPe (SHA256 verified)")
-    if git_run(path, "status", "--porcelain", "--", ".", f":(exclude){MELPE}")[:2] != (0, ""):
+    if git_run(path, "status", "--porcelain", "--untracked-files=no", "--", ".", f":(exclude){MELPE}")[:2] != (0, ""):
         raise Failed("public checkout has changes outside the MELPe side-load")
     say(f"SWITCHED {DEPLOY_REPO} to public main {commit['sha'][:12]}, saved private HEAD as {PRIVATE_BRANCH}")
 
@@ -469,8 +487,9 @@ def take_commit(path, commit, bundle_dir_name=None):
             raise Refused(f"the commit being deployed could not be fetched from saga's bundle: {err}")
         if git_run(path, "rev-parse", "FETCH_HEAD")[1] != commit["sha"]:
             raise Refused("saga's bundle does not carry the commit being deployed")
+    kept = None
     if commit.get("public_switch"):
-        check_public_switch(path, commit)
+        kept = check_public_switch(path, commit)
     elif not commit.get("pinned") and git_run(path, "merge-base", "--is-ancestor", head, commit["sha"])[0]:
         raise Refused(f"{commit['sha'][:12]} is not ahead of the checkout's {head[:12]}; nothing was changed")
     rc, added, _ = git_run(path, "diff", "--name-only", "--no-renames", "--diff-filter=A", head, commit["sha"])
@@ -478,6 +497,7 @@ def take_commit(path, commit, bundle_dir_name=None):
     if rc or there:
         raise Refused(f"the {repo} checkout holds untracked files the commit being deployed adds "
                       f"({', '.join(there[:5]) or 'unreadable'}): the fast-forward would refuse; nothing was changed")
+    return kept
 
 
 def move_checkout(path, sha, repo=DEPLOY_REPO, *, pinned=False):
@@ -2439,8 +2459,9 @@ class Station:
             elif not pin and repo not in extras:
                 continue
             checked.append(c)
-            take_commit(path, c, f"fresh-{self.utc}-{repo}.bundle")
+            kept = take_commit(path, c, f"fresh-{self.utc}-{repo}.bundle")
             if c.get("public_switch"):
+                self.say(f"PLAN kept untracked: {kept} paths")
                 self.say(f"PLAN switch {repo} to public main {c['sha'][:12]}, save {c['from'][:12]} "
                          f"as {PRIVATE_BRANCH} and preserve {MELPE} if present")
             self.say(f"CHECKED the {repo} checkout is clean at {c['from'][:12]}; target {c['sha'][:12]}")

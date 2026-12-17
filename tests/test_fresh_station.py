@@ -613,6 +613,44 @@ class PublicSwitch(StationFixture):
         fs.move_checkout(self.st, sha)
         self.assertEqual(fs.tree_sums(self.src), before)
 
+    def test_switch_keeps_unrelated_untracked_and_ignored_files(self):
+        files = ["DEPLOYED_COMMIT.bak-old", "apps/gale-web/dist.bak-old/index.html",
+                 "apps/gale-web/rollback-dist-old.sh", "deploy/local.log"]
+        put(os.path.join(self.st, ".git/info/exclude"), "a", "\n*.log\n")
+        for name in files:
+            local = os.path.join(self.st, name)
+            os.makedirs(os.path.dirname(local), exist_ok=True)
+            put(local, "w", name)
+        p = self.payload("20261214T000000Z")
+        p.update(commit=self.c, dry=False)
+        rc, out = self.run_station(p, self.host(p))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("PLAN kept untracked: 4 paths", out)
+        self.assertEqual(git(self.st, "rev-parse", "HEAD"), self.b)
+        for name in files:
+            with open(os.path.join(self.st, name)) as saved:
+                self.assertEqual(saved.read(), name)
+
+    def test_switch_refuses_untracked_file(self):
+        local = os.path.join(self.st, "tools/new_in_b.py")
+        put(local, "w", "local")
+        with self.assertRaisesRegex(fs.Refused, "untracked"):
+            fs.take_commit(self.st, self.c, "test.bundle")
+        self.assertEqual(git(self.st, "rev-parse", "HEAD"), self.old)
+        with open(local) as saved:
+            self.assertEqual(saved.read(), "local")
+
+    def test_switch_refuses_ignored_file_blocking_directory(self):
+        put(os.path.join(self.st, ".git/info/exclude"), "a", "\n/deploy\n")
+        put(os.path.join(self.st, "deploy"), "w", "local")
+        with self.assertRaisesRegex(fs.Refused, "ignored"):
+            fs.take_commit(self.st, self.c, "test.bundle")
+
+    def test_switch_refuses_directory_blocking_file(self):
+        os.mkdir(os.path.join(self.st, "tools/new_in_b.py"))
+        with self.assertRaisesRegex(fs.Refused, "local directory"):
+            fs.take_commit(self.st, self.c, "test.bundle")
+
     def test_shared_history_cannot_use_switch(self):
         git(self.st, "fetch", self.saga, "HEAD")
         with self.assertRaisesRegex(fs.Refused, "unrelated"):

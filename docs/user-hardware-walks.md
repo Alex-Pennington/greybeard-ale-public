@@ -107,6 +107,8 @@ tester's station. Only `record LABEL pc` runs on the machine it measures (`:43-4
   110D at once (`docs/m4-measure.md:16`). **Gap**: its 110D part needs test set T5, which comes
   from a source outside this repository (`tools/fetch_testdata.py:10`), and the checklist says
   the decode run's programs exist for x86-64 Ubuntu 24.04 only (`checklist.json:36`).
+- Collect the run: `python3 -I tools/walk_collect.py` with a flag for each output you produced,
+  then `--check` on the directory it prints (section 6). Runs today.
 
 **Level 1.** `python3 tools/agent_walk.py t1` runs the round trip on a loopback pair of the core,
 then on two stands with only the air faked (`tools/agent_walk.py:22-36`). No radio or sound card
@@ -155,7 +157,7 @@ public source for that binary is named yet. Until one is, T1 exits 2 and names w
   on one host, and its `gale-key --confirm-dummy-load` step refuses on any other host
   (`:276-280`). It is the model for this level, not a procedure to follow as written.
 
-**Level 5.** Open to anyone; no tooling for a participant exists (section 8, item 12).
+**Level 5.** Open to anyone; no tooling for a participant exists (section 8, item 11).
 `tools/agent_walk.py t2` and `t3` are written for the project's two stations, where on-air
 operation opens only after an authority to operate is granted (`docs/integration-plan.md:306`).
 
@@ -199,17 +201,19 @@ project grants no permission to run a level. The participant must know each poin
 
 ## 6. The submission
 
-The layout and intake below are the rule. Nothing collects a run today.
+The layout and intake below are the rule. `tools/walk_collect.py` collects a run into that layout
+and runs the intake checks; its header says what it reads.
 
-**Where the tools write now.** No step copies these into one place:
+**Where the tools write.** The collector copies each output listed with a flag:
 
-| Tool | Its output |
-|---|---|
-| `tools/agent_walk.py t0` | `local/test-results/T0/last.json` and `last.txt` |
-| `scripts/m4_measure.sh` | `m4-report.json` and `m4-report.txt` in `local/m4/reports/<host>-<UTC>/` (`docs/m4-measure.md:20`) |
-| `record LABEL pc` | rows of `results.json` in the station's instance, under `--private-root`, outside the repository (`tools/station_char.py:19-24`). The `step0-pc.json` it reads is in a scratch directory that is removed (`:52`) |
-| `export LABEL --public --out DIR` | `LABEL-YYYYMMDDTHHMMZ.json` with `call` null, the copy meant for the repository (`tools/station_char.py:42`) |
-| `tools/radio_walk.py` | one JSON line on stdout, which `record LABEL walk` turns into rows |
+| Tool | Its output | Collector flag |
+|---|---|---|
+| `tools/agent_walk.py t0` | `local/test-results/T0/last.json` and `last.txt` | `--t0 [DIR]`, default that directory |
+| `scripts/m4_measure.sh` | `m4-report.json` and `m4-report.txt` in `local/m4/reports/<host>-<UTC>/` (`docs/m4-measure.md:20`) | `--m4 [DIR]`, default the newest report |
+| `scripts/m4_measure.sh --pc --out DIR` | `step0-pc.json` and `step0-pc.txt` in DIR. Without `--out`, `--pc` writes no file (`tools/m4_measure.py` `pc`) | `--m4 DIR` |
+| `record LABEL pc` | rows of `results.json` in the station's instance, under `--private-root`, outside the repository (`tools/station_char.py:19-24`). The `step0-pc.json` it reads is in a scratch directory that is removed (`:52`) | none: the instance is private by design, and the collector refuses its files |
+| `export LABEL --public --out DIR` | `LABEL-YYYYMMDDTHHMMZ.json` with `call` null, the copy meant for the repository (`tools/station_char.py:42`) | `--export FILE`; a copy with a call in it is refused |
+| `tools/radio_walk.py` | one JSON line on stdout, which `record LABEL walk` turns into rows | none: it runs only over `--ssh` (section 4) |
 
 **The layout.** One directory per run. `results/hardware-walks/` does not exist
 yet and is created by the first accepted submission; `results/station-characterization/` holds the public copies for the project's two stations.
@@ -222,7 +226,15 @@ results/hardware-walks/<hardware-slug>/<run>/
 ```
 
 - `<run>` is the run's UTC time as `YYYYMMDDTHHMMZ`, the form the export uses. The slug and the
-  manifest are written by a tool from what the machine reports, never by hand. Neither is built.
+  manifest are written by the collector from what the machine and the files report, never by
+  hand. The slug comes from the board, the CPU model and the architecture. No output a
+  participant can produce names the radio, so the radio is not in the slug. It refuses an
+  existing run directory, an audio, I/Q or capture file, and a private export or instance file.
+
+```
+python3 -I tools/walk_collect.py --t0 --m4 PC-OUT-DIR --export LABEL-YYYYMMDDTHHMMZ.json
+python3 -I tools/walk_collect.py --check results/hardware-walks/<hardware-slug>/<run>
+```
 - A run is never edited, and a new run is a new directory. A failed run is a result: submit it
   as it is.
 
@@ -250,7 +262,8 @@ list below and merges it when all pass. The pull request adds files under one ru
 and touches nothing else; every file is listed in `SHA256SUMS` and matches it; the manifest's
 commit is a commit of this repository; each file parses, and an export validates against
 `templates/station-characterization/export.schema.json`; and no audio, I/Q or capture file is
-present. Intake cannot check that the files came from the hardware named. A submission is the
+present. `python3 -I tools/walk_collect.py --check DIR --against origin/main` runs these checks.
+Intake cannot check that the files came from the hardware named. A submission is the
 participant's report, made by the project's tools on a machine the project does not control.
 
 ## 7. The alpha route and the member install
@@ -282,19 +295,17 @@ repeats none of it:
    `--ssh` from another host.
 3. **A CAT-only radio walk** for a station that can key, so level 2 does not wait on level 4.
 4. **A public source for level 1's core binary**, and for test set T5 in level 0's full chain.
-5. **A collector** that copies each tool's output into one run directory, with the manifest,
-   checksum and hardware-slug generators.
-6. **A contribution guide** and a **pull request template**.
-7. **Machine capture of section 3's hand-set facts**: that a dummy load is connected and no
+5. **A contribution guide** and a **pull request template**.
+6. **Machine capture of section 3's hand-set facts**: that a dummy load is connected and no
    antenna is; the owner's grant; which ports and devices are the CAT port, the PTT line and
    the radio's sound card; a radio's model, on a family that can report it.
 
 Coverage:
 
-8. **A walk for a radio with no data file**, or in a CAT family the drivers do not speak.
-9. **Keying by anything but an RTS or DTR line.**
-10. **Power, load rating and tuner settings for any radio but the FT-897D** (section 5).
-11. **Measured transmit steps on any SDR but the RSP2**, and scanning on any SDR but the RSP2
+7. **A walk for a radio with no data file**, or in a CAT family the drivers do not speak.
+8. **Keying by anything but an RTS or DTR line.**
+9. **Power, load rating and tuner settings for any radio but the FT-897D** (section 5).
+10. **Measured transmit steps on any SDR but the RSP2**, and scanning on any SDR but the RSP2
     and the RTL-SDR (`src/ale_scan.cpp:74`).
-12. **Level 5 tooling**: T2 and T3 on a station other than the project's two, and any
+11. **Level 5 tooling**: T2 and T3 on a station other than the project's two, and any
     on-air walk between a participant and another station.

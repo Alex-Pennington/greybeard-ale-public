@@ -118,6 +118,7 @@ the exit code.
 Exit 0 pass, 1 fail (any check), 2 refused before anything was asked of a station, 4 not run (a row does not apply).
 """
 import argparse
+import copy
 import datetime
 import json
 import math
@@ -1144,7 +1145,7 @@ def arq_ready_line(caller, called, ios, out):
     return ok
 
 
-def arq_gate(caller, called, before, after, out, data_miss=None):
+def arq_gate(caller, called, before, after, out, data_miss=None, receipt_skipped=False):
     """Alex's resend gate, from the two controllers' status.arq (read only): the called station dropped the 3rd data
     frame once, the caller's node resent it, the called station took it on the second try, every data frame of the
     message reached the called station's node, the caller's node confirmed it whole (the caller's request
@@ -1203,6 +1204,9 @@ def arq_gate(caller, called, before, after, out, data_miss=None):
     out(f"{'PASS' if ok else 'FAIL'} {caller}: the message by ARQ: its node confirmed the transfer to the next hop (the "
         f"far station's receipt proves delivery): {', '.join(str(r.get('state')) for r in done) or 'no request'}")
     rc = rc or (0 if ok else 1)
+    if receipt_skipped:
+        out(f"not run: {called}: receipt confirmation: inbox timed out before the receipt step")
+        return rc
     back = [r for r in arq_since(ca, 'requests', mc, 'submitted_at') if r.get('kind') == 'operator']
     ok = any(r.get('state') == 'delivered' for r in back)
     out(f"{'PASS' if ok else 'FAIL'} {called}: the message by ARQ: the receipt went back by ARQ and was confirmed "
@@ -1394,6 +1398,27 @@ def failed_inbox_step(steps, code):
 
 
 CORE_INBOX_TIMEOUT = re.compile(r"the core has .+ in: not within [0-9]+ ms")
+
+
+def arq_inbox_miss(caller, called, after, window, watch):
+    """Count operator data bursts including retries before the inbox deadline, excluding CAS setup."""
+    if not watch:
+        return None
+    up, end = window
+    keys = []
+    for tx in after[caller].get("tx") or []:
+        at = epoch(tx.get("at"))
+        if tx.get("result") != "sent" or at is None or not up <= at <= end:
+            continue
+        if any(f.get("type") in ("DATA-ONLY", "DATA-ACK") and f.get("kind") == "operator data"
+               for f in tx.get("frames") or []):
+            keys.append((at, epoch(tx.get("key_at")), epoch(tx.get("done_at"))))
+    if not keys:
+        return None
+    data = copy.copy(watch)
+    data.t0 = min(at for at, _, _ in keys)
+    return data.judge(f"the message by ARQ: {called}'s inbox timed out waiting for data from {caller}",
+                      expected=len(keys), kind="arq-data", t1=end, arq_keys=keys)
 
 
 def arq_data_miss(caller, called, after, window, watch, mode, error):
@@ -1741,12 +1766,15 @@ def arq_case(caller, called, ios, addrs, pick, on_kiosk, out, arq, reply_windows
     after = {}
     try:
         after = {st: arq_status(ios[st]) for st in (caller, called)}
-        cas = data_miss = None
+        cas = data_miss = late = None
+        receipt_skipped = False
         if inbox_failed:
             error = steps[-1].get('error') or ''
             data_miss = arq_data_miss(caller, called, after, (t_up, delivery_end), arq_watches.get((caller, called)),
                                       arq_mode or "600S", error)
-            if setup is None and not data_miss:
+            if CORE_INBOX_TIMEOUT.search(error):
+                late = arq_inbox_miss(caller, called, after, (t_up, delivery_end), arq_watches.get((caller, called)))
+            if setup is None and not (data_miss or late):
                 cas, reason = cas_miss(caller, called, after, (t_up, t_r), arq_watches, arq_mode or "600S", error)
                 if reason:
                     out(f"FAIL {caller}: CAS-1 set-up: {reason}")
@@ -1762,18 +1790,30 @@ def arq_case(caller, called, ios, addrs, pick, on_kiosk, out, arq, reply_windows
             if reply_windows:
                 for src, dst in ((caller, called), (called, caller)):
                     out(f"not run: {src} to {dst}: {cause}: ARQ data and ACK timing")
+        elif late:
+            out(late)
+            receipt_skipped = not any(r.get("kind") == "operator"
+                                      for r in arq_since(after[called], "requests", before[called], "submitted_at"))
+            if require:
+                out(f"not run: {caller}: {require}: B's inbox timed out")
         else:
             for line in pending:
                 out(line)
             if pending:
                 rc = 1
         if not cas:
-            rc = arq_gate(caller, called, before, after, out, data_miss) or rc
+            rc = arq_gate(caller, called, before, after, out, data_miss, receipt_skipped) or rc
         if reply_windows and not (cas or data_miss):
             # the message's data and its ACKs, then the receipt's data and its ACKs
             for src, dst in ((caller, called), (called, caller)):
                 mode_arg = {"mode": arq_mode} if arq_mode else {}
                 ok, evidence = arq_reply_windows(after[src], after[dst], window_since, **mode_arg)
+                if late and src == caller and evidence == ["unexpected data ACK timeout"]:
+                    out(f"{src} to {dst}: unexpected data ACK timeout after missed data")
+                    continue
+                if receipt_skipped and src == called and evidence == ["no live operator ARQ data with matching ACK timing"]:
+                    out(f"not run: {src} to {dst}: receipt ACK timing: B's inbox timed out")
+                    continue
                 miss = None if ok else arq_ack_miss(arq_watches.get((dst, src)), src, dst, after[dst], window_since,
                                                     evidence)
                 if miss:

@@ -1345,6 +1345,92 @@ class ArqAckTimeoutIsLinkQuality(unittest.TestCase):
     GANGLERI = {"tx": [{"result": "sent", "at": "2026-12-11T10:26:00Z"}, {"result": "sent", "at": "2026-12-11T10:26:30Z"},
                        {"result": "sent", "at": "2026-12-11T10:20:00Z"}, {"result": "refused", "at": "2026-12-11T10:26:40Z"}]}
 
+    def late_inbox(self, rejected, how="ok"):
+        g, h = pair(on=True)
+        runner = FakeArq([g, h], result="B's inbox shows it", code=1, how=how)
+        runner.sis_delivery = True
+        runner.res["steps"][-1]["error"] = "the core has msg in: not within 60000 ms"
+
+        def result():
+            base = ale_leg.now()
+            res = FakeArq.result(runner)
+            g.arq["tx"].insert(1, dict(g.arq["tx"][1], at=ale_leg.utc(base + 34)))
+            g.arq["ack_timeouts"] = [{"at": ale_leg.utc(base + 35), "fsns": [0]}]
+            h.arq["ack_timeouts"] = []
+            h.arq["requests"].clear()
+            for tx in h.arq["tx"]:
+                for frame in tx["frames"]:
+                    frame["bytes"] = 12
+            return res
+
+        runner.result = result
+
+        def watch(sender, receiver):
+            probe = unittest.mock.Mock()
+            probe.mark.side_effect = [{"key_used": 1}, {}, {"key_used": 5}]
+            bursts = [{"bytes": 12}, {"bytes": 12}]
+            if receiver == "har":
+                bursts.insert(0, {"burst": 17, "bytes": 0, "verdict": "quality-rejected", "snr_db": 4.6}
+                              if rejected else {"bytes": 12})
+            probe.window.return_value = {"bursts": bursts}
+            return ale_leg.lq.Watch(sender, receiver, probe, clock=ale_leg.now)
+
+        lines = []
+        ale_leg.REFUSED_AFTER_R.clear()
+        with patch.object(ale_leg, "WATCH", watch), patch.object(ale_leg, "read_ale_reply_window", return_value=0), \
+                patch.object(ale_leg, "arq_tx_mode", return_value=(True, "ok")):
+            rc = with_clock(Clock(), lambda: ale_leg.arq_link(
+                "gangleri", "har", {"gangleri": g, "har": h}, ADDR, None, kiosk, lines.append,
+                runner, reply_windows=True, arq_mode="600S"))
+        return rc, lines
+
+    def test_arq_rejection_uses_snr_from_same_undecoded_carrier(self):
+        with tempfile.TemporaryDirectory() as home:
+            root = os.path.join(home, "greybeard-ale")
+            logs = os.path.join(root, "local", "live-110a", "fake")
+            os.makedirs(logs)
+            with open(os.path.join(logs, "events.jsonl"), "w") as f:
+                print(json.dumps(dict(event="burst", burst=17, mode="600S", wall=105, carrier_sample_utc=100,
+                                      modem_verdict="quality-rejected", bytes=0)), file=f)
+            os.makedirs(os.path.join(root, "tools"))
+            with open(os.path.join(root, "tools", "gale_rx.py"), "w") as f:
+                f.write("def private_dir(): return None\ndef load_conf(path): return {}\n")
+            with open(os.path.join(root, "tools", "burst_meta.py"), "w") as f:
+                f.write("""import sqlite3
+def utc(sample): return sample
+def database(rx, conf, read):
+    assert read
+    db = sqlite3.connect(':memory:')
+    db.execute('CREATE TABLE bursts(utc, source, direction, decoded, mode, snr_db)')
+    db.executemany("INSERT INTO bursts VALUES (?, 'live', 'rx', ?, '600S', ?)",
+                   [(99, 0, 8), (100, 1, 9), (100, 0, 4.6)])
+    return db
+""")
+            result = subprocess.run([sys.executable, "-I", "-", "arq-data", "90", "110"],
+                                    input=ale_leg.lq.STATION_PY, env=dict(os.environ, HOME=home),
+                                    text=True, capture_output=True, check=True)
+            self.assertEqual(json.loads(result.stdout)["bursts"][0]["snr_db"], 4.6)
+
+    def test_rejected_first_data_burst_delays_inbox_and_prevents_receipt(self):
+        rc, lines = self.late_inbox(True)
+        self.assertEqual(rc, 0, lines)
+        miss, = [line for line in lines if ale_leg.lq.is_line(line)]
+        for word in ("burst 17", "quality-rejected", "SNR 4.6 dB", "inbox"):
+            self.assertIn(word, miss)
+        self.assertFalse(any(line.startswith("FAIL ") for line in lines))
+        self.assertIn("not run: har: receipt confirmation", " ".join(lines))
+
+    def test_late_inbox_with_all_bursts_delivered_fails(self):
+        rc, lines = self.late_inbox(False)
+        self.assertEqual(rc, 1)
+        self.assertFalse(any(ale_leg.lq.is_line(line) for line in lines))
+        self.assertIn("FAIL gangleri to har: unexpected data ACK timeout", " ".join(lines))
+
+    def test_late_inbox_does_not_excuse_unconfirmed_transfer(self):
+        rc, lines = self.late_inbox(True, "unconfirmed")
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL gangleri: the message by ARQ: its node confirmed", " ".join(lines))
+
     def test_150l_each_ack_wait_needs_its_own_link_quality_proof(self):
         for missing in (False, True):
             g, h = pair(on=True)

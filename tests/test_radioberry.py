@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise the RadioBerry head with a TCP piHPSDR simulator and the draws857 station harness."""
+from contextlib import contextmanager
 import fcntl
 import json
 from pathlib import Path
@@ -44,12 +45,14 @@ class CAT(socketserver.StreamRequestHandler):
                 self.wfile.write(f"IF{s.hz:011d}0100+00000{s.rit}{s.xit}000{s.tx}{s.mode}00{s.split}0010;".encode())
             else:
                 self.wfile.write(s.replies.get(cmd, b"?;"))
+                if cmd == "ZZFH;":
+                    s.hz += s.drift
 
 
 def server(case):
     s = socketserver.ThreadingTCPServer(("127.0.0.1", 0), CAT)
     s.frames, s.hz, s.mode = [], HZ, 2
-    s.error = s.rit = s.xit = s.tx = s.split = 0
+    s.error = s.drift = s.rit = s.xit = s.tx = s.split = 0
     s.replies = {"FR;": b"FR0;", "ZZFL;": b"ZZFL00300;", "ZZFH;": b"ZZFH03300;"}
     threading.Thread(target=s.serve_forever, args=(0.02,), daemon=True).start()
     case.addCleanup(s.server_close)
@@ -136,7 +139,8 @@ class RadioBerry(unittest.TestCase):
             with self.assertRaises(pi.rd.Refused):
                 driver.check_frame(frame)
 
-    def test_controller_orders_one_verified_burst(self):
+    @contextmanager
+    def station(self):
         # Use the original harness's gate, operator send and confirmation checks. Replace
         # the fake SSH tune answer with the actual Pi helper on this test's TCP endpoint.
         case = head.Run("test_operator_send_tunes_sends_and_is_confirmed_after_draws_send")
@@ -159,14 +163,31 @@ sys.exit(subprocess.run([sys.executable, "-I", {str(root / "radioberry.py")!r}],
                         input=hz + "\\n", text=True).returncode)
 """
                 head.write(case.f.ssh, fake, 0o755)
-                case.test_operator_send_tunes_sends_and_is_confirmed_after_draws_send()
-                self.assertIn("MD9;", self.s.frames)
-                log = Path(case.priv, "gale-rx.log").read_text()
-                self.assertIn("cat_tune_ms", log)
-                self.assertIn("head_tune_ms", log)
-                case.assert_no_frequency([("gale-rx.log", log)])
+                yield case
             finally:
                 case.tearDown()
+
+    def test_controller_orders_one_verified_burst(self):
+        with self.station() as case:
+            case.test_operator_send_tunes_sends_and_is_confirmed_after_draws_send()
+            self.assertIn("read", [call["stdin_hz"] for call in case.tunes()])
+            self.assertIn("MD9;", self.s.frames)
+            log = Path(case.priv, "gale-rx.log").read_text()
+            self.assertIn("cat_tune_ms", log)
+            self.assertIn("head_tune_ms", log)
+            case.assert_no_frequency([("gale-rx.log", log)])
+
+    def test_dial_changed_after_tuning_blocks_send(self):
+        with self.station() as case:
+            case.start(until=case.on_net)
+            # After the tune's final filter reply, move the dial before the claim's fresh IF read.
+            self.s.drift = 10
+            client = case.client(13)
+            client.send(b"one frame", ttl=30)
+            self.assertEqual(client.read(timeout=30)["type"], head.sis.S_UNIDATA_REQUEST_REJECTED)
+            self.assertIn("read back differs", case.status()["last"][0]["why"])
+            self.assertEqual(case.sends(), [])
+            case.stop()
 
 
 if __name__ == "__main__":

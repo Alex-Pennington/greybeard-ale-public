@@ -69,7 +69,9 @@ On each tune the controller sends the dial on SSH stdin. The Pi locks out
 concurrent playback, checks the channel list and reads IF and FR before
 writing FA, MD9 and FA. It reads back frequency, mode and receiver state,
 then checks ZZFL and ZZFH. A dial or mode mismatch goes through the normal
-CAT-DESYNC path. The Pi uses no Yaesu EEPROM commands or CAT keying.
+CAT-DESYNC path. After the antenna tuner follows a send claim, the controller
+queries the Pi again. A changed dial, wrong mode or failed check blocks the send.
+The Pi uses no Yaesu EEPROM commands or CAT keying.
 The station retains the existing dummy-load, EMCON, file verification,
 timed go, cancellation and uncertain-send handling.
 

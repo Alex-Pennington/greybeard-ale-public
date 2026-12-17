@@ -1049,9 +1049,17 @@ class RadioBerryUnit(DrawsUnit):
             raise CatError("invalid RadioBerry readback") from None
         return rec
 
+    def read(self):
+        """Recheck the live VFO after tuner follow, before a claim can send."""
+        try:
+            rec = self._order("read")
+        except Refused as e:
+            raise CatError("RadioBerry refused a fresh readback") from e
+        return rec["hz"], rec["mode"]
+
     def identify(self):
-        rec = self._order("read")
-        return {"caps_name": "RadioBerry (piHPSDR)", "hz": rec["hz"], "mode": rec["mode"]}
+        hz, mode = self.read()
+        return {"caps_name": "RadioBerry (piHPSDR)", "hz": hz, "mode": mode}
 
     def tune(self, hz, mode):
         radio_drivers.check_hz(hz, STEP_HZ)

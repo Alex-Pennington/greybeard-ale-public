@@ -3343,3 +3343,23 @@ Nothing keyed; tx_world, world and keying.json unchanged. No code changed. Repor
   - Radio identity is in no collector output today, so the hardware slug carries the computer, not the radio.
 - Left: the `tyr-ale-public-lead-installer-1217-1123` session's worktrees `plan-93` and `radio-installer`; not this
   session's.
+
+## 2026-12-17 — tyr-ale-public-lead-installer-1217-1627
+
+- Scope: the mars-suite install path (`install/build.sh`, pins, README), as Alex limited it. This session took on PR #100
+  (private-main port) and a split with `tyr-ale-public-orchestrator-1217-1539`, and Alex corrected it. It undid that work
+  and pushed nothing to this repo.
+- Changed (mars-suite, not this repo): `install/build.sh` computes `TOTAL_STEPS` after argument parsing (10, or 11 with
+  `--radio`), and every step header, including the radio step, reads `N/$TOTAL_STEPS`. Codex wrote it on
+  `codex/buildsh-step-count`; merged `--no-ff` to mars-suite `main` and pushed to `saga`; the GitHub mirror matches.
+- Verified: `bash -n install/build.sh` on the merged file, exit 0; `git diff --stat saga/main saga/codex/buildsh-step-count`,
+  one file, 16 insertions, 13 deletions. The installer itself did not run.
+- Alex's rulings not applied, per his scope correction: release `tools/ale_rlsu.py` with the private brief path dropped;
+  release `plans/radios/pcr2500.json`. They stay held under private #150.
+- Next:
+  - The radio step has not run on a real radio; #93 stays open until it does. Alex deferred it until choice 6 is green.
+  - Moving our stations and the SCU-17 onto the installer is deferred by Alex until the T6 work is green.
+  - mars-suite #29-#38 are owned by the component repos.
+- Sessions started: none. One Codex job, `buildsh-step-count`, finished.
+- Tokens: `weekly-tokens.py` wrote its JSON, then exited 1 at its offload step. This session: 40 reqs, input 92, cache
+  creation 219410, cache read 3703501, output 17616, peak 117209, 0 compactions. No workers.

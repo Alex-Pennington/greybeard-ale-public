@@ -6218,7 +6218,7 @@ def ale_end_said(text, to):
 
 
 def collective_link(io, destination, view):
-    """Find our caller link in ale_calls, keeping the live BOOK name for the end question."""
+    """Find our caller link in ale_calls, identifying the responder on the BOOK panel."""
     for link in view.get('linked') or []:
         if (link.get('role') == 'caller' and link.get('to') and
                 link_peer(io, destination, link['to'], link.get('service'))):
@@ -6226,10 +6226,11 @@ def collective_link(io, destination, view):
     raise DriverError('BOOK: no live caller link to the collective responder')
 
 
-def ale_end_walk(io, drv, to, *, mark=None, call_view=None):
+def ale_end_walk(io, drv, to, *, link_to=None, mark=None, call_view=None):
     """The call placed here to `to` ended from BOOK: r, the question book-ale-end.ask naming `to`, then y; the
-    screen says ended (or ending, the TWAS under way), and the panel shows no link to `to`. Returns (the screen's
-    line, the keys pressed)."""
+    screen says ended (or ending, the TWAS under way), and the panel shows no link to the responder (`link_to` or `to`).
+    Returns (the screen's line, the keys pressed)."""
+    link_to = link_to or to
     question = ('book-ale-end.ask', {'to': to})
 
     def steps(press):
@@ -6265,8 +6266,8 @@ def ale_end_walk(io, drv, to, *, mark=None, call_view=None):
         said = ale_end_said(text, to)
         if said[0] != 'ended':
             raise DriverError(mask(f'BOOK: {said[1]}'))
-        _wait_screen(drv, lambda t: not book_links([book_line(e) for e in tagged(t, 'book-ale-link')], to=to, io=io),
-                     ALE_CALL_S, mask(f'the link to {to} to end'))
+        _wait_screen(drv, lambda t: not book_links([book_line(e) for e in tagged(t, 'book-ale-link')], to=link_to, io=io),
+                     ALE_CALL_S, mask(f'the link to {link_to} to end'))
         return said[1]
     return _walk(drv, steps)
 

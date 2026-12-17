@@ -21,6 +21,51 @@ points here. Do not keep a copy of this file elsewhere.
 Alex ruled the landing order for all remaining work on 2026-12-07. Codex is out for good. Tyr lands everything; nothing
 is deferred. Develop on private greybeard-ale only, and snapshot to public. Choice 6 runs after each landing.
 
+"Choice 6 runs after each landing" is superseded (Alex, 2026-12-10). His words: "now we're working on the harness more
+than the appliance" and "this is an evolving test that can't be allowed to balloon into something that prevents project
+progress". Asked "Run the project the way I just laid out: fast checks gate each landing, and the full test 6 runs daily
+and at milestones?", he chose "Yes, go with it". The plan's wording below is Tyr's; the choice is his.
+
+- Each landing gates on the fast checks only: T0 and T1, on saga, with no station. *Superseded by Alex on 2026-12-11;
+  see the next item.*
+- 2026-12-11, one landing rule (Alex): asked "replace ROADMAP's Dec 10 line \"T0 and T1 gate each landing\" with: a
+  change merges when `harness.py gate --base saga/main` exits 0; full T0+T1 and full choice 6 run daily and before a
+  milestone; the `landing` system is renamed `daily`?", he chose "Yes, write it". The question's wording is Tyr's;
+  the choice is his.
+- The full choice 6 runs daily and before a milestone, not after each landing. It stays one command.
+- A red from the full run is triaged the same day. A product bug blocks and is fixed. A harness bug has its step marked
+  known broken and logged, the run goes on, and the fix waits for a small fixed slot.
+- The full run has a time budget. A step that waits on something it is not testing is a defect in that step.
+- Each issue is tested at the cheapest level that proves it: a stub test first, and a live leg only when the radio path
+  itself is under test.
+- Item 9 closes on what is proven, with the open items named.
+- 2026-12-10, after item 9: Alex chose "Harness slot" (the harness bugs #202 and #203, each landing on T0 and T1) as the
+  next work, and "Skip it": a scanner restart made by a test skips its opening WWV block; real operation keeps every
+  WWV block. The option wording is Tyr's; the choices are his.
+- 2026-12-10: after the harness slot, while stage 8 waits on #167, a burn-down batch of #164, #168, #170, #171, #174,
+  #184, #185, #191 and #192, each landing on T0 and T1 (Alex chose "Burn them down"; option wording Tyr's).
+- 2026-12-10, the station records check in --fresh: Alex asked "are we protecting it from ourselves?" (yes: the
+  threat is our own deploy code), then chose "Guard the code": a T0 test fails any deploy change that reaches into
+  the store outside its database folder; each run keeps a seconds-long count and size check; the per-run sha256 of
+  the whole store is dropped. Option wording Tyr's.
+  Corrected by Alex the same day: recordings are not station records. The protected item is the station records
+  only. The deploy guard and the before-and-after check cover only the station records, named from the code (the
+  core's database and whatever else is a record) in the allow-list code and its T0 test. Recordings get no per-run
+  check and never count as a breach.
+- 2026-12-10/11, one test slot on saga (Alex): three choice 6 runs were lost to the harness's own parallel work (19:44Z
+  #202, 23:25Z port 5173, 00:17Z T0 timeout under three T1 runs); one thing at a time by judgement is not enough, so
+  the harness enforces it. One lock covers T0, T1 and the station legs, held by a run from start to finish; it
+  replaces or wraps the T1 ports lock and the T0 e2e lock. Runs wait in a fixed order: 1) a full choice 6, 2) a
+  landing gate (T0+T1 on a branch about to land), 3) worker branch tests; a lower run never starts while a higher one
+  waits. Nobody stops a run by hand to let another go first. Unit tests on touched files stay outside the slot. Done
+  when two runs cannot share T0 or T1 on saga and a T0 test shows a lower run waiting while a higher one is queued.
+  Built after the current choice 6 and the harness-eff landing, gated like any branch.
+  *Split by Alex on 2026-12-11; see the next item.*
+- 2026-12-11, two locks (Alex): "Split the test slot into two locks. Saga's T0 and T1 keep the test slot, because every
+  collision it was built for was bench against bench (ports 5173/4173, 4100/4101 and saga's CPU). Station legs (st:*
+  and choice 6) take only the station lock, /home/rayven/t9-station.lock, and never wait on the test slot. A bench run
+  must never hold up air time."
+
 1. Choice 6 trust: #164, #161, #158, #162. Close #159, #146 and public #2 (a copy of #154). Check #43 and #124, and
    close them if done.
    Then the service-address fixes (a station sends, receipts and acknowledges from the service's own address), after
@@ -34,24 +79,49 @@ is deferred. Develop on private greybeard-ale only, and snapshot to public. Choi
 5. Member bugs: #127, #121, #163, #118, #126. Done 2026-12-08 (choice 6 green on d735812d, core c4e9837).
 6. UI phase 7, then #165: STE as a second language sheet beside standard English. Done 2026-12-09 (choice 6 green on f34ab31b, core 235ec9b).
 7. #154, the follow-on channel, then #155, AQC-ALE. Done 2026-12-09 (choice 6 green on 6a7da7b8, core c2021a0).
-8. #151, 110D two-way interop.
-9. Also before stage 8:
-   - #88, #23, #99, #103, #125, #116, #147, #122/#123, #111, #129.
+8. #151, 110D two-way interop. Done 2026-12-09 (choice 6 green on 06fed23a, core e2c0b9d).
+9. Also before stage 8: Done 2026-12-10 on what is proven (the new gate): #88, #23, #99, #103, #116, #147, #122/#123, #115
+   closed on their records; the WWV clock wired in (merge 4eb92324, on at both stations via --fresh in f9f9633d,
+   docs/wwv-clock.md). Open: #125 deferred; #111 built, its live leg waits for the radio reconfigure; #129 built as the
+   primitive, the rest waits for the plan's approval; #190 waits for the on-air test; Mercury held; on-air MARS waits
+   for the frequency allocation; #167 held.
+   - #88, #23, #99, #103, #125, #116, #147, #122/#123, #111, #129. #111 held (Alex, 2026-12-09: "the station is not configured this way currently and will need a reconfigure hold"). #129: build the primitive only (Alex, 2026-12-09: "the plan has not been approved yet"). #111 then: build for today's setup (Alex, 2026-12-09, chose "Build for today's setup": one tuner interface over the LDG on the dummy load and a simulator; on-air ANT2 tuning waits for the reconfigure). #125 (Ground Zero) deferred (Alex, 2026-12-10: "ok let's wrap up the work you have done on ground 0 and defer it until phase 8.1").
+     *Superseded in part 2026-12-14.* UPS plan approved as written. (audit docs/appliance-ready-done-when.md, row 2.18)
    - #115, the receive split to munin: turn it on and prove it.
    - The WWV clock: the work exists; find it and wire it into the whole appliance.
-   - On-air MARS: its on-air step waits for a frequency allocation.
-   - Mercury send and receive.
+   - On-air MARS: its on-air step waits for a frequency allocation. Alex, 2026-12-09: "wait for the freq alloc".
+     *Superseded 2026-12-14.* "parked and after 8 are the same thing" (moved to Parked). (audit docs/appliance-ready-done-when.md, Also record fixes)
+   - Mercury send and receive. Held (Alex, 2026-12-09: "hold this as it bears an interop question"). Kept held (Alex, 2026-12-09, chose "Keep it held": no Mercury work until he raises it; stage 8 does not wait on it).
+     *Superseded 2026-12-14.* "parked and after 8 are the same thing" (moved to Parked). (audit docs/appliance-ready-done-when.md, Also record fixes)
    - #167, agent help in the GUIDE screen: question and answer only for now, with the details settled near the final
-     language and tutorial work. It supersedes D18's "AI-guided operator out" for help only, not for operating.
-10. Stage 8:
+     language and tutorial work. It supersedes D18's "AI-guided operator out" for help only, not for operating. Held, and stage 8 waits on it (Alex, 2026-12-09: "stays held and stage 8 waits on it. I will create this plan with another agent.").
+     *Superseded in part 2026-12-14.* Ask (#167) is done; refine in use. (audit docs/appliance-ready-done-when.md, row 3.10)
+     Since then, on #167 (the repo is github.com/Alex-Pennington/greybeard-guide-agent):
+     - Alex, 2026-12-11, his task: "your task now is to set up a repo for #167 that an agent will answer questions from... this is my idea for having an agent answer questions. it should be able to see the screen and highlight things... plan this out, first."
+     - Alex, 2026-12-11, in the question dialog with ymir-ale-issue-167-1211-2227. These are options he chose, not sentences he typed:
+       - For whether the new repo is a separate GitHub repo that is the help agent's home, he chose "Separate repo (Recommended)".
+       - For how the agent sees the screen, he chose "Read screen text (Recommended)": the screen's text and element ids, not screenshots.
+       - For the plan, he chose "Yes, go ahead". For the credential, he chose "Subscription".
+     - Alex, 2026-12-11, on who answers: "1 for now" (one help agent).
+     - Alex, 2026-12-11, on where Claude Code runs: "3, and it could be API or subscription driven with almost no change, right". Option 3 was "Dev boxes only for now": Gangleri and Har, on the host.
+     - Alex, 2026-12-11, on building the runner: "1 but you build it", then "using regular workers".
+     - Alex, 2026-12-12, on making #167 testable at the kiosk: "yes, and coordinate with looper and don't stop".
+     - Alex, 2026-12-12, in the same dialog, chose "Build both (Recommended)" for follow-ups and choices. For step-by-step walkthroughs he answered "1", the option "Later, with tutorials".
+     - Alex, 2026-12-12, on the helpdesk plan, greybeard-guide-agent PR #1 (merged at f32ba2b): "continue coordinating with looper and" PR #1. His helpdesk decisions D1-D6 are recorded in greybeard-guide-agent docs/helpdesk/roadmap.md, section 2 (PR #1, f32ba2b).
+     - Alex, 2026-12-12: "I will also add a curated document library alongside the source". For where, he chose "Folder in mars-suite".
+10. Radio and timing faults: #131, #130, #97, #98, #114, #120.
+    Moved before stage 8 (Alex, 2026-12-13: "item 11 and 12 move before stage 8").
+11. Stage 9: the tutorials, against the final screens and both languages. For tutorials, Alex's #167 rulings are under item 9 (step-by-step walkthroughs: the option he chose, "Later, with tutorials").
+    Moved before stage 8 (Alex, 2026-12-13: "item 11 and 12 move before stage 8").
+    Asked whether the lesson text moves up too, Alex answered "2" (2026-12-13), the option "Scaffolding only": the task list, template and walk mapping before stage 8, and the lesson text after stage 8, as D2 says. The option wording is Tyr's; the choice is his.
+12. Stage 8: on hold (Alex, 2026-12-11: "stage 8 is on hold untill i say the appliance is ready.").
+    Alex, 2026-12-14: "at this point the audit is the roadmap thats its function". The stage 8 done-when is docs/appliance-ready-done-when.md (draft 4, Dec 14). (audit docs/appliance-ready-done-when.md, row The rule)
     - only the current radios (the FT-897D and FT-857 families), with more as testers provide them (#160);
     - #169, the Icom IC-746PRO: "It will land after the radio is available and the preliminary testing and
       characterization are complete" (Alex, 2026-12-07);
     - the full spool, with a stated minimum RAM;
     - #150, the inventory;
     - the image, first boot, install, and a rollback rehearsal.
-11. Radio and timing faults: #131, #130, #97, #98, #114, #120.
-12. Stage 9: the tutorials, against the final screens and both languages.
 
 After the roadmap: #132, #133, #149 VoIP, and public #8, the AA-30 (engineering kiosk).
 
@@ -59,7 +129,7 @@ All services are templates with different values. Tests that need several servic
 
 Alex's kiosk walk and the Har M4 check run in parallel.
 
-## Where things stand, 2026-12-07
+## Where things stand, 2026-12-07 — *Superseded by the audit 2026-12-14.* (audit docs/appliance-ready-done-when.md, row Also record fixes)
 
 The plan below holds every ruling made so far. **A session works from the plan alone; the record is
 history, and a session reads it only to trace why.** When a ruling is made, the Owner writes it into
@@ -97,6 +167,7 @@ the plan in the same change that adds it to the record.
     `feat/draws-station` is 3 commits off `feat/appliance-core`, not landed or closed.
   - *The operator work the core already serves:* the screens exist. Its done-when, Alex's walk at the kiosk, is not
     recorded as met. It comes before stage 8.
+    *Superseded 2026-12-14.* Agent kiosk run accepted; stage 4 stays done. (audit docs/appliance-ready-done-when.md, row 3.9)
   - *Guide:* the gale-web draft guide pages and their tutorial copies are deleted (Alex, 2026-12-06: "Delete them",
     "Delete the 13 copies"); the dev stub serves the core's guide. The keys the core's pages lack are phoenix_nest_mars
     #39, and COMTRAFICSUM (AM 6 Net Plan Annex I) is phoenix_nest_mars #40.
@@ -159,6 +230,8 @@ These eleven statements are the design of record. Where code or an older documen
 
 Station design v1.9 still holds where it does not conflict: no automated route between services; each send path has a test that refuses a cross-service item; one keying service; PTT on a hardware line; never VOX; never 0xBE; EMCON, the hourly cap and the 10-minute ID are kept. v1.9 was never committed anywhere. It exists only as messages relayed between sessions, so this section stands in for it until the two design documents of stage 1 exist.
 
+*Superseded 2026-12-15 (#254): Alex, "I never gave the core an airtime cap. I never gave any agent an instruction to limit the amount of airtime the appliance can use ... They were unauthorized." The cap is removed.*
+
 ### 1.1 The appliance's on-air requirements
 
 Recorded in greybeard-ale `docs/integration-plan.md` ("Over-the-air requirements") at Alex's request, and
@@ -176,6 +249,7 @@ apply in every service (record, 2026-11-29 22:03Z and 22:04Z): a service locks m
 format is not a service check, and a format that needs encipherment is excluded where the cipher is locked
 to plaintext. Departures are written in the core's `docs/api.md` (for example, a bare VZCZC for a service
 whose table assigns no channel designator, 2026-11-29 23:52Z).
+PN cipher with public key; agencies side-load; Y warning on ARS; service named ARS. (audit docs/appliance-ready-done-when.md, row 6.8)
 
 ## 2. Architecture
 
@@ -211,8 +285,10 @@ whose table assigns no channel designator, 2026-11-29 23:52Z).
 - **Local sockets, not TCP.** The controller accepts SIS only from the core's unit, and that check cannot be made on a TCP port. SIS framing is unchanged; the transport is the written departure.
 - **The channel is the controller's choice** (D.4.2.8.2): the radio's current channel when it belongs to the service, otherwise the service's chosen channel. The core shows that choice on the y question from the controller's status.
 - **The y stays in the kiosk and the core.** The core submits to SIS only after the operator's y. gale-key keys on the controller's order with no y token of its own. EMCON, the caps, maximum key time and the root-held approvals stay in gale-key.
+  *Superseded 2026-12-15 (#254): Alex, "I never gave the core an airtime cap. I never gave any agent an instruction to limit the amount of airtime the appliance can use ... They were unauthorized." The caps are removed.*
 - **The message goes down unopened.** The controller builds the 110A burst and keys it. Building the burst moves out of the core.
 - **Non-ARQ, and the confirm means keyed.** Every message is submitted non-ARQ, which the standard calls broadcast. `S_UNIDATA_REQUEST_CONFIRM` means the burst was keyed, not delivered; `S_UNIDATA_REQUEST_REJECTED` means it was not keyed. The core's ack clock starts at the confirm.
+  *Superseded 2026-12-14.* "Line 819 stays (Recommended)" (SIS-01). (audit docs/appliance-ready-done-when.md, contradiction 7)
 - **Size.** The standard sets the largest message at 2048 bytes for a general-purpose node. Stage 1 refuses a larger frame before the y; cutting a frame into pieces is decided when tapes and bundles need SIS.
 
 **What follows from the layers.**
@@ -220,6 +296,7 @@ whose table assigns no channel designator, 2026-11-29 23:52Z).
 - A program talks only to the layer next to it. The core never reaches CAT or PTT.
 - The channel table belongs to the link controller. The core keeps channel labels only, for the screens and for nets; it does not hold or reason about frequency or mode. Stage 1 leaves the file where it is; stage 2 moves its ownership.
 - The core holds three layers. Its route function is the Network layer and stays apart from the Transport and Application code that calls it.
+- Second interface is a design goal; PC-ALE 2 implements the concept. (audit docs/appliance-ready-done-when.md, row 3.2)
 - The core's own frame and ACK code is Data link work living in the core (its README calls the frame "a test stand-in for the link layer"). It stays where it is until the 5066 node carries traffic.
 - The routing table follows D.4.2.1.1 and D.5.2.1.2: one entry per destination, operator entries kept and never overwritten by anything automatic. Ours adds the destination's network (service).
 - A broadcast is a Network-layer address (D.5.2.8), so it needs a network named with it.
@@ -239,6 +316,8 @@ whose table assigns no channel designator, 2026-11-29 23:52Z).
 | Messages | message formats allowed, encryption allowed, key source, acknowledgement behaviour, automatic modes allowed (routing, machine answers, auto-QSL) |
 | Receive | scan plan, schedule source, park channel, overflow engine allowed, trim rule |
 | Data | word log, captures, spool and store folders |
+
+*Superseded 2026-12-15 (#254): Alex, "I never gave the core an airtime cap. I never gave any agent an instruction to limit the amount of airtime the appliance can use ... They were unauthorized." The caps are removed.*
 
 The amateur table is public and lives in the repo. A table whose values are restricted (MARS, SHARES, CFARS) keeps its structure in the repo and its values on the station only.
 
@@ -290,6 +369,8 @@ The amateur table is public and lives in the repo. A table whose values are rest
 | The scanner (ale-scan, ale-engine) | The RSP2's driver, under the station controller. It reads each service's scan plan and folders from the tables. It never touches the FT-897D. |
 | The kiosk (gale-web) | Shows the services the core lists. Compose shows the service of the address typed; the y question shows the service, the channel the controller chose and the station ID. It has no station-wide "transmit world" switch. |
 | The tuner daemon | Unchanged: told the channel by the controller's sequence, locked out while keyed. |
+
+*Superseded 2026-12-15 (#254): Alex, "I never gave the core an airtime cap. I never gave any agent an instruction to limit the amount of airtime the appliance can use ... They were unauthorized." The caps are removed.*
 
 **Consequences that follow from the statements above.** They are part of this roadmap unless Alex says otherwise.
 
@@ -386,6 +467,7 @@ Where the design would invent an interface or a table, these standards already d
   - **Every byte goes through the one guarded send function,** so the 0xBE guard covers every radio. PTT stays the hardware line through gale-key.
   - **Why not radio.dll:** it only sends commands and cannot report what the radio is on, and the controller's safety is set, read back, compare; only one driver is held, for a radio not on the support list; compiled plug-ins would sit in the path that controls the transmitter; a member cannot add a radio without compiling one.
   - **The adviser's work is the source of per-radio knowledge:** his 41 MS-DMT command files and 10 MMI-RADIO macro sets. No channel macro, which carries frequencies, goes into a repo, and none of his program code is copied. A radio.dll adapter may be added later as one more family if he supplies drivers.
+    *Superseded in part 2026-12-14.* N2CKH and G4GUO GPLv3 grants; only MELPe excluded. (audit docs/appliance-ready-done-when.md, row 6.10) Recorded in [docs/grants.md](docs/grants.md).
   - PC-ALE-PAL is not used.
   - Where the adviser's material is held is listed in `/home/rayven/msc-handoff/standards/pc-ale-radio-control/INVENTORY.md`.
 - Most of these documents come from the technical reference library kept by Steve, N2CKH, who is helping with the effort: http://www.n2ckh.com/MARS_ALE_FORUM/tecref.html. Copies are in `/home/rayven/msc-handoff/standards/n2ckh-library/` on saga: STANAG 5066 version 1.2 complete (main body and Annexes A to I), FED-STD-1045A, FTR 1047/3, MIL-STD-188-141B Notice 1, the three conformance test procedures, FM 6-02.74, the NTIA ALE application handbook and STANAG 4285.
@@ -525,6 +607,7 @@ test of the appliance follows these. They replace how the round trip was run bef
    gale-key's ceiling, 120, in the one table both stations' maps copy and in the bare files (Alex, 2026-12-01:
    *"increase the cap to the max value with the settings fresh and dont bother about it"*; *"Have it set both keys per
    hour to maximum so we don't have to go through this twice."*).
+   *Superseded 2026-12-15 (#254): Alex, "I never gave the core an airtime cap. I never gave any agent an instruction to limit the amount of airtime the appliance can use ... They were unauthorized." The cap is removed.*
 
 13. **No user gates** (Alex, 2026-11-30). No tier, T1, T2, T3, `--fresh` or the menu's choice 6, ever stops to ask
    Alex anything: no y prompt, no consent flag, no question mid-run. Everything a run needs is set beforehand by
@@ -811,9 +894,11 @@ is checked by a test when it's picked up. If the test passes, the finding drops.
 - *Kiosk and deploy:* first boot. Settings come on a USB stick, mailed encrypted, with the passphrase sent separately. With no settings USB the box starts in amateur with no prompt, on the public amateur table and public default keys.
 - *Kiosk and deploy:* install, upgrade and rollback rehearsed on a clean box, once, against the finished system.
 - *Owner:* the public repo. A new, fresh-history, sanitized repository built by allow-list. Agents list and flag every candidate item; *"the agent cannot make the cui/fufo decision"*: Alex rules on each. No keys, rosters, CUI, real calls or frequencies, no MARS cipher, and nothing of brain_core.
+  *Superseded in part 2026-12-14.* Keep the public repo; approved call signs KY4OLB, N2CKH, G4GUO; only US amateur frequencies; rest REDACTED. (audit docs/appliance-ready-done-when.md, row 5.4)
 - *Owner:* how boxes reach members: Alex ships them, or installs over the MARS VPN. *"we dont update ppl."* Leadership cannot recommend or push software.
 - *Owner:* D8 (the first restricted service after MARS) is asked, since it decides what a shipped box carries.
 - *Radio* with *Owner:* what the release carries (Alex, 2026-12-04). The MELPe reference code was given to Alex through his MARS/DoD chain of command to include in the application, so it ships. The SDRplay API is installed by hand from the terminal by Alex until legal determines the emergent need for this application to be Level 0 ready. The installation never needs internet access, even when a user acknowledges the SDRplay licence.
+  *Superseded in part 2026-12-14.* MELPe never ships; works once the member adds it; Codec2 ships. (audit docs/appliance-ready-done-when.md, row 5.2)
 
 *Done when:* a box built only from the image and a mailed settings USB starts, with no terminal step, into a working station; the same box with no USB starts in amateur; Alex approves the public repo's contents item by item.
 From the capability check (v2.20), also
@@ -860,6 +945,7 @@ Where it joins the stages: stage 4's last test uses it as the far end.
 *Done when:* on a station with no key, send, decode or recording move in progress, a process held busy past the threshold brings a notice on the kiosk naming it, the notice clears when the load ends, and a test walks both on T1 and on the stations.
 
 **Beside the stages: the operator screens review.** Alex, 2026-12-05, chose "Add the block" in the coordinator's question dialog. The option text read: "I land the block as drafted. It is done when plan phases 1-7 are merged and the walk is green on both layouts." That is an option he chose, not a sentence he typed. The review of the operator screens is in `docs/ui-review/` (`SUMMARY.md`, `PLAN.md`, `tester-script.md`). It runs beside the stages and is done before stage 8, so stage 9's tutorials are written against the final screens.
+**Screens review done.** (audit docs/appliance-ready-done-when.md, row Screens review)
 
 The practice mode is named "Practice traffic" (option chosen in the same dialog, 2026-12-05).
 
@@ -894,10 +980,13 @@ chat go both ways with a station set to plain (a station running MSC if one is a
 set to plain).
 
 **Parked: on-air MARS.** After the frequency allocation. Then Alex sends a MARS message on air from compose and y.
+Alex, 2026-12-09: "wait for the freq alloc".
 **Parked:** a real SHARES or CFARS table (D8, asked in stage 8); Mercury receive; the big-brain compute server (it may take recorded decode for nets and debug, stage 4).
+Mercury send and receive. Alex, 2026-12-09: "hold this as it bears an interop question". Alex, 2026-12-09, chose "Keep it held".
 **Out:** the AI-guided operator (D18, Alex 2026-11-30). The operator tutorials take its place, last (stage 9). For
 help only, not for operating, #167 (agent help in the GUIDE screen) supersedes this (Alex, 2026-12-07).
 
+*Superseded 2026-12-14.* "Item 9 stays (Recommended)". (audit docs/appliance-ready-done-when.md, contradiction 13)
 **After the roadmap: WWV clock (engineering, debug, user feature).** Alex, 2026-12-01: *"The wwv needs to be disabled
 while we proof the rest of the system. It is just for engineering, development, debug and as a feature for the user
 added after the current road map items."* Until this item is taken up, `--fresh` keeps WWV off on Gangleri's scanner
@@ -971,6 +1060,7 @@ Why it's a gap: stage 7 covers digital voice only (MELPe and Codec2). The radio 
 During an analog SSB net, the appliance might:
 - **Tune:** set the net channel and its voice sideband by CAT, from the channel table. This needs a voice-mode column in the radio and channel tables.
 - **Bring the net up:** make an ALE call to the net, then the operator talks on the radio's mic. Never VOX. The 10-minute ID still applies.
+  ~~*Superseded in part 2026-12-14.* No ID on the dummy load. On air the ID is the ALE sounding with the call sign, every 10 min and at end of contact.~~ *Correction 2026-12-17:* that line was not Alex's ruling. Alex, 2026-12-17 (question dialog): "I never made a ruling other than to stick to the standards. The STANAG standards!" (audit docs/appliance-ready-done-when.md, row 2.7)
 - **Net control:** keep the roster, log check-ins by hand as stations are heard, and keep a traffic list.
 - **Afterward:** the net log feeds the station log and the monthly report.
 
@@ -1025,6 +1115,7 @@ open.
     - PC-ALE-PAL is read for framing only, cited and never copied, and the adviser's files are not
       opened. That follows the INVENTORY.md white-room ruling. Section 3.4 still calls his files "the
       source", so the two records disagree.
+      *Superseded 2026-12-14.* N2CKH and G4GUO GPLv3 grants; only MELPe excluded. (audit docs/appliance-ready-done-when.md, row 6.10) Recorded in [docs/grants.md](docs/grants.md).
     - Proposed renames: `receive.scan_plan` to `scan_set` (FM's Scan Set, the MIB's radioScanSet), and
       an optional `messages.uia` column (FTR 1047/3). Whether MARS addresses carry a registered UIA is
       NOT DETERMINABLE from the library.
@@ -1197,6 +1288,7 @@ What follows (Tyr, Owner):
 - **Service = SAP.** The core binds one SAP per service, with the SAP number a column in each service table. The controller takes the service from the SAP a message came in on.
 - **The channel is the controller's choice** (141B D.4.2.8.2): the radio's current channel when it belongs to the service, otherwise the service's chosen channel. The core shows that choice from the controller's status on the y screen.
 - **The y stays in the kiosk and the core.** The core submits to SIS only after the operator's y. The controller accepts SIS only from the core's unit, by the same peer check gale-key makes on the controller. gale-key keys on the controller's order without a y token bound to the burst bytes. EMCON, the caps, maximum key time and the root-held approvals stay in gale-key, and the bench and first-on-air root steps are unchanged.
+  *Superseded 2026-12-15 (#254): Alex, "I never gave the core an airtime cap. I never gave any agent an instruction to limit the amount of airtime the appliance can use ... They were unauthorized." The caps are removed.*
   *Note, 2026-11-29 (stage 3 item 3, branch feat/s3-bench-steps-on-screen): the bench, dummy-load, confirm-PTT and first-on-air steps are on the kiosk's screen now, ordered through the core and the controller, with the markers written by gale-key's root approver; the sudo steps are retired (`docs/gale-tx.md`, "The steps on the screen").*
 - **The message goes down unopened.** The controller builds the 110A burst (gale-tx and m110a_tx_file) and keys it. S_UNIDATA_REQUEST_CONFIRM or REJECTED reports the outcome.
 - **Stage 1 done-when changes:** in place of "picks an HFN channel", Alex sees on the y question which channel the controller chose, and its service.
@@ -1307,6 +1399,7 @@ Read only: nothing edited, nothing committed. Nothing in the diff keys the radio
 **M1. A table that was written is never put into force if the restart did not happen.** `scripts/install_rx_root_gangleri.sh:222` (with `:192-201`)
 - Step 10 restarts only when this run wrote a table (`CHANGED`).
 - Scenario: a new table lowers `keys_per_hour`, shrinks `bands_hz` or sets `transmit: false`. The first run writes it, then `sudo systemctl try-restart` fails, or `--no-restart` was given. That run exits 1 with no line of its own.
+  *Superseded 2026-12-15 (#254): Alex, "I never gave the core an airtime cap. I never gave any agent an instruction to limit the amount of airtime the appliance can use ... They were unauthorized." The cap is removed.*
 - The rerun prints "10. the tables are already current: nothing restarted" and "done: the tables". gale-key and gale-rx keep keying under the old table until someone restarts them by hand.
 - Reproduced for both the failed restart and `--no-restart`.
 - Fix: decide the restart per reader, by comparing each running unit's `ActiveEnterTimestamp` with the newest table's mtime, or keep a restart-pending stamp that only a successful step 10 removes. Say so when the restart fails.
@@ -1689,6 +1782,7 @@ Beside the stages, the second station (ymir-har-coordinator-1129-0831). Har's fi
   - Gangleri's FT-897D stays on its antenna for this test ("Go, 897 on antenna").
 - **The sounding, 12:59:50Z to 13:00:13Z, 22.8 s:** 22 pairs of TIS / DATA words from OLBKY4, then the CW ID. Gangleri's RSP2 caught the last 24 of the 44 words, with fec 0 and SINAD about 21, and its core lists one sounding from OLBKY4. The scan reached the channel about 8 s into the key, so the sounding is longer than one scan cycle, as 141B's scanning call is.
 - **Station ID, open for discussion with Alex.** His words, 2026-11-29: *"wait, i did not ask for a CWID. that need to be disxcussed wit hme!"*, then *"in testing perhaps a CDID is ok"*. The unit path follows the documented rule: the 10-minute ID of 47 CFR 97.119(a), with every SIS order marked `final` (`docs/services.md`, `station_id`; `docs/station-controller.md`, "The ID"). Still to discuss with him: whether the 2G ALE address identifies the station on amateur, and what the ID's form is. Then Alex: *"but it was never paret of any protocol"*. That is correct. MIL-STD-188-141B, 110B and STANAG 5066 define no CW ID. 141B names automatic sounding itself as "station-identifiable transmissions" (section 4, the essential adaptive features, item c). The CW ID came into the design from 47 CFR 97.119, through gale-key and the agent-written amateur table, never from a protocol. Until the discussion, a CW ID is allowed in testing only, on his words.
+  ~~*Superseded in part 2026-12-14.* No ID on the dummy load. On air the ID is the ALE sounding with the call sign, every 10 min and at end of contact.~~ *Correction 2026-12-17:* that line was not Alex's ruling. Alex, 2026-12-17 (question dialog): "I never made a ruling other than to stick to the standards. The STANAG standards!" (audit docs/appliance-ready-done-when.md, row 2.7)
 - **Later, found and not fixed:**
   1. Neither the core nor the station controller can make an ALE call or link (`S_HARD_LINK_ESTABLISH`). That is stage 4. Today's sounding was a file made by `make_ale_wav` and played by `draws-send`.
   2. Har has no data store. Alex, 2026-11-29: *"uror is no longer being used by stations. Har is the terminal appliance and shold be providing the data store."* Gangleri's store is its own 1.8 TB disk at `/srv/greybeard-store`. Har has one NVMe disk and no store volume, so gale-rx's mover holds its recordings in the private buffer (92 MB, 47 files, at 13:10Z). The rule "The data store is uror" in greybeard-ale `CLAUDE.md`, "Hosts and recordings", disagrees with his words.

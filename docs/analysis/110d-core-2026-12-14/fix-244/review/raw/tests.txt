@@ -1,0 +1,88 @@
+[ 50%] Building CXX object CMakeFiles/test_appd_preamble.dir/test/110d/test_appd_preamble.cpp.o
+[100%] Linking CXX executable test_appd_preamble
+[100%] Built target test_appd_preamble
+[ 20%] Building CXX object CMakeFiles/m110a_modem.dir/api/modem_tx.cpp.o
+[ 40%] Building CXX object CMakeFiles/m110a_modem.dir/api/modem_rx.cpp.o
+[ 60%] Linking CXX static library libm110a_modem.a
+[ 60%] Built target m110a_modem
+[ 80%] Building CXX object CMakeFiles/m110_lan.dir/m110_lan/main.cpp.o
+[100%] Linking CXX executable bin/m110_lan
+[100%] Built target m110_lan
+m110d_tx: WID 10 (9600 bit/s) long, 45000 message bytes, 45.27 s of audio at 9600 Hz
+in=/tmp/tmpbrs0fc2k/source.wav
+out=/tmp/tmpbrs0fc2k/poor.wav
+fs=9600
+seed=8501
+samples_in=434624
+samples_out=434624
+active_s=1.000-44.280
+signal_power_dbfs=-14.11
+snr_db=24.00
+noise_bw_hz=3000
+noise_power_dbfs_fullband=-36.07
+preset=awgn
+paths=0
+foff_hz=0.000
+fdrift_hz_per_s=0.0000
+sweep=75.00:3.500:0.00
+freq_range_hz=-8.46..75.00
+ppm=0.000
+ppm_per_s=0.0000
+out_gain_db=0.00
+clipped=0
+Received bytes and EOM [(46080, b'0')]
+Long payload, record count or EOM mismatch
+base sweep status 1
+m110d_tx: WID 10 (9600 bit/s) long, 45000 message bytes, 45.27 s of audio at 9600 Hz
+in=/tmp/tmpndkl5q07/source.wav
+out=/tmp/tmpndkl5q07/poor.wav
+fs=9600
+seed=8502
+samples_in=434624
+samples_out=434624
+active_s=1.000-44.280
+signal_power_dbfs=-14.01
+snr_db=24.00
+noise_bw_hz=3000
+noise_power_dbfs_fullband=-35.97
+preset=awgn
+paths=0
+foff_hz=0.000
+fdrift_hz_per_s=0.0000
+sweep=75.00:3.500:64.50
+freq_range_hz=-72.96..75.00
+ppm=0.000
+ppm_per_s=0.0000
+out_gain_db=0.00
+clipped=0
+Received bytes and EOM [(46080, b'0')]
+Long payload, record count or EOM mismatch
+base turn status 1
+Internal ctest changing into directory: /scratch/check/build
+Test project /scratch/check/build
+    Start  1: test_appd_preamble
+1/7 Test  #1: test_appd_preamble ...............   Passed    0.00 sec
+    Start 52: appd_interop_quick
+2/7 Test #52: appd_interop_quick ...............   Passed    4.59 sec
+    Start 53: appd_long_poor
+3/7 Test #53: appd_long_poor ...................   Passed   26.76 sec
+    Start 54: appd_long_stream
+4/7 Test #54: appd_long_stream .................   Passed   23.76 sec
+    Start 55: appd_long_sweep
+5/7 Test #55: appd_long_sweep ..................   Passed    7.21 sec
+    Start 56: appd_long_turn
+6/7 Test #56: appd_long_turn ...................   Passed    7.24 sec
+    Start 62: appa_lan_110d
+7/7 Test #62: appa_lan_110d ....................   Passed   23.68 sec
+
+100% tests passed, 0 tests failed out of 7
+
+Label Time Summary:
+110d    =  93.23 sec*proc (7 tests)
+fast    =   4.59 sec*proc (2 tests)
+lan     =  23.68 sec*proc (1 test)
+rx      =  69.55 sec*proc (5 tests)
+tx      =   4.59 sec*proc (1 test)
+unit    =   0.00 sec*proc (1 test)
+
+Total Test time (real) =  93.24 sec

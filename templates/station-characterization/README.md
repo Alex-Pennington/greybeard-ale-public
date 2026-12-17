@@ -112,4 +112,34 @@ python3 -I tools/station_char.py record gangleri eng --ssh
 python3 -I tools/station_char.py record har eng --ssh --leak-from gangleri
 ```
 
-Apart from `record --ssh` and `record eng --ssh`, the tool reaches no station. It reads this template, `scripts/test-menu.sh` and the private instance.
+### A tester station's radio: `record LABEL walk --ssh`
+
+A tester station has no take-over, so e2 and e12 cannot reach its radio. Where its CAT is a USB cable
+(`cat.interface` `radio-usb` or `usb-serial`), the checklist puts the walk (issue #169) in their place. The walk
+needs the profile's `cat.port`, `ptt.port` (the PTT port's `/dev/serial/by-id/` path), `sound_card.device` (the
+ALSA device aplay plays the transmit audio on), `ptt.method` and `radio.data_file`. `--ptt-port` and
+`--audio-device` override the profile's values. The two HF frequencies come on stdin, and nothing prints or records
+them.
+
+```
+python3 -I tools/station_char.py record alpha-01 walk --ssh < two-frequencies
+```
+
+Before any ssh, the checklist's `radio_cat` and `keyed` conditions must apply to the profile. The second frequency,
+the one keyed, must also be inside the data segments of the Step 0 service table in `plans/services`
+(`services.key_refusal`). Then `tools/radio_walk.py`, the tools it imports and the radio's data file go by scp to a
+`mktemp` scratch in the station's home, and the walk runs there with its job on stdin:
+
+1. identify: the radio answers CAT at its data file's address, and its frequency and mode read back
+   (`radio_identify.check_cat`).
+2. DIG is set and read back on each frequency.
+3. e9's tone is keyed into the dummy load on the second frequency, through the engineering kiosk's own key
+   (`eng_gates.Gangleri.send`) on the PTT port `gale_key.PttPort.open` holds.
+4. The saved dial is set again in DIG and read back. This step always runs once anything was set.
+
+The station needs pyserial, numpy and aplay; without them the walk refuses with exit 2. The walk fills
+`radio_identify` (identify, DIG and restore), and fills `ptt` when the key ran. The station's scratch is removed
+whatever happened. The exit code is the walk's: 0 passed, 1 a step failed, 5 PTT off not confirmed, and 2 refused
+with nothing recorded.
+
+Apart from `record --ssh`, `record eng --ssh` and `record walk --ssh`, the tool reaches no station. It reads this template, `scripts/test-menu.sh` and the private instance.

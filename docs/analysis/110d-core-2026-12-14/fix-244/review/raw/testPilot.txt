@@ -1,0 +1,28 @@
+m110d_tx: WID 10 (9600 bit/s) long, 45000 message bytes, 45.27 s of audio at 9600 Hz
+in=/tmp/tmptya6o6zg/source.wav
+out=/tmp/tmptya6o6zg/poor.wav
+fs=9600
+seed=8501
+samples_in=434624
+samples_out=434624
+active_s=1.000-44.280
+signal_power_dbfs=-14.11
+snr_db=24.00
+noise_bw_hz=3000
+noise_power_dbfs_fullband=-36.07
+preset=awgn
+paths=0
+foff_hz=0.000
+fdrift_hz_per_s=0.0000
+sweep=75.00:3.500:0.00
+freq_range_hz=-8.46..75.00
+ppm=0.000
+ppm_per_s=0.0000
+out_gain_db=0.00
+clipped=0
+Received bytes and EOM [(46080, b'0')]
+Long payload, record count or EOM mismatch
+
+real	0m7.772s
+user	0m7.720s
+sys	0m0.052s

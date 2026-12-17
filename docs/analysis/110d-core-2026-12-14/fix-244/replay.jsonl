@@ -1,0 +1,2 @@
+{"duration": 36.11, "w": 12, "n": 26, "eom": true, "s": 15392, "channel": "sweep", "snr": 24, "gap": -1, "base": [1, [[208, 0, false, false, ""]], [26]], "fix": [1, [[82, 26, true, false, ""]], [26]]}
+{"duration": 51.82, "w": 12, "n": 26, "eom": true, "s": 15392, "channel": "sweep", "snr": 24, "gap": 0.6, "base": [0, [[208, 0, false, false, ""], [208, 0, false, false, ""]], [26, 26]], "fix": [2, [[83, 26, true, false, ""], [163699, 20480, false, false, ""]], [26, 26]]}

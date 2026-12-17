@@ -9,13 +9,13 @@ here: the test plan uses made-up tuning, and no report carries a frequency.
 
 | Step | What | Where |
 |---|---|---|
-| Build | `ale-scan` and `ale-engine`, then `m110a_rx`, `m110a_tx` and `m110d_rx` from this repo's `third_party/m110-modem`, built out of tree in `local/m4/modem-build`; nothing is fetched. | the build host (munin) |
+| Build | `ale-scan` and `ale-engine`, then `m110a_rx`, `m110a_tx` and `m110d_rx` from this repo's `third_party/m110-modem`, built out of tree in `local/m4/modem-build`. The [phoenix-wwv](https://github.com/Alex-Pennington/phoenix-wwv) clone defaults to `~/phoenix-wwv` (override with `--wwv-src DIR`). If the default clone is absent, munin fetches the pin from saga over SSH into `local/m4/phoenix-wwv`. | the build host (munin) |
 | Data | T5 through `tools/fetch_testdata.py --sets T5`, with `--via saga` on munin | the build host |
-| Bundle | `tools/m4_measure.py prepare` writes `local/m4/bundle`. It holds the four programs, the scan plan, a 6 s ALE I/Q segment (`tests/make_iq.py`), a 10 s 110A 1200H signal as cf32 I/Q, and T5 `28_WID07_4800bps_8PSK_USHORT.wav` | the build host |
+| Bundle | `tools/m4_measure.py prepare` writes `local/m4/bundle`. It holds the five programs, the scan plan, a 6 s ALE I/Q segment (`tests/make_iq.py`), a 10 s 110A 1200H signal as cf32 I/Q, and T5 `28_WID07_4800bps_8PSK_USHORT.wav` | the build host |
 | Facts | `lscpu`, giving i7-9700, i7-9700T or other; the codecs in `/proc/asound/card*/codec#*`; `aplay -l`; USB audio-class devices from sysfs | the machine measured |
 | Chain | everything at once, for `--secs` (default 30). ALE: `ale-scan --replay --replay-realtime` into `ale-engine` on 127.0.0.1, with the engine's default full search (0, ±125 … ±500 Hz). 110A: `m110a_rx` decodes the signal back to back, at most one signal-second per wall-second. 110D: `m110d_rx` on the T5 file, paced the same way. | the machine measured |
 | CPU | each program's rusage (user + system, all threads). The chain's share is its CPU-seconds over wall-seconds × logical CPUs. **Pass: 50 % or less, the replay keeps the radio's pace, and every part decodes.** The machine's other load comes from `/proc/stat` and is reported as the run's conditions. | the machine measured |
-| WWV | **not run.** The marked hook is `wwv_hook` in `tools/m4_measure.py`. phoenix-wwv is not on munin and its licence is unchecked (Alex's choice). The row shows SKIP, and the chain's share leaves WWV out. | — |
+| WWV | M4 builds `wwv_live` from the phoenix-wwv commit Gangleri runs, pinned in `scripts/m4_measure.sh` and recorded in `SOURCE_COMMIT` and the report. `ale-scan --wwv-live` feeds a three-second synthetic replay to `wwv_live` before regular scanning. PASS means the block completed with a clean exit. The test measures load without requiring clock lock. The scanner's CPU includes its child's usage once through `wait4` (the scanner's contribution to `RUSAGE_CHILDREN`). phoenix-wwv is Alex's own code, GPLv3 (Alex, 2026-12-14: "i wrote phoenix-wwv its gplv3 lol") | the machine measured |
 | Noise | `tools/iq_floor.py` takes two raw CS16 captures, PC off and PC on, and computes the floor of one quiet channel and the verdict. Nothing is typed in. Without the captures the step is NOT MEASURED and the procedure is printed. | the build host (needs numpy) |
 | Report | `m4-report.json` and `m4-report.txt` in `local/m4/reports/<host>-<UTC>/`, plus the summary on stdout. The result is PASS, FAIL, or INCOMPLETE (the measured steps pass, and WWV or noise was not measured). Exit 1 only on FAIL. | the build host |
 
@@ -165,7 +165,7 @@ scripts/m4_measure.sh --via saga --host HP          # from munin, once the HP an
 - the USB audio interface for the transceiver, plugged in before the run;
 - the noise captures: the coordinator books the window on Gangleri, and someone with hands at
   the RSP2 records PC off and PC on with a raw-I/Q recorder (see the gap above);
-- WWV: wiring the hook, once phoenix-wwv's licence is checked and it is on the build host.
+- a fresh run on Har with a bundle rebuilt from the pinned phoenix-wwv repo commit to measure the chain including WWV.
 
 ## References
 

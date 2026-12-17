@@ -207,8 +207,14 @@ released: it lapses at its `hold_s`.
    On each channel, 60 s of S-meter, about one read a second. The ale-link floor
    (`status.ale.rx_level[].floor_db`) is recorded for frames heard in the window, or null with
    none. **A median of S3 or more is a FAIL, exit 1**, naming the channel and the reading.
-2. **Receive-only A-B-A-B-A** on the first channel: ANT1, ANT2, ANT1, ANT2, ANT1. Each switch is
-   confirmed by the antenna reply, and each read is 30 s of S-meter. **Pass:** the ANT2 medians
+2. **Receive-only A-B-A-B-A** on the first channel: ANT1, ANT2, ANT1, ANT2, ANT1.
+   Alex, 2026-12-14, said “the tuner saying it switched it a pass now”. The step passes when the
+   tuner's antenna reply (4) confirms every switch and the final return to ANT1. An unconfirmed
+   switch fails the step (exit 1). If the final ANT1 confirmation fails, the protocol exits 5.
+   Each 30 s S-meter window is recorded and reported. Neither the difference between ports nor
+   the spread of the readings affects the result.
+
+   **Old pass rule (superseded 2026-12-14).** The ANT2 medians
    average at least 2 S-units above the ANT1 medians, the ANT1 medians span 1 S-unit or less, and
    so do the ANT2 medians. Anything else is a **FAIL, exit 1**: no difference, or results that do
    not repeat. The step always ends on ANT1 confirmed, **or exits 5**.

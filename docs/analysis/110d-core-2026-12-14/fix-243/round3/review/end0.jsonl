@@ -1,0 +1,588 @@
+{"s": 20100, "w": 0, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 14.54, "want": [72], "base": [[72, 0, false]], "fix": [[72, 0, false]]}
+{"s": 20100, "w": 0, "e": false, "ch": "poor", "snr": -1, "n": 26, "gap": "file", "sec": 14.54, "want": [72], "base": [[72, 0, false]], "fix": [[72, 0, false]]}
+{"s": 20100, "w": 1, "e": false, "ch": "awgn", "snr": -3, "n": 193, "gap": "file", "sec": 27.36, "want": [384], "base": [[384, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20100, "w": 0, "e": true, "ch": "clean", "snr": null, "n": 216, "gap": "file", "sec": 37.58, "want": [216], "base": [[216, 0, true]], "fix": [[216, 0, true]]}
+{"s": 20100, "w": 0, "e": true, "ch": "poor", "snr": -1, "n": 216, "gap": "file", "sec": 37.58, "want": [216], "base": [[216, 0, true]], "fix": [[216, 0, true]]}
+{"s": 20100, "w": 1, "e": true, "ch": "clean", "snr": null, "n": 192, "gap": "file", "sec": 27.36, "want": [192], "base": [[192, 0, true]], "fix": [[192, 0, true]]}
+{"s": 20100, "w": 1, "e": true, "ch": "poor", "snr": 3, "n": 192, "gap": "file", "sec": 27.36, "want": [192], "base": [[192, 0, true]], "fix": [[192, 0, true]]}
+{"s": 20100, "w": 2, "e": false, "ch": "awgn", "snr": 0, "n": 26, "gap": "file", "sec": 17.12, "want": [384], "base": [[384, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20100, "w": 2, "e": true, "ch": "awgn", "snr": 0, "n": 1152, "gap": "file", "sec": 47.84, "want": [1152], "base": [[1152, 0, true]], "fix": [[1152, 0, true]]}
+{"s": 20100, "w": 3, "e": false, "ch": "clean", "snr": null, "n": 513, "gap": "file", "sec": 20.526666666666667, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20100, "w": 0, "e": true, "ch": "poor", "snr": -1, "n": 200, "gap": "noise", "sec": 48.9, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20100, "w": 3, "e": false, "ch": "poor", "snr": 7, "n": 513, "gap": "file", "sec": 20.526666666666667, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20100, "w": 0, "e": false, "ch": "poor", "snr": -1, "n": 200, "gap": 0.6, "sec": 77.4, "want": [216, 216], "base": [[216, 0, false], [216, 0, false]], "fix": [[216, 0, false], [216, 0, false]]}
+{"s": 20100, "w": 3, "e": true, "ch": "awgn", "snr": 3, "n": 512, "gap": "file", "sec": 20.526666666666667, "want": [512], "base": [[512, 0, true]], "fix": [[512, 0, true]]}
+{"s": 20100, "w": 1, "e": false, "ch": "poor", "snr": 3, "n": 200, "gap": 0.3, "sec": 72.02, "want": [384, 384], "base": [[384, 0, false], [384, 0, false]], "fix": [[384, 0, false], [384, 0, false]]}
+{"s": 20100, "w": 4, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 13.7, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20100, "w": 4, "e": false, "ch": "poor", "snr": 10, "n": 26, "gap": "file", "sec": 13.7, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20100, "w": 2, "e": false, "ch": "poor", "snr": 5, "n": 200, "gap": "switch", "sec": 47.82, "want": [384, 512], "base": [[384, 0, false], [512, 0, false]], "fix": [[384, 0, false], [512, 0, false]]}
+{"s": 20100, "w": 2, "e": false, "ch": "poor", "snr": 5, "n": 200, "gap": 0.1, "sec": 51.34, "want": [384, 384], "base": [[384, 0, false], [384, 0, false]], "fix": [[384, 0, false], [384, 0, false]]}
+{"s": 20100, "w": 4, "e": true, "ch": "clean", "snr": null, "n": 3072, "gap": "file", "sec": 34.18, "want": [3072], "base": [[3072, 0, true]], "fix": [[3072, 0, true]]}
+{"s": 20100, "w": 2, "e": true, "ch": "poor", "snr": 5, "n": 200, "gap": 0.4, "sec": 51.64, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20100, "w": 1, "e": true, "ch": "poor", "snr": 3, "n": 200, "gap": 1, "sec": 72.72, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20100, "w": 4, "e": true, "ch": "poor", "snr": 10, "n": 3072, "gap": "file", "sec": 34.18, "want": [3072], "base": [[3072, 0, true]], "fix": [[3072, 0, true]]}
+{"s": 20100, "w": 5, "e": false, "ch": "awgn", "snr": 6, "n": 1537, "gap": "file", "sec": 22.233333333333334, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20100, "w": 5, "e": true, "ch": "clean", "snr": null, "n": 1536, "gap": "file", "sec": 22.233333333333334, "want": [1536], "base": [[1536, 0, true]], "fix": [[1536, 0, true]]}
+{"s": 20100, "w": 5, "e": true, "ch": "poor", "snr": 11, "n": 1536, "gap": "file", "sec": 22.233333333333334, "want": [1536], "base": [[1536, 0, true]], "fix": [[1536, 0, true]]}
+{"s": 20100, "w": 6, "e": false, "ch": "awgn", "snr": 9, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20100, "w": 3, "e": false, "ch": "poor", "snr": 7, "n": 200, "gap": 2, "sec": 46.4, "want": [512, 512], "base": [[512, 0, false], [512, 0, false]], "fix": [[512, 0, false], [512, 0, false]]}
+{"s": 20100, "w": 4, "e": true, "ch": "poor", "snr": 10, "n": 200, "gap": "noise", "sec": 32.7, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20100, "w": 3, "e": true, "ch": "poor", "snr": 7, "n": 200, "gap": 0.2, "sec": 44.6, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20100, "w": 6, "e": true, "ch": "awgn", "snr": 9, "n": 9216, "gap": "file", "sec": 37.593333333333334, "want": [9216], "base": [[9216, 0, true]], "fix": [[9216, 0, true]]}
+{"s": 20100, "w": 4, "e": false, "ch": "poor", "snr": 10, "n": 200, "gap": 0.6, "sec": 45.0, "want": [1024, 1024], "base": [[1024, 0, false], [1024, 0, false]], "fix": [[1024, 0, false], [1024, 0, false]]}
+{"s": 20100, "w": 7, "e": false, "ch": "clean", "snr": null, "n": 4609, "gap": "file", "sec": 22.233333333333334, "want": [9216], "base": [[9216, 0, false]], "fix": [[9216, 0, false]]}
+{"s": 20100, "w": 7, "e": false, "ch": "poor", "snr": 19, "n": 4609, "gap": "file", "sec": 22.233333333333334, "want": [9216], "base": [[9216, 0, false]], "fix": [[9216, 0, false]]}
+{"s": 20100, "w": 7, "e": true, "ch": "awgn", "snr": 13, "n": 4608, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, true]], "fix": [[4608, 0, true]]}
+{"s": 20100, "w": 8, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [6144], "base": [[6144, 0, false]], "fix": [[6144, 0, false]]}
+{"s": 20100, "w": 5, "e": false, "ch": "poor", "snr": 11, "n": 200, "gap": 0.3, "sec": 46.406666666666666, "want": [1536, 1536], "base": [[1536, 0, false], [1536, 0, false]], "fix": [[1536, 0, false], [1536, 0, false]]}
+{"s": 20100, "w": 8, "e": false, "ch": "poor", "snr": 23, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [6144], "base": [[6144, 0, false]], "fix": [[6144, 0, false]]}
+{"s": 20100, "w": 5, "e": true, "ch": "poor", "snr": 11, "n": 200, "gap": 1, "sec": 47.10666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20100, "w": 6, "e": false, "ch": "poor", "snr": 14, "n": 200, "gap": 0.1, "sec": 46.20666666666666, "want": [3072, 3072], "base": [[3072, 0, false], [3072, 0, false]], "fix": [[3072, 0, false], [3072, 0, false]]}
+{"s": 20100, "w": 6, "e": false, "ch": "poor", "snr": 14, "n": 200, "gap": "switch", "sec": 46.10666666666667, "want": [3072, 4608], "base": [[3072, 0, false], [4608, 0, false]], "fix": [[3072, 0, false], [4608, 134, false]]}
+{"s": 20100, "w": 8, "e": true, "ch": "clean", "snr": null, "n": 18432, "gap": "file", "sec": 37.593333333333334, "want": [18432], "base": [[18432, 0, true]], "fix": [[18432, 0, true]]}
+{"s": 20100, "w": 9, "e": false, "ch": "awgn", "snr": 19, "n": 7681, "gap": "file", "sec": 22.233333333333334, "want": [15360], "base": [[15360, 0, false]], "fix": [[15360, 0, false]]}
+{"s": 20100, "w": 8, "e": true, "ch": "poor", "snr": 23, "n": 18432, "gap": "file", "sec": 37.593333333333334, "want": [18432], "base": [[18432, 0, true]], "fix": [[18432, 0, true]]}
+{"s": 20100, "w": 6, "e": true, "ch": "poor", "snr": 14, "n": 200, "gap": 0.4, "sec": 46.50666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20100, "w": 9, "e": true, "ch": "clean", "snr": null, "n": 7680, "gap": "file", "sec": 22.233333333333334, "want": [7680], "base": [[7680, 0, true]], "fix": [[7680, 0, true]]}
+{"s": 20100, "w": 9, "e": true, "ch": "poor", "snr": 27, "n": 7680, "gap": "file", "sec": 22.233333333333334, "want": [7680], "base": [[7680, 0, true]], "fix": [[7680, 0, true]]}
+{"s": 20100, "w": 10, "e": false, "ch": "awgn", "snr": 21, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [9216], "base": [[9216, 0, false]], "fix": [[9216, 0, false]]}
+{"s": 20100, "w": 7, "e": false, "ch": "poor", "snr": 19, "n": 200, "gap": 2, "sec": 48.10666666666667, "want": [4608, 4608], "base": [[4608, 0, false], [4608, 0, false]], "fix": [[4608, 0, false], [4608, 0, false]]}
+{"s": 20100, "w": 7, "e": true, "ch": "poor", "snr": 19, "n": 200, "gap": 0.2, "sec": 46.306666666666665, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20100, "w": 8, "e": true, "ch": "poor", "snr": 23, "n": 200, "gap": "noise", "sec": 33.553333333333335, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20100, "w": 10, "e": true, "ch": "awgn", "snr": 21, "n": 27648, "gap": "file", "sec": 37.593333333333334, "want": [27648], "base": [[27648, 0, true]], "fix": [[27648, 0, true]]}
+{"s": 20100, "w": 11, "e": false, "ch": "clean", "snr": null, "n": 15361, "gap": "file", "sec": 27.35, "want": [30720], "base": [[30720, 0, false]], "fix": [[30720, 0, false]]}
+{"s": 20100, "w": 8, "e": false, "ch": "poor", "snr": 23, "n": 200, "gap": 0.6, "sec": 46.70666666666666, "want": [6144, 6144], "base": [[6144, 0, false], [6144, 0, false]], "fix": [[6144, 0, false], [6144, 0, false]]}
+{"s": 20100, "w": 11, "e": false, "ch": "poor", "snr": 35, "n": 15361, "gap": "file", "sec": 27.35, "want": [30720], "base": [[30720, 58069, false]], "fix": [[30720, 7143, false]]}
+{"s": 20100, "w": 11, "e": true, "ch": "awgn", "snr": 24, "n": 15360, "gap": "file", "sec": 27.35, "want": [15360], "base": [[15360, 0, true]], "fix": [[15360, 0, true]]}
+{"s": 20100, "w": 9, "e": false, "ch": "poor", "snr": 27, "n": 200, "gap": 0.3, "sec": 46.406666666666666, "want": [7680, 7680], "base": [[7680, 0, false], [7680, 0, false]], "fix": [[7680, 0, false], [7680, 0, false]]}
+{"s": 20100, "w": 12, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 17.11, "want": [20480], "base": [[20480, 0, false]], "fix": [[20480, 0, false]]}
+{"s": 20100, "w": 12, "e": false, "ch": "poor", "snr": 35, "n": 26, "gap": "file", "sec": 17.11, "want": [20480], "base": [[20480, 60221, false]], "fix": [[20480, 59866, false]]}
+{"s": 20100, "w": 9, "e": true, "ch": "poor", "snr": 27, "n": 200, "gap": 1, "sec": 47.10666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20100, "w": 10, "e": false, "ch": "poor", "snr": 31, "n": 200, "gap": 0.1, "sec": 46.20666666666666, "want": [9216, 9216], "base": [[9216, 0, false], [9216, 0, false]], "fix": [[9216, 0, false], [9216, 0, false]]}
+{"s": 20100, "w": 10, "e": false, "ch": "poor", "snr": 31, "n": 200, "gap": "switch", "sec": 48.663333333333334, "want": [9216, 15360], "base": [[9216, 0, false], [15360, 20221, false]], "fix": [[9216, 0, false], [15360, 21828, false]]}
+{"s": 20100, "w": 12, "e": true, "ch": "clean", "snr": null, "n": 61440, "gap": "file", "sec": 47.83, "want": [61440], "base": [[61440, 0, true]], "fix": [[61440, 0, true]]}
+{"s": 20100, "w": 13, "e": false, "ch": "awgn", "snr": 6, "n": 2305, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, false]], "fix": [[4608, 0, false]]}
+{"s": 20100, "w": 10, "e": true, "ch": "poor", "snr": 31, "n": 200, "gap": 0.4, "sec": 46.50666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20100, "w": 12, "e": true, "ch": "poor", "snr": 35, "n": 61440, "gap": "file", "sec": 47.83, "want": [61440], "base": [[81920, 226248, false]], "fix": [[81920, 205878, false]]}
+{"s": 20100, "w": 13, "e": true, "ch": "clean", "snr": null, "n": 2304, "gap": "file", "sec": 22.233333333333334, "want": [2304], "base": [[2304, 0, true]], "fix": [[2304, 0, true]]}
+{"s": 20100, "w": 13, "e": true, "ch": "poor", "snr": 11, "n": 2304, "gap": "file", "sec": 22.233333333333334, "want": [2304], "base": [[2304, 0, true]], "fix": [[2304, 0, true]]}
+{"s": 20101, "w": 0, "e": false, "ch": "awgn", "snr": -6, "n": 26, "gap": "file", "sec": 14.54, "want": [72], "base": [[72, 0, false]], "fix": [[72, 0, false]]}
+{"s": 20100, "w": 11, "e": false, "ch": "poor", "snr": 35, "n": 200, "gap": 2, "sec": 53.22, "want": [15360, 15360], "base": [[15360, 10745, false], [15360, 7485, false]], "fix": [[15360, 351, false], [15360, 8951, false]]}
+{"s": 20100, "w": 12, "e": true, "ch": "poor", "snr": 35, "n": 200, "gap": "noise", "sec": 36.11, "want": [200], "base": [[200, 441, true]], "fix": [[200, 605, true]]}
+{"s": 20100, "w": 11, "e": true, "ch": "poor", "snr": 35, "n": 200, "gap": 0.2, "sec": 51.42, "want": [200, 200], "base": [[200, 146, true], [15360, 386, false]], "fix": [[200, 75, true], [200, 108, true]]}
+{"s": 20101, "w": 1, "e": false, "ch": "clean", "snr": null, "n": 193, "gap": "file", "sec": 27.36, "want": [384], "base": [[384, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20101, "w": 0, "e": true, "ch": "awgn", "snr": -6, "n": 216, "gap": "file", "sec": 37.58, "want": [216], "base": [[216, 0, true]], "fix": [[216, 0, true]]}
+{"s": 20100, "w": 12, "e": false, "ch": "poor", "snr": 35, "n": 200, "gap": 0.6, "sec": 51.82, "want": [20480, 20480], "base": [[20480, 59956, false], [20480, 77859, false]], "fix": [[20480, 58467, false], [20480, 77802, false]]}
+{"s": 20101, "w": 1, "e": false, "ch": "poor", "snr": 3, "n": 193, "gap": "file", "sec": 27.36, "want": [384], "base": [[384, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20101, "w": 1, "e": true, "ch": "awgn", "snr": -3, "n": 192, "gap": "file", "sec": 27.36, "want": [192], "base": [[192, 0, true]], "fix": [[192, 0, true]]}
+{"s": 20100, "w": 13, "e": false, "ch": "poor", "snr": 11, "n": 200, "gap": 0.3, "sec": 46.406666666666666, "want": [2304, 2304], "base": [[2304, 0, false], [2304, 0, false]], "fix": [[2304, 0, false], [2304, 0, false]]}
+{"s": 20101, "w": 2, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 17.12, "want": [384], "base": [[384, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20101, "w": 2, "e": false, "ch": "poor", "snr": 5, "n": 26, "gap": "file", "sec": 17.12, "want": [384], "base": [[384, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20101, "w": 0, "e": false, "ch": "poor", "snr": -1, "n": 200, "gap": 0.1, "sec": 76.9, "want": [216, 216], "base": [[216, 0, false], [216, 0, false]], "fix": [[216, 0, false], [216, 0, false]]}
+{"s": 20100, "w": 13, "e": true, "ch": "poor", "snr": 11, "n": 200, "gap": 1, "sec": 47.10666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20101, "w": 0, "e": false, "ch": "poor", "snr": -1, "n": 200, "gap": "switch", "sec": 74.26, "want": [216, 384], "base": [[216, 0, false], [384, 0, false]], "fix": [[216, 0, false], [384, 0, false]]}
+{"s": 20101, "w": 2, "e": true, "ch": "clean", "snr": null, "n": 1152, "gap": "file", "sec": 47.84, "want": [1152], "base": [[1152, 0, true]], "fix": [[1152, 0, true]]}
+{"s": 20101, "w": 2, "e": true, "ch": "poor", "snr": 5, "n": 1152, "gap": "file", "sec": 47.84, "want": [1152], "base": [[1152, 0, false]], "fix": [[1152, 0, true]]}
+{"s": 20101, "w": 3, "e": false, "ch": "awgn", "snr": 3, "n": 513, "gap": "file", "sec": 20.526666666666667, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20101, "w": 3, "e": true, "ch": "clean", "snr": null, "n": 512, "gap": "file", "sec": 20.526666666666667, "want": [512], "base": [[512, 0, true]], "fix": [[512, 0, true]]}
+{"s": 20101, "w": 3, "e": true, "ch": "poor", "snr": 7, "n": 512, "gap": "file", "sec": 20.526666666666667, "want": [512], "base": [[512, 0, true]], "fix": [[512, 0, true]]}
+{"s": 20101, "w": 0, "e": true, "ch": "poor", "snr": -1, "n": 200, "gap": 0.4, "sec": 77.2, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20101, "w": 4, "e": false, "ch": "awgn", "snr": 5, "n": 26, "gap": "file", "sec": 13.7, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20101, "w": 2, "e": true, "ch": "poor", "snr": 5, "n": 200, "gap": "noise", "sec": 36.12, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20101, "w": 1, "e": false, "ch": "poor", "snr": 3, "n": 200, "gap": 2, "sec": 73.72, "want": [384, 384], "base": [[384, 0, false], [384, 0, false]], "fix": [[384, 0, false], [384, 0, false]]}
+{"s": 20101, "w": 2, "e": false, "ch": "poor", "snr": 5, "n": 200, "gap": 0.6, "sec": 51.84, "want": [384, 384], "base": [[384, 0, false], [384, 0, false]], "fix": [[384, 0, false], [384, 0, false]]}
+{"s": 20101, "w": 1, "e": true, "ch": "poor", "snr": 3, "n": 200, "gap": 0.2, "sec": 71.92, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20101, "w": 4, "e": true, "ch": "awgn", "snr": 5, "n": 3072, "gap": "file", "sec": 34.18, "want": [3072], "base": [[3072, 0, true]], "fix": [[3072, 0, true]]}
+{"s": 20101, "w": 5, "e": false, "ch": "clean", "snr": null, "n": 1537, "gap": "file", "sec": 22.233333333333334, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20101, "w": 5, "e": false, "ch": "poor", "snr": 11, "n": 1537, "gap": "file", "sec": 22.233333333333334, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20101, "w": 5, "e": true, "ch": "awgn", "snr": 6, "n": 1536, "gap": "file", "sec": 22.233333333333334, "want": [1536], "base": [[1536, 0, true]], "fix": [[1536, 0, true]]}
+{"s": 20101, "w": 3, "e": false, "ch": "poor", "snr": 7, "n": 200, "gap": 0.3, "sec": 44.7, "want": [512, 512], "base": [[0, 0, false], [512, 0, false]], "fix": [[512, 0, false], [512, 0, false]]}
+{"s": 20101, "w": 6, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20101, "w": 6, "e": false, "ch": "poor", "snr": 14, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20101, "w": 3, "e": true, "ch": "poor", "snr": 7, "n": 200, "gap": 1, "sec": 45.4, "want": [200, 200], "base": [[0, 0, false], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20101, "w": 4, "e": false, "ch": "poor", "snr": 10, "n": 200, "gap": "switch", "sec": 45.25333333333333, "want": [1024, 1536], "base": [[1024, 0, false], [1536, 0, false]], "fix": [[1024, 0, false], [1536, 0, false]]}
+{"s": 20101, "w": 6, "e": true, "ch": "clean", "snr": null, "n": 9216, "gap": "file", "sec": 37.593333333333334, "want": [9216], "base": [[9216, 0, true]], "fix": [[9216, 0, true]]}
+{"s": 20101, "w": 4, "e": false, "ch": "poor", "snr": 10, "n": 200, "gap": 0.1, "sec": 44.5, "want": [1024, 1024], "base": [[1024, 0, false], [1024, 0, false]], "fix": [[1024, 0, false], [1024, 0, false]]}
+{"s": 20101, "w": 4, "e": true, "ch": "poor", "snr": 10, "n": 200, "gap": 0.4, "sec": 44.8, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20101, "w": 7, "e": false, "ch": "awgn", "snr": 13, "n": 4609, "gap": "file", "sec": 22.233333333333334, "want": [9216], "base": [[9216, 0, false]], "fix": [[9216, 0, false]]}
+{"s": 20101, "w": 6, "e": true, "ch": "poor", "snr": 14, "n": 9216, "gap": "file", "sec": 37.593333333333334, "want": [9216], "base": [[9216, 0, true]], "fix": [[9216, 0, true]]}
+{"s": 20101, "w": 7, "e": true, "ch": "clean", "snr": null, "n": 4608, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, true]], "fix": [[4608, 0, true]]}
+{"s": 20101, "w": 7, "e": true, "ch": "poor", "snr": 19, "n": 4608, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, true]], "fix": [[4608, 0, true]]}
+{"s": 20101, "w": 8, "e": false, "ch": "awgn", "snr": 16, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [6144], "base": [[6144, 0, false]], "fix": [[6144, 0, false]]}
+{"s": 20101, "w": 5, "e": false, "ch": "poor", "snr": 11, "n": 200, "gap": 2, "sec": 48.10666666666667, "want": [1536, 1536], "base": [[1536, 0, false], [1536, 0, false]], "fix": [[1536, 0, false], [1536, 0, false]]}
+{"s": 20101, "w": 5, "e": true, "ch": "poor", "snr": 11, "n": 200, "gap": 0.2, "sec": 46.306666666666665, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20101, "w": 6, "e": true, "ch": "poor", "snr": 14, "n": 200, "gap": "noise", "sec": 33.553333333333335, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20101, "w": 6, "e": false, "ch": "poor", "snr": 14, "n": 200, "gap": 0.6, "sec": 46.70666666666666, "want": [3072, 3072], "base": [[3072, 0, false], [3072, 0, false]], "fix": [[3072, 0, false], [3072, 0, false]]}
+{"s": 20101, "w": 8, "e": true, "ch": "awgn", "snr": 16, "n": 18432, "gap": "file", "sec": 37.593333333333334, "want": [18432], "base": [[18432, 0, true]], "fix": [[18432, 0, true]]}
+{"s": 20101, "w": 9, "e": false, "ch": "clean", "snr": null, "n": 7681, "gap": "file", "sec": 22.233333333333334, "want": [15360], "base": [[15360, 0, false]], "fix": [[15360, 0, false]]}
+{"s": 20101, "w": 9, "e": false, "ch": "poor", "snr": 27, "n": 7681, "gap": "file", "sec": 22.233333333333334, "want": [15360], "base": [[15360, 0, false]], "fix": [[15360, 0, false]]}
+{"s": 20101, "w": 9, "e": true, "ch": "awgn", "snr": 19, "n": 7680, "gap": "file", "sec": 22.233333333333334, "want": [7680], "base": [[7680, 0, true]], "fix": [[7680, 0, true]]}
+{"s": 20101, "w": 10, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [9216], "base": [[9216, 0, false]], "fix": [[9216, 0, false]]}
+{"s": 20101, "w": 7, "e": false, "ch": "poor", "snr": 19, "n": 200, "gap": 0.3, "sec": 46.406666666666666, "want": [4608, 4608], "base": [[4608, 0, false], [4608, 468, false]], "fix": [[4608, 0, false], [4608, 0, false]]}
+{"s": 20101, "w": 10, "e": false, "ch": "poor", "snr": 31, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [9216], "base": [[9216, 57, false]], "fix": [[9216, 0, false]]}
+{"s": 20101, "w": 7, "e": true, "ch": "poor", "snr": 19, "n": 200, "gap": 1, "sec": 47.10666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20101, "w": 8, "e": false, "ch": "poor", "snr": 23, "n": 200, "gap": 0.1, "sec": 46.20666666666666, "want": [6144, 6144], "base": [[6144, 0, false], [6144, 0, false]], "fix": [[6144, 0, false], [6144, 0, false]]}
+{"s": 20101, "w": 8, "e": false, "ch": "poor", "snr": 23, "n": 200, "gap": "switch", "sec": 46.10666666666667, "want": [6144, 7680], "base": [[6144, 0, false], [7680, 6, false]], "fix": [[6144, 0, false], [7680, 32, false]]}
+{"s": 20101, "w": 10, "e": true, "ch": "clean", "snr": null, "n": 27648, "gap": "file", "sec": 37.593333333333334, "want": [27648], "base": [[27648, 0, true]], "fix": [[27648, 0, true]]}
+{"s": 20101, "w": 10, "e": true, "ch": "poor", "snr": 31, "n": 27648, "gap": "file", "sec": 37.593333333333334, "want": [27648], "base": [[27648, 0, true]], "fix": [[27648, 0, true]]}
+{"s": 20101, "w": 11, "e": false, "ch": "awgn", "snr": 24, "n": 15361, "gap": "file", "sec": 27.35, "want": [30720], "base": [[30720, 0, false]], "fix": [[30720, 0, false]]}
+{"s": 20101, "w": 8, "e": true, "ch": "poor", "snr": 23, "n": 200, "gap": 0.4, "sec": 46.50666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20101, "w": 11, "e": true, "ch": "clean", "snr": null, "n": 15360, "gap": "file", "sec": 27.35, "want": [15360], "base": [[15360, 0, true]], "fix": [[15360, 0, true]]}
+{"s": 20101, "w": 11, "e": true, "ch": "poor", "snr": 35, "n": 15360, "gap": "file", "sec": 27.35, "want": [15360], "base": [[30720, 14994, false]], "fix": [[30720, 35, false]]}
+{"s": 20101, "w": 9, "e": false, "ch": "poor", "snr": 27, "n": 200, "gap": 2, "sec": 48.10666666666667, "want": [7680, 7680], "base": [[7680, 0, false], [7680, 0, false]], "fix": [[7680, 0, false], [7680, 0, false]]}
+{"s": 20101, "w": 12, "e": false, "ch": "awgn", "snr": 30, "n": 26, "gap": "file", "sec": 17.11, "want": [20480], "base": [[20480, 0, false]], "fix": [[20480, 0, false]]}
+{"s": 20101, "w": 9, "e": true, "ch": "poor", "snr": 27, "n": 200, "gap": 0.2, "sec": 46.306666666666665, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20101, "w": 10, "e": true, "ch": "poor", "snr": 31, "n": 200, "gap": "noise", "sec": 33.553333333333335, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20101, "w": 10, "e": false, "ch": "poor", "snr": 31, "n": 200, "gap": 0.6, "sec": 46.70666666666666, "want": [9216, 9216], "base": [[9216, 43, false], [9216, 0, false]], "fix": [[9216, 0, false], [9216, 0, false]]}
+{"s": 20101, "w": 13, "e": false, "ch": "clean", "snr": null, "n": 2305, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, false]], "fix": [[4608, 0, false]]}
+{"s": 20101, "w": 12, "e": true, "ch": "awgn", "snr": 30, "n": 61440, "gap": "file", "sec": 47.83, "want": [61440], "base": [[61440, 0, true]], "fix": [[61440, 0, true]]}
+{"s": 20101, "w": 13, "e": false, "ch": "poor", "snr": 11, "n": 2305, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, false]], "fix": [[4608, 0, false]]}
+{"s": 20101, "w": 13, "e": true, "ch": "awgn", "snr": 6, "n": 2304, "gap": "file", "sec": 22.233333333333334, "want": [2304], "base": [[2304, 0, true]], "fix": [[2304, 0, true]]}
+{"s": 20102, "w": 0, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 14.54, "want": [72], "base": [[72, 0, false]], "fix": [[72, 0, false]]}
+{"s": 20101, "w": 11, "e": false, "ch": "poor", "snr": 35, "n": 200, "gap": 0.3, "sec": 51.52, "want": [15360, 15360], "base": [[15360, 142, false], [15360, 1115, false]], "fix": [[15360, 115, false], [15360, 839, false]]}
+{"s": 20102, "w": 0, "e": false, "ch": "poor", "snr": -1, "n": 26, "gap": "file", "sec": 14.54, "want": [72], "base": [[72, 0, false]], "fix": [[72, 0, false]]}
+{"s": 20101, "w": 11, "e": true, "ch": "poor", "snr": 35, "n": 200, "gap": 1, "sec": 52.22, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20102, "w": 0, "e": true, "ch": "clean", "snr": null, "n": 216, "gap": "file", "sec": 37.58, "want": [216], "base": [[216, 0, true]], "fix": [[216, 0, true]]}
+{"s": 20101, "w": 12, "e": false, "ch": "poor", "snr": 35, "n": 200, "gap": 0.1, "sec": 51.32, "want": [20480, 20480], "base": [[20480, 81409, false], [20480, 72379, false]], "fix": [[20480, 50772, false], [20480, 72130, false]]}
+{"s": 20101, "w": 12, "e": false, "ch": "poor", "snr": 35, "n": 200, "gap": "switch", "sec": 48.663333333333334, "want": [20480, 2304], "base": [[20480, 81554, false], [2304, 0, false]], "fix": [[20480, 53844, false], [2304, 0, false]]}
+{"s": 20102, "w": 0, "e": true, "ch": "poor", "snr": -1, "n": 216, "gap": "file", "sec": 37.58, "want": [216], "base": [[216, 0, true]], "fix": [[216, 0, true]]}
+{"s": 20101, "w": 12, "e": true, "ch": "poor", "snr": 35, "n": 200, "gap": 0.4, "sec": 51.62, "want": [200, 200], "base": [[20480, 802, false], [20480, 693, false]], "fix": [[200, 622, true], [20480, 675, false]]}
+{"s": 20102, "w": 1, "e": false, "ch": "awgn", "snr": -3, "n": 193, "gap": "file", "sec": 27.36, "want": [384], "base": [[384, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20102, "w": 1, "e": true, "ch": "clean", "snr": null, "n": 192, "gap": "file", "sec": 27.36, "want": [192], "base": [[192, 0, true]], "fix": [[192, 0, true]]}
+{"s": 20101, "w": 13, "e": false, "ch": "poor", "snr": 11, "n": 200, "gap": 2, "sec": 48.10666666666667, "want": [2304, 2304], "base": [[2304, 0, false], [2304, 0, false]], "fix": [[2304, 0, false], [2304, 0, false]]}
+{"s": 20102, "w": 1, "e": true, "ch": "poor", "snr": 3, "n": 192, "gap": "file", "sec": 27.36, "want": [192], "base": [[192, 0, true]], "fix": [[192, 0, true]]}
+{"s": 20102, "w": 2, "e": false, "ch": "awgn", "snr": 0, "n": 26, "gap": "file", "sec": 17.12, "want": [384], "base": [[384, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20101, "w": 13, "e": true, "ch": "poor", "snr": 11, "n": 200, "gap": 0.2, "sec": 46.306666666666665, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20102, "w": 0, "e": true, "ch": "poor", "snr": -1, "n": 200, "gap": "noise", "sec": 48.9, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20102, "w": 0, "e": false, "ch": "poor", "snr": -1, "n": 200, "gap": 0.6, "sec": 77.4, "want": [216, 216], "base": [[216, 0, false], [216, 0, false]], "fix": [[216, 0, false], [216, 0, false]]}
+{"s": 20102, "w": 2, "e": true, "ch": "awgn", "snr": 0, "n": 1152, "gap": "file", "sec": 47.84, "want": [1152], "base": [[1152, 0, true]], "fix": [[1152, 0, true]]}
+{"s": 20102, "w": 3, "e": false, "ch": "clean", "snr": null, "n": 513, "gap": "file", "sec": 20.526666666666667, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20102, "w": 3, "e": false, "ch": "poor", "snr": 7, "n": 513, "gap": "file", "sec": 20.526666666666667, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20102, "w": 3, "e": true, "ch": "awgn", "snr": 3, "n": 512, "gap": "file", "sec": 20.526666666666667, "want": [512], "base": [[512, 0, true]], "fix": [[512, 0, true]]}
+{"s": 20102, "w": 4, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 13.7, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20102, "w": 4, "e": false, "ch": "poor", "snr": 10, "n": 26, "gap": "file", "sec": 13.7, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20102, "w": 1, "e": false, "ch": "poor", "snr": 3, "n": 200, "gap": 0.3, "sec": 72.02, "want": [384, 384], "base": [[384, 0, false], [384, 0, false]], "fix": [[384, 0, false], [384, 0, false]]}
+{"s": 20102, "w": 4, "e": true, "ch": "clean", "snr": null, "n": 3072, "gap": "file", "sec": 34.18, "want": [3072], "base": [[3072, 0, true]], "fix": [[3072, 0, true]]}
+{"s": 20102, "w": 2, "e": false, "ch": "poor", "snr": 5, "n": 200, "gap": "switch", "sec": 47.82, "want": [384, 512], "base": [[384, 0, false], [512, 0, false]], "fix": [[384, 0, false], [512, 0, false]]}
+{"s": 20102, "w": 2, "e": false, "ch": "poor", "snr": 5, "n": 200, "gap": 0.1, "sec": 51.34, "want": [384, 384], "base": [[384, 0, false], [384, 0, false]], "fix": [[384, 0, false], [384, 0, false]]}
+{"s": 20102, "w": 1, "e": true, "ch": "poor", "snr": 3, "n": 200, "gap": 1, "sec": 72.72, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20102, "w": 2, "e": true, "ch": "poor", "snr": 5, "n": 200, "gap": 0.4, "sec": 51.64, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20102, "w": 5, "e": false, "ch": "awgn", "snr": 6, "n": 1537, "gap": "file", "sec": 22.233333333333334, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20102, "w": 4, "e": true, "ch": "poor", "snr": 10, "n": 3072, "gap": "file", "sec": 34.18, "want": [3072], "base": [[3072, 0, true]], "fix": [[3072, 0, true]]}
+{"s": 20102, "w": 5, "e": true, "ch": "clean", "snr": null, "n": 1536, "gap": "file", "sec": 22.233333333333334, "want": [1536], "base": [[1536, 0, true]], "fix": [[1536, 0, true]]}
+{"s": 20102, "w": 5, "e": true, "ch": "poor", "snr": 11, "n": 1536, "gap": "file", "sec": 22.233333333333334, "want": [1536], "base": [[3072, 0, false]], "fix": [[1536, 0, true]]}
+{"s": 20102, "w": 6, "e": false, "ch": "awgn", "snr": 9, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20102, "w": 3, "e": true, "ch": "poor", "snr": 7, "n": 200, "gap": 0.2, "sec": 44.6, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20102, "w": 3, "e": false, "ch": "poor", "snr": 7, "n": 200, "gap": 2, "sec": 46.4, "want": [512, 512], "base": [[512, 0, false], [512, 0, false]], "fix": [[512, 0, false], [512, 0, false]]}
+{"s": 20102, "w": 4, "e": true, "ch": "poor", "snr": 10, "n": 200, "gap": "noise", "sec": 32.7, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20102, "w": 6, "e": true, "ch": "awgn", "snr": 9, "n": 9216, "gap": "file", "sec": 37.593333333333334, "want": [9216], "base": [[9216, 0, true]], "fix": [[9216, 0, true]]}
+{"s": 20102, "w": 4, "e": false, "ch": "poor", "snr": 10, "n": 200, "gap": 0.6, "sec": 45.0, "want": [1024, 1024], "base": [[1024, 0, false], [1024, 0, false]], "fix": [[1024, 0, false], [1024, 0, false]]}
+{"s": 20102, "w": 7, "e": false, "ch": "clean", "snr": null, "n": 4609, "gap": "file", "sec": 22.233333333333334, "want": [9216], "base": [[9216, 0, false]], "fix": [[9216, 0, false]]}
+{"s": 20102, "w": 7, "e": false, "ch": "poor", "snr": 19, "n": 4609, "gap": "file", "sec": 22.233333333333334, "want": [9216], "base": [[9216, 18456, false]], "fix": [[9216, 0, false]]}
+{"s": 20102, "w": 7, "e": true, "ch": "awgn", "snr": 13, "n": 4608, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, true]], "fix": [[4608, 0, true]]}
+{"s": 20102, "w": 8, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [6144], "base": [[6144, 0, false]], "fix": [[6144, 0, false]]}
+{"s": 20102, "w": 5, "e": false, "ch": "poor", "snr": 11, "n": 200, "gap": 0.3, "sec": 46.406666666666666, "want": [1536, 1536], "base": [[1536, 0, false], [1536, 0, false]], "fix": [[1536, 0, false], [1536, 0, false]]}
+{"s": 20102, "w": 8, "e": false, "ch": "poor", "snr": 23, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [6144], "base": [[6144, 0, false]], "fix": [[6144, 0, false]]}
+{"s": 20102, "w": 5, "e": true, "ch": "poor", "snr": 11, "n": 200, "gap": 1, "sec": 47.10666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20102, "w": 8, "e": true, "ch": "clean", "snr": null, "n": 18432, "gap": "file", "sec": 37.593333333333334, "want": [18432], "base": [[18432, 0, true]], "fix": [[18432, 0, true]]}
+{"s": 20102, "w": 6, "e": false, "ch": "poor", "snr": 14, "n": 200, "gap": 0.1, "sec": 46.20666666666666, "want": [3072, 3072], "base": [[3072, 0, false], [3072, 0, false]], "fix": [[3072, 0, false], [3072, 0, false]]}
+{"s": 20102, "w": 6, "e": false, "ch": "poor", "snr": 14, "n": 200, "gap": "switch", "sec": 46.10666666666667, "want": [3072, 4608], "base": [[3072, 0, false], [4608, 4, false]], "fix": [[3072, 0, false], [4608, 4, false]]}
+{"s": 20102, "w": 6, "e": true, "ch": "poor", "snr": 14, "n": 200, "gap": 0.4, "sec": 46.50666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20102, "w": 9, "e": false, "ch": "awgn", "snr": 19, "n": 7681, "gap": "file", "sec": 22.233333333333334, "want": [15360], "base": [[15360, 0, false]], "fix": [[15360, 0, false]]}
+{"s": 20102, "w": 8, "e": true, "ch": "poor", "snr": 23, "n": 18432, "gap": "file", "sec": 37.593333333333334, "want": [18432], "base": [[18432, 0, true]], "fix": [[18432, 0, true]]}
+{"s": 20102, "w": 9, "e": true, "ch": "clean", "snr": null, "n": 7680, "gap": "file", "sec": 22.233333333333334, "want": [7680], "base": [[7680, 0, true]], "fix": [[7680, 0, true]]}
+{"s": 20102, "w": 9, "e": true, "ch": "poor", "snr": 27, "n": 7680, "gap": "file", "sec": 22.233333333333334, "want": [7680], "base": [[7680, 0, true]], "fix": [[7680, 0, true]]}
+{"s": 20102, "w": 10, "e": false, "ch": "awgn", "snr": 21, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [9216], "base": [[9216, 0, false]], "fix": [[9216, 0, false]]}
+{"s": 20102, "w": 7, "e": false, "ch": "poor", "snr": 19, "n": 200, "gap": 2, "sec": 48.10666666666667, "want": [4608, 4608], "base": [[4608, 0, false], [4608, 14, false]], "fix": [[4608, 0, false], [4608, 0, false]]}
+{"s": 20102, "w": 7, "e": true, "ch": "poor", "snr": 19, "n": 200, "gap": 0.2, "sec": 46.306666666666665, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20102, "w": 8, "e": true, "ch": "poor", "snr": 23, "n": 200, "gap": "noise", "sec": 33.553333333333335, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20102, "w": 10, "e": true, "ch": "awgn", "snr": 21, "n": 27648, "gap": "file", "sec": 37.593333333333334, "want": [27648], "base": [[27648, 0, true]], "fix": [[27648, 0, true]]}
+{"s": 20102, "w": 8, "e": false, "ch": "poor", "snr": 23, "n": 200, "gap": 0.6, "sec": 46.70666666666666, "want": [6144, 6144], "base": [[6144, 0, false], [6144, 0, false]], "fix": [[6144, 0, false], [6144, 0, false]]}
+{"s": 20102, "w": 11, "e": false, "ch": "clean", "snr": null, "n": 15361, "gap": "file", "sec": 27.35, "want": [30720], "base": [[30720, 0, false]], "fix": [[30720, 0, false]]}
+{"s": 20102, "w": 11, "e": false, "ch": "poor", "snr": 35, "n": 15361, "gap": "file", "sec": 27.35, "want": [30720], "base": [[30720, 121970, false]], "fix": [[30720, 18, false]]}
+{"s": 20102, "w": 11, "e": true, "ch": "awgn", "snr": 24, "n": 15360, "gap": "file", "sec": 27.35, "want": [15360], "base": [[15360, 0, true]], "fix": [[15360, 0, true]]}
+{"s": 20102, "w": 9, "e": false, "ch": "poor", "snr": 27, "n": 200, "gap": 0.3, "sec": 46.406666666666666, "want": [7680, 7680], "base": [[7680, 0, false], [7680, 0, false]], "fix": [[7680, 0, false], [7680, 0, false]]}
+{"s": 20102, "w": 12, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 17.11, "want": [20480], "base": [[20480, 0, false]], "fix": [[20480, 0, false]]}
+{"s": 20102, "w": 12, "e": false, "ch": "poor", "snr": 35, "n": 26, "gap": "file", "sec": 17.11, "want": [20480], "base": [[20480, 80092, false]], "fix": [[20480, 46771, false]]}
+{"s": 20102, "w": 9, "e": true, "ch": "poor", "snr": 27, "n": 200, "gap": 1, "sec": 47.10666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20102, "w": 10, "e": false, "ch": "poor", "snr": 31, "n": 200, "gap": 0.1, "sec": 46.20666666666666, "want": [9216, 9216], "base": [[9216, 0, false], [9216, 0, false]], "fix": [[9216, 0, false], [9216, 0, false]]}
+{"s": 20102, "w": 10, "e": false, "ch": "poor", "snr": 31, "n": 200, "gap": "switch", "sec": 48.663333333333334, "want": [9216, 15360], "base": [[9216, 0, false], [15360, 5945, false]], "fix": [[9216, 0, false], [15360, 223, false]]}
+{"s": 20102, "w": 10, "e": true, "ch": "poor", "snr": 31, "n": 200, "gap": 0.4, "sec": 46.50666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20102, "w": 12, "e": true, "ch": "clean", "snr": null, "n": 61440, "gap": "file", "sec": 47.83, "want": [61440], "base": [[61440, 0, true]], "fix": [[61440, 0, true]]}
+{"s": 20102, "w": 13, "e": false, "ch": "awgn", "snr": 6, "n": 2305, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, false]], "fix": [[4608, 0, false]]}
+{"s": 20102, "w": 12, "e": true, "ch": "poor", "snr": 35, "n": 61440, "gap": "file", "sec": 47.83, "want": [61440], "base": [[81920, 234202, false]], "fix": [[81920, 171966, false]]}
+{"s": 20102, "w": 13, "e": true, "ch": "clean", "snr": null, "n": 2304, "gap": "file", "sec": 22.233333333333334, "want": [2304], "base": [[2304, 0, true]], "fix": [[2304, 0, true]]}
+{"s": 20102, "w": 13, "e": true, "ch": "poor", "snr": 11, "n": 2304, "gap": "file", "sec": 22.233333333333334, "want": [2304], "base": [[4608, 0, false]], "fix": [[2304, 0, true]]}
+{"s": 20103, "w": 0, "e": false, "ch": "awgn", "snr": -6, "n": 26, "gap": "file", "sec": 14.54, "want": [72], "base": [[72, 0, false]], "fix": [[72, 0, false]]}
+{"s": 20102, "w": 11, "e": false, "ch": "poor", "snr": 35, "n": 200, "gap": 2, "sec": 53.22, "want": [15360, 15360], "base": [[15360, 58980, false], [15360, 11193, false]], "fix": [[15360, 12, false], [15360, 340, false]]}
+{"s": 20102, "w": 11, "e": true, "ch": "poor", "snr": 35, "n": 200, "gap": 0.2, "sec": 51.42, "want": [200, 200], "base": [[15360, 729, false], [200, 593, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20102, "w": 12, "e": true, "ch": "poor", "snr": 35, "n": 200, "gap": "noise", "sec": 36.11, "want": [200], "base": [[20480, 830, false]], "fix": [[20480, 485, false]]}
+{"s": 20103, "w": 1, "e": false, "ch": "clean", "snr": null, "n": 193, "gap": "file", "sec": 27.36, "want": [384], "base": [[384, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20103, "w": 0, "e": true, "ch": "awgn", "snr": -6, "n": 216, "gap": "file", "sec": 37.58, "want": [216], "base": [[216, 0, true]], "fix": [[216, 0, true]]}
+{"s": 20102, "w": 12, "e": false, "ch": "poor", "snr": 35, "n": 200, "gap": 0.6, "sec": 51.82, "want": [20480, 20480], "base": [[20480, 80670, false], [20480, 61759, false]], "fix": [[20480, 44507, false], [20480, 61350, false]]}
+{"s": 20103, "w": 1, "e": false, "ch": "poor", "snr": 3, "n": 193, "gap": "file", "sec": 27.36, "want": [384], "base": [[384, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20103, "w": 1, "e": true, "ch": "awgn", "snr": -3, "n": 192, "gap": "file", "sec": 27.36, "want": [192], "base": [[192, 0, true]], "fix": [[192, 0, true]]}
+{"s": 20102, "w": 13, "e": false, "ch": "poor", "snr": 11, "n": 200, "gap": 0.3, "sec": 46.406666666666666, "want": [2304, 2304], "base": [[2304, 0, false], [2304, 0, false]], "fix": [[2304, 0, false], [2304, 0, false]]}
+{"s": 20103, "w": 2, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 17.12, "want": [384], "base": [[384, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20103, "w": 2, "e": false, "ch": "poor", "snr": 5, "n": 26, "gap": "file", "sec": 17.12, "want": [384], "base": [[384, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20102, "w": 13, "e": true, "ch": "poor", "snr": 11, "n": 200, "gap": 1, "sec": 47.10666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20103, "w": 0, "e": false, "ch": "poor", "snr": -1, "n": 200, "gap": 0.1, "sec": 76.9, "want": [216, 216], "base": [[216, 0, false], [216, 0, false]], "fix": [[216, 0, false], [216, 0, false]]}
+{"s": 20103, "w": 0, "e": false, "ch": "poor", "snr": -1, "n": 200, "gap": "switch", "sec": 74.26, "want": [216, 384], "base": [[216, 0, false], [384, 0, false]], "fix": [[216, 0, false], [384, 0, false]]}
+{"s": 20103, "w": 2, "e": true, "ch": "clean", "snr": null, "n": 1152, "gap": "file", "sec": 47.84, "want": [1152], "base": [[1152, 0, true]], "fix": [[1152, 0, true]]}
+{"s": 20103, "w": 2, "e": true, "ch": "poor", "snr": 5, "n": 1152, "gap": "file", "sec": 47.84, "want": [1152], "base": [[1152, 0, true]], "fix": [[1152, 0, true]]}
+{"s": 20103, "w": 3, "e": false, "ch": "awgn", "snr": 3, "n": 513, "gap": "file", "sec": 20.526666666666667, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20103, "w": 3, "e": true, "ch": "clean", "snr": null, "n": 512, "gap": "file", "sec": 20.526666666666667, "want": [512], "base": [[512, 0, true]], "fix": [[512, 0, true]]}
+{"s": 20103, "w": 3, "e": true, "ch": "poor", "snr": 7, "n": 512, "gap": "file", "sec": 20.526666666666667, "want": [512], "base": [[512, 0, true]], "fix": [[512, 0, true]]}
+{"s": 20103, "w": 0, "e": true, "ch": "poor", "snr": -1, "n": 200, "gap": 0.4, "sec": 77.2, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20103, "w": 4, "e": false, "ch": "awgn", "snr": 5, "n": 26, "gap": "file", "sec": 13.7, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20103, "w": 1, "e": false, "ch": "poor", "snr": 3, "n": 200, "gap": 2, "sec": 73.72, "want": [384, 384], "base": [[384, 0, false], [384, 0, false]], "fix": [[384, 0, false], [384, 0, false]]}
+{"s": 20103, "w": 2, "e": true, "ch": "poor", "snr": 5, "n": 200, "gap": "noise", "sec": 36.12, "want": [200], "base": [[384, 798, false]], "fix": [[200, 0, true]]}
+{"s": 20103, "w": 2, "e": false, "ch": "poor", "snr": 5, "n": 200, "gap": 0.6, "sec": 51.84, "want": [384, 384], "base": [[384, 1537, false], [384, 0, false]], "fix": [[384, 0, false], [384, 0, false]]}
+{"s": 20103, "w": 1, "e": true, "ch": "poor", "snr": 3, "n": 200, "gap": 0.2, "sec": 71.92, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20103, "w": 4, "e": true, "ch": "awgn", "snr": 5, "n": 3072, "gap": "file", "sec": 34.18, "want": [3072], "base": [[3072, 0, true]], "fix": [[3072, 0, true]]}
+{"s": 20103, "w": 5, "e": false, "ch": "clean", "snr": null, "n": 1537, "gap": "file", "sec": 22.233333333333334, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20103, "w": 5, "e": false, "ch": "poor", "snr": 11, "n": 1537, "gap": "file", "sec": 22.233333333333334, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20103, "w": 5, "e": true, "ch": "awgn", "snr": 6, "n": 1536, "gap": "file", "sec": 22.233333333333334, "want": [1536], "base": [[1536, 0, true]], "fix": [[1536, 0, true]]}
+{"s": 20103, "w": 3, "e": false, "ch": "poor", "snr": 7, "n": 200, "gap": 0.3, "sec": 44.7, "want": [512, 512], "base": [[512, 0, false], [512, 0, false]], "fix": [[512, 0, false], [512, 0, false]]}
+{"s": 20103, "w": 6, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20103, "w": 6, "e": false, "ch": "poor", "snr": 14, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20103, "w": 3, "e": true, "ch": "poor", "snr": 7, "n": 200, "gap": 1, "sec": 45.4, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20103, "w": 6, "e": true, "ch": "clean", "snr": null, "n": 9216, "gap": "file", "sec": 37.593333333333334, "want": [9216], "base": [[9216, 0, true]], "fix": [[9216, 0, true]]}
+{"s": 20103, "w": 4, "e": false, "ch": "poor", "snr": 10, "n": 200, "gap": "switch", "sec": 45.25333333333333, "want": [1024, 1536], "base": [[1024, 0, false], [1536, 0, false]], "fix": [[1024, 0, false], [1536, 0, false]]}
+{"s": 20103, "w": 4, "e": false, "ch": "poor", "snr": 10, "n": 200, "gap": 0.1, "sec": 44.5, "want": [1024, 1024], "base": [[1024, 0, false], [1024, 0, false]], "fix": [[1024, 0, false], [1024, 0, false]]}
+{"s": 20103, "w": 6, "e": true, "ch": "poor", "snr": 14, "n": 9216, "gap": "file", "sec": 37.593333333333334, "want": [9216], "base": [[12288, 12296, false]], "fix": [[9216, 0, true]]}
+{"s": 20103, "w": 7, "e": false, "ch": "awgn", "snr": 13, "n": 4609, "gap": "file", "sec": 22.233333333333334, "want": [9216], "base": [[9216, 0, false]], "fix": [[9216, 0, false]]}
+{"s": 20103, "w": 7, "e": true, "ch": "clean", "snr": null, "n": 4608, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, true]], "fix": [[4608, 0, true]]}
+{"s": 20103, "w": 4, "e": true, "ch": "poor", "snr": 10, "n": 200, "gap": 0.4, "sec": 44.8, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20103, "w": 7, "e": true, "ch": "poor", "snr": 19, "n": 4608, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, true]], "fix": [[4608, 0, true]]}
+{"s": 20103, "w": 8, "e": false, "ch": "awgn", "snr": 16, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [6144], "base": [[6144, 0, false]], "fix": [[6144, 0, false]]}
+{"s": 20103, "w": 5, "e": true, "ch": "poor", "snr": 11, "n": 200, "gap": 0.2, "sec": 46.306666666666665, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20103, "w": 5, "e": false, "ch": "poor", "snr": 11, "n": 200, "gap": 2, "sec": 48.10666666666667, "want": [1536, 1536], "base": [[1536, 0, false], [1536, 0, false]], "fix": [[1536, 0, false], [1536, 0, false]]}
+{"s": 20103, "w": 6, "e": true, "ch": "poor", "snr": 14, "n": 200, "gap": "noise", "sec": 33.553333333333335, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20103, "w": 6, "e": false, "ch": "poor", "snr": 14, "n": 200, "gap": 0.6, "sec": 46.70666666666666, "want": [3072, 3072], "base": [[3072, 0, false], [3072, 0, false]], "fix": [[3072, 0, false], [3072, 0, false]]}
+{"s": 20103, "w": 9, "e": false, "ch": "clean", "snr": null, "n": 7681, "gap": "file", "sec": 22.233333333333334, "want": [15360], "base": [[15360, 0, false]], "fix": [[15360, 0, false]]}
+{"s": 20103, "w": 8, "e": true, "ch": "awgn", "snr": 16, "n": 18432, "gap": "file", "sec": 37.593333333333334, "want": [18432], "base": [[18432, 0, true]], "fix": [[18432, 0, true]]}
+{"s": 20103, "w": 9, "e": false, "ch": "poor", "snr": 27, "n": 7681, "gap": "file", "sec": 22.233333333333334, "want": [15360], "base": [[15360, 61979, false]], "fix": [[15360, 0, false]]}
+{"s": 20103, "w": 9, "e": true, "ch": "awgn", "snr": 19, "n": 7680, "gap": "file", "sec": 22.233333333333334, "want": [7680], "base": [[7680, 0, true]], "fix": [[7680, 0, true]]}
+{"s": 20103, "w": 10, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [9216], "base": [[9216, 0, false]], "fix": [[9216, 0, false]]}
+{"s": 20103, "w": 7, "e": false, "ch": "poor", "snr": 19, "n": 200, "gap": 0.3, "sec": 46.406666666666666, "want": [4608, 4608], "base": [[4608, 0, false], [4608, 0, false]], "fix": [[4608, 0, false], [4608, 0, false]]}
+{"s": 20103, "w": 10, "e": false, "ch": "poor", "snr": 31, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [9216], "base": [[9216, 0, false]], "fix": [[9216, 0, false]]}
+{"s": 20103, "w": 7, "e": true, "ch": "poor", "snr": 19, "n": 200, "gap": 1, "sec": 47.10666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20103, "w": 8, "e": false, "ch": "poor", "snr": 23, "n": 200, "gap": 0.1, "sec": 46.20666666666666, "want": [6144, 6144], "base": [[6144, 0, false], [6144, 0, false]], "fix": [[6144, 0, false], [6144, 0, false]]}
+{"s": 20103, "w": 10, "e": true, "ch": "clean", "snr": null, "n": 27648, "gap": "file", "sec": 37.593333333333334, "want": [27648], "base": [[27648, 0, true]], "fix": [[27648, 0, true]]}
+{"s": 20103, "w": 8, "e": false, "ch": "poor", "snr": 23, "n": 200, "gap": "switch", "sec": 46.10666666666667, "want": [6144, 7680], "base": [[6144, 0, false], [7680, 16, false]], "fix": [[6144, 0, false], [7680, 0, false]]}
+{"s": 20103, "w": 8, "e": true, "ch": "poor", "snr": 23, "n": 200, "gap": 0.4, "sec": 46.50666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20103, "w": 11, "e": false, "ch": "awgn", "snr": 24, "n": 15361, "gap": "file", "sec": 27.35, "want": [30720], "base": [[30720, 0, false]], "fix": [[30720, 0, false]]}
+{"s": 20103, "w": 10, "e": true, "ch": "poor", "snr": 31, "n": 27648, "gap": "file", "sec": 37.593333333333334, "want": [27648], "base": [[27648, 0, true]], "fix": [[27648, 0, true]]}
+{"s": 20103, "w": 11, "e": true, "ch": "clean", "snr": null, "n": 15360, "gap": "file", "sec": 27.35, "want": [15360], "base": [[15360, 0, true]], "fix": [[15360, 0, true]]}
+{"s": 20103, "w": 11, "e": true, "ch": "poor", "snr": 35, "n": 15360, "gap": "file", "sec": 27.35, "want": [15360], "base": [[15360, 19354, true]], "fix": [[15360, 494, true]]}
+{"s": 20103, "w": 9, "e": false, "ch": "poor", "snr": 27, "n": 200, "gap": 2, "sec": 48.10666666666667, "want": [7680, 7680], "base": [[7680, 0, false], [7680, 0, false]], "fix": [[7680, 0, false], [7680, 0, false]]}
+{"s": 20103, "w": 12, "e": false, "ch": "awgn", "snr": 30, "n": 26, "gap": "file", "sec": 17.11, "want": [20480], "base": [[20480, 0, false]], "fix": [[20480, 0, false]]}
+{"s": 20103, "w": 9, "e": true, "ch": "poor", "snr": 27, "n": 200, "gap": 0.2, "sec": 46.306666666666665, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20103, "w": 10, "e": true, "ch": "poor", "snr": 31, "n": 200, "gap": "noise", "sec": 33.553333333333335, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20103, "w": 10, "e": false, "ch": "poor", "snr": 31, "n": 200, "gap": 0.6, "sec": 46.70666666666666, "want": [9216, 9216], "base": [[9216, 0, false], [9216, 0, false]], "fix": [[9216, 0, false], [9216, 0, false]]}
+{"s": 20103, "w": 13, "e": false, "ch": "clean", "snr": null, "n": 2305, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, false]], "fix": [[4608, 0, false]]}
+{"s": 20103, "w": 12, "e": true, "ch": "awgn", "snr": 30, "n": 61440, "gap": "file", "sec": 47.83, "want": [61440], "base": [[61440, 0, true]], "fix": [[61440, 0, true]]}
+{"s": 20103, "w": 13, "e": false, "ch": "poor", "snr": 11, "n": 2305, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, false]], "fix": [[4608, 0, false]]}
+{"s": 20103, "w": 13, "e": true, "ch": "awgn", "snr": 6, "n": 2304, "gap": "file", "sec": 22.233333333333334, "want": [2304], "base": [[2304, 0, true]], "fix": [[2304, 0, true]]}
+{"s": 20104, "w": 0, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 14.54, "want": [72], "base": [[72, 0, false]], "fix": [[72, 0, false]]}
+{"s": 20103, "w": 11, "e": false, "ch": "poor", "snr": 35, "n": 200, "gap": 0.3, "sec": 51.52, "want": [15360, 15360], "base": [[15360, 52844, false], [15360, 24706, false]], "fix": [[15360, 857, false], [15360, 601, false]]}
+{"s": 20104, "w": 0, "e": false, "ch": "poor", "snr": -1, "n": 26, "gap": "file", "sec": 14.54, "want": [72], "base": [[72, 0, false]], "fix": [[72, 0, false]]}
+{"s": 20103, "w": 11, "e": true, "ch": "poor", "snr": 35, "n": 200, "gap": 1, "sec": 52.22, "want": [200, 200], "base": [[15360, 651, false], [15360, 744, false]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20104, "w": 0, "e": true, "ch": "clean", "snr": null, "n": 216, "gap": "file", "sec": 37.58, "want": [216], "base": [[216, 0, true]], "fix": [[216, 0, true]]}
+{"s": 20103, "w": 12, "e": false, "ch": "poor", "snr": 35, "n": 200, "gap": 0.1, "sec": 51.32, "want": [20480, 20480], "base": [[20480, 74578, false], [20480, 79575, false]], "fix": [[20480, 64327, false], [20480, 74343, false]]}
+{"s": 20103, "w": 12, "e": false, "ch": "poor", "snr": 35, "n": 200, "gap": "switch", "sec": 48.663333333333334, "want": [20480, 2304], "base": [[20480, 75222, false], [2304, 0, false]], "fix": [[20480, 65406, false], [2304, 0, false]]}
+{"s": 20104, "w": 0, "e": true, "ch": "poor", "snr": -1, "n": 216, "gap": "file", "sec": 37.58, "want": [216], "base": [[216, 0, true]], "fix": [[216, 0, true]]}
+{"s": 20104, "w": 1, "e": false, "ch": "awgn", "snr": -3, "n": 193, "gap": "file", "sec": 27.36, "want": [384], "base": [[384, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20103, "w": 12, "e": true, "ch": "poor", "snr": 35, "n": 200, "gap": 0.4, "sec": 51.62, "want": [200, 200], "base": [[20480, 701, false], [20480, 816, false]], "fix": [[20480, 582, false], [20480, 777, false]]}
+{"s": 20104, "w": 1, "e": true, "ch": "clean", "snr": null, "n": 192, "gap": "file", "sec": 27.36, "want": [192], "base": [[192, 0, true]], "fix": [[192, 0, true]]}
+{"s": 20103, "w": 13, "e": false, "ch": "poor", "snr": 11, "n": 200, "gap": 2, "sec": 48.10666666666667, "want": [2304, 2304], "base": [[2304, 0, false], [2304, 0, false]], "fix": [[2304, 0, false], [2304, 0, false]]}
+{"s": 20104, "w": 1, "e": true, "ch": "poor", "snr": 3, "n": 192, "gap": "file", "sec": 27.36, "want": [192], "base": [[192, 0, true]], "fix": [[192, 0, true]]}
+{"s": 20104, "w": 2, "e": false, "ch": "awgn", "snr": 0, "n": 26, "gap": "file", "sec": 17.12, "want": [384], "base": [[384, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20103, "w": 13, "e": true, "ch": "poor", "snr": 11, "n": 200, "gap": 0.2, "sec": 46.306666666666665, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20104, "w": 0, "e": true, "ch": "poor", "snr": -1, "n": 200, "gap": "noise", "sec": 48.9, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20104, "w": 2, "e": true, "ch": "awgn", "snr": 0, "n": 1152, "gap": "file", "sec": 47.84, "want": [1152], "base": [[1152, 0, true]], "fix": [[1152, 0, true]]}
+{"s": 20104, "w": 0, "e": false, "ch": "poor", "snr": -1, "n": 200, "gap": 0.6, "sec": 77.4, "want": [216, 216], "base": [[216, 0, false], [216, 0, false]], "fix": [[216, 0, false], [216, 0, false]]}
+{"s": 20104, "w": 3, "e": false, "ch": "clean", "snr": null, "n": 513, "gap": "file", "sec": 20.526666666666667, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20104, "w": 3, "e": false, "ch": "poor", "snr": 7, "n": 513, "gap": "file", "sec": 20.526666666666667, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20104, "w": 3, "e": true, "ch": "awgn", "snr": 3, "n": 512, "gap": "file", "sec": 20.526666666666667, "want": [512], "base": [[512, 0, true]], "fix": [[512, 0, true]]}
+{"s": 20104, "w": 4, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 13.7, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20104, "w": 1, "e": false, "ch": "poor", "snr": 3, "n": 200, "gap": 0.3, "sec": 72.02, "want": [384, 384], "base": [[384, 0, false], [384, 0, false]], "fix": [[384, 0, false], [384, 0, false]]}
+{"s": 20104, "w": 4, "e": false, "ch": "poor", "snr": 10, "n": 26, "gap": "file", "sec": 13.7, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20104, "w": 4, "e": true, "ch": "clean", "snr": null, "n": 3072, "gap": "file", "sec": 34.18, "want": [3072], "base": [[3072, 0, true]], "fix": [[3072, 0, true]]}
+{"s": 20104, "w": 2, "e": false, "ch": "poor", "snr": 5, "n": 200, "gap": "switch", "sec": 47.82, "want": [384, 512], "base": [[384, 0, false], [512, 0, false]], "fix": [[384, 0, false], [512, 0, false]]}
+{"s": 20104, "w": 2, "e": false, "ch": "poor", "snr": 5, "n": 200, "gap": 0.1, "sec": 51.34, "want": [384, 384], "base": [[384, 0, false], [384, 0, false]], "fix": [[384, 0, false], [384, 0, false]]}
+{"s": 20104, "w": 2, "e": true, "ch": "poor", "snr": 5, "n": 200, "gap": 0.4, "sec": 51.64, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20104, "w": 1, "e": true, "ch": "poor", "snr": 3, "n": 200, "gap": 1, "sec": 72.72, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20104, "w": 5, "e": false, "ch": "awgn", "snr": 6, "n": 1537, "gap": "file", "sec": 22.233333333333334, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20104, "w": 4, "e": true, "ch": "poor", "snr": 10, "n": 3072, "gap": "file", "sec": 34.18, "want": [3072], "base": [[3072, 0, true]], "fix": [[3072, 0, true]]}
+{"s": 20104, "w": 5, "e": true, "ch": "clean", "snr": null, "n": 1536, "gap": "file", "sec": 22.233333333333334, "want": [1536], "base": [[1536, 0, true]], "fix": [[1536, 0, true]]}
+{"s": 20104, "w": 5, "e": true, "ch": "poor", "snr": 11, "n": 1536, "gap": "file", "sec": 22.233333333333334, "want": [1536], "base": [[1536, 0, true]], "fix": [[1536, 0, true]]}
+{"s": 20104, "w": 6, "e": false, "ch": "awgn", "snr": 9, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20104, "w": 3, "e": true, "ch": "poor", "snr": 7, "n": 200, "gap": 0.2, "sec": 44.6, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20104, "w": 3, "e": false, "ch": "poor", "snr": 7, "n": 200, "gap": 2, "sec": 46.4, "want": [512, 512], "base": [[512, 0, false], [512, 0, false]], "fix": [[512, 0, false], [512, 0, false]]}
+{"s": 20104, "w": 4, "e": true, "ch": "poor", "snr": 10, "n": 200, "gap": "noise", "sec": 32.7, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20104, "w": 6, "e": true, "ch": "awgn", "snr": 9, "n": 9216, "gap": "file", "sec": 37.593333333333334, "want": [9216], "base": [[9216, 0, true]], "fix": [[9216, 0, true]]}
+{"s": 20104, "w": 4, "e": false, "ch": "poor", "snr": 10, "n": 200, "gap": 0.6, "sec": 45.0, "want": [1024, 1024], "base": [[1024, 0, false], [1024, 0, false]], "fix": [[1024, 0, false], [1024, 0, false]]}
+{"s": 20104, "w": 7, "e": false, "ch": "clean", "snr": null, "n": 4609, "gap": "file", "sec": 22.233333333333334, "want": [9216], "base": [[9216, 0, false]], "fix": [[9216, 0, false]]}
+{"s": 20104, "w": 7, "e": false, "ch": "poor", "snr": 19, "n": 4609, "gap": "file", "sec": 22.233333333333334, "want": [9216], "base": [[9216, 0, false]], "fix": [[9216, 0, false]]}
+{"s": 20104, "w": 7, "e": true, "ch": "awgn", "snr": 13, "n": 4608, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, true]], "fix": [[4608, 0, true]]}
+{"s": 20104, "w": 8, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [6144], "base": [[6144, 0, false]], "fix": [[6144, 0, false]]}
+{"s": 20104, "w": 8, "e": false, "ch": "poor", "snr": 23, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [6144], "base": [[6144, 0, false]], "fix": [[6144, 0, false]]}
+{"s": 20104, "w": 5, "e": false, "ch": "poor", "snr": 11, "n": 200, "gap": 0.3, "sec": 46.406666666666666, "want": [1536, 1536], "base": [[1536, 0, false], [1536, 0, false]], "fix": [[1536, 0, false], [1536, 0, false]]}
+{"s": 20104, "w": 5, "e": true, "ch": "poor", "snr": 11, "n": 200, "gap": 1, "sec": 47.10666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20104, "w": 6, "e": false, "ch": "poor", "snr": 14, "n": 200, "gap": "switch", "sec": 46.10666666666667, "want": [3072, 4608], "base": [[3072, 0, false], [4608, 86, false]], "fix": [[3072, 0, false], [4608, 34, false]]}
+{"s": 20104, "w": 6, "e": false, "ch": "poor", "snr": 14, "n": 200, "gap": 0.1, "sec": 46.20666666666666, "want": [3072, 3072], "base": [[3072, 0, false], [3072, 0, false]], "fix": [[3072, 0, false], [3072, 0, false]]}
+{"s": 20104, "w": 8, "e": true, "ch": "clean", "snr": null, "n": 18432, "gap": "file", "sec": 37.593333333333334, "want": [18432], "base": [[18432, 0, true]], "fix": [[18432, 0, true]]}
+{"s": 20104, "w": 6, "e": true, "ch": "poor", "snr": 14, "n": 200, "gap": 0.4, "sec": 46.50666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20104, "w": 9, "e": false, "ch": "awgn", "snr": 19, "n": 7681, "gap": "file", "sec": 22.233333333333334, "want": [15360], "base": [[15360, 0, false]], "fix": [[15360, 0, false]]}
+{"s": 20104, "w": 8, "e": true, "ch": "poor", "snr": 23, "n": 18432, "gap": "file", "sec": 37.593333333333334, "want": [18432], "base": [[18432, 0, true]], "fix": [[18432, 0, true]]}
+{"s": 20104, "w": 9, "e": true, "ch": "clean", "snr": null, "n": 7680, "gap": "file", "sec": 22.233333333333334, "want": [7680], "base": [[7680, 0, true]], "fix": [[7680, 0, true]]}
+{"s": 20104, "w": 9, "e": true, "ch": "poor", "snr": 27, "n": 7680, "gap": "file", "sec": 22.233333333333334, "want": [7680], "base": [[7680, 0, true]], "fix": [[7680, 0, true]]}
+{"s": 20104, "w": 10, "e": false, "ch": "awgn", "snr": 21, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [9216], "base": [[9216, 0, false]], "fix": [[9216, 0, false]]}
+{"s": 20104, "w": 7, "e": false, "ch": "poor", "snr": 19, "n": 200, "gap": 2, "sec": 48.10666666666667, "want": [4608, 4608], "base": [[4608, 0, false], [4608, 0, false]], "fix": [[4608, 0, false], [4608, 0, false]]}
+{"s": 20104, "w": 7, "e": true, "ch": "poor", "snr": 19, "n": 200, "gap": 0.2, "sec": 46.306666666666665, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20104, "w": 8, "e": true, "ch": "poor", "snr": 23, "n": 200, "gap": "noise", "sec": 33.553333333333335, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20104, "w": 10, "e": true, "ch": "awgn", "snr": 21, "n": 27648, "gap": "file", "sec": 37.593333333333334, "want": [27648], "base": [[27648, 0, true]], "fix": [[27648, 0, true]]}
+{"s": 20104, "w": 8, "e": false, "ch": "poor", "snr": 23, "n": 200, "gap": 0.6, "sec": 46.70666666666666, "want": [6144, 6144], "base": [[6144, 0, false], [6144, 0, false]], "fix": [[6144, 0, false], [6144, 0, false]]}
+{"s": 20104, "w": 11, "e": false, "ch": "clean", "snr": null, "n": 15361, "gap": "file", "sec": 27.35, "want": [30720], "base": [[30720, 0, false]], "fix": [[30720, 0, false]]}
+{"s": 20104, "w": 11, "e": false, "ch": "poor", "snr": 35, "n": 15361, "gap": "file", "sec": 27.35, "want": [30720], "base": [[30720, 24175, false]], "fix": [[30720, 181, false]]}
+{"s": 20104, "w": 11, "e": true, "ch": "awgn", "snr": 24, "n": 15360, "gap": "file", "sec": 27.35, "want": [15360], "base": [[15360, 0, true]], "fix": [[15360, 0, true]]}
+{"s": 20104, "w": 9, "e": false, "ch": "poor", "snr": 27, "n": 200, "gap": 0.3, "sec": 46.406666666666666, "want": [7680, 7680], "base": [[7680, 0, false], [7680, 0, false]], "fix": [[7680, 0, false], [7680, 0, false]]}
+{"s": 20104, "w": 12, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 17.11, "want": [20480], "base": [[20480, 0, false]], "fix": [[20480, 0, false]]}
+{"s": 20104, "w": 12, "e": false, "ch": "poor", "snr": 35, "n": 26, "gap": "file", "sec": 17.11, "want": [20480], "base": [[20480, 13088, false]], "fix": [[20480, 11737, false]]}
+{"s": 20104, "w": 9, "e": true, "ch": "poor", "snr": 27, "n": 200, "gap": 1, "sec": 47.10666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20104, "w": 10, "e": false, "ch": "poor", "snr": 31, "n": 200, "gap": "switch", "sec": 48.663333333333334, "want": [9216, 15360], "base": [[9216, 0, false], [15360, 60535, false]], "fix": [[9216, 0, false], [15360, 2664, false]]}
+{"s": 20104, "w": 10, "e": false, "ch": "poor", "snr": 31, "n": 200, "gap": 0.1, "sec": 46.20666666666666, "want": [9216, 9216], "base": [[9216, 0, false], [9216, 0, false]], "fix": [[9216, 0, false], [9216, 0, false]]}
+{"s": 20104, "w": 13, "e": false, "ch": "awgn", "snr": 6, "n": 2305, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, false]], "fix": [[4608, 0, false]]}
+{"s": 20104, "w": 12, "e": true, "ch": "clean", "snr": null, "n": 61440, "gap": "file", "sec": 47.83, "want": [61440], "base": [[61440, 0, true]], "fix": [[61440, 0, true]]}
+{"s": 20104, "w": 10, "e": true, "ch": "poor", "snr": 31, "n": 200, "gap": 0.4, "sec": 46.50666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20104, "w": 12, "e": true, "ch": "poor", "snr": 35, "n": 61440, "gap": "file", "sec": 47.83, "want": [61440], "base": [[81920, 151867, false]], "fix": [[81920, 94482, false]]}
+{"s": 20104, "w": 13, "e": true, "ch": "clean", "snr": null, "n": 2304, "gap": "file", "sec": 22.233333333333334, "want": [2304], "base": [[2304, 0, true]], "fix": [[2304, 0, true]]}
+{"s": 20104, "w": 13, "e": true, "ch": "poor", "snr": 11, "n": 2304, "gap": "file", "sec": 22.233333333333334, "want": [2304], "base": [[2304, 0, true]], "fix": [[2304, 0, true]]}
+{"s": 20105, "w": 0, "e": false, "ch": "awgn", "snr": -6, "n": 26, "gap": "file", "sec": 14.54, "want": [72], "base": [[72, 0, false]], "fix": [[72, 0, false]]}
+{"s": 20104, "w": 11, "e": false, "ch": "poor", "snr": 35, "n": 200, "gap": 2, "sec": 53.22, "want": [15360, 15360], "base": [[15360, 0, false], [15360, 26020, false]], "fix": [[15360, 0, false], [15360, 3, false]]}
+{"s": 20104, "w": 12, "e": true, "ch": "poor", "snr": 35, "n": 200, "gap": "noise", "sec": 36.11, "want": [200], "base": [[200, 26, true]], "fix": [[200, 359, true]]}
+{"s": 20104, "w": 11, "e": true, "ch": "poor", "snr": 35, "n": 200, "gap": 0.2, "sec": 51.42, "want": [200, 200], "base": [[200, 0, true], [15360, 819, false]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20105, "w": 1, "e": false, "ch": "clean", "snr": null, "n": 193, "gap": "file", "sec": 27.36, "want": [384], "base": [[384, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20104, "w": 12, "e": false, "ch": "poor", "snr": 35, "n": 200, "gap": 0.6, "sec": 51.82, "want": [20480, 20480], "base": [[20480, 12427, false], [20480, 53915, false]], "fix": [[20480, 15026, false], [20480, 34359, false]]}
+{"s": 20105, "w": 0, "e": true, "ch": "awgn", "snr": -6, "n": 216, "gap": "file", "sec": 37.58, "want": [216], "base": [[216, 0, true]], "fix": [[216, 0, true]]}
+{"s": 20105, "w": 1, "e": false, "ch": "poor", "snr": 3, "n": 193, "gap": "file", "sec": 27.36, "want": [384], "base": [[384, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20105, "w": 1, "e": true, "ch": "awgn", "snr": -3, "n": 192, "gap": "file", "sec": 27.36, "want": [192], "base": [[192, 0, true]], "fix": [[192, 0, true]]}
+{"s": 20104, "w": 13, "e": false, "ch": "poor", "snr": 11, "n": 200, "gap": 0.3, "sec": 46.406666666666666, "want": [2304, 2304], "base": [[2304, 0, false], [2304, 0, false]], "fix": [[2304, 0, false], [2304, 0, false]]}
+{"s": 20105, "w": 2, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 17.12, "want": [384], "base": [[384, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20105, "w": 2, "e": false, "ch": "poor", "snr": 5, "n": 26, "gap": "file", "sec": 17.12, "want": [384], "base": [[384, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20104, "w": 13, "e": true, "ch": "poor", "snr": 11, "n": 200, "gap": 1, "sec": 47.10666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20105, "w": 0, "e": false, "ch": "poor", "snr": -1, "n": 200, "gap": "switch", "sec": 74.26, "want": [216, 384], "base": [[216, 0, false], [384, 0, false]], "fix": [[216, 0, false], [384, 0, false]]}
+{"s": 20105, "w": 0, "e": false, "ch": "poor", "snr": -1, "n": 200, "gap": 0.1, "sec": 76.9, "want": [216, 216], "base": [[216, 0, false], [216, 0, false]], "fix": [[216, 0, false], [216, 0, false]]}
+{"s": 20105, "w": 2, "e": true, "ch": "clean", "snr": null, "n": 1152, "gap": "file", "sec": 47.84, "want": [1152], "base": [[1152, 0, true]], "fix": [[1152, 0, true]]}
+{"s": 20105, "w": 3, "e": false, "ch": "awgn", "snr": 3, "n": 513, "gap": "file", "sec": 20.526666666666667, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20105, "w": 2, "e": true, "ch": "poor", "snr": 5, "n": 1152, "gap": "file", "sec": 47.84, "want": [1152], "base": [[1152, 1158, false]], "fix": [[1152, 0, true]]}
+{"s": 20105, "w": 3, "e": true, "ch": "clean", "snr": null, "n": 512, "gap": "file", "sec": 20.526666666666667, "want": [512], "base": [[512, 0, true]], "fix": [[512, 0, true]]}
+{"s": 20105, "w": 3, "e": true, "ch": "poor", "snr": 7, "n": 512, "gap": "file", "sec": 20.526666666666667, "want": [512], "base": [[512, 0, true]], "fix": [[512, 0, true]]}
+{"s": 20105, "w": 0, "e": true, "ch": "poor", "snr": -1, "n": 200, "gap": 0.4, "sec": 77.2, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20105, "w": 4, "e": false, "ch": "awgn", "snr": 5, "n": 26, "gap": "file", "sec": 13.7, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20105, "w": 1, "e": false, "ch": "poor", "snr": 3, "n": 200, "gap": 2, "sec": 73.72, "want": [384, 384], "base": [[384, 0, false], [0, 0, false]], "fix": [[384, 0, false], [384, 0, false]]}
+{"s": 20105, "w": 2, "e": true, "ch": "poor", "snr": 5, "n": 200, "gap": "noise", "sec": 36.12, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20105, "w": 1, "e": true, "ch": "poor", "snr": 3, "n": 200, "gap": 0.2, "sec": 71.92, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20105, "w": 2, "e": false, "ch": "poor", "snr": 5, "n": 200, "gap": 0.6, "sec": 51.84, "want": [384, 384], "base": [[384, 0, false], [384, 0, false]], "fix": [[384, 0, false], [384, 0, false]]}
+{"s": 20105, "w": 4, "e": true, "ch": "awgn", "snr": 5, "n": 3072, "gap": "file", "sec": 34.18, "want": [3072], "base": [[3072, 0, true]], "fix": [[3072, 0, true]]}
+{"s": 20105, "w": 5, "e": false, "ch": "clean", "snr": null, "n": 1537, "gap": "file", "sec": 22.233333333333334, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20105, "w": 5, "e": false, "ch": "poor", "snr": 11, "n": 1537, "gap": "file", "sec": 22.233333333333334, "want": [3072], "base": [[3072, 12349, false]], "fix": [[3072, 0, false]]}
+{"s": 20105, "w": 5, "e": true, "ch": "awgn", "snr": 6, "n": 1536, "gap": "file", "sec": 22.233333333333334, "want": [1536], "base": [[1536, 0, true]], "fix": [[1536, 0, true]]}
+{"s": 20105, "w": 3, "e": false, "ch": "poor", "snr": 7, "n": 200, "gap": 0.3, "sec": 44.7, "want": [512, 512], "base": [[512, 0, false], [512, 0, false]], "fix": [[512, 0, false], [512, 0, false]]}
+{"s": 20105, "w": 6, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20105, "w": 6, "e": false, "ch": "poor", "snr": 14, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20105, "w": 3, "e": true, "ch": "poor", "snr": 7, "n": 200, "gap": 1, "sec": 45.4, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20105, "w": 4, "e": false, "ch": "poor", "snr": 10, "n": 200, "gap": 0.1, "sec": 44.5, "want": [1024, 1024], "base": [[1024, 0, false], [1024, 0, false]], "fix": [[1024, 0, false], [1024, 0, false]]}
+{"s": 20105, "w": 4, "e": false, "ch": "poor", "snr": 10, "n": 200, "gap": "switch", "sec": 45.25333333333333, "want": [1024, 1536], "base": [[1024, 0, false], [1536, 0, false]], "fix": [[1024, 0, false], [1536, 0, false]]}
+{"s": 20105, "w": 6, "e": true, "ch": "clean", "snr": null, "n": 9216, "gap": "file", "sec": 37.593333333333334, "want": [9216], "base": [[9216, 0, true]], "fix": [[9216, 0, true]]}
+{"s": 20105, "w": 6, "e": true, "ch": "poor", "snr": 14, "n": 9216, "gap": "file", "sec": 37.593333333333334, "want": [9216], "base": [[9216, 0, true]], "fix": [[9216, 0, true]]}
+{"s": 20105, "w": 7, "e": false, "ch": "awgn", "snr": 13, "n": 4609, "gap": "file", "sec": 22.233333333333334, "want": [9216], "base": [[9216, 0, false]], "fix": [[9216, 0, false]]}
+{"s": 20105, "w": 4, "e": true, "ch": "poor", "snr": 10, "n": 200, "gap": 0.4, "sec": 44.8, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20105, "w": 7, "e": true, "ch": "clean", "snr": null, "n": 4608, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, true]], "fix": [[4608, 0, true]]}
+{"s": 20105, "w": 7, "e": true, "ch": "poor", "snr": 19, "n": 4608, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, true]], "fix": [[4608, 0, true]]}
+{"s": 20105, "w": 8, "e": false, "ch": "awgn", "snr": 16, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [6144], "base": [[6144, 0, false]], "fix": [[6144, 0, false]]}
+{"s": 20105, "w": 5, "e": false, "ch": "poor", "snr": 11, "n": 200, "gap": 2, "sec": 48.10666666666667, "want": [1536, 1536], "base": [[1536, 0, false], [1536, 0, false]], "fix": [[1536, 0, false], [1536, 0, false]]}
+{"s": 20105, "w": 5, "e": true, "ch": "poor", "snr": 11, "n": 200, "gap": 0.2, "sec": 46.306666666666665, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20105, "w": 6, "e": true, "ch": "poor", "snr": 14, "n": 200, "gap": "noise", "sec": 33.553333333333335, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20105, "w": 9, "e": false, "ch": "clean", "snr": null, "n": 7681, "gap": "file", "sec": 22.233333333333334, "want": [15360], "base": [[15360, 0, false]], "fix": [[15360, 0, false]]}
+{"s": 20105, "w": 6, "e": false, "ch": "poor", "snr": 14, "n": 200, "gap": 0.6, "sec": 46.70666666666666, "want": [3072, 3072], "base": [[3072, 0, false], [3072, 0, false]], "fix": [[3072, 0, false], [3072, 0, false]]}
+{"s": 20105, "w": 8, "e": true, "ch": "awgn", "snr": 16, "n": 18432, "gap": "file", "sec": 37.593333333333334, "want": [18432], "base": [[18432, 0, true]], "fix": [[18432, 0, true]]}
+{"s": 20105, "w": 9, "e": false, "ch": "poor", "snr": 27, "n": 7681, "gap": "file", "sec": 22.233333333333334, "want": [15360], "base": [[15360, 0, false]], "fix": [[15360, 0, false]]}
+{"s": 20105, "w": 9, "e": true, "ch": "awgn", "snr": 19, "n": 7680, "gap": "file", "sec": 22.233333333333334, "want": [7680], "base": [[7680, 0, true]], "fix": [[7680, 0, true]]}
+{"s": 20105, "w": 7, "e": false, "ch": "poor", "snr": 19, "n": 200, "gap": 0.3, "sec": 46.406666666666666, "want": [4608, 4608], "base": [[4608, 0, false], [4608, 0, false]], "fix": [[4608, 0, false], [4608, 0, false]]}
+{"s": 20105, "w": 10, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [9216], "base": [[9216, 0, false]], "fix": [[9216, 0, false]]}
+{"s": 20105, "w": 10, "e": false, "ch": "poor", "snr": 31, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [9216], "base": [[9216, 0, false]], "fix": [[9216, 0, false]]}
+{"s": 20105, "w": 7, "e": true, "ch": "poor", "snr": 19, "n": 200, "gap": 1, "sec": 47.10666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20105, "w": 8, "e": false, "ch": "poor", "snr": 23, "n": 200, "gap": 0.1, "sec": 46.20666666666666, "want": [6144, 6144], "base": [[6144, 0, false], [6144, 0, false]], "fix": [[6144, 0, false], [6144, 0, false]]}
+{"s": 20105, "w": 8, "e": false, "ch": "poor", "snr": 23, "n": 200, "gap": "switch", "sec": 46.10666666666667, "want": [6144, 7680], "base": [[6144, 0, false], [7680, 0, false]], "fix": [[6144, 0, false], [7680, 19, false]]}
+{"s": 20105, "w": 10, "e": true, "ch": "clean", "snr": null, "n": 27648, "gap": "file", "sec": 37.593333333333334, "want": [27648], "base": [[27648, 0, true]], "fix": [[27648, 0, true]]}
+{"s": 20105, "w": 10, "e": true, "ch": "poor", "snr": 31, "n": 27648, "gap": "file", "sec": 37.593333333333334, "want": [27648], "base": [[27648, 0, true]], "fix": [[27648, 0, true]]}
+{"s": 20105, "w": 11, "e": false, "ch": "awgn", "snr": 24, "n": 15361, "gap": "file", "sec": 27.35, "want": [30720], "base": [[30720, 0, false]], "fix": [[30720, 0, false]]}
+{"s": 20105, "w": 8, "e": true, "ch": "poor", "snr": 23, "n": 200, "gap": 0.4, "sec": 46.50666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20105, "w": 11, "e": true, "ch": "clean", "snr": null, "n": 15360, "gap": "file", "sec": 27.35, "want": [15360], "base": [[15360, 0, true]], "fix": [[15360, 0, true]]}
+{"s": 20105, "w": 11, "e": true, "ch": "poor", "snr": 35, "n": 15360, "gap": "file", "sec": 27.35, "want": [15360], "base": [[30720, 61177, false]], "fix": [[15360, 2697, true]]}
+{"s": 20105, "w": 12, "e": false, "ch": "awgn", "snr": 30, "n": 26, "gap": "file", "sec": 17.11, "want": [20480], "base": [[20480, 0, false]], "fix": [[20480, 0, false]]}
+{"s": 20105, "w": 9, "e": false, "ch": "poor", "snr": 27, "n": 200, "gap": 2, "sec": 48.10666666666667, "want": [7680, 7680], "base": [[7680, 30942, false], [7680, 0, false]], "fix": [[7680, 0, false], [7680, 0, false]]}
+{"s": 20105, "w": 9, "e": true, "ch": "poor", "snr": 27, "n": 200, "gap": 0.2, "sec": 46.306666666666665, "want": [200, 200], "base": [[7680, 802, false], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20105, "w": 10, "e": true, "ch": "poor", "snr": 31, "n": 200, "gap": "noise", "sec": 33.553333333333335, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20105, "w": 13, "e": false, "ch": "clean", "snr": null, "n": 2305, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, false]], "fix": [[4608, 0, false]]}
+{"s": 20105, "w": 10, "e": false, "ch": "poor", "snr": 31, "n": 200, "gap": 0.6, "sec": 46.70666666666666, "want": [9216, 9216], "base": [[9216, 0, false], [9216, 0, false]], "fix": [[9216, 0, false], [9216, 0, false]]}
+{"s": 20105, "w": 13, "e": false, "ch": "poor", "snr": 11, "n": 2305, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, false]], "fix": [[4608, 0, false]]}
+{"s": 20105, "w": 12, "e": true, "ch": "awgn", "snr": 30, "n": 61440, "gap": "file", "sec": 47.83, "want": [61440], "base": [[61440, 0, true]], "fix": [[61440, 0, true]]}
+{"s": 20105, "w": 13, "e": true, "ch": "awgn", "snr": 6, "n": 2304, "gap": "file", "sec": 22.233333333333334, "want": [2304], "base": [[2304, 0, true]], "fix": [[2304, 0, true]]}
+{"s": 20106, "w": 0, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 14.54, "want": [72], "base": [[72, 0, false]], "fix": [[72, 0, false]]}
+{"s": 20105, "w": 11, "e": false, "ch": "poor", "snr": 35, "n": 200, "gap": 0.3, "sec": 51.52, "want": [15360, 15360], "base": [[15360, 2283, false], [15360, 55635, false]], "fix": [[15360, 2629, false], [15360, 7, false]]}
+{"s": 20106, "w": 0, "e": false, "ch": "poor", "snr": -1, "n": 26, "gap": "file", "sec": 14.54, "want": [72], "base": [[72, 0, false]], "fix": [[72, 0, false]]}
+{"s": 20105, "w": 11, "e": true, "ch": "poor", "snr": 35, "n": 200, "gap": 1, "sec": 52.22, "want": [200, 200], "base": [[200, 60, true], [15360, 810, false]], "fix": [[200, 90, true], [200, 0, true]]}
+{"s": 20106, "w": 0, "e": true, "ch": "clean", "snr": null, "n": 216, "gap": "file", "sec": 37.58, "want": [216], "base": [[216, 0, true]], "fix": [[216, 0, true]]}
+{"s": 20105, "w": 12, "e": false, "ch": "poor", "snr": 35, "n": 200, "gap": 0.1, "sec": 51.32, "want": [20480, 20480], "base": [[20480, 72923, false], [20480, 82061, false]], "fix": [[20480, 74950, false], [20480, 56347, false]]}
+{"s": 20105, "w": 12, "e": false, "ch": "poor", "snr": 35, "n": 200, "gap": "switch", "sec": 48.663333333333334, "want": [20480, 2304], "base": [[20480, 74812, false], [2304, 0, false]], "fix": [[20480, 74176, false], [2304, 0, false]]}
+{"s": 20106, "w": 0, "e": true, "ch": "poor", "snr": -1, "n": 216, "gap": "file", "sec": 37.58, "want": [216], "base": [[216, 0, true]], "fix": [[216, 0, true]]}
+{"s": 20105, "w": 12, "e": true, "ch": "poor", "snr": 35, "n": 200, "gap": 0.4, "sec": 51.62, "want": [200, 200], "base": [[20480, 704, false], [20480, 766, false]], "fix": [[200, 717, true], [20480, 462, false]]}
+{"s": 20106, "w": 1, "e": false, "ch": "awgn", "snr": -3, "n": 193, "gap": "file", "sec": 27.36, "want": [384], "base": [[384, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20106, "w": 1, "e": true, "ch": "clean", "snr": null, "n": 192, "gap": "file", "sec": 27.36, "want": [192], "base": [[192, 0, true]], "fix": [[192, 0, true]]}
+{"s": 20105, "w": 13, "e": false, "ch": "poor", "snr": 11, "n": 200, "gap": 2, "sec": 48.10666666666667, "want": [2304, 2304], "base": [[2304, 9188, false], [2304, 0, false]], "fix": [[2304, 0, false], [2304, 0, false]]}
+{"s": 20106, "w": 1, "e": true, "ch": "poor", "snr": 3, "n": 192, "gap": "file", "sec": 27.36, "want": [192], "base": [[192, 0, true]], "fix": [[192, 0, true]]}
+{"s": 20105, "w": 13, "e": true, "ch": "poor", "snr": 11, "n": 200, "gap": 0.2, "sec": 46.306666666666665, "want": [200, 200], "base": [[2304, 776, false], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20106, "w": 2, "e": false, "ch": "awgn", "snr": 0, "n": 26, "gap": "file", "sec": 17.12, "want": [384], "base": [[384, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20106, "w": 0, "e": true, "ch": "poor", "snr": -1, "n": 200, "gap": "noise", "sec": 48.9, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20106, "w": 2, "e": true, "ch": "awgn", "snr": 0, "n": 1152, "gap": "file", "sec": 47.84, "want": [1152], "base": [[1152, 0, true]], "fix": [[1152, 0, true]]}
+{"s": 20106, "w": 0, "e": false, "ch": "poor", "snr": -1, "n": 200, "gap": 0.6, "sec": 77.4, "want": [216, 216], "base": [[216, 0, false], [216, 0, false]], "fix": [[216, 0, false], [216, 0, false]]}
+{"s": 20106, "w": 3, "e": false, "ch": "clean", "snr": null, "n": 513, "gap": "file", "sec": 20.526666666666667, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20106, "w": 3, "e": false, "ch": "poor", "snr": 7, "n": 513, "gap": "file", "sec": 20.526666666666667, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20106, "w": 3, "e": true, "ch": "awgn", "snr": 3, "n": 512, "gap": "file", "sec": 20.526666666666667, "want": [512], "base": [[512, 0, true]], "fix": [[512, 0, true]]}
+{"s": 20106, "w": 4, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 13.7, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20106, "w": 4, "e": false, "ch": "poor", "snr": 10, "n": 26, "gap": "file", "sec": 13.7, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20106, "w": 1, "e": false, "ch": "poor", "snr": 3, "n": 200, "gap": 0.3, "sec": 72.02, "want": [384, 384], "base": [[384, 0, false], [384, 0, false]], "fix": [[384, 0, false], [384, 0, false]]}
+{"s": 20106, "w": 2, "e": false, "ch": "poor", "snr": 5, "n": 200, "gap": "switch", "sec": 47.82, "want": [384, 512], "base": [[384, 0, false], [512, 0, false]], "fix": [[384, 0, false], [512, 0, false]]}
+{"s": 20106, "w": 2, "e": false, "ch": "poor", "snr": 5, "n": 200, "gap": 0.1, "sec": 51.34, "want": [384, 384], "base": [[384, 0, false], [384, 0, false]], "fix": [[384, 0, false], [384, 0, false]]}
+{"s": 20106, "w": 4, "e": true, "ch": "clean", "snr": null, "n": 3072, "gap": "file", "sec": 34.18, "want": [3072], "base": [[3072, 0, true]], "fix": [[3072, 0, true]]}
+{"s": 20106, "w": 1, "e": true, "ch": "poor", "snr": 3, "n": 200, "gap": 1, "sec": 72.72, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20106, "w": 2, "e": true, "ch": "poor", "snr": 5, "n": 200, "gap": 0.4, "sec": 51.64, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20106, "w": 5, "e": false, "ch": "awgn", "snr": 6, "n": 1537, "gap": "file", "sec": 22.233333333333334, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20106, "w": 4, "e": true, "ch": "poor", "snr": 10, "n": 3072, "gap": "file", "sec": 34.18, "want": [3072], "base": [[3072, 0, true]], "fix": [[3072, 0, true]]}
+{"s": 20106, "w": 5, "e": true, "ch": "clean", "snr": null, "n": 1536, "gap": "file", "sec": 22.233333333333334, "want": [1536], "base": [[1536, 0, true]], "fix": [[1536, 0, true]]}
+{"s": 20106, "w": 5, "e": true, "ch": "poor", "snr": 11, "n": 1536, "gap": "file", "sec": 22.233333333333334, "want": [1536], "base": [[1536, 0, true]], "fix": [[1536, 0, true]]}
+{"s": 20106, "w": 6, "e": false, "ch": "awgn", "snr": 9, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20106, "w": 3, "e": true, "ch": "poor", "snr": 7, "n": 200, "gap": 0.2, "sec": 44.6, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20106, "w": 3, "e": false, "ch": "poor", "snr": 7, "n": 200, "gap": 2, "sec": 46.4, "want": [512, 512], "base": [[512, 0, false], [512, 0, false]], "fix": [[512, 0, false], [512, 0, false]]}
+{"s": 20106, "w": 4, "e": true, "ch": "poor", "snr": 10, "n": 200, "gap": "noise", "sec": 32.7, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20106, "w": 6, "e": true, "ch": "awgn", "snr": 9, "n": 9216, "gap": "file", "sec": 37.593333333333334, "want": [9216], "base": [[9216, 0, true]], "fix": [[9216, 0, true]]}
+{"s": 20106, "w": 7, "e": false, "ch": "clean", "snr": null, "n": 4609, "gap": "file", "sec": 22.233333333333334, "want": [9216], "base": [[9216, 0, false]], "fix": [[9216, 0, false]]}
+{"s": 20106, "w": 4, "e": false, "ch": "poor", "snr": 10, "n": 200, "gap": 0.6, "sec": 45.0, "want": [1024, 1024], "base": [[1024, 0, false], [1024, 0, false]], "fix": [[1024, 0, false], [1024, 0, false]]}
+{"s": 20106, "w": 7, "e": false, "ch": "poor", "snr": 19, "n": 4609, "gap": "file", "sec": 22.233333333333334, "want": [9216], "base": [[9216, 0, false]], "fix": [[9216, 0, false]]}
+{"s": 20106, "w": 7, "e": true, "ch": "awgn", "snr": 13, "n": 4608, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, true]], "fix": [[4608, 0, true]]}
+{"s": 20106, "w": 8, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [6144], "base": [[6144, 0, false]], "fix": [[6144, 0, false]]}
+{"s": 20106, "w": 5, "e": false, "ch": "poor", "snr": 11, "n": 200, "gap": 0.3, "sec": 46.406666666666666, "want": [1536, 1536], "base": [[1536, 0, false], [1536, 0, false]], "fix": [[1536, 0, false], [1536, 0, false]]}
+{"s": 20106, "w": 8, "e": false, "ch": "poor", "snr": 23, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [6144], "base": [[6144, 0, false]], "fix": [[6144, 0, false]]}
+{"s": 20106, "w": 5, "e": true, "ch": "poor", "snr": 11, "n": 200, "gap": 1, "sec": 47.10666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20106, "w": 6, "e": false, "ch": "poor", "snr": 14, "n": 200, "gap": "switch", "sec": 46.10666666666667, "want": [3072, 4608], "base": [[3072, 0, false], [4608, 4, false]], "fix": [[3072, 0, false], [4608, 4, false]]}
+{"s": 20106, "w": 6, "e": false, "ch": "poor", "snr": 14, "n": 200, "gap": 0.1, "sec": 46.20666666666666, "want": [3072, 3072], "base": [[3072, 0, false], [3072, 0, false]], "fix": [[3072, 0, false], [3072, 0, false]]}
+{"s": 20106, "w": 8, "e": true, "ch": "clean", "snr": null, "n": 18432, "gap": "file", "sec": 37.593333333333334, "want": [18432], "base": [[18432, 0, true]], "fix": [[18432, 0, true]]}
+{"s": 20106, "w": 6, "e": true, "ch": "poor", "snr": 14, "n": 200, "gap": 0.4, "sec": 46.50666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20106, "w": 9, "e": false, "ch": "awgn", "snr": 19, "n": 7681, "gap": "file", "sec": 22.233333333333334, "want": [15360], "base": [[15360, 0, false]], "fix": [[15360, 0, false]]}
+{"s": 20106, "w": 8, "e": true, "ch": "poor", "snr": 23, "n": 18432, "gap": "file", "sec": 37.593333333333334, "want": [18432], "base": [[18432, 0, true]], "fix": [[18432, 0, true]]}
+{"s": 20106, "w": 9, "e": true, "ch": "clean", "snr": null, "n": 7680, "gap": "file", "sec": 22.233333333333334, "want": [7680], "base": [[7680, 0, true]], "fix": [[7680, 0, true]]}
+{"s": 20106, "w": 9, "e": true, "ch": "poor", "snr": 27, "n": 7680, "gap": "file", "sec": 22.233333333333334, "want": [7680], "base": [[7680, 0, true]], "fix": [[7680, 0, true]]}
+{"s": 20106, "w": 10, "e": false, "ch": "awgn", "snr": 21, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [9216], "base": [[9216, 0, false]], "fix": [[9216, 0, false]]}
+{"s": 20106, "w": 7, "e": false, "ch": "poor", "snr": 19, "n": 200, "gap": 2, "sec": 48.10666666666667, "want": [4608, 4608], "base": [[4608, 0, false], [4608, 0, false]], "fix": [[4608, 0, false], [4608, 0, false]]}
+{"s": 20106, "w": 7, "e": true, "ch": "poor", "snr": 19, "n": 200, "gap": 0.2, "sec": 46.306666666666665, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20106, "w": 8, "e": true, "ch": "poor", "snr": 23, "n": 200, "gap": "noise", "sec": 33.553333333333335, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20106, "w": 10, "e": true, "ch": "awgn", "snr": 21, "n": 27648, "gap": "file", "sec": 37.593333333333334, "want": [27648], "base": [[27648, 0, true]], "fix": [[27648, 0, true]]}
+{"s": 20106, "w": 8, "e": false, "ch": "poor", "snr": 23, "n": 200, "gap": 0.6, "sec": 46.70666666666666, "want": [6144, 6144], "base": [[6144, 0, false], [6144, 0, false]], "fix": [[6144, 0, false], [6144, 0, false]]}
+{"s": 20106, "w": 11, "e": false, "ch": "clean", "snr": null, "n": 15361, "gap": "file", "sec": 27.35, "want": [30720], "base": [[30720, 0, false]], "fix": [[30720, 0, false]]}
+{"s": 20106, "w": 11, "e": false, "ch": "poor", "snr": 35, "n": 15361, "gap": "file", "sec": 27.35, "want": [30720], "base": [[30720, 48214, false]], "fix": [[30720, 645, false]]}
+{"s": 20106, "w": 11, "e": true, "ch": "awgn", "snr": 24, "n": 15360, "gap": "file", "sec": 27.35, "want": [15360], "base": [[15360, 0, true]], "fix": [[15360, 0, true]]}
+{"s": 20106, "w": 9, "e": false, "ch": "poor", "snr": 27, "n": 200, "gap": 0.3, "sec": 46.406666666666666, "want": [7680, 7680], "base": [[7680, 0, false], [7680, 0, false]], "fix": [[7680, 0, false], [7680, 0, false]]}
+{"s": 20106, "w": 12, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 17.11, "want": [20480], "base": [[20480, 0, false]], "fix": [[20480, 0, false]]}
+{"s": 20106, "w": 12, "e": false, "ch": "poor", "snr": 35, "n": 26, "gap": "file", "sec": 17.11, "want": [20480], "base": [[20480, 33383, false]], "fix": [[20480, 30631, false]]}
+{"s": 20106, "w": 9, "e": true, "ch": "poor", "snr": 27, "n": 200, "gap": 1, "sec": 47.10666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20106, "w": 10, "e": false, "ch": "poor", "snr": 31, "n": 200, "gap": 0.1, "sec": 46.20666666666666, "want": [9216, 9216], "base": [[9216, 0, false], [9216, 0, false]], "fix": [[9216, 0, false], [9216, 0, false]]}
+{"s": 20106, "w": 10, "e": false, "ch": "poor", "snr": 31, "n": 200, "gap": "switch", "sec": 48.663333333333334, "want": [9216, 15360], "base": [[9216, 0, false], [15360, 270, false]], "fix": [[9216, 0, false], [15360, 216, false]]}
+{"s": 20106, "w": 12, "e": true, "ch": "clean", "snr": null, "n": 61440, "gap": "file", "sec": 47.83, "want": [61440], "base": [[61440, 0, true]], "fix": [[61440, 0, true]]}
+{"s": 20106, "w": 10, "e": true, "ch": "poor", "snr": 31, "n": 200, "gap": 0.4, "sec": 46.50666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20106, "w": 13, "e": false, "ch": "awgn", "snr": 6, "n": 2305, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, false]], "fix": [[4608, 0, false]]}
+{"s": 20106, "w": 12, "e": true, "ch": "poor", "snr": 35, "n": 61440, "gap": "file", "sec": 47.83, "want": [61440], "base": [[81920, 236497, false]], "fix": [[81920, 159779, false]]}
+{"s": 20106, "w": 13, "e": true, "ch": "clean", "snr": null, "n": 2304, "gap": "file", "sec": 22.233333333333334, "want": [2304], "base": [[2304, 0, true]], "fix": [[2304, 0, true]]}
+{"s": 20106, "w": 13, "e": true, "ch": "poor", "snr": 11, "n": 2304, "gap": "file", "sec": 22.233333333333334, "want": [2304], "base": [[2304, 0, true]], "fix": [[2304, 0, true]]}
+{"s": 20107, "w": 0, "e": false, "ch": "awgn", "snr": -6, "n": 26, "gap": "file", "sec": 14.54, "want": [72], "base": [[72, 0, false]], "fix": [[72, 0, false]]}
+{"s": 20106, "w": 11, "e": false, "ch": "poor", "snr": 35, "n": 200, "gap": 2, "sec": 53.22, "want": [15360, 15360], "base": [[15360, 3941, false], [15360, 32, false]], "fix": [[15360, 12, false], [15360, 51, false]]}
+{"s": 20106, "w": 12, "e": true, "ch": "poor", "snr": 35, "n": 200, "gap": "noise", "sec": 36.11, "want": [200], "base": [[200, 273, true]], "fix": [[200, 351, true]]}
+{"s": 20106, "w": 11, "e": true, "ch": "poor", "snr": 35, "n": 200, "gap": 0.2, "sec": 51.42, "want": [200, 200], "base": [[200, 140, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20107, "w": 1, "e": false, "ch": "clean", "snr": null, "n": 193, "gap": "file", "sec": 27.36, "want": [384], "base": [[384, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20107, "w": 0, "e": true, "ch": "awgn", "snr": -6, "n": 216, "gap": "file", "sec": 37.58, "want": [216], "base": [[216, 0, true]], "fix": [[216, 0, true]]}
+{"s": 20106, "w": 12, "e": false, "ch": "poor", "snr": 35, "n": 200, "gap": 0.6, "sec": 51.82, "want": [20480, 20480], "base": [[20480, 32790, false], [20480, 60814, false]], "fix": [[20480, 34787, false], [20480, 60240, false]]}
+{"s": 20107, "w": 1, "e": false, "ch": "poor", "snr": 3, "n": 193, "gap": "file", "sec": 27.36, "want": [384], "base": [[192, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20107, "w": 1, "e": true, "ch": "awgn", "snr": -3, "n": 192, "gap": "file", "sec": 27.36, "want": [192], "base": [[192, 0, true]], "fix": [[192, 0, true]]}
+{"s": 20106, "w": 13, "e": false, "ch": "poor", "snr": 11, "n": 200, "gap": 0.3, "sec": 46.406666666666666, "want": [2304, 2304], "base": [[2304, 0, false], [2304, 0, false]], "fix": [[2304, 0, false], [2304, 0, false]]}
+{"s": 20107, "w": 2, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 17.12, "want": [384], "base": [[384, 0, false]], "fix": [[384, 0, false]]}
+{"s": 20107, "w": 2, "e": false, "ch": "poor", "snr": 5, "n": 26, "gap": "file", "sec": 17.12, "want": [384], "base": [[384, 1467, false]], "fix": [[384, 0, false]]}
+{"s": 20106, "w": 13, "e": true, "ch": "poor", "snr": 11, "n": 200, "gap": 1, "sec": 47.10666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20107, "w": 0, "e": false, "ch": "poor", "snr": -1, "n": 200, "gap": 0.1, "sec": 76.9, "want": [216, 216], "base": [[216, 0, false], [216, 0, false]], "fix": [[216, 0, false], [216, 0, false]]}
+{"s": 20107, "w": 0, "e": false, "ch": "poor", "snr": -1, "n": 200, "gap": "switch", "sec": 74.26, "want": [216, 384], "base": [[216, 0, false], [384, 0, false]], "fix": [[216, 0, false], [384, 0, false]]}
+{"s": 20107, "w": 2, "e": true, "ch": "clean", "snr": null, "n": 1152, "gap": "file", "sec": 47.84, "want": [1152], "base": [[1152, 0, true]], "fix": [[1152, 0, true]]}
+{"s": 20107, "w": 3, "e": false, "ch": "awgn", "snr": 3, "n": 513, "gap": "file", "sec": 20.526666666666667, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20107, "w": 2, "e": true, "ch": "poor", "snr": 5, "n": 1152, "gap": "file", "sec": 47.84, "want": [1152], "base": [[0, 0, false]], "fix": [[1152, 0, true]]}
+{"s": 20107, "w": 3, "e": true, "ch": "clean", "snr": null, "n": 512, "gap": "file", "sec": 20.526666666666667, "want": [512], "base": [[512, 0, true]], "fix": [[512, 0, true]]}
+{"s": 20107, "w": 3, "e": true, "ch": "poor", "snr": 7, "n": 512, "gap": "file", "sec": 20.526666666666667, "want": [512], "base": [[512, 0, true]], "fix": [[512, 0, true]]}
+{"s": 20107, "w": 4, "e": false, "ch": "awgn", "snr": 5, "n": 26, "gap": "file", "sec": 13.7, "want": [1024], "base": [[1024, 0, false]], "fix": [[1024, 0, false]]}
+{"s": 20107, "w": 0, "e": true, "ch": "poor", "snr": -1, "n": 200, "gap": 0.4, "sec": 77.2, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20107, "w": 2, "e": true, "ch": "poor", "snr": 5, "n": 200, "gap": "noise", "sec": 36.12, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20107, "w": 1, "e": false, "ch": "poor", "snr": 3, "n": 200, "gap": 2, "sec": 73.72, "want": [384, 384], "base": [[192, 0, false], [384, 0, false]], "fix": [[384, 0, false], [384, 0, false]]}
+{"s": 20107, "w": 1, "e": true, "ch": "poor", "snr": 3, "n": 200, "gap": 0.2, "sec": 71.92, "want": [200, 200], "base": [[192, 0, false], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20107, "w": 2, "e": false, "ch": "poor", "snr": 5, "n": 200, "gap": 0.6, "sec": 51.84, "want": [384, 384], "base": [[384, 0, false], [384, 0, false]], "fix": [[384, 0, false], [384, 0, false]]}
+{"s": 20107, "w": 4, "e": true, "ch": "awgn", "snr": 5, "n": 3072, "gap": "file", "sec": 34.18, "want": [3072], "base": [[3072, 0, true]], "fix": [[3072, 0, true]]}
+{"s": 20107, "w": 5, "e": false, "ch": "clean", "snr": null, "n": 1537, "gap": "file", "sec": 22.233333333333334, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20107, "w": 5, "e": false, "ch": "poor", "snr": 11, "n": 1537, "gap": "file", "sec": 22.233333333333334, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20107, "w": 5, "e": true, "ch": "awgn", "snr": 6, "n": 1536, "gap": "file", "sec": 22.233333333333334, "want": [1536], "base": [[1536, 0, true]], "fix": [[1536, 0, true]]}
+{"s": 20107, "w": 6, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20107, "w": 3, "e": false, "ch": "poor", "snr": 7, "n": 200, "gap": 0.3, "sec": 44.7, "want": [512, 512], "base": [[512, 0, false], [512, 0, false]], "fix": [[512, 0, false], [512, 0, false]]}
+{"s": 20107, "w": 6, "e": false, "ch": "poor", "snr": 14, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [3072], "base": [[3072, 0, false]], "fix": [[3072, 0, false]]}
+{"s": 20107, "w": 3, "e": true, "ch": "poor", "snr": 7, "n": 200, "gap": 1, "sec": 45.4, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20107, "w": 4, "e": false, "ch": "poor", "snr": 10, "n": 200, "gap": 0.1, "sec": 44.5, "want": [1024, 1024], "base": [[1024, 0, false], [1024, 0, false]], "fix": [[1024, 0, false], [1024, 0, false]]}
+{"s": 20107, "w": 4, "e": false, "ch": "poor", "snr": 10, "n": 200, "gap": "switch", "sec": 45.25333333333333, "want": [1024, 1536], "base": [[1024, 0, false], [1536, 0, false]], "fix": [[1024, 0, false], [1536, 0, false]]}
+{"s": 20107, "w": 6, "e": true, "ch": "clean", "snr": null, "n": 9216, "gap": "file", "sec": 37.593333333333334, "want": [9216], "base": [[9216, 0, true]], "fix": [[9216, 0, true]]}
+{"s": 20107, "w": 6, "e": true, "ch": "poor", "snr": 14, "n": 9216, "gap": "file", "sec": 37.593333333333334, "want": [9216], "base": [[9216, 0, true]], "fix": [[9216, 0, true]]}
+{"s": 20107, "w": 7, "e": false, "ch": "awgn", "snr": 13, "n": 4609, "gap": "file", "sec": 22.233333333333334, "want": [9216], "base": [[9216, 0, false]], "fix": [[9216, 0, false]]}
+{"s": 20107, "w": 4, "e": true, "ch": "poor", "snr": 10, "n": 200, "gap": 0.4, "sec": 44.8, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20107, "w": 7, "e": true, "ch": "clean", "snr": null, "n": 4608, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, true]], "fix": [[4608, 0, true]]}
+{"s": 20107, "w": 7, "e": true, "ch": "poor", "snr": 19, "n": 4608, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, true]], "fix": [[4608, 0, true]]}
+{"s": 20107, "w": 8, "e": false, "ch": "awgn", "snr": 16, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [6144], "base": [[6144, 0, false]], "fix": [[6144, 0, false]]}
+{"s": 20107, "w": 5, "e": false, "ch": "poor", "snr": 11, "n": 200, "gap": 2, "sec": 48.10666666666667, "want": [1536, 1536], "base": [[1536, 0, false], [1536, 0, false]], "fix": [[1536, 0, false], [1536, 0, false]]}
+{"s": 20107, "w": 5, "e": true, "ch": "poor", "snr": 11, "n": 200, "gap": 0.2, "sec": 46.306666666666665, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20107, "w": 6, "e": true, "ch": "poor", "snr": 14, "n": 200, "gap": "noise", "sec": 33.553333333333335, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20107, "w": 6, "e": false, "ch": "poor", "snr": 14, "n": 200, "gap": 0.6, "sec": 46.70666666666666, "want": [3072, 3072], "base": [[3072, 0, false], [3072, 0, false]], "fix": [[3072, 0, false], [3072, 0, false]]}
+{"s": 20107, "w": 8, "e": true, "ch": "awgn", "snr": 16, "n": 18432, "gap": "file", "sec": 37.593333333333334, "want": [18432], "base": [[18432, 0, true]], "fix": [[18432, 0, true]]}
+{"s": 20107, "w": 9, "e": false, "ch": "clean", "snr": null, "n": 7681, "gap": "file", "sec": 22.233333333333334, "want": [15360], "base": [[15360, 0, false]], "fix": [[15360, 0, false]]}
+{"s": 20107, "w": 9, "e": false, "ch": "poor", "snr": 27, "n": 7681, "gap": "file", "sec": 22.233333333333334, "want": [15360], "base": [[15360, 0, false]], "fix": [[15360, 0, false]]}
+{"s": 20107, "w": 9, "e": true, "ch": "awgn", "snr": 19, "n": 7680, "gap": "file", "sec": 22.233333333333334, "want": [7680], "base": [[7680, 0, true]], "fix": [[7680, 0, true]]}
+{"s": 20107, "w": 10, "e": false, "ch": "clean", "snr": null, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [9216], "base": [[9216, 0, false]], "fix": [[9216, 0, false]]}
+{"s": 20107, "w": 7, "e": false, "ch": "poor", "snr": 19, "n": 200, "gap": 0.3, "sec": 46.406666666666666, "want": [4608, 4608], "base": [[4608, 0, false], [4608, 0, false]], "fix": [[4608, 0, false], [4608, 0, false]]}
+{"s": 20107, "w": 10, "e": false, "ch": "poor", "snr": 31, "n": 26, "gap": "file", "sec": 14.553333333333333, "want": [9216], "base": [[9216, 0, false]], "fix": [[9216, 0, false]]}
+{"s": 20107, "w": 7, "e": true, "ch": "poor", "snr": 19, "n": 200, "gap": 1, "sec": 47.10666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20107, "w": 8, "e": false, "ch": "poor", "snr": 23, "n": 200, "gap": 0.1, "sec": 46.20666666666666, "want": [6144, 6144], "base": [[6144, 0, false], [6144, 0, false]], "fix": [[6144, 0, false], [6144, 0, false]]}
+{"s": 20107, "w": 10, "e": true, "ch": "clean", "snr": null, "n": 27648, "gap": "file", "sec": 37.593333333333334, "want": [27648], "base": [[27648, 0, true]], "fix": [[27648, 0, true]]}
+{"s": 20107, "w": 8, "e": false, "ch": "poor", "snr": 23, "n": 200, "gap": "switch", "sec": 46.10666666666667, "want": [6144, 7680], "base": [[6144, 0, false], [7680, 160, false]], "fix": [[6144, 0, false], [7680, 7, false]]}
+{"s": 20107, "w": 10, "e": true, "ch": "poor", "snr": 31, "n": 27648, "gap": "file", "sec": 37.593333333333334, "want": [27648], "base": [[27648, 0, true]], "fix": [[27648, 0, true]]}
+{"s": 20107, "w": 11, "e": false, "ch": "awgn", "snr": 24, "n": 15361, "gap": "file", "sec": 27.35, "want": [30720], "base": [[30720, 0, false]], "fix": [[30720, 0, false]]}
+{"s": 20107, "w": 8, "e": true, "ch": "poor", "snr": 23, "n": 200, "gap": 0.4, "sec": 46.50666666666667, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20107, "w": 11, "e": true, "ch": "clean", "snr": null, "n": 15360, "gap": "file", "sec": 27.35, "want": [15360], "base": [[15360, 0, true]], "fix": [[15360, 0, true]]}
+{"s": 20107, "w": 11, "e": true, "ch": "poor", "snr": 35, "n": 15360, "gap": "file", "sec": 27.35, "want": [15360], "base": [[15360, 348, true]], "fix": [[15360, 0, true]]}
+{"s": 20107, "w": 12, "e": false, "ch": "awgn", "snr": 30, "n": 26, "gap": "file", "sec": 17.11, "want": [20480], "base": [[20480, 0, false]], "fix": [[20480, 0, false]]}
+{"s": 20107, "w": 9, "e": false, "ch": "poor", "snr": 27, "n": 200, "gap": 2, "sec": 48.10666666666667, "want": [7680, 7680], "base": [[7680, 0, false], [7680, 0, false]], "fix": [[7680, 0, false], [7680, 0, false]]}
+{"s": 20107, "w": 9, "e": true, "ch": "poor", "snr": 27, "n": 200, "gap": 0.2, "sec": 46.306666666666665, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}
+{"s": 20107, "w": 10, "e": true, "ch": "poor", "snr": 31, "n": 200, "gap": "noise", "sec": 33.553333333333335, "want": [200], "base": [[200, 0, true]], "fix": [[200, 0, true]]}
+{"s": 20107, "w": 10, "e": false, "ch": "poor", "snr": 31, "n": 200, "gap": 0.6, "sec": 46.70666666666666, "want": [9216, 9216], "base": [[9216, 0, false], [9216, 0, false]], "fix": [[9216, 0, false], [9216, 0, false]]}
+{"s": 20107, "w": 13, "e": false, "ch": "clean", "snr": null, "n": 2305, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, false]], "fix": [[4608, 0, false]]}
+{"s": 20107, "w": 12, "e": true, "ch": "awgn", "snr": 30, "n": 61440, "gap": "file", "sec": 47.83, "want": [61440], "base": [[61440, 0, true]], "fix": [[61440, 0, true]]}
+{"s": 20107, "w": 13, "e": false, "ch": "poor", "snr": 11, "n": 2305, "gap": "file", "sec": 22.233333333333334, "want": [4608], "base": [[4608, 0, false]], "fix": [[4608, 0, false]]}
+{"s": 20107, "w": 13, "e": true, "ch": "awgn", "snr": 6, "n": 2304, "gap": "file", "sec": 22.233333333333334, "want": [2304], "base": [[2304, 0, true]], "fix": [[2304, 0, true]]}
+{"s": 20107, "w": 11, "e": false, "ch": "poor", "snr": 35, "n": 200, "gap": 0.3, "sec": 51.52, "want": [15360, 15360], "base": [[15360, 434, false], [15360, 58618, false]], "fix": [[15360, 0, false], [15360, 1961, false]]}
+{"s": 20107, "w": 11, "e": true, "ch": "poor", "snr": 35, "n": 200, "gap": 1, "sec": 52.22, "want": [200, 200], "base": [[200, 0, true], [15360, 740, false]], "fix": [[200, 0, true], [200, 21, true]]}
+{"s": 20107, "w": 12, "e": true, "ch": "poor", "snr": 35, "n": 200, "gap": 0.4, "sec": 51.62, "want": [200, 200], "base": [[200, 158, true], [20480, 501, false]], "fix": [[200, 50, true], [20480, 577, false]]}
+{"s": 20107, "w": 12, "e": false, "ch": "poor", "snr": 35, "n": 200, "gap": 0.1, "sec": 51.32, "want": [20480, 20480], "base": [[20480, 15497, false], [20480, 60664, false]], "fix": [[20480, 11721, false], [20480, 61366, false]]}
+{"s": 20107, "w": 13, "e": false, "ch": "poor", "snr": 11, "n": 200, "gap": 2, "sec": 48.10666666666667, "want": [2304, 2304], "base": [[2304, 0, false], [2304, 0, false]], "fix": [[2304, 0, false], [2304, 0, false]]}
+{"s": 20107, "w": 12, "e": false, "ch": "poor", "snr": 35, "n": 200, "gap": "switch", "sec": 48.663333333333334, "want": [20480, 2304], "base": [[20480, 16113, false], [2304, 0, false]], "fix": [[20480, 16180, false], [2304, 0, false]]}
+{"s": 20107, "w": 13, "e": true, "ch": "poor", "snr": 11, "n": 200, "gap": 0.2, "sec": 46.306666666666665, "want": [200, 200], "base": [[200, 0, true], [200, 0, true]], "fix": [[200, 0, true], [200, 0, true]]}

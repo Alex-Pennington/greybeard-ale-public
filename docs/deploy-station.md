@@ -695,13 +695,22 @@ checkout is moved to it, because the deploy copies from that checkout and the st
 On 2026-11-30 a `--fresh` from 9c144fef refused `gale-roundtrip-start.path` and `gale-roundtrip.conf` as "not
 tracked at greybeard-ale HEAD": nothing had moved Gangleri's checkout. So saga reads the station checkout's HEAD
 over ssh, read only, and refuses (exit 2) when the map or either tool it sends differs from HEAD here, or when
-the station's HEAD is not an ancestor of it. It then sends a bundle of HEAD from the station's HEAD with the
+the station's HEAD is not an ancestor of it (except for the public switch below). It then sends a bundle of HEAD from the station's HEAD with the
 payload; nothing is sent when the station is there already. On the station, before step 1's dry run, the
 checkout must be clean (no change to a tracked file) and still at the commit saga read. The bundle is fetched
 into its object store, which writes only objects and `FETCH_HEAD`, and the dry run checks the deploy against
 the commit being deployed: every mapped file must be tracked there, and what is copied is that commit's blob. A
 file that runs from the checkout must still match the checkout's own commit (so the clean fast-forward makes it
 the new commit's), and a file the new commit adds must not be in the working tree yet.
+
+**First public deploy.** For an unpinned deploy from greybeard-ale-public, Saga can send a full bundle
+when the old station HEAD belongs to main in the private `greybeard-ale.git` under the configured repo directory.
+The station verifies that the two histories are unrelated. A dry run logs `PLAN switch`. After the staged
+build and checks pass, the station copies any `third_party/melpe` into a unique directory under its Git
+directory and verifies the copy by SHA256. It saves the old HEAD as `pre-public-main`, checks out the public
+commit on `main` at the existing path, then restores and verifies MELPe as an untracked side-load. The log
+names the retained backup. An existing backup branch or a different local main blocks the switch.
+Subsequent deploys use the usual fast-forward checks.
 
 **The core it deploys** is what is merged: the head of `feat/appliance-core` in saga's own phoenix_nest_mars
 repository, `/opt/repos/phoenix_nest_mars.git` (`GALE_CORE_SAGA_REPO` names another). On 2026-11-30 Gangleri

@@ -172,6 +172,54 @@ class Helper(unittest.TestCase):
         k0 = [f"K0{h:010d}010100".encode() for h in (D1, D2)]
         self.assertEqual(self.pcr(), [b"G300", b"H101", b"G300", b"G0?", b"J4100", b"J40AF", *k0])
 
+    def volume_map(self, body):
+        path = pathlib.Path(self.d, "volumes.txt")
+        path.write_text(body)
+        return str(path)
+
+    def test_volume_map_switches_before_k0_only_on_change(self):
+        answer = self.sim.answer
+        self.sim.answer = lambda f: b"G000\r\n" if f.startswith(b"J40") else answer(f)
+        path = self.volume_map(f"# AF\n default 255\n{D1} 0 # hot\n")
+        rc, lines = self.serve(PCR, [f"set {h}" for h in (D2, D1, D1, D2)], "--volume-map", path)
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual([line.split()[0] for line in lines], ["ready"] + ["ok"] * 4)
+        a, b = [f"K0{h:010d}010000".encode() for h in (D1, D2)]
+        self.assertEqual(self.pcr()[5:], [b"J40FF", b, b"J4000", a, a, b"J40FF", b])
+
+    def test_volume_map_without_default_retries_refusal_and_leaves_unlisted_alone(self):
+        answer = self.sim.answer
+        def respond(frame):
+            if frame == b"J40AF\n" and self.pcr().count(b"J40AF") > 1:
+                return b"G000\r\n"
+            return answer(frame)
+        self.sim.answer = respond
+        path = self.volume_map(f"{D1} 175\n")
+        rc, lines = self.serve(PCR, [f"set {h}" for h in (D2, D1, D1, D2, D1)], "--volume-map", path)
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual([line.split()[0] for line in lines], ["ready", "ok", "fail", "ok", "ok", "ok"])
+        a, b = [f"K0{h:010d}010000".encode() for h in (D1, D2)]
+        self.assertEqual(self.pcr()[5:], [b, b"J40AF", b"J40AF", a, b, a])
+
+    def test_volume_map_default_refused_before_ready(self):
+        rc, lines = self.serve(PCR, ["quit"], "--volume-map", self.volume_map("default 0"))
+        self.assertEqual((rc, lines), (2, ["fail the radio rejected AF volume (J40) (G001)"]))
+        self.assertEqual(self.pcr()[-1], b"J4000")
+
+    def test_volume_map_invalid_before_open(self):
+        for body in ("bad 42", "default -1", f"{D1} 256", "default 1 extra", "default 1\ndefault 2",
+                     f"{D1}.5 1", "0 1", f"{D1} 1\n{D1} 2"):
+            with self.subTest(body=body):
+                rc, lines = self.serve(PCR, [], "--volume-map", self.volume_map(body))
+                self.assertEqual(rc, 2)
+                self.assertTrue(lines[0].startswith("fail "))
+        path = self.volume_map("default 1")
+        self.assertEqual(self.serve(PCR, [], "--volume-map", path, "--volume", "0")[0], 2)
+        self.assertEqual(self.serve(PCR, [], "--volume-map", path + ".missing")[0], 2)
+        other = os.path.join(os.path.dirname(PCR), "ft817.json")
+        self.assertEqual(self.serve(other, [], "--volume-map", path), (2, ["fail --volume-map requires icom-pcr"]))
+        self.assertEqual(self.pcr(), [])
+
     def test_main_controls_once_after_volume_before_requests(self):
         answer = self.sim.answer
         controls = [b"J40AF", b"J43B2", b"J4701", b"J4500"]
@@ -440,6 +488,22 @@ class Scan(unittest.TestCase):
                                capture_output=True, text=True, timeout=30)
             self.assertEqual(r.returncode, 2)
             self.assertIn("--cat-p95-ms takes 0..5000 ms", r.stderr)
+
+    def test_cat_args(self):
+        helper, cfg, log = fake_helper(self.d)
+        pathlib.Path(helper).write_text(
+            'import json, sys\nwith open(sys.argv[5], "w") as f: json.dump(sys.argv[1:], f)\n'
+            'print("fail argv recorded")\n')
+        args = ["--volume-map", "with spaces.txt", "--filter", "6"]
+        extra = [v for arg in args for v in ("--cat-arg", arg)]
+        plan = audio_plan(self.d, [D1], ["A"])
+        r, _ = self.scan(plan, helper, cfg, log, extra=extra)
+        self.assertIn("argv recorded", r.stderr)
+        self.assertEqual(json.loads(pathlib.Path(log).read_text()),
+                         ["serve", "--data-file", cfg, "--port", log, *args])
+        r = subprocess.run([ALE_SCAN, "--plan", plan, *extra], capture_output=True, text=True, timeout=10)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--cat-arg is a cat-audio option", r.stderr)
 
     def test_a_helper_that_refuses_is_exit_2(self):
         helper, cfg, log = fake_helper(self.d, ready="fail the radio rejected power on (H101) (G001)")

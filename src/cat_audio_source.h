@@ -74,6 +74,7 @@ struct Options {
     std::string device;                          // ALSA device for arecord -D
     std::string data_file, cat_port, helper;     // tools/radio_cat.py serve --data-file --port
     std::string python = "python3";
+    std::vector<std::string> helper_args;
     std::map<long long, std::string> files;      // test: dial -> raw S16LE 48 kHz mono, in place of arecord
     // --cat-p95-ms, --settle-ms: measured values over the data file's (the receive-only walk passes its own
     // measure step's, so the walk does not wait for a commit of them). -1: the data file's.
@@ -166,6 +167,7 @@ public:
         mono0_ = mono();
         unix0_ = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
         std::vector<std::string> argv = {o_.python, "-I", o_.helper, "serve", "--data-file", o_.data_file, "--port", o_.cat_port};
+        argv.insert(argv.end(), o_.helper_args.begin(), o_.helper_args.end());
         int to_child[2], from_child[2];
         if (::pipe(to_child) || ::pipe(from_child)) { err = "cat-audio: pipe failed"; return false; }
         if (!spawn(argv, to_child[0], from_child[1], -1, helper_pid_)) {

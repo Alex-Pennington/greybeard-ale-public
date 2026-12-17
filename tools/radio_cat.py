@@ -30,7 +30,8 @@ Then one request a line on stdin, one answer a line on stdout, in order:
                 ok set-only cat_ms=N
             any other: tune(hz, "DIG") and the read back compared:   ok read-back cat_ms=N
             cat_ms is the set alone: the K0 write to G000 (what the walk's measure step times), or the tune and its
-            read back. Nothing else is sent in a visit's budget: no squelch or signal read.
+            read back. With --volume-map instead of --volume, the default is applied at startup
+            if supplied. A change in mapped AF volume requires a G000-confirmed J40 before K0.
             Failure:   fail WHY   (and the helper goes on: the next request is answered)
   quit      the port closed, exit 0. End of stdin does the same.
 
@@ -67,13 +68,41 @@ def private(text, port, data_file):
     return text
 
 
-def open_radio(data_file, port, opener=None, *, volume=None, if_shift=None, att=None, agc=None):
+def read_volume_map(path):
+    volumes = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            for number, line in enumerate(f, 1):
+                fields = line.partition("#")[0].split()
+                if not fields:
+                    continue
+                if len(fields) != 2:
+                    raise radio_drivers.Refused(f"volume map line {number}: expected HZ or default and volume")
+                dial, value = fields
+                if dial != "default":
+                    if not dial.isascii() or not dial.isdigit() or len(dial) > 9:
+                        raise radio_drivers.Refused(f"volume map line {number}: expected whole Hz")
+                    dial = int(dial)
+                    radio_drivers.check_hz(dial)
+                if dial in volumes:
+                    raise radio_drivers.Refused(f"volume map line {number}: duplicate entry")
+                if not value.isascii() or not value.isdigit() or len(value) > 3 or int(value) > 255:
+                    raise radio_drivers.Refused(f"volume map line {number}: expected volume 0-255")
+                volumes[dial] = int(value)
+    except (OSError, UnicodeError):
+        raise radio_drivers.Refused("cannot read volume map as UTF-8")
+    return volumes
+
+
+def open_radio(data_file, port, opener=None, *, volume=None, mapped=False, if_shift=None, att=None, agc=None):
     """(driver, spec, ready line). Refused or CatError when the file, the port or the identify fails."""
     try:
         with open(data_file, "rb") as f:
             spec = radio_drivers.parse_radio_file(f.read(), os.path.basename(data_file), transmit=False)
     except OSError as e:
         raise radio_drivers.Refused(f"the data file cannot be read ({e.strerror})")
+    if mapped and spec["family"] != "icom-pcr":
+        raise radio_drivers.Refused("--volume-map requires icom-pcr")
     drv = (opener or (lambda s, p: radio_drivers.open_driver(s, p)))(spec, port)
     try:
         drv.after_set_s = 0  # ale-scan discards the settle's audio; nothing sleeps here
@@ -112,10 +141,15 @@ def answer(drv, spec, hz, filter_khz="2.8"):
 
 
 def serve(data_file, port, stdin=None, out=None, opener=None, *,
-          filter_khz="2.8", volume=None, if_shift=None, att=None, agc=None):
+          filter_khz="2.8", volume=None, volume_map=None, if_shift=None, att=None, agc=None):
     stdin, out = stdin or sys.stdin, out or sys.stdout
     try:
-        drv, spec, ready = open_radio(data_file, port, opener, volume=volume,
+        if volume_map is not None and volume is not None:
+            raise radio_drivers.Refused("--volume and --volume-map cannot be combined")
+        volumes = read_volume_map(volume_map) if volume_map is not None else {}
+        default = volumes.get("default")
+        last_volume = volume if volume_map is None else default
+        drv, spec, ready = open_radio(data_file, port, opener, volume=last_volume, mapped=volume_map is not None,
                                       if_shift=if_shift, att=att, agc=agc)
     except (radio_drivers.Refused, radio_drivers.CatError) as e:
         say(out, "fail " + private(str(e), port, data_file))
@@ -133,7 +167,14 @@ def serve(data_file, port, stdin=None, out=None, opener=None, *,
                 say(out, "fail the request is set HZ or quit")
                 continue
             try:
-                say(out, answer(drv, spec, int(words[1]), filter_khz))
+                hz = int(words[1])
+                if volumes:
+                    radio_drivers.check_hz(hz)
+                    target = volumes.get(hz, default)
+                    if target is not None and target != last_volume:
+                        drv.set_volume(target)
+                        last_volume = target
+                say(out, answer(drv, spec, hz, filter_khz))
             except (radio_drivers.Refused, radio_drivers.CatError) as e:
                 say(out, "fail " + private(str(e), port, data_file))
     finally:
@@ -150,6 +191,7 @@ def main(argv=None, stdin=None, out=None):
     s.add_argument("--filter", dest="filter_khz", choices=radio_drivers.PCR_FILTERS, default="2.8",
                    help="PCR filter in kHz (default 2.8)")
     s.add_argument("--volume", type=int, choices=range(256), metavar="0-255", help="PCR main AF volume")
+    s.add_argument("--volume-map", metavar="FILE", help="PCR AF volume by dial in Hz, instead of --volume")
     s.add_argument("--if-shift", type=int, choices=radio_drivers.PCR_IF_SHIFTS, metavar="HZ",
                    help="PCR main IF shift in Hz (-1270 to 1270 in steps of 10)")
     s.add_argument("--att", choices=radio_drivers.PCR_SWITCHES, help="PCR main attenuator")
@@ -159,7 +201,7 @@ def main(argv=None, stdin=None, out=None):
     except SystemExit as x:
         return EXIT_OK if x.code == 0 else EXIT_REFUSED
     return serve(a.data_file, a.port, stdin, out, filter_khz=a.filter_khz, volume=a.volume,
-                 if_shift=a.if_shift, att=a.att, agc=a.agc)
+                 volume_map=a.volume_map, if_shift=a.if_shift, att=a.att, agc=a.agc)
 
 
 if __name__ == "__main__":

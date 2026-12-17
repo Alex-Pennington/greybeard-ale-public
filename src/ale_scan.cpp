@@ -105,6 +105,7 @@ void usage() {
         "  --cat-port PATH      the radio's CAT port\n"
         "  --data-file FILE     the radio's data file (plans/radios/*.json)\n"
         "  --cat-helper PATH    tools/radio_cat.py (default: radio_cat.py beside ale-scan)\n"
+        "  --cat-arg ARG        append one helper argument after --port P (cat-audio only, repeatable)\n"
         "  --scan-squelch DB|off  openALE's stage-1 scan squelch (default off, openALE's default: every tonal block\n"
         "                       counts). DB: a tonal block counts toward the 8-FSK detection only when its tone\n"
         "                       is DB above the noise floor learned from the decoder's own non-tonal blocks.\n"
@@ -2232,7 +2233,7 @@ int main(int argc, char** argv) {
             }
         }
         else if (!std::strcmp(a, "--audio-device") || !std::strcmp(a, "--cat-port") || !std::strcmp(a, "--data-file")
-                 || !std::strcmp(a, "--cat-helper") || !std::strcmp(a, "--audio-file")
+                 || !std::strcmp(a, "--cat-helper") || !std::strcmp(a, "--cat-arg") || !std::strcmp(a, "--audio-file")
                  || !std::strcmp(a, "--cat-p95-ms") || !std::strcmp(a, "--settle-ms")) {
             const std::string v = need(a);
             if (cat_opt.empty()) cat_opt = a;
@@ -2240,6 +2241,7 @@ int main(int argc, char** argv) {
             else if (!std::strcmp(a, "--cat-port")) cao.cat_port = v;
             else if (!std::strcmp(a, "--data-file")) cao.data_file = v;
             else if (!std::strcmp(a, "--cat-helper")) cao.helper = v;
+            else if (!std::strcmp(a, "--cat-arg")) cao.helper_args.push_back(v);
             else if (!std::strcmp(a, "--cat-p95-ms") || !std::strcmp(a, "--settle-ms")) {
                 char* end = nullptr;
                 const long ms = std::strtol(v.c_str(), &end, 10);

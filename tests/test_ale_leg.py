@@ -3478,7 +3478,7 @@ class CollectiveCalls(unittest.TestCase):
             return (state, ""), []
 
         def end(io, driver, to, *, mark, **kwargs):
-            events.append(("end", to))
+            events.append(("end", to, kwargs.get("link_to")))
             mark("r")
             mark("question")
             for st in statuses.values():
@@ -3495,7 +3495,7 @@ class CollectiveCalls(unittest.TestCase):
               patch.object(ale_leg.mode_table, "record") as record):
             watch.return_value.judge.return_value = "LINK QUALITY"
             rc = ale_leg.collective_leg("a", "b", ios, {"a": "ABC", "b": "DEF"}, kiosk, lines.append)
-            self.assertEqual(events, ["ABC,DEF", ("end", "BOOKDEF"), "@@?", "@?@"])
+            self.assertEqual(events, ["ABC,DEF", ("end", "ABC,DEF", "BOOKDEF"), "@@?", "@?@"])
             self.assertEqual(record.call_args_list[1].args[-1], "LINK QUALITY")
             return rc, lines, [r.args[2] for r in record.call_args_list]
 
@@ -3518,7 +3518,7 @@ class CollectiveCalls(unittest.TestCase):
         view = {"linked": [self.link_row("DEF")]}
         with (patch.object(ale_leg.time, "time", return_value=126),
               self.assertRaisesRegex(aw.DriverError, "r too late.*Twa.*margin")):
-            ale_leg.collective_end(a, a, "DEF", "group", view, lines.append)
+            ale_leg.collective_end(a, a, "DEF", "group", view, lines.append, target="ABC,DEF")
         self.assertIn("r-pressed-at=- question-at=-", lines[0])
         self.assertNotIn("r", a.pressed)
 

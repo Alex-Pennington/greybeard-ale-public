@@ -63,8 +63,6 @@ Rulings that set this place:
 - Stage 8 is on hold. Alex, 2026-12-11: "stage 8 is on hold until I say the appliance is ready."
   (`ROADMAP.md:117`, private development tree only). *Inference:* #93 is stage 8 work, so its build waits for that word. This plan
   builds nothing, so it does not wait.
-- Alex, 2026-12-14: "at this point the audit is the roadmap, that's its function"
-  (`ROADMAP.md:118`, private development tree only).
 - Stage 8 offers "only the current radios (the FT-897D and FT-857 families), with more as testers
   provide them (#160)" (`ROADMAP.md:47`; #160 is Alex-Pennington/greybeard-ale#160). That wording is the roadmap's. So the first radios #93
   must reach are those two. Others follow as testers provide them.
@@ -428,7 +426,7 @@ None. Every decision this plan asked has a ruling above.
   `become_gangleri.sh`, `install_core.sh`, `deploy_station.sh`, `install_dev_modem.sh`,
   `ale_scan_gangleri.sh`, `install_scan_unit.sh`; also `deploy/tester-scan/run.sh`.
 - Private, not in this repository: the work order `push_to_phase_8.md`, and the private ROADMAP.md
-  lines 117-118 cited above.
+  line 117 cited above.
 - mars-suite, origin main `424930c1`: `docs/install-report.md`, `install/build.sh`,
   `install/README.md`, `install/packages.txt`, `install/pins`. Author: Alex Pennington,
   https://github.com/Alex-Pennington/mars-suite.

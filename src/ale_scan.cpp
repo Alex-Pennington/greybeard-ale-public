@@ -3606,6 +3606,20 @@ int main(int argc, char** argv) {
                         while (!ld->wait_for([ld] { return ld->idle_locked(); }, 1.0)) {}
                     }
                 }
+                // Tap the same 8 kHz samples once, after handing them to the decoder.
+                // Only this thread replaces pub.view, and only between visits.
+                if (m && ctl_server.spectrum.active()) {
+                    const auto& view = ctl->pub.view;
+                    for (size_t c = 0; c < places.size(); ++c) {
+                        const auto& place = places[c];
+                        const auto hz = std::llround(place.dial_hz);
+                        auto it = view->labels.find(hz);
+                        std::shared_ptr<const std::string> label;
+                        if (it != view->labels.end()) label = {view, &it->second};
+                        const double t0 = place.visit_t0 - place.delay_in / plan.rate + (clk.valid ? clk.offset_s : 0);
+                        ctl_server.spectrum.post(vid, w + 1, c, hz, label, t0, audio_at + lost_audio, audio[c].data(), m);
+                    }
+                }
                 audio_at += lost_audio + m;
                 if (!remote && sjob.empty() && (engine || overflow)) {
                     const bool rec_now = plan_rec || (op.on && op.w == w && op.rec_c >= 0);

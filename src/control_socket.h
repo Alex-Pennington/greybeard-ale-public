@@ -12,8 +12,16 @@
 //   reload-identity            read the own-address file (--own) again, without a restart
 //   trim on|off                scan only the automatic-control channels of the plan's trimmable
 //                              services ("trimmable S"), or all again
+//   spectrum on|off            subscribe this connection to waterfall rows (default off)
 //   cues SEQ                   the calls to this station's own address heard since cue SEQ (0: all
 //                              kept): TO words with an own address's first word (src/scan_cue.h)
+//
+// After the on reply, one extra JSON line per 800 samples of each visit channel:
+// {"spectrum":{"window":N,"channel":"LABEL","channel_hz":HZ,"at":UNIX_S,"unit":"dBFS",
+//              "count":1025,"hz_per_bin":3.90625,"bins":[-91.2,...]}}
+// Window is 1-based, HZ the whole dial Hz, bins run from 0 to 4000 Hz.
+// A subscription survives idle time and ends on off or disconnect. Slow readers
+// miss rows. Rows go only to subscribers and never to logs or station records.
 //
 // The server runs on a thread of its own, at a lower priority, and never touches the
 // radio path: the handler it calls only reads a snapshot and posts orders that the scan
@@ -28,6 +36,9 @@
 
 #pragma once
 
+#include "scan_spectrum.h"
+
+#include <iomanip>
 #include <atomic>
 #include <cerrno>
 #include <cmath>
@@ -60,7 +71,7 @@ constexpr double DEFAULT_HOLD_S = 600; // hold without SECONDS
 constexpr double MAX_HOLD_S = 900;     // every hold ends: hold and record SECONDS at most 15 min
 constexpr double MAX_RECORD_S = 900;
 
-enum class Op { Status, Hold, Release, Record, Plan, ReloadIdentity, Trim, Cues };
+enum class Op { Status, Hold, Release, Record, Plan, ReloadIdentity, Trim, Cues, Spectrum };
 
 struct Command {
     Op op = Op::Status;
@@ -68,7 +79,7 @@ struct Command {
     double seconds = 0;   // hold and record: > 0 (hold defaults to DEFAULT_HOLD_S)
     std::string channel;  // record: dial kHz or plan label
     std::string name;     // plan: file name in the plan directory
-    bool on = false;      // trim: on or off
+    bool on = false;      // trim, spectrum: on or off
     long since = 0;       // cues: the last cue the asker has
 };
 
@@ -109,8 +120,8 @@ inline bool valid_token(const std::string& s) {
 }
 
 inline const char* usage_text() {
-    return "commands: status | hold WINDOW [SECONDS] | release | record CHANNEL SECONDS | plan NAME | reload-identity | "
-           "trim on|off | cues SEQ";
+    return "commands: status|hold WINDOW [SECONDS]|release|record CHANNEL SECONDS|plan NAME|reload-identity|"
+           "trim on|off|cues SEQ|spectrum on|off";
 }
 
 // One command line (no newline). False, with err set, for anything malformed.
@@ -156,10 +167,10 @@ inline bool parse(const std::string& line, Command& c, std::string& err) {
         c.op = Op::Plan;
         return true;
     }
-    if (k == "trim") {
-        if (t.size() != 2 || (t[1] != "on" && t[1] != "off")) { err = "usage: trim on|off"; return false; }
+    if (k == "trim" || k == "spectrum") {
+        if (t.size() != 2 || (t[1] != "on" && t[1] != "off")) { err = "usage: " + k + " on|off"; return false; }
         c.on = t[1] == "on";
-        c.op = Op::Trim;
+        c.op = k == "trim" ? Op::Trim : Op::Spectrum;
         return true;
     }
     if (k == "cues") {
@@ -248,6 +259,8 @@ public:
     // Called on the server's thread with one command line; returns the reply (one line).
     using Handler = std::function<std::string(const std::string& line)>;
 
+    ScanSpectrum spectrum;
+
     ~Server() { stop(); }
 
     // Listen at path. A stale socket file left by a dead process is replaced; a socket
@@ -294,6 +307,7 @@ public:
             } catch (...) {
                 std::fprintf(stderr, "control socket: stopped: unknown error\n");
             }
+            spectrum.disable();
         });
         return true;
     }
@@ -320,6 +334,9 @@ private:
         int fd;
         std::string buf;
         double last;
+        bool subscribed = false;
+        uint64_t start = 0;
+        std::string pending{};
         double line_start = 0;  // when buf's first byte came (buf non-empty)
     };
 
@@ -327,6 +344,45 @@ private:
         std::string l = s + "\n";
         ssize_t n = ::send(fd, l.data(), l.size(), MSG_NOSIGNAL | MSG_DONTWAIT);
         return n == static_cast<ssize_t>(l.size());  // a reader that does not keep up is dropped
+    }
+
+    // Preserve line boundaries on a short write. Skip fresh rows while
+    // finishing the previous line, with bounded room for command replies.
+    static bool flush(Client& c) {
+        ssize_t n = ::send(c.fd, c.pending.data(), c.pending.size(), MSG_NOSIGNAL | MSG_DONTWAIT);
+        if (n < 0) return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+        c.pending.erase(0, static_cast<size_t>(n));
+        return n > 0;
+    }
+
+    static bool answer(Client& c, const std::string& reply) {
+        if (!c.subscribed && c.pending.empty()) return send_line(c.fd, reply);
+        if (c.pending.size() + reply.size() > 65536) return false;
+        c.pending += reply + "\n";
+        return flush(c);
+    }
+
+    void rows() {
+        spectrum.drain([&](uint64_t seq, const ScanSpectrum::Block& b, double at,
+                           const float* bins, size_t count, float spacing) {
+            std::string line;
+            for (auto& c : clients_) {
+                if (!c.subscribed || seq < c.start || !c.pending.empty()) continue;
+                if (line.empty()) {
+                    std::ostringstream out;
+                    out << "{\"spectrum\":{\"window\":" << b.window
+                        << ",\"channel\":" << json_str(b.label ? *b.label : "")
+                        << ",\"channel_hz\":" << b.hz << ",\"at\":" << std::fixed << std::setprecision(6) << at
+                        << ",\"unit\":\"dBFS\",\"count\":" << count
+                        << ",\"hz_per_bin\":" << std::setprecision(5) << spacing
+                        << ",\"bins\":[" << std::setprecision(1);
+                    for (size_t i = 0; i < count; ++i) out << (i ? "," : "") << bins[i];
+                    line = out.str() + "]}}\n";
+                }
+                c.pending = line;
+                if (!flush(c)) ::shutdown(c.fd, SHUT_RDWR);
+            }
+        });
     }
 
     bool peer_is_us(int fd) {
@@ -347,8 +403,12 @@ private:
             std::vector<pollfd> p;
             p.push_back({wake_[0], POLLIN, 0});
             p.push_back({lfd_, POLLIN, 0});
-            for (auto& c : clients_) p.push_back({c.fd, POLLIN, 0});
-            int r = ::poll(p.data(), p.size(), 1000);
+            for (auto& c : clients_) {
+                short events = POLLIN;
+                if (!c.pending.empty()) events |= POLLOUT;
+                p.push_back({c.fd, events, 0});
+            }
+            int r = ::poll(p.data(), p.size(), !spectrum.active() ? 1000 : spectrum.pending() ? 0 : 10);
             if (r < 0 && errno != EINTR) {
                 std::fprintf(stderr, "control socket: poll failed (%s): stopped\n", std::strerror(errno));
                 return;
@@ -360,7 +420,8 @@ private:
                 Client& c = clients_[i];
                 bool alive = true;
                 const short ev = i + 2 < p.size() ? p[i + 2].revents : 0;
-                if (ev & (POLLIN | POLLHUP | POLLERR)) {
+                if (ev & POLLOUT) alive = flush(c);
+                if (alive && (ev & (POLLIN | POLLHUP | POLLERR))) {
                     char b[1024];
                     ssize_t n = ::recv(c.fd, b, sizeof b, MSG_DONTWAIT);
                     if (n > 0) {
@@ -376,22 +437,30 @@ private:
                             if (!line.empty() && line.back() == '\r') line.pop_back();
                             if (line.find_first_not_of(" \t") == std::string::npos) continue;
                             if (line.size() > MAX_LINE) {
-                                send_line(c.fd, error_reply("line too long"));
+                                answer(c, error_reply("line too long"));
                                 alive = false;
                                 break;
                             }
                             std::string reply;
                             try {
-                                reply = handler_(line);
+                                Command cmd;
+                                std::string err;
+                                if (line.find("spectrum") != std::string::npos && parse(line, cmd, err) && cmd.op == Op::Spectrum) {
+                                    if (cmd.on && !c.subscribed) c.start = spectrum.subscribe();
+                                    c.subscribed = cmd.on;
+                                    reply = cmd.on ? "{\"ok\":true,\"subscribed\":true}" : "{\"ok\":true,\"subscribed\":false}";
+                                } else {
+                                    reply = handler_(line);
+                                }
                             } catch (const std::exception& e) {
                                 reply = error_reply(std::string("internal error: ") + e.what());
                             } catch (...) {
                                 reply = error_reply("internal error");
                             }
-                            if (!send_line(c.fd, reply)) alive = false;
+                            if (!answer(c, reply)) alive = false;
                         }
                         if (alive && c.buf.size() > MAX_LINE) {
-                            send_line(c.fd, error_reply("line too long"));
+                            answer(c, error_reply("line too long"));
                             alive = false;
                         }
                         if (finished) c.line_start = now;  // what is left began in this read
@@ -399,15 +468,21 @@ private:
                         alive = false;
                     }
                 }
-                if (alive && now - c.last > IDLE_DROP_S) alive = false;
+                if (alive && !c.subscribed && now - c.last > IDLE_DROP_S) alive = false;
                 if (alive && !c.buf.empty() && now - c.line_start > LINE_DROP_S) {
-                    send_line(c.fd, error_reply("line not finished in time"));
+                    answer(c, error_reply("line not finished in time"));
                     alive = false;
                 }
                 if (alive) keep.push_back(std::move(c));
                 else ::close(c.fd);
             }
             clients_.swap(keep);
+            if (spectrum.active()) {
+                if (std::any_of(clients_.begin(), clients_.end(), [](const Client& c) { return c.subscribed; }))
+                    rows();
+                else
+                    spectrum.disable();
+            }
             // After the hang-ups above, so a place just freed can be taken.
             if (p[1].revents & POLLIN) {
                 int fd;

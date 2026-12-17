@@ -60,6 +60,10 @@ static void parser() {
     CHECK("reload-identity", ok("reload-identity", c) && c.op == Op::ReloadIdentity);
     CHECK("reload-identity takes no arguments", !bad("reload-identity N0CALL").empty());
     CHECK("the usage names reload-identity", bad("transmit").find("reload-identity") != std::string::npos);
+    CHECK("spectrum on", ok("spectrum on", c) && c.op == Op::Spectrum && c.on);
+    CHECK("spectrum off", ok("spectrum off", c) && c.op == Op::Spectrum && !c.on);
+    CHECK("spectrum needs on or off", !bad("spectrum").empty() && !bad("spectrum yes").empty()
+          && !bad("spectrum on off").empty());
     CHECK("trim on", ok("trim on", c) && c.op == Op::Trim && c.on);
     CHECK("trim off", ok("trim off", c) && c.op == Op::Trim && !c.on);
     CHECK("trim needs on or off", !bad("trim").empty() && !bad("trim yes").empty() && !bad("trim on off").empty());
@@ -115,6 +119,89 @@ static bool closed(int fd) {
     char b;
     ssize_t r = ::recv(fd, &b, 1, 0);  // EOF, or a reset when our unread bytes were thrown away
     return r == 0 || (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK);
+}
+
+static void spectrum(const std::string& dir) {
+    gale::ctl::Server s;
+    const auto path = dir + "/spectrum.sock";
+    std::string err;
+    CHECK("spectrum server", s.start(path, [](const std::string&) { return "{\"ok\":true}"; }, err));
+    int a = dial(path), b = dial(path);
+    const std::string on = "{\"ok\":true,\"subscribed\":true}\n";
+    const std::string off = "{\"ok\":true,\"subscribed\":false}\n";
+    const auto label = std::make_shared<const std::string>("FAKE-A");
+    int16_t audio[800];
+    for (int i = 0; i < 800; ++i) audio[i] = std::lround(16000 * std::sin(i * 2 * std::acos(-1) / 8));
+    auto post = [&](int first) {
+        for (int i = 0; i < 800; i += 160)
+            s.spectrum.post(7, 3, 0, 1234567, label, 1700000000, first + i, audio + i, 160);
+    };
+    post(0);
+    CHECK("default off", !s.spectrum.active() && !s.spectrum.pending());
+    CHECK("subscribe", ask(a, "spectrum on\n") == on);
+    post(0);
+    post(800);
+    post(1600);
+    std::istringstream rows(ask(a, "", 3));
+    std::string row;
+    for (int i = 1; i <= 3; ++i) {
+        std::getline(rows, row);
+        const std::string prefix = R"({"spectrum":{"window":3,"channel":"FAKE-A","channel_hz":1234567,"at":1700000000.)"
+            + std::to_string(i) + R"(00000,"unit":"dBFS","count":1025,"hz_per_bin":3.90625,"bins":[)";
+        CHECK("visit, channel, time and spacing", row.rfind(prefix, 0) == 0);
+        if (row.rfind(prefix, 0) != 0) continue;
+        const char* p = row.c_str() + prefix.size();
+        int peak = -1, count = 0;
+        double high = -200;
+        while (*p) {
+            char* end;
+            double db = std::strtod(p, &end);
+            if (end - p < 3 || end[-2] != '.') break;
+            if (db > high) { peak = count; high = db; }
+            ++count;
+            p = end;
+            if (*p != ',') break;
+            ++p;
+        }
+        CHECK("1025 bins to tenths", count == 1025 && std::strcmp(p, "]}}") == 0);
+        if (i == 3) CHECK("1 kHz peaks at bin 256", peak == 256);
+    }
+    CHECK("second connection was quiet", ask(b, "spectrum on\n") == on);
+    CHECK("unsubscribe one", ask(a, "spectrum off\n") == off);
+    post(2400);
+    CHECK("other still subscribed", ask(b, "").find("{\"spectrum\":{") == 0);
+    CHECK("off stops rows", ask(a, "status\n") == "{\"ok\":true}\n");
+    // Leave A unread for more than a normal socket buffer. B must
+    // continue to get every row, and A must still get a clean off reply.
+    CHECK("slow subscriber", ask(a, "spectrum on\n") == on);
+    for (int i = 4; i < 104; ++i) {
+        post(i * 800);
+        if (ask(b, "").find("{\"spectrum\":{") != 0) {
+            CHECK("a slow reader cannot stall another", false);
+            break;
+        }
+    }
+    CHECK("send off under load", ::send(a, "spectrum off\n", 13, MSG_NOSIGNAL) == 13);
+    std::string backlog;
+    while (backlog.size() < 1000000 && backlog.find(off) == std::string::npos) {
+        auto part = ask(a, "");
+        if (part.empty()) break;
+        backlog += part;
+    }
+    CHECK("slow subscriber stays connected", backlog.size() >= off.size() &&
+          backlog.substr(backlog.size() - off.size()) == off);
+    std::istringstream delayed(backlog);
+    while (std::getline(delayed, row) && row + "\n" != off)
+        CHECK("slow reader gets whole lines", row.find("{\"spectrum\":{") == 0 &&
+              row.size() > 6000 && row.substr(row.size() - 3) == "]}}");
+    ::close(b);
+    CHECK("disconnect stops analysis", gale::ctl::retry_within(1, [&] { return !s.spectrum.active(); }));
+    post(3200);
+    CHECK("disconnected audio discarded", !s.spectrum.pending());
+    CHECK("subscribe again", ask(a, "spectrum on\n") == on);
+    CHECK("last off", ask(a, "spectrum off\n") == off);
+    CHECK("last off stops analysis", gale::ctl::retry_within(1, [&] { return !s.spectrum.active(); }));
+    ::close(a);
 }
 
 static void server(const std::string& dir) {
@@ -345,6 +432,7 @@ int main(int argc, char** argv) {
     cue();
     wwv_defer();
     server(dir);
+    spectrum(dir);
     publish_retry();
     if (fails) {
         std::printf("control_socket_test: %d failure(s)\n", fails);

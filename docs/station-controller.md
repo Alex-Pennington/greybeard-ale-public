@@ -580,7 +580,8 @@ status already carries `state` `wwv` for the whole block.
 ### The scanner's socket
 
 The scanner keeps its own control socket (`src/control_socket.h`: `status`, `hold`, `release`,
-`record`, `plan`, `reload-identity`, `trim`). It is the driver's socket. Only the controller
+`record`, `plan`, `reload-identity`, `trim`, [`spectrum on` and `spectrum off`](gale-term.md#protocol)).
+It is the driver's socket. Only the controller
 connects to it. Started with `--control-peer-unit gale-rx.service`, the scanner takes the peer's
 pid by `SO_PEERCRED` and accepts it only when the `0::` line of `/proc/<pid>/cgroup` is exactly
 `/system.slice/gale-rx.service`, the system manager's group for that unit, which no user can make.

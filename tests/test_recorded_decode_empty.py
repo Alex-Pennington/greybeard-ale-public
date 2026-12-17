@@ -107,7 +107,8 @@ class StoreWorkerTest(unittest.TestCase):
             ssh.write_text('#!/bin/sh\n[ "$5" = worker.example.invalid ]\n')
             ssh.chmod(0o700)
             command = ["bash", repo / "scripts/deploy_recorded_decode.sh", "--status"]
-            env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}")
+            env = dict(os.environ, GALE_STATION_FILES=str(repo / "empty-mirror"),
+                       PATH=f"{tmp}:{os.environ['PATH']}")
             missing = subprocess.run(command, env=env, capture_output=True, text=True)
             self.assertEqual(missing.returncode, 2)
             self.assertIn("station_private/config.json", missing.stderr)

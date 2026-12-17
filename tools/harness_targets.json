@@ -334,7 +334,7 @@
   {"id": "st:lqa-service", "kind": "station", "run": "lqa-service", "slot": true, "needs": ["st:ale"], "paths": ["tools/lqa*.py"]},
   {"id": "st:first-send-live", "kind": "station", "run": "first-send-live", "slot": true, "needs": [], "paths": []},
   {"id": "t0", "kind": "tier", "run": "t0", "slot": true, "paths": [], "needs": []},
-  {"id": "t1", "kind": "tier", "run": "t1", "slot": true, "paths": ["tools/ale_leg.py", "tools/ale_rlsu.py", "tools/rlsu_leg.py", "tools/ale_off.py", "tools/test_service.py", "tools/load_guard.py", "tools/mode_table.py"], "needs": []},
+  {"id": "t1", "kind": "tier", "run": "t1", "slot": true, "paths": ["tools/ale_leg.py", "tools/ale_rlsu.py", "tools/rlsu_leg.py", "tools/ale_off.py", "tools/test_service.py", "tools/station_files.py", "tools/load_guard.py", "tools/mode_table.py"], "needs": []},
   {"id": "bare-plans", "kind": "local", "paths": ["plans/channels/**", "plans/services/**"], "needs": []}
  ],
  "components": {

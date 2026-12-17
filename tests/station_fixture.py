@@ -53,6 +53,7 @@ def example_tree():
             dest = root / folder / file.name
             if not dest.exists():
                 dest.symlink_to(file)
+    (root / "CMakeLists.txt").symlink_to(repo / "CMakeLists.txt")  # plain-tree installer check
     (root / "tools").symlink_to(repo / "tools")
     (root / "docs").symlink_to(repo / "docs")
     (root / "station_private").mkdir(exist_ok=True)

@@ -282,6 +282,8 @@ class PathMap(unittest.TestCase):
             with self.subTest(path=path):
                 picked, unmapped = harness.select(self.m, [path])
                 self.assertEqual(unmapped, [])
+                if path == "tools/station_files.py":
+                    self.assertIn("t1", picked)
                 self.assertIn('unit:harness', picked)
                 if not path.startswith('tests/'):
                     self.assertIn('t0:deploy-station-tests', picked)

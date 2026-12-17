@@ -181,11 +181,20 @@ class ModeTable(unittest.TestCase):
         skipped = dict(newer, result="NOT RUN", cause="skipped")
         wip = dict(passed, wip={k: failed[k] for k in mt.FIELDS[2:]})
         later = dict(newer, utc="2026-12-03T00:00:00Z")
+        quality = dict(miss, utc=later["utc"], phoenix_nest_mars="d"*40)
+        deferred_row = dict(passed, wip={k: quality[k] for k in mt.WIP_FIELDS})
+        mt.validate(deferred_row)
+        self.assertIn("WIP: LINK QUALITY at ccccccc", mt.markdown({key: deferred_row}))
+        deferred = json.loads((ROOT / "docs/mode-table-deferred.json").read_text())
+        self.assertEqual(mt.pick({key: deferred_row}, lambda row: True, deferred), ([], [], []))
+        retry = dict(failed, utc="2026-12-04T00:00:00Z")
         for old, incoming, expected in [
                 (passed, miss, passed), (miss, passed, passed),
                 (passed, newer, newer), (newer, passed, newer),
                 (passed, failed, wip), (passed, skipped, skipped),
-                (wip, later, later), (wip, dict(miss, utc=later["utc"]), wip),
+                (wip, later, later), (wip, miss, wip),
+                (wip, quality, deferred_row), (deferred_row, failed, deferred_row),
+                (deferred_row, retry, dict(passed, wip={k: retry[k] for k in mt.WIP_FIELDS})),
                 (passed, wip, wip), (wip, passed, wip),
                 (dict(failed, utc=passed["utc"]), failed, failed),
                 (dict(miss, utc=passed["utc"]), failed, failed),
@@ -196,6 +205,50 @@ class ModeTable(unittest.TestCase):
                 rows = {key: old.copy()}
                 self.assertEqual(mt.merge_rows(rows, {key: incoming}), int(expected != old))
                 self.assertEqual(rows[key], expected)
+
+    def test_stand_pairs_and_updates(self):
+        key = ("600S", "A>B")
+        station = dict(mt.blank(key), result="PASS", utc="2026-12-15T00:00:00Z", log="air:1",
+                       greybeard_ale="a"*40, phoenix_nest_mars="b"*40, radio_pair=mt.RADIOS)
+        self.assertFalse(mt.is_stand(station))
+        self.assertFalse(mt.is_stand(dict(station, radio_pair="tx FT-897D (SCU-17) -> rx FT-857D (857Draws unit)")))
+        for pair in ("T1 stand A/B", "T1 self-receive", "modem loopback"):
+            with self.subTest(pair=pair):
+                stand = dict(station, radio_pair=pair, utc="2026-12-16T00:00:00Z", log="stand:1")
+                failed = dict(stand, result="FAIL", cause="decode", utc="2026-12-16T00:01:00Z", log="stand:2")
+                wip = {field: failed[field] for field in mt.WIP_FIELDS}
+                self.assertTrue(mt.is_stand(stand))
+                self.assertEqual(mt.merge_row(mt.blank(key), stand), stand)
+                self.assertEqual(mt.merge_row(stand, failed), dict(stand, wip=wip))
+                self.assertEqual(mt.merge_row(station, failed), station)
+                self.assertEqual(mt.merge_row(station, dict(station, wip=wip)), station)
+                self.assertEqual(mt.merge_row(dict(station, result="FAIL", cause="decode"), stand),
+                                 dict(station, result="FAIL", cause="decode"))
+
+    def test_merge_driver_preserves_station_evidence(self):
+        base, ours, theirs = [self.directory / p for p in ("base", "ours", "theirs")]
+        stations, stands = {}, {}
+        for mode in ("600S", "ARQ 600S", "ale"):
+            for way in mt.WAYS:
+                key = (mode, way)
+                passed = dict(mt.blank(key), result="PASS", utc="2026-12-15T00:00:00Z", log="air:1",
+                              greybeard_ale="a"*40, phoenix_nest_mars="b"*40, radio_pair=mt.RADIOS)
+                failed = dict(passed, result="FAIL", cause="decode", utc="2026-12-15T01:00:00Z", log="air:2")
+                stands[key] = dict(passed, radio_pair="T1 stand A/B", utc="2026-12-16T00:00:00Z",
+                                   greybeard_ale="c"*40, phoenix_nest_mars="d"*40, log="stand:1")
+                if mode == "600S" or key == ("ARQ 600S", "B>A"):
+                    passed["wip"] = {field: failed[field] for field in mt.WIP_FIELDS}
+                stations[key] = passed
+        key = ("75S", "A>B")
+        stations[key] = dict(stations["ale", "A>B"], mode="75S", result="FAIL", cause="decode")
+        stands[key] = dict(stands["600S", "A>B"], mode="75S", utc="2026-12-14T00:00:00Z")
+        mt.write_table(base, {key: mt.blank(key)}, render=False)
+        for left, right in ((stations, stands), (stands, stations)):
+            mt.write_table(ours, left, render=False)
+            mt.write_table(theirs, right, render=False)
+            result = self.cli("merge", base, ours, theirs)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(mt.load_rows(ours), stations)
 
     def test_wip_evidence_and_stop(self):
         key = ("75S", "A>B")
@@ -276,12 +329,15 @@ class ModeTable(unittest.TestCase):
         miss = dict(newer, result="LINK QUALITY", cause="no decode", log="log:2")
         failed = dict(event, result="FAIL", cause="decode", utc="2026-12-01T00:00:00.05Z")
         wip = dict(event, wip={k: failed[k] for k in mt.FIELDS[2:]})
+        quality = dict(event, wip={k: miss[k] for k in mt.WIP_FIELDS})
         for left, right, expected in [(event, miss, event), (miss, event, event),
-                                      (miss, failed, wip), (failed, miss, wip),
+                                      (miss, failed, quality), (failed, miss, quality),
+                                      (quality, wip, quality), (wip, quality, quality),
+                                      (quality, miss, miss), (miss, quality, miss),
                                       (event, wip, wip), (wip, newer, newer),
                                       (wip, failed, failed), (failed, wip, failed)]:
             with self.subTest(ours=left["result"], theirs=right["result"]):
-                ancestor = wip if expected == failed else event
+                ancestor = {"LINK QUALITY": quality, "FAIL": wip}.get(expected["result"], event)
                 for path, row in [(base, ancestor), (ours, left), (theirs, right)]:
                     mt.write_table(path, {key: row}, render=False)
                 result = self.cli("merge", base, ours, theirs)
@@ -321,6 +377,19 @@ class ModeTable(unittest.TestCase):
         commit(core, "docs/rlsu.md")
         commit(core, "src/appliance-core/src/locale.cpp")
         self.assertEqual(mt.pick(rows, mt.changed_components(), deferred), ([], [], []))
+        arq = ("ARQ 2400S", "B>A")
+        voice = ("codec2-1200", "A>B")
+        receipt_rows = dict(rows)
+        for key in (arq, voice):
+            receipt_rows[key] = dict(rows[keys[0]], mode=key[0], direction=key[1])
+        self.assertEqual(mt.pick(receipt_rows, mt.changed_components(), deferred), ([], [], []))
+        for path in ("src/appliance-core/src/core.cpp", "src/appliance-core/src/api_inbox.cpp"):
+            pinned = commit(core, path)
+            self.assertEqual(mt.pick(receipt_rows, mt.changed_components(), deferred),
+                             (sorted(keys + [arq]), [], []))
+            for row in receipt_rows.values():
+                row.get("wip", row)["phoenix_nest_mars"] = pinned
+
         commit(ale, "third_party/m110-modem/src/m110d/appd_rx.h")
         self.assertEqual(mt.pick(rows, mt.changed_components(), deferred)[0], keys[:1])
         commit(core, "src/appliance-core/rlsu.cpp")
@@ -383,7 +452,8 @@ class ModeTable(unittest.TestCase):
             with mock.patch.dict(mt.os.environ, env):
                 with mt.recording(str, table=mt.TABLE, directory=mt.LOCAL) as run:
                     run.commit, run.core = "c"*40, "b"*40
-                    run.record("75S", "a", "FAIL", "decode")
+                    # Match the fixture's station pair without querying station versions.
+                    run.record("75S", "a", "FAIL", "decode", pair="pair")
                     run.record("75S", "b", "PASS")
                 mt.publish((menu, start, 1))
             branch = "results/" + run_id
@@ -443,6 +513,18 @@ class ModeTable(unittest.TestCase):
         self.enterContext(mock.patch.object(mt, "TABLE", table))
         rows[key] = event
         return git, remote, rows
+
+    def test_publish_stand_over_remote_pass(self):
+        git, remote, rows = self.prepare_publish()
+        key = ("75S", "A>B")
+        passed = rows[key]
+        stand = dict(passed, utc="2026-12-16T00:00:00Z", radio_pair="T1 stand A/B", log="stand:1")
+        mt.write_table(mt.TABLE, {**rows, key: stand})
+        with mock.patch("builtins.print"):
+            mt.publish()
+        branch = git("for-each-ref", "--format=%(refname:short)", "refs/heads/table/")
+        published = git("show", branch + ":docs/mode-table.jsonl")
+        self.assertIn(passed, [json.loads(line) for line in published.splitlines()])
 
     def test_publish_failure_over_remote_pass(self):
         git, remote, rows = self.prepare_publish()

@@ -666,7 +666,7 @@
     {
      "code": "if (e.key === 'Enter' && !e.ctrlKey) {",
      "key": "Enter",
-     "loc": "apps/gale-web/src/screens/bbs/BbsSetup.tsx:129",
+     "loc": "apps/gale-web/src/screens/bbs/BbsSetup.tsx:135",
      "screens": [
       "BBS-SETUP"
      ]
@@ -833,7 +833,7 @@
       "apps/gale-web/src/screens/bbs/BbsGuard.tsx:113",
       "apps/gale-web/src/screens/bbs/BbsRoutes.tsx:181",
       "apps/gale-web/src/screens/bbs/BbsRoutes.tsx:190",
-      "apps/gale-web/src/screens/bbs/BbsSetup.tsx:119",
+      "apps/gale-web/src/screens/bbs/BbsSetup.tsx:125",
       "apps/gale-web/src/screens/channels/Channels.tsx:187"
      ],
      "rank": 1,
@@ -915,7 +915,7 @@
      "detail": "BBS-SETUP   'Flip'; MSG-INBOX M 'Mine only'; MSG-INBOX D 'Hide confirmed delivery'; MSG-INBOX P 'Show done'",
      "id": "K10",
      "loc": [
-      "apps/gale-web/src/screens/bbs/BbsSetup.tsx:118",
+      "apps/gale-web/src/screens/bbs/BbsSetup.tsx:124",
       "apps/gale-web/src/screens/msg/Inbox.tsx:112",
       "apps/gale-web/src/screens/msg/Inbox.tsx:113",
       "apps/gale-web/src/screens/msg/Inbox.tsx:114"
@@ -1948,7 +1948,7 @@
      "changes": false,
      "key": "g",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/bbs/BbsSetup.tsx:121",
+     "loc": "apps/gale-web/src/screens/bbs/BbsSetup.tsx:127",
      "rail_label": "Calls we deliver for (GUARD LIST)",
      "screen": "BBS-SETUP"
     },
@@ -1958,7 +1958,7 @@
      "changes": true,
      "key": "s",
      "layer": "station",
-     "loc": "apps/gale-web/src/screens/bbs/BbsSetup.tsx:119",
+     "loc": "apps/gale-web/src/screens/bbs/BbsSetup.tsx:125",
      "rail_label": "Find a message (SEARCH)",
      "screen": "BBS-SETUP"
     },
@@ -3802,7 +3802,7 @@
   {
    "code": "if (e.key === 'Enter' && !e.ctrlKey) {",
    "key": "Enter",
-   "loc": "apps/gale-web/src/screens/bbs/BbsSetup.tsx:129",
+   "loc": "apps/gale-web/src/screens/bbs/BbsSetup.tsx:135",
    "screens": [
     "BBS-SETUP"
    ]
@@ -3969,7 +3969,7 @@
     "apps/gale-web/src/screens/bbs/BbsGuard.tsx:113",
     "apps/gale-web/src/screens/bbs/BbsRoutes.tsx:181",
     "apps/gale-web/src/screens/bbs/BbsRoutes.tsx:190",
-    "apps/gale-web/src/screens/bbs/BbsSetup.tsx:119",
+    "apps/gale-web/src/screens/bbs/BbsSetup.tsx:125",
     "apps/gale-web/src/screens/channels/Channels.tsx:187"
    ],
    "rank": 1,
@@ -4055,7 +4055,7 @@
    "detail": "BBS-SETUP   'Flip'; MSG-INBOX M 'Mine only'; MSG-INBOX D 'Hide confirmed delivery'; MSG-INBOX P 'Show done'",
    "id": "K10",
    "loc": [
-    "apps/gale-web/src/screens/bbs/BbsSetup.tsx:118",
+    "apps/gale-web/src/screens/bbs/BbsSetup.tsx:124",
     "apps/gale-web/src/screens/msg/Inbox.tsx:112",
     "apps/gale-web/src/screens/msg/Inbox.tsx:113",
     "apps/gale-web/src/screens/msg/Inbox.tsx:114"
@@ -5102,7 +5102,7 @@
    "changes": false,
    "key": "g",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/bbs/BbsSetup.tsx:121",
+   "loc": "apps/gale-web/src/screens/bbs/BbsSetup.tsx:127",
    "rail_label": "Calls we deliver for (GUARD LIST)",
    "screen": "BBS-SETUP"
   },
@@ -5112,7 +5112,7 @@
    "changes": true,
    "key": "s",
    "layer": "station",
-   "loc": "apps/gale-web/src/screens/bbs/BbsSetup.tsx:119",
+   "loc": "apps/gale-web/src/screens/bbs/BbsSetup.tsx:125",
    "rail_label": "Find a message (SEARCH)",
    "screen": "BBS-SETUP"
   },

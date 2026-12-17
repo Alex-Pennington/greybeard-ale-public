@@ -97,6 +97,14 @@ PY
 )
   say "code: $mods"
   rsh 'umask 077; mkdir -p ~/recorded-decode/code/tools ~/recorded-decode/bin ~/recorded-decode/scratch ~/.config/systemd/user'
+  # Scratch lives on the host's local fast disk at /scratch when it has one (munin's NVMe: the decoders' temp writes on
+  # its SATA root stall the desktop). ~/recorded-decode/scratch stays the path everything reads, as a link there.
+  rsh 'umask 077; if [ -d /scratch ] && [ -w /scratch ] && [ ! -L ~/recorded-decode/scratch ]; then
+         mkdir -p /scratch/recorded-decode || exit
+         find ~/recorded-decode/scratch -depth -mindepth 1 -type d -empty -delete
+         rmdir ~/recorded-decode/scratch || { echo "scratch is not empty: a decode is running; deploy again after it" >&2; exit 1; }
+         ln -s /scratch/recorded-decode ~/recorded-decode/scratch
+       fi'
   rsh 'if [ -f ~/.config/systemd/user/gale-recorded-decode.timer ]; then
          systemctl --user disable --now gale-recorded-decode.timer || exit
        fi
@@ -163,6 +171,6 @@ status)
          systemctl --user show "gale-recorded-decode@$name.service" -p Result -p ExecMainStatus -p InactiveEnterTimestamp
          mountpoint -q "/mnt/greybeard-store/$name" && echo "mount $name yes" || echo "mount $name no"
        done < ~/recorded-decode/stores.list
-       echo "scratch job folders: $(find ~/recorded-decode/scratch -mindepth 1 -name "decode-*" | wc -l)"'
+       echo "scratch job folders: $(find -L ~/recorded-decode/scratch -mindepth 1 -name "decode-*" | wc -l)"'
   ;;
 esac

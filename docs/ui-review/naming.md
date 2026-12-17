@@ -133,8 +133,8 @@ Standard basis: none found. Predecessor term: the Message Machine manual (UserMa
 
 | Name | Hits | Surfaces | Examples |
 |---|---|---|---|
-| Answer by itself | 4 | body text, menu + title bar, screen heading, title bar | `apps/gale-web/lang/en/classic/frame.json:356` [BBS-SETUP]; `apps/gale-web/lang/en/classic/frame.json:356` [Answer by itself (MACHINE MODE)]; `screens/bbs/BbsSetup.tsx:136` [BBS-SETUP]; `screens/bbs/BbsSetup.tsx:136` [BBS-SETUP] |
-| Machine mode / MACHINE MODE | 19 | F-key help, action bar, body text, help line, help line (menu) | `core/services.ts:191` [(core adapter)]; `frame/guards.ts:52` [(frame)]; `apps/gale-web/lang/en/classic/frame.json:357` [BBS-SETUP]; `apps/gale-web/sheets/classic/frame.json:69` [(F-key bar)]; `screens/bbs/BbsSetup.tsx:42` [BBS-SETUP]; `screens/bbs/BbsSetup.tsx:119` [BBS-SETUP] (+13 more in the JSON) |
+| Answer by itself | 4 | body text, menu + title bar, screen heading, title bar | `apps/gale-web/lang/en/classic/frame.json:356` [BBS-SETUP]; `apps/gale-web/lang/en/classic/frame.json:356` [Answer by itself (MACHINE MODE)]; `screens/bbs/BbsSetup.tsx:142` [BBS-SETUP]; `screens/bbs/BbsSetup.tsx:142` [BBS-SETUP] |
+| Machine mode / MACHINE MODE | 19 | F-key help, action bar, body text, help line, help line (menu) | `core/services.ts:191` [(core adapter)]; `frame/guards.ts:52` [(frame)]; `apps/gale-web/lang/en/classic/frame.json:357` [BBS-SETUP]; `apps/gale-web/sheets/classic/frame.json:69` [(F-key bar)]; `screens/bbs/BbsSetup.tsx:42` [BBS-SETUP]; `screens/bbs/BbsSetup.tsx:125` [BBS-SETUP] (+13 more in the JSON) |
 | BBS | 3 | body text | `screens/index.tsx:61` [(shared)]; `screens/index.tsx:62` [(shared)]; `screens/index.tsx:63` [(shared)] |
 
 Suggestion: FOR: BBS-SETUP decides whether other stations can pull traffic from this one (screens.ts:46). Menu: "Answer by itself (MACHINE MODE)"; body: "Machine mode", "BBS". Suggest: one plain name and one term. "Machine mode" is the predecessor software's term (context only); no standard fixes it.
@@ -321,7 +321,7 @@ Standard basis: none found for any on-screen display of a yes/no or on/off value
 | Y / N (typed answer on forms) | 7 | ui | `screens/forms/FormEdit.tsx:163` [FORM-EDIT]; `screens/forms/FormEdit.tsx:164` [FORM-EDIT]; `screens/forms/FormEdit.tsx:173` [FORM-EDIT]; `screens/forms/gates.ts:145` [FORMS/FORM-EDIT] (+3) |
 | yes / no | 5 | ui | `screens/bbs/acts.ts:354` [BBS-SETUP/BBS-ROUTES]; `screens/msg/acts.ts:150` [(msg shared)]; `screens/msg/rows.ts:301` [(msg shared)]; `screens/settings/Schedule.tsx:111` [SCHEDULE] (+1) |
 | yes / no (core bool setting, stub) | 4 | stub core | `core/stub-optable.ts:60` [SETTINGS]; `core/stub-optable.ts:62` [SETTINGS]; `core/stub-optable.ts:66` [SETTINGS]; `core/stub-optable.ts:71` [SETTINGS] |
-| yes / no (lower case in wording) | 4 | ui | `confirm/ConfirmPanel.tsx:22` [(confirm)]; `confirm/ConfirmPanel.tsx:106` [(confirm)]; `screens/bbs/BbsSetup.tsx:118` [BBS-SETUP]; `screens/settings/rows.ts:190` [SETTINGS] |
+| yes / no (lower case in wording) | 4 | ui | `confirm/ConfirmPanel.tsx:22` [(confirm)]; `confirm/ConfirmPanel.tsx:106` [(confirm)]; `screens/bbs/BbsSetup.tsx:124` [BBS-SETUP]; `screens/settings/rows.ts:190` [SETTINGS] |
 | Yes / No (button labels) | 3 | ui | `confirm/ConfirmPanel.tsx:22` [(confirm)]; `confirm/ConfirmPanel.tsx:103` [(confirm)]; `confirm/ConfirmPanel.tsx:106` [(confirm)] |
 | Y / N | 2 | ui | `screens/bbs/BbsRoutes.tsx:38` [BBS-ROUTES]; `screens/bbs/fields.ts:78` [BBS-SETUP] |
 | y key = yes, any other key = no | 2 | ui | `confirm/ConfirmPanel.tsx:47` [(confirm)]; `confirm/ConfirmPanel.tsx:98` [(confirm)] |
@@ -337,7 +337,7 @@ Standard basis: none found for any on-screen display of a yes/no or on/off value
 | Spelling | Sites | Origin | Examples (file:line [screen]) |
 |---|---|---|---|
 | on / off (lower case in wording) | 62 | ui | `confirm/controller.ts:227` [(confirm)]; `confirm/controller.ts:528` [(confirm)]; `confirm/controller.ts:616` [(confirm)]; `confirm/controller.ts:734` [(confirm)] (+58) |
-| ON / OFF (upper case in wording) | 32 | ui | `frame/parts.tsx:348` [(frame)]; `screens/bbs/BbsRoutes.tsx:190` [BBS-ROUTES]; `screens/bbs/BbsRoutes.tsx:234` [BBS-ROUTES]; `screens/bbs/BbsSetup.tsx:119` [BBS-SETUP] (+28) |
+| ON / OFF (upper case in wording) | 32 | ui | `frame/parts.tsx:348` [(frame)]; `screens/bbs/BbsRoutes.tsx:190` [BBS-ROUTES]; `screens/bbs/BbsRoutes.tsx:234` [BBS-ROUTES]; `screens/bbs/BbsSetup.tsx:125` [BBS-SETUP] (+28) |
 | on / off | 4 | stub core,ui | `core/stub.ts:982` [(core adapter)]; `core/stub.ts:1842` [(core adapter)]; `frame/screen-snapshot.ts:122` [(frame)]; `screens/msg/Activity.tsx:64` [MSG-ACTIVITY] |
 | ON / OFF | 2 | ui | `screens/bbs/BbsRoutes.tsx:234` [BBS-ROUTES]; `screens/bbs/fields.ts:78` [BBS-SETUP] |
 | ON / off (mixed case in one value) | 2 | ui | `screens/parity/Settings.tsx:321` [SETTINGS]; `screens/parity/Settings.tsx:322` [SETTINGS] |
@@ -543,7 +543,7 @@ Standard basis: none found. Predecessor term: the Message Machine manual (UserMa
 
 | Name | Hits | Surfaces | Examples |
 |---|---|---|---|
-| Answer by itself | 17 | action bar, body text, help line, menu + title bar, screen heading, title bar | `apps/gale-web/lang/en/new/frame.json:356` [BBS-SETUP]; `apps/gale-web/lang/en/new/frame.json:356` [Answer by itself (MACHINE MODE)]; `screens/bbs/BbsSetup.tsx:42` [BBS-SETUP]; `screens/bbs/BbsSetup.tsx:119` [BBS-SETUP]; `screens/bbs/BbsSetup.tsx:136` [BBS-SETUP]; `screens/bbs/BbsSetup.tsx:136` [BBS-SETUP] (+11 more in the JSON) |
+| Answer by itself | 17 | action bar, body text, help line, menu + title bar, screen heading, title bar | `apps/gale-web/lang/en/new/frame.json:356` [BBS-SETUP]; `apps/gale-web/lang/en/new/frame.json:356` [Answer by itself (MACHINE MODE)]; `screens/bbs/BbsSetup.tsx:42` [BBS-SETUP]; `screens/bbs/BbsSetup.tsx:125` [BBS-SETUP]; `screens/bbs/BbsSetup.tsx:142` [BBS-SETUP]; `screens/bbs/BbsSetup.tsx:142` [BBS-SETUP] (+11 more in the JSON) |
 | Machine mode / MACHINE MODE | 6 | F-key help, body text, help line, help line (menu) | `core/services.ts:191` [(core adapter)]; `frame/guards.ts:52` [(frame)]; `apps/gale-web/lang/en/new/frame.json:357` [BBS-SETUP]; `apps/gale-web/sheets/new/frame.json:69` [(F-key bar)]; `screens/bbs/acts.ts:100` [BBS-SETUP/BBS-ROUTES]; `screens/settings/acts.ts:533` [SETTINGS] |
 | BBS | 3 | body text | `screens/index.tsx:61` [(shared)]; `screens/index.tsx:62` [(shared)]; `screens/index.tsx:63` [(shared)] |
 
@@ -739,7 +739,7 @@ Standard basis: none found for any on-screen display of a yes/no or on/off value
 |---|---|---|---|
 | yes / no | 8 | ui | `screens/bbs/BbsRoutes.tsx:38` [BBS-ROUTES]; `screens/bbs/acts.ts:354` [BBS-SETUP/BBS-ROUTES]; `screens/bbs/fields.ts:78` [BBS-SETUP]; `screens/msg/acts.ts:150` [(msg shared)] (+4) |
 | Y / N (typed answer on forms) | 7 | ui | `screens/forms/FormEdit.tsx:163` [FORM-EDIT]; `screens/forms/FormEdit.tsx:164` [FORM-EDIT]; `screens/forms/FormEdit.tsx:173` [FORM-EDIT]; `screens/forms/gates.ts:145` [FORMS/FORM-EDIT] (+3) |
-| yes / no (lower case in wording) | 5 | ui | `confirm/ConfirmPanel.tsx:22` [(confirm)]; `confirm/ConfirmPanel.tsx:106` [(confirm)]; `screens/bbs/BbsSetup.tsx:117` [BBS-SETUP]; `screens/bbs/BbsSetup.tsx:118` [BBS-SETUP] (+1) |
+| yes / no (lower case in wording) | 5 | ui | `confirm/ConfirmPanel.tsx:22` [(confirm)]; `confirm/ConfirmPanel.tsx:106` [(confirm)]; `screens/bbs/BbsSetup.tsx:123` [BBS-SETUP]; `screens/bbs/BbsSetup.tsx:124` [BBS-SETUP] (+1) |
 | yes / no (core bool setting, stub) | 4 | stub core | `core/stub-optable.ts:60` [SETTINGS]; `core/stub-optable.ts:62` [SETTINGS]; `core/stub-optable.ts:66` [SETTINGS]; `core/stub-optable.ts:71` [SETTINGS] |
 | Yes / No (button labels) | 3 | ui | `confirm/ConfirmPanel.tsx:22` [(confirm)]; `confirm/ConfirmPanel.tsx:103` [(confirm)]; `confirm/ConfirmPanel.tsx:106` [(confirm)] |
 | y key = yes, any other key = no | 2 | ui | `confirm/ConfirmPanel.tsx:47` [(confirm)]; `confirm/ConfirmPanel.tsx:98` [(confirm)] |

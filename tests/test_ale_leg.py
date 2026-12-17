@@ -1345,6 +1345,92 @@ class ArqAckTimeoutIsLinkQuality(unittest.TestCase):
     GANGLERI = {"tx": [{"result": "sent", "at": "2026-12-11T10:26:00Z"}, {"result": "sent", "at": "2026-12-11T10:26:30Z"},
                        {"result": "sent", "at": "2026-12-11T10:20:00Z"}, {"result": "refused", "at": "2026-12-11T10:26:40Z"}]}
 
+    def late_inbox(self, rejected, how="ok"):
+        g, h = pair(on=True)
+        runner = FakeArq([g, h], result="B's inbox shows it", code=1, how=how)
+        runner.sis_delivery = True
+        runner.res["steps"][-1]["error"] = "the core has msg in: not within 60000 ms"
+
+        def result():
+            base = ale_leg.now()
+            res = FakeArq.result(runner)
+            g.arq["tx"].insert(1, dict(g.arq["tx"][1], at=ale_leg.utc(base + 34)))
+            g.arq["ack_timeouts"] = [{"at": ale_leg.utc(base + 35), "fsns": [0]}]
+            h.arq["ack_timeouts"] = []
+            h.arq["requests"].clear()
+            for tx in h.arq["tx"]:
+                for frame in tx["frames"]:
+                    frame["bytes"] = 12
+            return res
+
+        runner.result = result
+
+        def watch(sender, receiver):
+            probe = unittest.mock.Mock()
+            probe.mark.side_effect = [{"key_used": 1}, {}, {"key_used": 5}]
+            bursts = [{"bytes": 12}, {"bytes": 12}]
+            if receiver == "har":
+                bursts.insert(0, {"burst": 17, "bytes": 0, "verdict": "quality-rejected", "snr_db": 4.6}
+                              if rejected else {"bytes": 12})
+            probe.window.return_value = {"bursts": bursts}
+            return ale_leg.lq.Watch(sender, receiver, probe, clock=ale_leg.now)
+
+        lines = []
+        ale_leg.REFUSED_AFTER_R.clear()
+        with patch.object(ale_leg, "WATCH", watch), patch.object(ale_leg, "read_ale_reply_window", return_value=0), \
+                patch.object(ale_leg, "arq_tx_mode", return_value=(True, "ok")):
+            rc = with_clock(Clock(), lambda: ale_leg.arq_link(
+                "gangleri", "har", {"gangleri": g, "har": h}, ADDR, None, kiosk, lines.append,
+                runner, reply_windows=True, arq_mode="600S"))
+        return rc, lines
+
+    def test_arq_rejection_uses_snr_from_same_undecoded_carrier(self):
+        with tempfile.TemporaryDirectory() as home:
+            root = os.path.join(home, "greybeard-ale")
+            logs = os.path.join(root, "local", "live-110a", "fake")
+            os.makedirs(logs)
+            with open(os.path.join(logs, "events.jsonl"), "w") as f:
+                print(json.dumps(dict(event="burst", burst=17, mode="600S", wall=105, carrier_sample_utc=100,
+                                      modem_verdict="quality-rejected", bytes=0)), file=f)
+            os.makedirs(os.path.join(root, "tools"))
+            with open(os.path.join(root, "tools", "gale_rx.py"), "w") as f:
+                f.write("def private_dir(): return None\ndef load_conf(path): return {}\n")
+            with open(os.path.join(root, "tools", "burst_meta.py"), "w") as f:
+                f.write("""import sqlite3
+def utc(sample): return sample
+def database(rx, conf, read):
+    assert read
+    db = sqlite3.connect(':memory:')
+    db.execute('CREATE TABLE bursts(utc, source, direction, decoded, mode, snr_db)')
+    db.executemany("INSERT INTO bursts VALUES (?, 'live', 'rx', ?, '600S', ?)",
+                   [(99, 0, 8), (100, 1, 9), (100, 0, 4.6)])
+    return db
+""")
+            result = subprocess.run([sys.executable, "-I", "-", "arq-data", "90", "110"],
+                                    input=ale_leg.lq.STATION_PY, env=dict(os.environ, HOME=home),
+                                    text=True, capture_output=True, check=True)
+            self.assertEqual(json.loads(result.stdout)["bursts"][0]["snr_db"], 4.6)
+
+    def test_rejected_first_data_burst_delays_inbox_and_prevents_receipt(self):
+        rc, lines = self.late_inbox(True)
+        self.assertEqual(rc, 0, lines)
+        miss, = [line for line in lines if ale_leg.lq.is_line(line)]
+        for word in ("burst 17", "quality-rejected", "SNR 4.6 dB", "inbox"):
+            self.assertIn(word, miss)
+        self.assertFalse(any(line.startswith("FAIL ") for line in lines))
+        self.assertIn("not run: har: receipt confirmation", " ".join(lines))
+
+    def test_late_inbox_with_all_bursts_delivered_fails(self):
+        rc, lines = self.late_inbox(False)
+        self.assertEqual(rc, 1)
+        self.assertFalse(any(ale_leg.lq.is_line(line) for line in lines))
+        self.assertIn("FAIL gangleri to har: unexpected data ACK timeout", " ".join(lines))
+
+    def test_late_inbox_does_not_excuse_unconfirmed_transfer(self):
+        rc, lines = self.late_inbox(True, "unconfirmed")
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL gangleri: the message by ARQ: its node confirmed", " ".join(lines))
+
     def test_150l_each_ack_wait_needs_its_own_link_quality_proof(self):
         for missing in (False, True):
             g, h = pair(on=True)
@@ -1795,6 +1881,56 @@ class Walk(unittest.TestCase):
         self.assertTrue(any(x.startswith("PASS gangleri: the message by ARQ: the call: ") for x in lines), lines)
 
     # ---- 6b: the link past the old bound (Alex, 2026-12-01: a link ends only on Twa, the end key or the peer's TWAS)
+    def release_with_pending_receipt(self, confirm):
+        a, b = pair()
+        clock = Clock()
+        keep = FakeTraffic([a, b], clock=clock)
+        request = {"submitted_at": ale_leg.utc(clock.t + 100), "kind": "automatic", "state": "with the node"}
+        b.arq["requests"].append(request)
+        elapsed = 0
+
+        def advance(seconds):
+            nonlocal elapsed
+            self.assertEqual(keep.events[-1], "done")
+            self.assertEqual(a.calls[0][2], "linked")
+            elapsed += seconds
+            if confirm:
+                request["state"] = "delivered"
+
+        with patch.object(ale_leg, "time", wraps=ale_leg.time, monotonic=lambda: elapsed, sleep=advance):
+            rc, lines = run(a, b, keep=keep)
+        self.assertTrue(any("the link past the old bound: ended with r" in line for line in lines))
+        return rc, lines, elapsed
+
+    def test_r_waits_for_the_called_stations_receipt_confirmation(self):
+        rc, lines, elapsed = self.release_with_pending_receipt(True)
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual(elapsed, .25)
+
+    def test_r_still_ends_the_link_after_the_unconfirmed_receipt_timeout(self):
+        rc, lines, elapsed = self.release_with_pending_receipt(False)
+        self.assertEqual(rc, 1, lines)
+        self.assertEqual(elapsed, ale_leg.ARQ_RELEASE_WAIT_S)
+        self.assertTrue(any(line.startswith("FAIL") and "har automatic request (with the node)" in line
+                            for line in lines), lines)
+
+    def test_r_waits_for_an_active_caller_key_but_ignores_previous_link_history(self):
+        a, b = pair()
+        clock = Clock()
+        b.arq["requests"].append({"submitted_at": ale_leg.utc(clock.t - 1), "kind": "operator",
+                                  "state": "with the node"})
+        tx = {"at": ale_leg.utc(clock.t + 100), "result": "taken", "frames": [{"type": "ACK-ONLY"}]}
+        a.arq["tx"].append(tx)
+
+        def finish_key(seconds):
+            clock.t += seconds
+            tx["result"] = "sent"
+
+        with patch.object(ale_leg, "time", wraps=ale_leg.time, monotonic=clock, sleep=finish_key):
+            rc = ale_leg.wait_arq_release({"a": a, "b": b}, ("a", "b"), clock.t, self.fail)
+        self.assertEqual(rc, 0)
+        self.assertEqual(tx["result"], "sent")
+
     def test_a_link_that_twa_ended_under_the_traffic_fails_the_old_bound_and_r_finds_nothing(self):
         a, b = pair()
         keep = FakeTraffic([a, b], clock=Clock())
@@ -1827,7 +1963,7 @@ class Walk(unittest.TestCase):
         self.assertEqual(rc, 1, lines)
         self.assertIn("FAIL har: on the link past the old bound: B receipts message 5: TESTHC: the core has TESTGC-5 in: "
                       "not within 60000 ms", lines)
-        self.assertIn("FAIL har: on the link past the old bound: 13 messages sent; 12 receipted by har (1, 2, 3, 4, 6, 7, 8, "
+        self.assertIn("INFO har: on the link past the old bound: receipt step counts for 13 sends, 12 receipted by har (1, 2, 3, 4, 6, 7, 8, "
                       "9, 10, 11, 12, 13), 1 not (5)", lines)
         self.assertFalse(any(" messages sent, one every " in x for x in lines), "no PASS line for traffic that failed")
         self.assertTrue(any(x.startswith("PASS gangleri: the link past the old bound: ended with r: ") for x in lines))
@@ -3302,10 +3438,33 @@ class LqaUndo(unittest.TestCase):
 
 
 class CollectiveCalls(unittest.TestCase):
-    def test_kiosk_walk_records_fresh_outcomes_and_link_quality(self):
+    @staticmethod
+    def link_row(to="BOOKDEF", role="caller", service="svc"):
+        return dict(to=to, role=role, service=service, channel="", since=ale_leg.utc(100))
+
+    def test_collective_link_selects_responder_after_unrelated_rows(self):
+        io = types_ns(peer_addresses={"svc": ["DEF", "BOOKDEF"]})
+        for name in ("DEF", "BOOKDEF"):
+            with self.subTest(name=name):
+                match = self.link_row(name)
+                view = {"linked": [self.link_row(role="called"), self.link_row("OTHER"), match]}
+                self.assertIs(aw.collective_link(io, "DEF", view), match)
+
+    def test_collective_link_requires_live_caller_to_responder(self):
+        io = types_ns(peer_addresses={"svc": ["DEF", "BOOKDEF"]})
+        for rows in ([], [self.link_row(role="called")], [self.link_row("OTHER")],
+                     [self.link_row(service="other")]):
+            with self.subTest(rows=rows), self.assertRaisesRegex(
+                    aw.DriverError, "BOOK: no live caller link to the collective responder"):
+                aw.collective_link(io, "DEF", {"linked": rows})
+
+    def run_collective(self, end_reason):
+        events, lines = [], []
         statuses = {st: dict(last=[], answer_keys=0) for st in ("a", "b")}
         ios = {st: types_ns(ctl_status=lambda self, st=st: dict(ok=True, ale=dict(statuses[st]))) for st in statuses}
         def call(io, driver, to, **kwargs):
+            events.append(to)
+            kwargs["call_view"].update(linked=[self.link_row()])
             self.assertEqual(kwargs["book_address"], "DEF")
             kind = {"ABC,DEF": "group", "@@?": "anycall", "@?@": "allcall"}[to]
             silent = kind == "allcall"
@@ -3318,20 +3477,60 @@ class CollectiveCalls(unittest.TestCase):
             statuses["b"]["answer_keys"] += int(not silent)
             return (state, ""), []
 
+        def end(io, driver, to, *, mark, **kwargs):
+            events.append(("end", to))
+            mark("r")
+            mark("question")
+            for st in statuses.values():
+                row = st["last"][0]
+                st["last"].insert(0, dict(row, result="released", why=end_reason))
+
         ios["a"].peer_addresses = {"svc": ["DEF", "BOOKDEF"]}
-        link = aw.Shown("placed", what="link", slots=dict(to="BOOKDEF", role="placed", service="svc"))
-        with patch.object(ale_leg, "answers_read", return_value=("ON", 0)), \
-                patch.object(aw, "ale_call_walk", side_effect=call), patch.object(aw, "ale_end_walk") as end, \
-                patch.object(aw, "ale_book_read", return_value=([link], [])), \
-                patch.object(ale_leg, "watch_call") as watch, \
-                patch.object(ale_leg.time, "monotonic", side_effect=[0, 0, 7, 7]), \
-                patch.object(ale_leg.mode_table, "record") as record:
+        with (patch.object(ale_leg, "answers_read", return_value=("ON", 0)),
+              patch.object(aw, "ale_call_walk", side_effect=call), patch.object(aw, "ale_end_walk", side_effect=end),
+              patch.object(aw, "ale_book_read", side_effect=AssertionError("extra BOOK walk")),
+              patch.object(ale_leg, "watch_call") as watch,
+              patch.object(ale_leg.time, "time", return_value=110),
+              patch.object(ale_leg.time, "monotonic", side_effect=[0, 0, 7, 7]),
+              patch.object(ale_leg.mode_table, "record") as record):
             watch.return_value.judge.return_value = "LINK QUALITY"
-            self.assertEqual(ale_leg.collective_leg("a", "b", ios, {"a": "ABC", "b": "DEF"}, kiosk, lambda _: None), 0)
-            self.assertEqual([r.args[2] for r in record.call_args_list], [True, False, True])
+            rc = ale_leg.collective_leg("a", "b", ios, {"a": "ABC", "b": "DEF"}, kiosk, lines.append)
+            self.assertEqual(events, ["ABC,DEF", ("end", "BOOKDEF"), "@@?", "@?@"])
             self.assertEqual(record.call_args_list[1].args[-1], "LINK QUALITY")
-            end.assert_called_once()
-            self.assertEqual(end.call_args.args[2], "BOOKDEF")
+            return rc, lines, [r.args[2] for r in record.call_args_list]
+
+    def test_kiosk_walk_records_fresh_outcomes_and_link_quality(self):
+        rc, lines, passed = self.run_collective("released")
+        self.assertEqual(rc, 0, lines)
+        self.assertEqual(passed, [True, False, True])
+        self.assertIn(f"group BOOK linked-at={ale_leg.utc(100)} r-pressed-at={ale_leg.utc(110)} "
+                      f"question-at={ale_leg.utc(110)}", lines)
+
+    def test_twa_after_apparent_book_success_fails(self):
+        rc, lines, passed = self.run_collective(ale_leg.TWA_WHY)
+        self.assertEqual(rc, 1, lines)
+        self.assertFalse(passed[0])
+        self.assertTrue(any("FAIL group" in line and "Twa" in line for line in lines))
+
+    def test_late_r_is_not_pressed(self):
+        a, _ = pair()
+        lines = []
+        view = {"linked": [self.link_row("DEF")]}
+        with (patch.object(ale_leg.time, "time", return_value=126),
+              self.assertRaisesRegex(aw.DriverError, "r too late.*Twa.*margin")):
+            ale_leg.collective_end(a, a, "DEF", "group", view, lines.append)
+        self.assertIn("r-pressed-at=- question-at=-", lines[0])
+        self.assertNotIn("r", a.pressed)
+
+    def test_question_timeout_reports_expected_name_and_screen_before_home(self):
+        a, _ = pair()
+        a.calls = [("15:00:01Z", "OTHER", "linked", "")]
+        with self.assertRaises(aw.DriverError) as caught:
+            aw.ale_end_walk(a, a, "EXPECTED", mark=lambda event: 0, call_view={"calls": [{"channel": a.api_channel}]})
+        self.assertIn("expected to=EXPECTED", str(caught.exception))
+        self.assertIn(W("book-ale-end.ask", {"to": "OTHER"}), str(caught.exception))
+        self.assertNotIn(a.api_channel, str(caught.exception))
+        self.assertNotIn("y", a.pressed)
 
     def test_appendix_a_outcomes(self):
         for kind, target, slot in (("group", "ABC,DEF", 1), ("anycall", "@@?", 16), ("allcall", "@?@", None)):

@@ -648,10 +648,30 @@ void test_floor_after_key() {
         FloorRun r;
         r.run(5000, 0, 55.0);
         const double before = r.level.floor_db();
+        r.level.local_tx(true, r.t, true);
+        r.run(2000, 1, 45.0);
+        r.level.local_tx(false, r.t, true);
+        r.run(1500, 1, 45.0);  // LOCAL-TX OFF precedes TXDONE by more than a settling window.
+        const double end = r.t;
+        r.level.local_tx(false, end);  // TXDONE
+        FloorRun peer = r;
+        peer.run(100, 4, 68.0, 55.0);
+        CHECK(peer.level.busy(peer.t), "peer in first block after TXDONE reads busy");
+        r.run(250, 1, 45.0);
+        r.run(100, 0, 55.0);
+        CHECK(r.busy_ms(end, r.t) == 0, "quiet immediately after TXDONE");
+        CHECK(r.level.floor_db() == before, "late plateau held the floor");
+        r.run(1000, 1, 45.0);
+        CHECK(r.level.floor_db() < before - 9, "learning resumes after recovery");
+    }
+    {
+        FloorRun r;
+        r.run(5000, 0, 55.0);
+        const double before = r.level.floor_db();
         const double start = r.t;
-        r.level.local_tx(true);
+        r.level.local_tx(true, r.t);
         r.run(4000, 0, 45.0);  // Unmuted self-transmit audio, 10 dB below the channel.
-        r.level.local_tx(false);
+        r.level.local_tx(false, r.t);
         const double end = r.t;
         r.run(1000, 0, 55.0);
         CHECK(!r.level.span(start, end), "self-transmit blocks are excluded from frame levels");
@@ -1000,6 +1020,36 @@ static void test_aqc_handshake() {
           "the AQC receiver still answers a baseline call");
 }
 
+static void test_deferral_logs(al::Controller queued, double now) {
+    al::Level level(4);
+    std::vector<int16_t> block(800, 10);
+    level.push(block.data(), block.size(), now);
+    std::vector<std::string> lines;
+    queued.diagnostic = [&](const std::string& line, bool readings) {
+        lines.push_back(readings ? line + " " + level.readings() : line);
+    };
+    queued.dial_changed();
+    CHECK(lines.size() == 1 && lines.front() == "dial changed level=20.0 floor=20.0 over=0.0 busy_db=4.0",
+          "dial change records the detector snapshot");
+    lines.clear();
+    queued.set_busy(true, now);
+    queued.take_tx(now);
+    queued.take_tx(now + 10);
+    CHECK(lines.size() == 1 && lines.front() ==
+          "tx deferred state=channel-offer level_busy=1 frame=0 tx_out=0 held=0 level=20.0 floor=20.0 over=0.0 busy_db=4.0",
+          "one busy snapshot even while the quiet timer is running");
+    auto expired = queued;
+    queued.set_busy(false, now + 20);
+    queued.take_tx(now + 2500);
+    CHECK(lines.size() == 2 && lines.back() ==
+          "tx deferral ended state=channel-offer outcome=keyed duration_ms=2500.0",
+          "the keyed frame reports the entire wait");
+    expired.tick(now + 60000);
+    CHECK(lines.size() == 3 && lines.back() ==
+          "tx deferral ended state=channel-offer outcome=expired duration_ms=60000.0",
+          "an expired frame closes the wait once");
+}
+
 static void test_aqc_follow_on() {
     for (int outcome : {1, 2, 0, -1}) {
         auto ca = config("UNITA"), cb = config("UNITB");
@@ -1018,6 +1068,7 @@ static void test_aqc_follow_on() {
         }
         CHECK(caller.ctl.offer_channel(to, {1, 2, false, true}, sim.t), "offer sent on the current link");
         CHECK(!caller.ctl.offer_channel(to, {2, 1, true, false}, sim.t), "one exchange may be pending");
+        if (outcome == 1) test_deferral_logs(caller.ctl, sim.t);
         if (!sim.run_until(sim.t + 6000, [&] { return find(answer, al::Event::CHANNEL_OFFER); })) {
             CHECK(false, "peer receives the channel offer");
             continue;

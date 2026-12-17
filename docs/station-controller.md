@@ -1294,8 +1294,11 @@ No new core request. A link is asked for with the existing `claim`, with `to`:
    claim names its service's first granted mode other than `ale` (below). Before each order the controller checks the channel against the
    service's table again (send sequence step 1).
 4. `LINKED` puts the station in the claim's `linked` and in `status.linked`:
-   `[{"radio","service","channel","to","role":"caller"|"called","claim","since","lqa":{"rx","tx"}}]`
-   (labels and LQA only, never a dial). `FAILED` releases the claim, and its reason goes in the log
+   `[{"radio","service","channel","to","addresses","role":"caller"|"called","claim","since","lqa":{"rx","tx"}}]`
+   (labels and LQA only, never a dial). `addresses` lists every self address mapped to the linked node
+   in the service's `peer_5066_addresses.txt`, in file order. For an unmapped peer the list contains
+   only the raw peer address. `to` is always the first item.
+   `FAILED` releases the claim, and its reason goes in the log
    and in `status.ale.last`. Each entry of `status.ale.last` (newest first, at most 20) is
    `{"claim","to","service","channel","role","result","why","at"}`: `role` `caller` for a claim with
    `to`, `called` for the answer claim; `result` `linked`, `failed` or `released`. A call to this

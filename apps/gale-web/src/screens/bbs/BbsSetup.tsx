@@ -90,6 +90,12 @@ export function BbsSetup() {
     } else setPanel({ kind: 'edit', key: f.key, text: v === undefined ? '' : String(v) });
   };
 
+  const afterSave = (reply: CoreReply) => {
+    // Compare edits against the saved values immediately. Missing fields wait for the reload.
+    if (reply.ok && live.current) setHeld((prev) => prev && { ...prev, ...reply });
+    void load(draft);
+  };
+
   const applyEdit = () => {
     if (panel?.kind !== 'edit') return;
     const f = BBS_FIELDS.find((x) => x.key === panel.key)!;
@@ -116,7 +122,7 @@ export function BbsSetup() {
       : [
         { ...keyDef('bbs-setup', 'change'), run: (k) => change(picked.current ?? sel, k) },
         { ...keyDef('bbs-setup', 'flip'), bar: false, run: (k) => (cur && (cur.kind === 'bool' || cur.kind === 'choice') ? change(picked.current ?? sel, k) : undefined) },
-        { ...keyDef('bbs-setup', 'save'), changes: true, run: () => (held ? askBbsSave(ask, api, heldVals, draft, () => void load(draft), say) : say(t('bbs-setup.not-saved'), true)) },
+        { ...keyDef('bbs-setup', 'save'), changes: true, run: () => (held ? askBbsSave(ask, api, heldVals, draft, afterSave, say) : say(t('bbs-setup.not-saved'), true)) },
         { ...keyDef('bbs-setup', 'purge'), changes: true, run: () => setPanel({ kind: 'purge', text: String(draft.purge_days ?? heldVals.purge_days ?? '') }) },
         { ...keyDef('bbs-setup', 'again'), run: () => { void load(false); say(t('bbs-setup.read-again')); } },
         back,

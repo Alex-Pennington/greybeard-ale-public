@@ -794,7 +794,7 @@ export interface KeepResult extends RoundTripResult {
 
 /**
  * keepLink's hooks for the ALE leg: done, once the traffic is over (the leg's r then needs the kiosks, so the runner
- * lets its relays go here, at once after the last exchange, so r follows the traffic with no idle wait); ended, polled
+ * lets its relays go here, at once after the last exchange, so the leg can check both nodes before r); ended, polled
  * until it says the leg has pressed r, while each core is still read, so the frames reach r; endCapMs, the most that
  * wait takes; waits, the exchange's bounds (KEEP_WAITS; a test gives shorter ones).
  */
@@ -998,7 +998,7 @@ export async function keepLink(a: Station, b: Station, o: RoundTripOptions, unti
     }
   })();
   await Promise.all([sender, receiver]);
-  // The traffic is over: the kiosks go at once, so the leg's r follows the last exchange with no idle wait.
+  // The traffic is over: the kiosks go at once, so the leg can check both nodes before r.
   if (hooks.done) await hooks.done();
   const ends = (async () => {
     if (!hooks.ended) return;

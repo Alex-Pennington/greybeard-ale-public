@@ -59,7 +59,7 @@ const ack = () => screen.getByTestId('bbs-val-ack').textContent;
 const marked = () => screen.getByTestId('bbs-row-ack').textContent?.includes(t('bbs-setup.changed-mark'));
 
 describe('BBS-SETUP: a save\'s reload landing after an edit (#143)', () => {
-  it('keeps the edit made after the y, and the next s asks for it', async () => {
+  it.each(['before', 'after'])('asks for the edit back when s is pressed %s the reload lands', async (when) => {
     const { core, held, asked, notes, press } = frame();
     await screen.findByTestId('bbs-fields');
     expect(ack()).toBe(t('bbs-field.ack.auto'));
@@ -78,16 +78,20 @@ describe('BBS-SETUP: a save\'s reload landing after an edit (#143)', () => {
     press('Enter');
     expect(ack()).toBe(t('bbs-field.ack.auto'));
 
+    const saveAgain = () => {
+      press('s');
+      expect(notes).not.toContain(t('bbs-acts.nothing-changed'));
+      expect(asked).toHaveLength(2);
+      expect(asked[1].question).toBe(t('bbs-acts.save-question'));
+    };
+    if (when === 'before') saveAgain();
+
     // The reload lands: the edit stays, still marked as changed here.
     await act(async () => { held.release!(); });
     await waitFor(() => expect(screen.getByTestId('bbs-changed')).toBeTruthy());
     expect(ack()).toBe(t('bbs-field.ack.auto'));
     expect(marked()).toBe(true);
-
-    // s asks for it; it never says nothing changed.
-    press('s');
-    expect(notes).not.toContain(t('bbs-acts.nothing-changed'));
-    expect(asked).toHaveLength(2);
+    if (when === 'after') saveAgain();
   });
 
   it('a field saved and not touched since takes the core\'s value', () => {

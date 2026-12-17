@@ -115,6 +115,8 @@ class TestCollect(Base):
         self.assertEqual(m["hardware"]["cpu_model_from"], "m4/pc-out/step0-pc.json host.cpu.model")
         self.assertEqual(m["hardware"]["arch_from"], "m4/pc-out/step0-pc.json host.cpu.arch")
         self.assertIsNone(m["hardware"]["radio"])
+        if "-v" in sys.argv:    # the fixture manifest, for a reader of the run
+            print("\n" + read(os.path.join(d, "manifest.json")), file=sys.stderr)
         self.assertTrue(wc.is_commit(m["checkout"]["commit"]))
         by = {t["tool"]: t for t in m["tools"]}
         self.assertEqual((by["tools/agent_walk.py t0"]["result"], by["tools/agent_walk.py t0"]["exit"]), ("pass", 0))

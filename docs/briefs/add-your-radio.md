@@ -40,9 +40,6 @@ on.
 Open a pull request on `Alex-Pennington/greybeard-ale-public`. Say which radio it is, which family
 it uses, and what you could not check.
 
-Leave these out of the repo and the pull request: the member's call sign, the radio's serial
-number, and any frequencies.
-
 ## What happens next
 
 Intake marks the radio tested once it passes a walk.

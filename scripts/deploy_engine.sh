@@ -4,7 +4,7 @@
 # Put ale-engine on munin as the station's overflow engine and run it as a user service.
 # Everything of record stays on Gangleri; munin is only extra compute (Alex, 2026-11-26).
 #
-#   scripts/deploy_engine.sh [--host munin.internal] [--port 7373] [--no-start]
+#   scripts/deploy_engine.sh --host HOST [--port 7373] [--no-start]
 #                            [--no-modems] [--dry-run DIR]
 #
 # --no-modems is accepted and changes nothing: munin gets overflow decode only (Tyr, 2026-11-26).
@@ -36,7 +36,7 @@
 # through saga.
 set -euo pipefail
 
-HOST=munin.internal PORT=7373 START=1 DRY=
+HOST= PORT=7373 START=1 DRY=
 while [ $# -gt 0 ]; do
   case $1 in
     --host) HOST=$2; shift 2 ;;
@@ -49,6 +49,7 @@ while [ $# -gt 0 ]; do
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
+[ -n "$HOST$DRY" ] || { echo "--host HOST is required" >&2; exit 2; }
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 say() { echo "[deploy_engine] $*" >&2; }
 # A commit not on saga main is not deployed (#230); a dry run touches no host and ships nothing.

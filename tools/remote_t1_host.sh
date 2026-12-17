@@ -22,8 +22,8 @@ loginctl enable-linger bench
 systemctl start "user@$(id -u bench).service"
 install -d -m 700 -o bench -g bench "/run/user/$(id -u bench)" ale/.t/tmp results/units walks
 # The UI audits also look for this checkout under HOME.
-core=/scratch/worker/$(python3 -I -c 'import json, pathlib
-print(pathlib.Path(json.load(open("ale/station_private/config.json"))["core_archive"]).name)')
+# Local scratch name only. The coordinator already resolved and packed the archive.
+core=/scratch/worker/phoenix_nest_mars
 cat >as-bench <<'SH'
 #!/bin/bash
 runtime=/run/user/$(id -u bench)

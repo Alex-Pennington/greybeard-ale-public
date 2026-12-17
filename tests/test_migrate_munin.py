@@ -23,6 +23,9 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from station_fixture import example_tree  # noqa: E402
+EXAMPLE = example_tree()
 REPO = os.path.dirname(HERE)
 TMP = os.environ.get("TMPDIR") or os.path.join(REPO, ".tmp")
 DAY1, DAY2 = 1795564800, 1795651200   # 2026-11-25 and 2026-11-26 00:00 UTC
@@ -154,7 +157,7 @@ class Migrate(unittest.TestCase):
     def run_it(self, *extra, **envx):
         env = dict(os.environ, FAKE=self.fake, PATH=self.bin + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
                    **envx)
-        return subprocess.run(["bash", os.path.join(REPO, "scripts", "migrate_munin_records.sh"), "--munin", "worker.example.invalid", "--store", self.g,
+        return subprocess.run(["bash", os.path.join(EXAMPLE, "scripts", "migrate_munin_records.sh"), "--munin", "worker.example.invalid", "--store", self.g,
                                "--scratch", os.path.join(self.d, "scratch"), *extra],
                               env=env, capture_output=True, text=True, timeout=120)
 

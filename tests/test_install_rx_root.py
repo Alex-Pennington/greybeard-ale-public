@@ -27,7 +27,10 @@ import tempfile
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRIPT = os.path.join(REPO, "scripts", "install_rx_root_gangleri.sh")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from station_fixture import example_tree  # noqa: E402
+EXAMPLE = example_tree()
+SCRIPT = os.path.join(EXAMPLE, "scripts", "install_rx_root_gangleri.sh")
 TREE = None  # setUpModule: a copy of this checkout's scripts, tools and plans, with no .git
 GROUP = grp.getgrgid(os.getgid()).gr_name  # the station user's own group, in a test: this user's
 PUBLIC = sorted(n for n in os.listdir(os.path.join(REPO, "plans", "services")) if n.endswith(".json"))
@@ -94,7 +97,7 @@ exec "${args[@]}"
 
 def copy_tree(dest):
     for sub in ("scripts", "plans", "tools"):
-        shutil.copytree(os.path.join(REPO, sub), os.path.join(dest, sub), ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(os.path.join(EXAMPLE, sub), os.path.join(dest, sub), ignore=shutil.ignore_patterns("__pycache__"))
     return dest
 
 
@@ -181,7 +184,7 @@ class Tables(Base):
                              pathlib.Path(REPO, "plans", "services", n).read_bytes())
             self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.services, n)).st_mode), 0o644)
         self.assertEqual(stat.S_IMODE(os.stat(self.services).st_mode), 0o755)
-        self.assertEqual(pathlib.Path(self.radios).read_bytes(), pathlib.Path(REPO, "plans", "radios.json").read_bytes())
+        self.assertEqual(pathlib.Path(self.radios).read_bytes(), pathlib.Path(EXAMPLE, "plans", "radios.json").read_bytes())
         self.assertEqual(stat.S_IMODE(os.stat(self.radios).st_mode), 0o644)
         self.assertEqual(self.loaded(), [[n[:-5] for n in PUBLIC], []])
         code = ("import os, sys; sys.path.insert(0, sys.argv[1]); import gale_rx\n"

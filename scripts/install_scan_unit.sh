@@ -5,7 +5,7 @@
 # after a reboot (lingering is on there), with the station's own engine and the link to
 # munin's (the overflow engine) as two more (docs/decode-routing.md).
 #
-#   scripts/install_scan_unit.sh [STORE OPTIONS] [--host gangleri]
+#   scripts/install_scan_unit.sh [STORE OPTIONS] --host HOST
 #   scripts/install_scan_unit.sh [STORE OPTIONS] --render DIR
 #   STORE OPTIONS: [--scan-log FILE] [--rsp2-trace FILE] [--wwv-dir DIR] [--lag-file FILE] [--lqa DIR] [--health DIR]
 #                  [--terminal-dir DIR]
@@ -76,7 +76,7 @@
 set -euo pipefail
 
 case ${1:-} in --* | "") ;; *) echo "a PLAN argument is retired: the scan set comes from the service tables" >&2; exit 2 ;; esac
-HOST=gangleri RENDER= SCAN_LOG= RSP2_TRACE= WWV_DIR= LAG_FILE= LQA= HEALTH= TERMINAL_DIR= NO_OVERFLOW= NO_SCANNER=
+HOST= RENDER= SCAN_LOG= RSP2_TRACE= WWV_DIR= LAG_FILE= LQA= HEALTH= TERMINAL_DIR= NO_OVERFLOW= NO_SCANNER=
 while [ $# -gt 0 ]; do
   case $1 in
     --host) HOST=$2; shift 2 ;;
@@ -127,14 +127,16 @@ CATCHUP_ENV=$TERM_ENV
 ENV_LINES=$SCAN_ENV
 
 link_unit() {
-  cat <<'EOF'
+  local engine=${GALE_OVERFLOW_HOST:-ale-overflow}
+  [[ $engine =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || { echo "invalid GALE_OVERFLOW_HOST" >&2; exit 2; }
+  cat <<EOF
 [Unit]
-Description=greybeard-ale engine link (127.0.0.1:7374 to munin's ale-engine over ssh: the overflow engine)
+Description=greybeard-ale engine link (127.0.0.1:7374 to the overflow engine over ssh: the overflow engine)
 After=network-online.target
 StartLimitIntervalSec=0
 
 [Service]
-ExecStart=/usr/bin/ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -L 127.0.0.1:7374:127.0.0.1:7373 munin-ale
+ExecStart=/usr/bin/ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -L 127.0.0.1:7374:127.0.0.1:7373 $engine
 Restart=always
 RestartSec=10
 
@@ -239,7 +241,7 @@ LINK_DEP=" ale-engine-link.service"
 scan_unit() {
   cat <<EOF
 [Unit]
-Description=greybeard-ale on-air scanner (RSP2, decoding here first${LINK_DEP:+, munin for overflow})
+Description=greybeard-ale on-air scanner (RSP2, decoding here first${LINK_DEP:+, remote overflow})
 Wants=ale-engine.service$LINK_DEP
 After=network-online.target ale-engine.service$LINK_DEP
 
@@ -273,6 +275,7 @@ if [ -n "$RENDER" ]; then
   exit 0
 fi
 
+[ -n "$HOST" ] || { echo "--host HOST is required" >&2; exit 2; }
 R=(ssh -o BatchMode=yes "$HOST")
 "${R[@]}" "mkdir -p ~/.config/systemd/user"
 # The world path units are retired: disabled and stopped, their files left as they are.

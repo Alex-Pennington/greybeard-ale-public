@@ -55,7 +55,8 @@ import radio_drivers  # noqa: E402
 import sis  # noqa: E402
 sys.path.insert(0, HERE)
 from ft897_fake import band_change, band_stack_model, shifted  # noqa: E402
-from station_fixture import CONFIG  # noqa: E402
+from station_fixture import CONFIG, example_tree  # noqa: E402
+EXAMPLE = example_tree()
 
 RADIO_FILES = os.path.join(REPO, "plans", "radios")
 FT897D = radio_drivers.parse_radio_file(pathlib.Path(RADIO_FILES, "ft897d.json").read_bytes(), "ft897d.json")
@@ -832,7 +833,7 @@ class Base(unittest.TestCase):
         for name, kw in SERVICES.items():
             write(os.path.join(self.services, name + ".json"), json.dumps(service_table(name, **kw)), 0o644)
         self.radio_table = os.path.join(self.d, "radios.json")
-        write(self.radio_table, pathlib.Path(REPO, "plans", "radios.json").read_text(), 0o644)
+        write(self.radio_table, pathlib.Path(EXAMPLE, "plans", "radios.json").read_text(), 0o644)
         copy_radio_files(self.d)
         self.guard = os.path.join(self.d, "guard.py")
         write(self.guard, GUARD, 0o644)
@@ -2003,7 +2004,7 @@ class Recorder(Base):
         self.assertIn("free_gb", h)
 
     def test_unit_runs_capture_at_nice_0_and_decoders_at_19(self):
-        src = pathlib.Path(REPO, "scripts", "install_rx_sched.sh").read_text()
+        src = pathlib.Path(EXAMPLE, "scripts", "install_rx_sched.sh").read_text()
         self.assertIn("\nNice=0\n", src)
         self.assertEqual(gale_rx.LOW_NICE, 19)
         self.assertEqual(gale_rx.background_argv(["x"])[:2], [shutil.which("ionice"), "-c3"])
@@ -3541,7 +3542,7 @@ class Store(Base):
     def table_with(self, source, **row_edit):
         """The test's radio table: plans/radios.json or plans/radios-har.json, its first row edited
         (a key set to None is dropped)."""
-        t = json.loads(pathlib.Path(REPO, "plans", source).read_text())
+        t = json.loads(pathlib.Path(EXAMPLE, "plans", source).read_text())
         for k, v in row_edit.items():
             if v is None:
                 t["radios"][0].pop(k, None)
@@ -3563,7 +3564,7 @@ class Store(Base):
 
     def test_the_ft897d_row_keeps_rx897(self):
         """Gangleri's row names rx897 as data: its recordings land where its records already are."""
-        self.assertEqual(json.loads(pathlib.Path(REPO, "plans", "radios.json").read_text())["radios"][0]["recordings_dir"], "rx897")
+        self.assertEqual(json.loads(pathlib.Path(EXAMPLE, "plans", "radios.json").read_text())["radios"][0]["recordings_dir"], "rx897")
         self.table_with("radios.json")
         self.conf()
         self.assertEqual(self.moved_into("rx897"), ["rx897"])
@@ -3730,7 +3731,7 @@ class Store(Base):
             with self.assertRaises(gale_rx.Refused) as c:
                 gale_rx.load_radio_table(self.radio_table, os.getuid())
             self.assertIn(why, str(c.exception))
-        t = json.loads(pathlib.Path(REPO, "plans", "radios.json").read_text())
+        t = json.loads(pathlib.Path(EXAMPLE, "plans", "radios.json").read_text())
         t["radios"][1]["recordings_dir"] = "rx897"
         write(self.radio_table, json.dumps(t), 0o644)
         with self.assertRaises(gale_rx.Refused) as c:
@@ -3738,14 +3739,14 @@ class Store(Base):
         self.assertIn("the same recordings_dir", str(c.exception))
 
     def test_the_sdr_input_column_is_one_letter_on_the_scanner_s_row_only(self):
-        t = json.loads(pathlib.Path(REPO, "plans", "radios.json").read_text())
+        t = json.loads(pathlib.Path(EXAMPLE, "plans", "radios.json").read_text())
         for letter in ("H", "A", "B", "C"):
             t["radios"][1]["sdrInput"] = letter
             write(self.radio_table, json.dumps(t), 0o644)
             self.assertEqual(gale_rx.load_radio_table(self.radio_table, os.getuid())["rsp2"]["sdrInput"], letter)
         for row, v, why in ((1, "D", "sdrInput is not valid"), (1, "a", "sdrInput is not valid"),
                             (0, "A", "sdrInput is for the receive-only ale-scan row only")):
-            t = json.loads(pathlib.Path(REPO, "plans", "radios.json").read_text())
+            t = json.loads(pathlib.Path(EXAMPLE, "plans", "radios.json").read_text())
             t["radios"][row]["sdrInput"] = v
             write(self.radio_table, json.dumps(t), 0o644)
             with self.assertRaises(gale_rx.Refused) as c:
@@ -4450,10 +4451,6 @@ class Store(Base):
         parts.append(doc.split("## 7a.")[1].split("\n## 8.")[0])
         parts.append(json.dumps({k: gale_rx.DEFAULTS[k] for k in ("store", "terminal", "buffer-dir", "events-fallback")}))
         accounts = [CONFIG["gangleri_user"], CONFIG["har_user"]]
-        private = pathlib.Path(REPO, "station_private", "config.json")
-        if private.is_file():
-            config = json.loads(private.read_text())
-            accounts.extend((config["gangleri_user"], config["har_user"]))
         for text in parts:
             for word in ("munin", "saga", "voror", "uror", "/home/", ".internal"):
                 self.assertNotIn(word, text.lower(), word)
@@ -4819,7 +4816,7 @@ class Udev(unittest.TestCase):
         """The ports rule as scripts/install_gale_key.sh installs it: @SERIAL_MATCH@ becomes the
         ID_SERIAL_SHORT match, ahead of both names, and @STATION_USER@ the station user."""
         src = pathlib.Path(self.PORTS).read_text()
-        inst = pathlib.Path(REPO, "scripts", "install_gale_key.sh").read_text()
+        inst = pathlib.Path(EXAMPLE, "scripts", "install_gale_key.sh").read_text()
         self.assertIn('MATCH="ENV{ID_SERIAL_SHORT}!=\\"$SERIAL\\", GOTO=\\"greybeard_scu17_ports_end\\""', inst)
         self.assertIn('s|^# @SERIAL_MATCH@\\$|$MATCH|', inst)
         match = 'ENV{ID_SERIAL_SHORT}!="TEST0000", GOTO="greybeard_scu17_ports_end"'
@@ -4859,13 +4856,13 @@ class Udev(unittest.TestCase):
 class Scripts(unittest.TestCase):
     def test_bash_n(self):
         for s in ("install_rx_sched.sh", "install_rx_root_gangleri.sh"):
-            p = subprocess.run(["bash", "-n", os.path.join(REPO, "scripts", s)], capture_output=True, text=True)
+            p = subprocess.run(["bash", "-n", os.path.join(EXAMPLE, "scripts", s)], capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, p.stderr)
 
     def test_installed_set_imports_rx_events(self):
         """The Python files install_rx_sched.sh installs are enough for gale_rx.py to load the RX
         event writer (rx_events.py, which needs daylog.py and content_check.py)."""
-        src = pathlib.Path(REPO, "scripts", "install_rx_sched.sh").read_text().replace("\\\n", " ")
+        src = pathlib.Path(EXAMPLE, "scripts", "install_rx_sched.sh").read_text().replace("\\\n", " ")
         line = next(ln for ln in src.splitlines() if ln.startswith("install -m 644") and "gale_rx.py" in ln)
         names = re.findall(r'"\$SRC/tools/([a-z0-9_]+\.py)"', line)
         for n in ("gale_rx.py", "rx_events.py", "daylog.py", "content_check.py"):
@@ -4882,7 +4879,7 @@ class Scripts(unittest.TestCase):
         self.assertEqual(os.path.dirname(p.stdout.strip()), d, "loaded from the installed set")
 
     def test_install_never_enables_or_starts(self):
-        src = pathlib.Path(REPO, "scripts", "install_rx_sched.sh").read_text()
+        src = pathlib.Path(EXAMPLE, "scripts", "install_rx_sched.sh").read_text()
         code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("#") and "say " not in ln)
         self.assertNotRegex(code, r"systemctl[^\n]*\b(enable|start|restart)\b")
         self.assertIn("Restart=on-failure", src)
@@ -4895,7 +4892,7 @@ class Scripts(unittest.TestCase):
 
 # ---- Gangleri: the SCU-17 by its udev names, the unit, the defer ---------------------------------
 
-INSTALL = os.path.join(REPO, "scripts", "install_rx_sched.sh")
+INSTALL = os.path.join(EXAMPLE, "scripts", "install_rx_sched.sh")
 
 
 class UdevNames(Base):
@@ -5339,7 +5336,7 @@ class ReceiveOnlyGangleri(unittest.TestCase):
 
 
 class RootSteps(unittest.TestCase):
-    SCRIPT = os.path.join(REPO, "scripts", "install_rx_root_gangleri.sh")
+    SCRIPT = os.path.join(EXAMPLE, "scripts", "install_rx_root_gangleri.sh")
 
     def test_dry_run_lists_the_steps_and_runs_none(self):
         d = tempfile.mkdtemp(prefix="gale-rx-root-")
@@ -6156,7 +6153,7 @@ class AudioRoute(unittest.TestCase):
     the internal card the default sink. And it is never muted."""
 
     RULE = os.path.join(REPO, "tools", "wireplumber", "51-greybeard-scu17-off.lua")
-    ROOT = os.path.join(REPO, "scripts", "install_rx_root_gangleri.sh")
+    ROOT = os.path.join(EXAMPLE, "scripts", "install_rx_root_gangleri.sh")
 
     def test_wireplumber_rule(self):
         text = pathlib.Path(self.RULE).read_text()
@@ -6172,7 +6169,7 @@ class AudioRoute(unittest.TestCase):
     def test_never_muted(self):
         """No mute anywhere: not in the rule, the udev rule, the unit, the installers or the checks."""
         paths = [self.RULE, os.path.join(REPO, "tools", "udev", "71-greybeard-scu17-audio.rules"), self.ROOT,
-                 os.path.join(REPO, "scripts", "install_rx_sched.sh")]
+                 os.path.join(EXAMPLE, "scripts", "install_rx_sched.sh")]
         for path in paths:
             self.assertNotIn("mute", pathlib.Path(path).read_text().lower(), path)
         src = pathlib.Path(TOOL).read_text().lower()
@@ -6340,7 +6337,7 @@ class Round5(Base):
         self.assertTrue(ok and ok[-1]["checks_failed"] == 2, ok)
 
     def test_installer_refuses_root_and_builds_the_in_tree_modem(self):
-        src = pathlib.Path(REPO, "scripts", "install_rx_sched.sh").read_text()
+        src = pathlib.Path(EXAMPLE, "scripts", "install_rx_sched.sh").read_text()
         # The modem is third_party/m110-modem of the tree being installed: nothing is fetched.
         self.assertIn('MSRC=$SRC/third_party/m110-modem', src)
         self.assertNotIn("github.com/Alex-Pennington", src)
@@ -6352,7 +6349,7 @@ class Round5(Base):
         self.assertLess(i, src.index('mkdir -p "$LIB/bin"'))
         for script in ("install_rx_sched.sh", "install_rx_root_gangleri.sh"):
             env = dict(os.environ, SUDO_USER="user", HOME=self.d)
-            p = subprocess.run(["bash", os.path.join(REPO, "scripts", script), "--dry-run" if "root" in script else
+            p = subprocess.run(["bash", os.path.join(EXAMPLE, "scripts", script), "--dry-run" if "root" in script else
                                 "--no-build"], capture_output=True, text=True, env=env)
             self.assertEqual(p.returncode, 2, script)
             self.assertIn("not as root or under sudo", p.stderr)
@@ -6377,7 +6374,7 @@ class RadioTable(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp(prefix="gale-rx-radios-")
         self.addCleanup(shutil.rmtree, self.d, True)
-        self.obj = json.loads(pathlib.Path(REPO, "plans", "radios.json").read_text())
+        self.obj = json.loads(pathlib.Path(EXAMPLE, "plans", "radios.json").read_text())
         copy_radio_files(self.d)
 
     def load(self, obj=None, mode=0o644):
@@ -6395,7 +6392,7 @@ class RadioTable(unittest.TestCase):
         with self.assertRaisesRegex(gale_rx.Refused, "writable by group or others"):
             self.load(mode=0o664)
         with self.assertRaisesRegex(gale_rx.Refused, "not owned by"):
-            gale_rx.load_radio_table(os.path.join(REPO, "plans", "radios.json"), os.getuid() + 1)
+            gale_rx.load_radio_table(os.path.join(EXAMPLE, "plans", "radios.json"), os.getuid() + 1)
         bad = []
         # A second transmitting gale-rx row, with a folder of its own: the one-transmitter rule. A copy
         # that keeps row 0's recordings_dir is refused earlier, for the shared folder (e3854cd).
@@ -7573,7 +7570,7 @@ class StepsOnARadioHead(unittest.TestCase):
         d = tempfile.mkdtemp(prefix="gale-rx-head-")
         self.addCleanup(shutil.rmtree, d, True)
         path = os.path.join(d, "radios.json")
-        write(path, pathlib.Path(REPO, "plans", table).read_text(), 0o644)
+        write(path, pathlib.Path(EXAMPLE, "plans", table).read_text(), 0o644)
         copy_radio_files(d)
         r = object.__new__(gale_rx.Runner)
         r.radios = gale_rx.load_radio_table(path, os.getuid())

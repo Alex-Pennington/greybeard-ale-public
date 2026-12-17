@@ -112,7 +112,9 @@ def test_candidates(fixtures=None):
 # No reply carries a value from a table or a plan: names of files and services, and counts.
 # Sent verbatim in the three isolated station scripts. Read before restarting gale-rx,
 # while its scanner poll is still available (the scanner may restrict its socket to gale-rx).
-LEG_SCAN_PY = r'''
+import station_files as sf
+
+LEG_SCAN_PY = sf.bundled_resolver().decode() + r'''
 import json, os, socket, subprocess, time
 
 def leg_scan_state():
@@ -132,9 +134,13 @@ def leg_scan_state():
 
 def leg_scan(scan, live=True):
     root = os.path.dirname(os.path.dirname(scan))
+    try:
+        launcher = sf.resolve("scripts/ale_scan_gangleri.sh", root)
+    except FileNotFoundError:
+        if not os.path.isdir(scan):
+            return ""  # station has no scanner
+        launcher = None
     if not os.path.isdir(scan):
-        if not os.path.isfile(os.path.join(root, "scripts/ale_scan_gangleri.sh")):
-            return ""
         os.makedirs(scan, mode=0o700, exist_ok=True)
     unit = "ale-scan.service"
     base = ["systemctl", "--user"]
@@ -156,9 +162,8 @@ def leg_scan(scan, live=True):
             mono = props.get("ActiveEnterTimestampMonotonic", "0")
             if mono.isdigit() and int(mono):
                 start = time.time() - (time.monotonic() - int(mono) / 1e6)
-                for rel in ("build/ale-scan", "scripts/ale_scan_gangleri.sh"):
-                    path = os.path.join(root, rel)
-                    if os.path.isfile(path) and os.path.getmtime(path) > start:
+                for path in (os.path.join(root, "build/ale-scan"), launcher):
+                    if path and os.path.isfile(path) and os.path.getmtime(path) > start:
                         restart = True
     if not os.path.lexists(os.path.join(scan, "wwv-off")):
         try:

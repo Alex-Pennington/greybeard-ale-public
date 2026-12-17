@@ -23,6 +23,9 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from station_fixture import example_tree  # noqa: E402
+EXAMPLE = example_tree()
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import m4_measure as m4  # noqa: E402
@@ -1090,7 +1093,7 @@ class Script(unittest.TestCase):
         self.assertEqual(r.returncode, 0)
         self.assertIn("M4 in one command", r.stdout)
         self.assertIn("--wwv-src DIR", r.stdout)
-        station = m4.Path(ROOT, "scripts/station_build_voror.sh").read_text()
+        station = m4.Path(EXAMPLE, "scripts/station_build_voror.sh").read_text()
         pin = next(line.split("=")[1] for line in station.splitlines() if line.startswith("WWV_COMMIT="))
         self.assertRegex(pin, r"^[0-9a-f]{40}$")
         self.assertIn("Build wwv_live from phoenix-wwv commit " + pin, r.stdout)

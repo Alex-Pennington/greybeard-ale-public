@@ -15,6 +15,9 @@ import sys
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from station_fixture import example_tree  # noqa: E402
+EXAMPLE = example_tree()
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, HERE)
@@ -166,7 +169,7 @@ class StationSide(unittest.TestCase):
                 json.dump(table, f)
             os.chmod(os.path.join(svc, name + ".json"), 0o644)
         s0 = t0.s0
-        return lambda **kw: s0.station_facts(os.path.join(ROOT, "plans", "radios.json"), svc,
+        return lambda **kw: s0.station_facts(os.path.join(EXAMPLE, "plans", "radios.json"), svc,
                                              owner_uid=os.getuid(), **kw)
 
     def test_no_service_or_two_opted_in_is_refused_and_nothing_keys(self):

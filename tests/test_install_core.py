@@ -48,7 +48,7 @@ UNIT = "etc/systemd/system/appliance-core.service"
 WANTS = "etc/systemd/system/multi-user.target.wants/appliance-core.service"
 DROPIN = "etc/systemd/system/getty@tty1.service.d/gale-term.conf"
 MOUNT_REL = "srv/greybeard-store"
-STORE_REL = MOUNT_REL + "/greybeard-ale/gangleri"
+STORE_REL = MOUNT_REL + "/greybeard-ale/testhost"
 LIBREL = "~/.local/lib/greybeard-ale"
 STATION = "K9TEST"
 CTL_RUN = "run/gale-rx"
@@ -1488,7 +1488,7 @@ class Store(Base):
     def test_store_host(self):
         self.make_store()
         r = self.ok(self.run_core())
-        self.assertIn("testhost has a data store: the core's data on /srv/greybeard-store/greybeard-ale/gangleri",
+        self.assertIn("testhost has a data store: the core's data on /srv/greybeard-store/greybeard-ale/testhost",
                       r.stdout)
         self.assertEqual(sorted(x for x in self.f.files() if x.startswith(STORE_REL)),
                          [STORE_REL + f"/core/{STATION}.db", STORE_REL + f"/core/{STATION}.id"],

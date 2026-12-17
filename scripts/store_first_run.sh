@@ -71,7 +71,7 @@ usage() { sed -n '3,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "$0"; }
 say() { echo "store_first_run: $*"; }
 die() { echo "store_first_run: $*" >&2; exit 1; }
 
-DRY= USER_NAME= HOST_NAME=gangleri
+DRY= USER_NAME= HOST_NAME=$(hostname -s)
 while [ $# -gt 0 ]; do
   case $1 in
     --dry-run) DRY=1; shift ;;

@@ -70,10 +70,13 @@ import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from station_fixture import example_tree  # noqa: E402
+EXAMPLE = example_tree()
 REPO = os.path.dirname(HERE)
 TMP = os.environ.get("TMPDIR") or os.path.join(REPO, ".tmp")
-LAUNCHER = os.path.join(REPO, "scripts", "ale_scan_gangleri.sh")
-INSTALL = os.path.join(REPO, "scripts", "install_scan_unit.sh")
+LAUNCHER = os.path.join(EXAMPLE, "scripts", "ale_scan_gangleri.sh")
+INSTALL = os.path.join(EXAMPLE, "scripts", "install_scan_unit.sh")
 # The launcher's one service, made up, as the tables name it (docs/services.md): no code names one.
 SVC = "test-svc"
 WORD = '{"service":"%s","test":"word"}' % SVC
@@ -1017,7 +1020,7 @@ class StationEngine(unittest.TestCase):
         for d in ("bin", "run", "gbin"):
             os.makedirs(os.path.join(self.base, d))
         for n in ("ale_engine_station.sh", "lib_store.sh"):
-            shutil.copy(os.path.join(REPO, "scripts", n), os.path.join(self.repo, "scripts"))
+            shutil.copy(os.path.join(EXAMPLE, "scripts", n), os.path.join(self.repo, "scripts"))
         shutil.copy(os.path.join(REPO, "tools", "store_catchup.py"), os.path.join(self.repo, "tools"))
         write_exec(os.path.join(self.repo, "build", "ale-engine"), FAKE_ENGINE)
         self.root = os.path.join(self.base, "srv-store")
@@ -1148,7 +1151,7 @@ class StationRecords(unittest.TestCase):
         for d in ("bin", "run"):
             os.makedirs(os.path.join(self.base, d))
         for n in ("ale_records_station.sh", "lib_store.sh"):
-            shutil.copy(os.path.join(REPO, "scripts", n), os.path.join(self.repo, "scripts"))
+            shutil.copy(os.path.join(EXAMPLE, "scripts", n), os.path.join(self.repo, "scripts"))
         with open(os.path.join(self.repo, "tools", "lqa_db.py"), "w") as f:
             f.write(FAKE_LQA)
         with open(os.path.join(self.repo, "tools", "ale_health.py"), "w") as f:
@@ -1229,7 +1232,7 @@ class PeriodicCatchUp(unittest.TestCase):
         for d in ("bin", "run"):
             os.makedirs(os.path.join(self.base, d))
         for n in ("ale_catchup_station.sh", "lib_store.sh"):
-            shutil.copy(os.path.join(REPO, "scripts", n), os.path.join(self.repo, "scripts"))
+            shutil.copy(os.path.join(EXAMPLE, "scripts", n), os.path.join(self.repo, "scripts"))
         shutil.copy(os.path.join(REPO, "tools", "store_catchup.py"), os.path.join(self.repo, "tools"))
         self.root = os.path.join(self.base, "srv-store")
         self.g = os.path.join(self.root, "greybeard-ale", "gangleri")
@@ -1413,7 +1416,7 @@ class Unit(unittest.TestCase):
         eng, link, scan = read("ale-engine.service"), read("ale-engine-link.service"), read("ale-scan.service")
         self.assertIn("ExecStart=%h/greybeard-ale/scripts/ale_engine_station.sh\n", eng)
         self.assertIn('Environment="GALE_TERMINAL_DIR=%s"\n' % g.rstrip("/"), eng)
-        self.assertIn("-L 127.0.0.1:7374:127.0.0.1:7373 munin-ale", link)
+        self.assertIn("-L 127.0.0.1:7374:127.0.0.1:7373 ale-overflow", link)
         self.assertIn("Wants=ale-engine.service ale-engine-link.service\n", scan)
         self.assertIn('Environment="GALE_TERMINAL_DIR=%s"\n' % g.rstrip("/"), scan)
 

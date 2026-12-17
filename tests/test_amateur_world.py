@@ -47,6 +47,9 @@ import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from station_fixture import example_tree  # noqa: E402
+EXAMPLE = example_tree()
 REPO = os.path.dirname(HERE)
 TMP = os.environ.get("TMPDIR") or os.path.join(REPO, ".tmp")
 sys.path.insert(0, os.path.join(REPO, "tools"))
@@ -569,7 +572,7 @@ class Services(unittest.TestCase):
         for d in ("bin", "run"):
             os.makedirs(os.path.join(self.base, d))
         for n in ("ale_scan_gangleri.sh", "lib_store.sh", "ale_engine_station.sh", "ale_catchup_station.sh"):
-            shutil.copy(os.path.join(REPO, "scripts", n), os.path.join(self.repo, "scripts"))
+            shutil.copy(os.path.join(EXAMPLE, "scripts", n), os.path.join(self.repo, "scripts"))
         for n in ("daylog.py", "store_catchup.py", "merge_plan.py", "qrg_plan.py", "ale_schedule.py", "services.py",
                   "scan_set.py", "channels.py", "sdr_input.py"):  # scan_set checks the plans against the channel table
             shutil.copy(os.path.join(REPO, "tools", n), os.path.join(self.repo, "tools"))
@@ -783,7 +786,7 @@ class Services(unittest.TestCase):
 class Install(unittest.TestCase):
     """The scanner's units from the tables (docs/station-controller.md, "The scanner"): no PLAN,
     no world, and the tables' <terminal> as GALE_TERMINAL_DIR."""
-    INSTALL = os.path.join(REPO, "scripts", "install_scan_unit.sh")
+    INSTALL = os.path.join(EXAMPLE, "scripts", "install_scan_unit.sh")
 
     def render(self, *opts):
         out = scratch("install_services.")

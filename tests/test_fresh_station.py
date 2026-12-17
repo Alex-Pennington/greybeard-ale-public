@@ -26,7 +26,8 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from station_fixture import CONFIG  # noqa: E402
+from station_fixture import CONFIG, example_tree  # noqa: E402
+EXAMPLE = example_tree()
 
 import deploy_station as ds  # noqa: E402
 import fresh_station as fs  # noqa: E402
@@ -529,7 +530,7 @@ class Comparison(GitPair):
         tip = git(self.saga, "rev-parse", "HEAD")
         remote = "refs/remotes/saga/" + sr.DEV_BRANCH
         git(self.saga, "update-ref", remote, tip)
-        with mock.patch.multiple(sr, DEV_BASE=self.b, DEV_PIN=tip), mock.patch.dict(os.environ):
+        with mock.patch.multiple(sr, DEV_BASE=self.b, DEV_PIN=tip), mock.patch.dict(os.environ, GALE_STATION_FILES=EXAMPLE):
             os.environ.pop("GALE_DEV_BRANCH", None)
             with self.assertRaisesRegex(ValueError, "ancestor"):
                 sr.deploy_pin(tip, self.saga)
@@ -567,6 +568,8 @@ class PublicSwitch(StationFixture):
         git(self.tmp, "init", "-q", "-b", "main", self.st)
         os.makedirs(os.path.join(self.st, "tools"))
         put(os.path.join(self.st, "tools", "gale_rx.py"), "w", "# old controller")
+        os.makedirs(os.path.join(self.st, "plans"))
+        put(os.path.join(self.st, "plans/radios.json"), "w", "private radio table")
         self.src = os.path.join(self.st, fs.MELPE)
         os.makedirs(self.src)
         put(os.path.join(self.src, "codec.c"), "w", "private source")
@@ -579,6 +582,28 @@ class PublicSwitch(StationFixture):
         self.assertTrue(switch)
         self.c = {"repo": fs.DEPLOY_REPO, "sha": sha, "from": self.old, "public_switch": switch,
                   "bundle": base64.b64encode(bundle).decode()}
+
+    def test_switch_preserves_private_table_and_places_new_file(self):
+        p = self.payload("20261214T000000Z")
+        p["map_text"] += "run greybeard-ale:scripts/ale_scan_gangleri.sh\n"
+        p.update(commit=self.c, dry=True, station_files={
+            "plans/radios.json": base64.b64encode(b"replacement").decode(),
+            "scripts/ale_scan_gangleri.sh": base64.b64encode(b"launcher").decode()})
+        host = self.host(p)
+        rc, out = self.run_station(p, host)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("PLAN save and restore untracked plans/radios.json", out)
+        self.assertIn("PLAN place station file scripts/ale_scan_gangleri.sh", out)
+        launcher = os.path.join(self.st, "scripts/ale_scan_gangleri.sh")
+        self.assertFalse(os.path.exists(launcher))
+        p["dry"] = False
+        rc, out = self.run_station(p, host)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("RESTORED untracked plans/radios.json (SHA256 verified)", out)
+        self.assertEqual(text(os.path.join(self.st, "plans/radios.json")), "private radio table")
+        self.assertEqual(git(self.st, "ls-files", "plans/radios.json"), "")
+        self.assertEqual(text(launcher), "launcher")
+        self.assertTrue(os.access(launcher, os.X_OK))
 
     def test_preview_switch_and_next_fast_forward(self):
         p = self.payload("20261214T000000Z")
@@ -599,7 +624,7 @@ class PublicSwitch(StationFixture):
         self.assertEqual(git(self.st, "branch", "--show-current"), "main")
         self.assertEqual(git(self.st, "rev-parse", "main"), self.b)
         self.assertEqual(git(self.st, "status", "--porcelain", "-uall").splitlines(),
-                         ["?? third_party/melpe/codec.c", "?? third_party/melpe/local.c"])
+                         ["?? plans/radios.json", "?? third_party/melpe/codec.c", "?? third_party/melpe/local.c"])
         gd = git(self.st, "rev-parse", "--absolute-git-dir")
         backup, = [name for name in os.listdir(gd) if name.startswith("private-")]
         self.assertEqual(fs.tree_sums(os.path.join(gd, backup, "melpe")), before)
@@ -1713,7 +1738,7 @@ class TxRamChecks(unittest.TestCase):
     def test_the_maps_place_the_mount_and_enable_it(self):
         for n, home in (("gangleri.map", "/home/stationa"), ("har.map", "/home/stationb")):
             with self.subTest(map=n):
-                m = ds.parse_map(ds.load_map(os.path.join(fs.REPO, "deploy", "stations", n), CONFIG), home, n)
+                m = ds.parse_map(ds.load_map(os.path.join(EXAMPLE, "deploy", "stations", n), CONFIG), home, n)
                 bare = {e["src"]: e for e in m["entries"] if e["kind"] == "bare"}
                 e = bare[fs.TX_MOUNT_BARE]
                 self.assertEqual((e["run"], e["owner"], e["mode"]),
@@ -2353,7 +2378,7 @@ class IdleCpuArgv(unittest.TestCase):
     WANT = "/home/op/.local/state/greybeard-health/idle-cpu.json"
 
     def setUp(self):
-        path = os.path.join(fs.REPO, "deploy", "stations", "gangleri.map")
+        path = os.path.join(EXAMPLE, "deploy", "stations", "gangleri.map")
         self.m = ds.parse_map(ds.load_map(path, CONFIG), "/nonexistent-home", "gangleri.map")
         with open(os.path.join(fs.REPO, fs.HEALTH_UNIT), "rb") as fh:
             unit = fh.read()
@@ -2523,6 +2548,9 @@ class FakeSaga:
         config = mock.patch.object(ds, "station_config", return_value=CONFIG)
         config.start()
         tc.addCleanup(config.stop)
+        env = mock.patch.dict(os.environ, GALE_STATION_FILES=EXAMPLE)
+        env.start()
+        tc.addCleanup(env.stop)
         self.calls, self.tc = [], tc
         names = ("ssh_out", "read_bare", "validate", "t2_env", "mask_pairs", "payload", "checkout_head",
                  "deploy_commit", "core_commit", "subprocess", "saga_main_refusal", "refresh_saga_main")

@@ -34,7 +34,7 @@
 # Its data, --db-dir (messages, station book, logs and every file the core keeps beside
 # them), --outbox and the --captures it watches, depend on HOST:
 #   - a station with a data store (HOST has /srv/greybeard-store): on the store, the primary
-#     copy. STORE is /srv/greybeard-store/greybeard-ale/gangleri (--store), and
+#     copy. STORE is /srv/greybeard-store/greybeard-ale/HOST (--store), and
 #       --db-dir STORE/core   --outbox STORE/core/outbox   --captures STORE/captures
 #     The store must be mounted (mountpoint -q), STORE there, have at least the floor free
 #     (max(1 GiB, 1% of the store) free to users, from stat -f; an answer that is not three
@@ -228,7 +228,7 @@
 #   --own-address ADDR the station's own ALE address (A-Z 0-9 -, 1 to 16): writes
 #                      DIR/own_address.txt when absent; one that says else stops the run
 #   --store DIR        the station's directory on the data store
-#                                       (default /srv/greybeard-store/greybeard-ale/gangleri)
+#                                       (default /srv/greybeard-store/greybeard-ale/HOST)
 #   --no-store         the places under --dir; on a host with a data store only with
 #   --force-no-store   as well
 #   --new-station      a new station with no data anywhere (not on the store, not under
@@ -1440,7 +1440,7 @@ OPT_CTL_DIR=$CTL_DIR_DEF OPT_CTL_CONF=$CTL_CONF_DEF
 OPT_DIR='~/greybeard-ale/local' OPT_CONTROL= WEB_PORT=4101 WEB_ROOT=/opt/gale/web NO_STORE= NEW_STATION= FORCE_NO_STORE=
 CORE_ID_GUARD=1  # this installer's launcher starts the core only on its station's own identity
 STORE_MOUNT_DEF=/srv/greybeard-store
-STORE=$STORE_MOUNT_DEF/greybeard-ale/gangleri
+STORE=
 BUILD=$HOME/.cache/greybeard-ale/core-build
 while [ $# -gt 0 ]; do
   case $1 in
@@ -1475,6 +1475,11 @@ done
 if [ -n "$ROOT" ]; then
   case $ROOT in /*) ;; *) echo "--root must be absolute" >&2; exit 2 ;; esac
   ROOT=${ROOT%/}
+fi
+if [ -z "$STORE" ]; then
+  station=${HOST##*@}
+  [[ $station =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || { echo "give --store DIR for this host" >&2; exit 2; }
+  STORE=$STORE_MOUNT_DEF/greybeard-ale/$station
 fi
 case $STORE in /*) ;; *) echo "--store must be absolute" >&2; exit 2 ;; esac
 case $OPT_CTL_DIR in /*) ;; *) echo "--controller-dir must be absolute" >&2; exit 2 ;; esac

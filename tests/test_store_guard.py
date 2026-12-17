@@ -22,6 +22,8 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+from station_fixture import example_tree  # noqa: E402
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import fresh_station as fs  # noqa: E402
@@ -138,7 +140,7 @@ class EveryWriteIsGuarded(unittest.TestCase):
             for n, ln in enumerate(f, 1):
                 if fs.STORE_ROOT in ln or "greybeard-store" in ln:
                     hits.append(f"tools/deploy_station.py:{n}")
-        for dp, _, fns in os.walk(os.path.join(ROOT, "deploy", "stations")):
+        for dp, _, fns in os.walk(os.path.join(example_tree(), "deploy", "stations")):
             for fn in fns:
                 p = os.path.join(dp, fn)
                 try:

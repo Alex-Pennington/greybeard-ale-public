@@ -12,6 +12,9 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from station_fixture import example_tree  # noqa: E402
+EXAMPLE = example_tree()
 
 
 class EmptyRecordingTest(unittest.TestCase):
@@ -97,8 +100,8 @@ class StoreWorkerTest(unittest.TestCase):
     def test_worker_defaults_are_relative_to_the_script(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            for name in ("scripts/deploy_recorded_decode.sh", "tools/deploy_station.py"):
-                (repo / name).parent.mkdir()
+            for name in ("scripts/deploy_recorded_decode.sh", "tools/deploy_station.py", "tools/station_files.py"):
+                (repo / name).parent.mkdir(exist_ok=True)
                 shutil.copy(ROOT / name, repo / name)
             ssh = repo / "ssh"
             ssh.write_text('#!/bin/sh\n[ "$5" = worker.example.invalid ]\n')
@@ -147,7 +150,7 @@ class StoreWorkerTest(unittest.TestCase):
                 ["bash", ROOT / "scripts" / "deploy_recorded_decode.sh",
                  "--host", "fixture-worker", "--bin-from", "fixture-decoder",
                  "--store", "store-one:radio1", "--store", "store-two:radio2"],
-                env=dict(os.environ, HOME=str(home), PATH=f"{bench}:{os.environ['PATH']}", GALE_SAGA_REPO=str(saga)),
+                env=dict(os.environ, HOME=str(home), PATH=f"{bench}:{os.environ['PATH']}", GALE_SAGA_REPO=str(saga), GALE_STATION_FILES=EXAMPLE),
                 capture_output=True, text=True, timeout=30,
             )
             self.assertEqual(result.returncode, 0, result.stderr)

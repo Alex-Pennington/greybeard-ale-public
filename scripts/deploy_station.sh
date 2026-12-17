@@ -17,7 +17,7 @@
 #                                                       "A fresh station"). Default bare files: the master on saga,
 #                                                       ~/.local/share/greybeard-ale/station-bare-files
 #
-# STATION (gangleri or har) names deploy/stations/STATION.map in this checkout: every file the station's services
+# STATION names deploy/stations/STATION.map under GALE_STATION_FILES or this checkout. It lists files the services
 # execute or load, and the checkout file each comes from. The map is data; tools/deploy_station.py
 # does the work. A deploy runs on the station itself (it refuses on any other host), copies each
 # mapped copy, build and tree file to its running path (sudo -n where the owner needs it), keeps
@@ -55,8 +55,7 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$STATION" ] || { echo "usage: deploy_station.sh [--verify|--dry-run|--parse|--fresh] [--ssh HOST] --host STATION" >&2; exit 2; }
 case $STATION in *[!a-z0-9-]*) echo "deploy_station: station name: letters, digits, - only" >&2; exit 2 ;; esac
-MAP=$REPO/deploy/stations/$STATION.map
-[ -f "$MAP" ] || { echo "deploy_station: no map $MAP" >&2; exit 2; }
+MAP=$(python3 -I "$REPO/tools/station_files.py" resolve "deploy/stations/$STATION.map") || exit 2
 
 if [ "$ACTION" = fresh ]; then
   [ ${#EXTRA[@]} -eq 0 ] || { echo "deploy_station: --fresh takes no --manifest or --home" >&2; exit 2; }
@@ -85,4 +84,4 @@ B64=$(python3 -I "$HELPER" map-b64 --map "$MAP")
 q() { printf '%q' "$1"; }
 REMOTE="python3 -I - $ACTION $DRY --map-b64 $B64 --map-name $(q "deploy/stations/$STATION.map")"
 for x in "${EXTRA[@]}"; do REMOTE+=" $(q "$x")"; done
-exec ssh -o BatchMode=yes "$SSH" "$REMOTE" < "$HELPER"
+python3 -I "$REPO/tools/station_files.py" helper | ssh -o BatchMode=yes "$SSH" "$REMOTE"

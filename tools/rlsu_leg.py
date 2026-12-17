@@ -224,8 +224,8 @@ def map_programs(station, repo=REPO):
         lines = ds.load_map(path, ds.station_config(repo)).splitlines()
     except ds.MapError as ex:
         raise Refused(str(ex)) from ex
-    except OSError:
-        raise Refused(f"{station}: no deploy map {os.path.relpath(path, repo)}") from None
+    except OSError as ex:
+        raise Refused(str(ex)) from None
     out = {}
     for key, prog in dict(PROGRAMS, link="ale-link").items():
         dest = next((x.split()[1] for x in lines if x.split()[:1] == ["build"] and len(x.split()) > 2

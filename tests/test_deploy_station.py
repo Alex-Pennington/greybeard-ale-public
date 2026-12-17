@@ -32,14 +32,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "tools"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from station_fixture import CONFIG  # noqa: E402
+from station_fixture import CONFIG, example_tree  # noqa: E402
+EXAMPLE = example_tree()
 
 import deploy_station as ds  # noqa: E402
 import fresh_station as fs  # noqa: E402
 
 ME = pwd.getpwuid(os.getuid()).pw_name
 MYGROUP = grp.getgrgid(os.getgid()).gr_name
-STATIONS = os.path.join(REPO, "deploy", "stations")
+STATIONS = os.path.join(EXAMPLE, "deploy", "stations")
 
 
 def sh(*cmd, cwd=None):
@@ -329,9 +330,9 @@ class ShippedMaps(unittest.TestCase):
             sh("git", "init", "-q", repo)
             for station in ("gangleri", "har"):
                 src = f"deploy/units/gale-rx-payload-tx-{station}.conf"
-                write(os.path.join(repo, src), read(os.path.join(REPO, src)))
+                write(os.path.join(repo, src), read(os.path.join(EXAMPLE, src)))
                 src = f"deploy/units/gale-rx-{station}.service"
-                write(os.path.join(repo, src), read(os.path.join(REPO, src)))
+                write(os.path.join(repo, src), read(os.path.join(EXAMPLE, src)))
             write(os.path.join(repo, ds.CONFIG), json.dumps(CONFIG))
             sh("git", "add", ".", cwd=repo)
             sh("git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
@@ -344,7 +345,7 @@ class ShippedMaps(unittest.TestCase):
                 self.assertIn(f"/home/{CONFIG[station + '_user']}/{CONFIG[station + '_bin']}/appc_tx".encode(), data)
                 self.assertEqual(checkout.blob_sha256(src), ds.sha256_bytes(data))
                 src = f"deploy/units/gale-rx-{station}.service"
-                rendered = ds.render(read(os.path.join(REPO, src)), CONFIG).encode()
+                rendered = ds.render(read(os.path.join(EXAMPLE, src)), CONFIG).encode()
                 self.assertEqual(checkout.blob_sha256(src), ds.sha256_bytes(rendered))
 
     def test_scanner_maps_track_the_input_selector(self):
@@ -393,9 +394,10 @@ class ShippedMaps(unittest.TestCase):
                     self.assertNotRegex(body, r"(?i)password|token|secret|\.key\b")
 
     def test_sources_exist_at_this_checkout(self):
-        # copy and run sources are tracked files: a renamed tool shows here, not on a station.
+        # Every source is tracked or has a mirrored example.
         tracked = set(subprocess.run(["git", "-C", REPO, "ls-files"], capture_output=True,
                                      text=True, check=True).stdout.split())
+        tracked.update(rel for rel in ds.sf.FILES if os.path.isfile(os.path.join(EXAMPLE, rel)))
         retired = set()
         for n in self.maps():
             m = ds.parse_map(ds.load_map(os.path.join(STATIONS, n), CONFIG), "/home/u", n)
@@ -462,7 +464,7 @@ class ShippedMaps(unittest.TestCase):
                 e = copies[f"/etc/systemd/system/{name}"]
                 self.assertEqual((e["src"], e["owner"], e["group"], e["mode"]),
                                  (f"deploy/units/{name}", "root", "root", 0o644))
-                text = ds.render(read(os.path.join(REPO, "deploy", "units", name)), CONFIG)
+                text = ds.render(read(os.path.join(EXAMPLE, "deploy", "units", name)), CONFIG)
                 self.assertNotRegex(text, r"(?m)^\[Install\]")  # it can never be enabled
                 self.assertNotRegex(text, r"(?m)^Restart=")
                 for line in ("Type=oneshot", "User=stationa", "StateDirectory=gale-roundtrip",
@@ -584,17 +586,17 @@ class ShippedMaps(unittest.TestCase):
         self.assertIn(("system", "gale-roundtrip-start.path"), [(e["scope"], e["unit"]) for e in m["enabled"]])
         self.assertIn(("/run/gale-roundtrip", "stationa", "stationa", 0o770),
                       [(p["run"], p["owner"], p["group"], p["mode"]) for p in m["present"]])
-        path = read(os.path.join(REPO, "deploy", "units", "gale-roundtrip-start.path"))
+        path = read(os.path.join(EXAMPLE, "deploy", "units", "gale-roundtrip-start.path"))
         self.assertRegex(path, r"(?m)^PathExists=/run/gale-roundtrip/start$")
         self.assertRegex(path, r"(?m)^Unit=gale-roundtrip\.service$")
         self.assertRegex(path, r"(?m)^\[Install\]\nWantedBy=paths\.target$")
-        tmp = [ln for ln in ds.render(read(os.path.join(REPO, "deploy", "units", "gale-roundtrip.tmpfiles")), CONFIG).splitlines()
+        tmp = [ln for ln in ds.render(read(os.path.join(EXAMPLE, "deploy", "units", "gale-roundtrip.tmpfiles")), CONFIG).splitlines()
                if ln and not ln.startswith("#")]
         self.assertEqual([ln.split() for ln in tmp], [["d", "/run/gale-roundtrip", "0770", "stationa", "stationa", "-"]])
-        svc = read(os.path.join(REPO, "deploy", "units", "gale-roundtrip.service"))
+        svc = read(os.path.join(EXAMPLE, "deploy", "units", "gale-roundtrip.service"))
         self.assertRegex(svc, r"(?m)^ExecStartPre=-/bin/rm -f /run/gale-roundtrip/start\nExecStart=")
         self.assertNotRegex(svc, r"(?m)^\[Install\]")  # the service itself is still never enabled
-        self.assertNotIn("ExecStartPre", read(os.path.join(REPO, "deploy", "units", "gale-roundtrip-preflight.service")))
+        self.assertNotIn("ExecStartPre", read(os.path.join(EXAMPLE, "deploy", "units", "gale-roundtrip-preflight.service")))
         har = ds.parse_map(ds.load_map(os.path.join(STATIONS, "har.map"), CONFIG), "/home/stationb", "har.map")
         self.assertEqual([e["unit"] for e in har["enabled"]],
                          ["run-greybeard-tx.mount", "gale-appa-tx.service", "greybeard-health.timer"],
@@ -736,18 +738,16 @@ class ShippedMaps(unittest.TestCase):
 
     def test_receive_units_preserve_live_settings(self):
         """Live base units from 2026-12-13, with the #130 changes and Har’s #184 list refresh."""
-        if not os.path.isfile(os.path.join(REPO, ds.CONFIG)):
-            self.skipTest("Live station fixtures are excluded from public exports")
-        config = ds.station_config(REPO)
+        config = CONFIG
         for station in ("gangleri", "har"):
             with self.subTest(station=station):
                 name = station + ".map"
                 home = "/home/" + config[station + "_user"]
                 m = ds.parse_map(ds.load_map(os.path.join(STATIONS, name), config), home, name)
                 unit = next(e for e in m["entries"] if e["run"] == "/etc/systemd/system/gale-rx.service")
-                rendered = ds.render(read(os.path.join(REPO, unit["src"])), config)
-                fixture = os.path.join(REPO, "station_private", "fixtures", f"gale-rx-{station}.service")
-                expected = set(read(fixture).splitlines())
+                rendered = ds.render(read(os.path.join(EXAMPLE, unit["src"])), config)
+                fixture = os.path.join(EXAMPLE, f"station_private/fixtures/gale-rx-{station}.service")
+                expected = set(read(fixture).splitlines()) - {""}
                 if station == "gangleri":
                     expected.remove("CPUQuota=50%")
                 else:
@@ -769,7 +769,7 @@ class ShippedMaps(unittest.TestCase):
                 self.assertIn(path, rx["files"])
                 for run, e in entries.items():
                     if run == path or run.startswith(path + ".d/"):
-                        rendered = ds.render(read(os.path.join(REPO, e["src"])), CONFIG)
+                        rendered = ds.render(read(os.path.join(EXAMPLE, e["src"])), CONFIG)
                         self.assertNotIn("CPUQuota=", rendered)
                         if run == path:
                             self.assertIn("SupplementaryGroups=" + group, rendered)
@@ -792,7 +792,7 @@ class ShippedMaps(unittest.TestCase):
                 config = entries[dropin]
                 self.assertEqual((config["kind"], config["repo"], config["mode"]),
                                  ("copy", "greybeard-ale", 0o644))
-                env_lines = ds.render(read(os.path.join(REPO, config["src"])), settings).splitlines()
+                env_lines = ds.render(read(os.path.join(EXAMPLE, config["src"])), settings).splitlines()
                 for target, build, src, env in (
                         ("m110d_tx", modem_build, f"{modem_build}/bin/m110d_tx", "GALE_M110D_TX"),
                         ("appc_tx", "build", "build/appc_tx", "GALE_APPC_TX")):
@@ -860,7 +860,7 @@ class ShippedMaps(unittest.TestCase):
             with self.subTest(map=n):
                 m = ds.parse_map(ds.load_map(os.path.join(STATIONS, n), CONFIG), "/home/u", n)
                 keys = {k["key"]: k["value"] for k in m["keys"] if k["run"] == conf}
-                unit = read(os.path.join(REPO, "scripts", "units", appa))
+                unit = read(os.path.join(EXAMPLE, "scripts", "units", appa))
                 self.assertIn(f"--spool {keys['appa-tx-spool']}\n", unit)
                 self.assertTrue(keys["appa-tx-spool"].startswith("/run/greybeard/tx/"))
                 self.assertIn("RequiresMountsFor=/run/greybeard/tx\n", unit)
@@ -871,7 +871,7 @@ class ShippedMaps(unittest.TestCase):
                     d = f"/etc/systemd/system/{u}.d/greybeard-tx.conf"
                     self.assertEqual((e[d]["kind"], e[d]["src"]), ("copy", "deploy/units/greybeard-tx.conf"))
                     self.assertIn(d, {f for x in m["units"] if x["unit"] == u for f in x["files"]})
-        self.assertIn("RequiresMountsFor=/run/greybeard/tx\n", read(os.path.join(REPO, "deploy", "units", "greybeard-tx.conf")))
+        self.assertIn("RequiresMountsFor=/run/greybeard/tx\n", read(os.path.join(EXAMPLE, "deploy", "units", "greybeard-tx.conf")))
 
     def test_each_station_maps_the_engineering_drop_in_beside_each_unit(self):
         """design-v2 A: every unit eng_takeover.DROPINS names gets deploy/units/50-greybeard-eng.conf (root 0644 in
@@ -879,7 +879,7 @@ class ShippedMaps(unittest.TestCase):
         sys.path.insert(0, os.path.join(REPO, "tools"))
         import eng_takeover as et
         self.assertIn("ConditionPathExists=!/run/greybeard-eng/active\n",
-                      read(os.path.join(REPO, "deploy", "units", et.DROPIN)))
+                      read(os.path.join(EXAMPLE, "deploy", "units", et.DROPIN)))
         for st in ("gangleri", "har"):
             with self.subTest(station=st):
                 m = ds.parse_map(ds.load_map(os.path.join(STATIONS, f"{st}.map"), CONFIG), "/home/u", f"{st}.map")
@@ -897,7 +897,7 @@ class ShippedMaps(unittest.TestCase):
     def test_each_station_gives_the_scanner_a_lag_file_and_gale_rx_the_same_one(self):
         """#10: a fresh deploy sets the scanner's GALE_SCAN_LAG_FILE (a drop-in beside ale-scan, in the station user's
         runtime dir) and gale-rx.conf's defer-lag-s and scanner-lag-file, naming the same path."""
-        drop = read(os.path.join(REPO, "deploy", "units", "60-greybeard-scan-lag.conf"))
+        drop = read(os.path.join(EXAMPLE, "deploy", "units", "60-greybeard-scan-lag.conf"))
         self.assertIn('Environment="GALE_SCAN_LAG_FILE=%t/ale-scan.lag.json"\n', drop)
         self.assertLess(drop.index("[Service]"), drop.index("Environment="))
         for st in ("gangleri", "har"):
@@ -918,18 +918,17 @@ class ShippedMaps(unittest.TestCase):
         reencode_check.py, modem_tx_wav and m110a_rx from --check-bin-dir, else beside --modem. Each station's
         map installs all three in that directory, and the unit restarts when content_check.py changes (live-110a
         imports it once). Gangleri's m110_lan runs from build/m110-lan/bin, which holds none of them."""
-        if not os.path.isfile(os.path.join(REPO, ds.CONFIG)):
-            self.skipTest("Live decoder units require station_private/config.json (excluded from public exports)")
-        config = ds.station_config(REPO)
+        config = dict(CONFIG, gangleri_bin=".local/lib/greybeard-ale/rx-sched/bin",
+                      har_bin="greybeard-ale/build/rx-bin")
         seen = 0
         for n in self.maps():
             text = ds.load_map(os.path.join(STATIONS, n), config)
             m0 = ds.parse_map(text, "/home/u", n)
             for e in m0["entries"]:
                 if not (e["kind"] == "copy" and e["src"].startswith("scripts/units/")
-                        and "live_110a.py run" in read(os.path.join(REPO, e["src"]))):
+                        and "live_110a.py run" in read(os.path.join(EXAMPLE, e["src"]))):
                     continue
-                unit = read(os.path.join(REPO, e["src"]))
+                unit = read(os.path.join(EXAMPLE, e["src"]))
                 home = re.search(r"^Environment=HOME=(\S+)$", unit, re.M).group(1)
                 m = ds.parse_map(text, home, n)  # the unit names absolute paths under the station user's home
                 exec_ = re.search(r"^ExecStart=((?:.*\\\n)*.*)$", unit, re.M).group(1).replace("\\\n", " ")
@@ -1175,7 +1174,7 @@ class FakeStation(unittest.TestCase):
             os.unlink(installed)
 
             # T2 and --fresh use the same systemd restart. Execute Har's actual pre-start command.
-            unit = read(os.path.join(REPO, "deploy/units/gale-rx-har.service"))
+            unit = read(os.path.join(EXAMPLE, "deploy/units/gale-rx-har.service"))
             def restart(scope, action, name):
                 if action == "reset-failed":
                     self.assertEqual((scope, name), ("system", "gale-rx.service"))
@@ -2181,11 +2180,11 @@ class FakeStation(unittest.TestCase):
 
     def test_wrapper_parses_the_shipped_maps(self):
         repo = os.path.join(self.tmp, "shipped")
-        for rel in ("scripts/deploy_station.sh", "tools/deploy_station.py",
+        for rel in ("scripts/deploy_station.sh", "tools/deploy_station.py", "tools/station_files.py",
                     "deploy/stations/gangleri.map", "deploy/stations/har.map"):
             target = os.path.join(repo, rel)
             os.makedirs(os.path.dirname(target), exist_ok=True)
-            shutil.copy(os.path.join(REPO, rel), target)
+            shutil.copy(os.path.join(EXAMPLE, rel), target)
         wrapper = os.path.join(repo, "scripts", "deploy_station.sh")
         missing = subprocess.run([wrapper, "--parse", "--host", "gangleri"], capture_output=True, text=True)
         self.assertEqual(missing.returncode, 2)
@@ -2372,7 +2371,7 @@ class ShippedRuntime(unittest.TestCase):
     def test_a_stop_leaves_t3_time_for_restore(self):
         # T3's RESTORE after SIGTERM can take about 290 s; the preflight (t2) edits nothing
         def stop(name):
-            mt = re.search(r"(?m)^TimeoutStopSec=(\d+)$", ds.render(read(os.path.join(REPO, "deploy", "units", name)), CONFIG))
+            mt = re.search(r"(?m)^TimeoutStopSec=(\d+)$", ds.render(read(os.path.join(EXAMPLE, "deploy", "units", name)), CONFIG))
             return int(mt.group(1)) if mt else None
         self.assertGreaterEqual(stop("gale-roundtrip.service"), 330)
         self.assertIsNone(stop("gale-roundtrip-preflight.service"))
@@ -2380,7 +2379,9 @@ class ShippedRuntime(unittest.TestCase):
     def test_the_helper_runs_from_stdin_as_ssh_verify_sends_it(self):
         # deploy_station.sh --ssh HOST --verify|--parse: `python3 -I -` with the helper on stdin (T2)
         b64 = base64.b64encode(ds.load_map(os.path.join(STATIONS, "gangleri.map"), CONFIG).encode()).decode()
-        with open(os.path.join(REPO, "tools", "deploy_station.py"), "rb") as fh:
+        with tempfile.TemporaryFile() as fh:
+            fh.write(ds.sf.bundled_helper())
+            fh.seek(0)
             r = subprocess.run([sys.executable, "-I", "-", "parse", "--map-b64", b64, "--home", "/home/stationa"],
                                stdin=fh, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -2392,7 +2393,7 @@ class ShippedRuntime(unittest.TestCase):
         b = f"/home/stationa/.local/lib/greybeard-ale/runtimes/{pin['stem']}/bin"
         for name in ("gale-roundtrip.service", "gale-roundtrip-preflight.service"):
             with self.subTest(unit=name):
-                text = ds.render(read(os.path.join(REPO, "deploy", "units", name)), CONFIG)
+                text = ds.render(read(os.path.join(EXAMPLE, "deploy", "units", name)), CONFIG)
                 paths = re.findall(r"(?m)^Environment=PATH=(\S+)$", text)
                 self.assertEqual(paths, [f"{b}:{ds.SYSTEMD_PATH}"])
 
@@ -2699,6 +2700,9 @@ class SagaMainGuard(unittest.TestCase):
     def setUpClass(cls):
         base = os.environ.get("TMPDIR") or os.path.join(REPO, ".tmp")
         os.makedirs(base, exist_ok=True)
+        env = mock.patch.dict(os.environ, GALE_STATION_FILES=EXAMPLE)
+        env.start()
+        cls.addClassCleanup(env.stop)
         config = mock.patch.object(ds, "station_config", return_value=CONFIG)
         config.start()
         cls.addClassCleanup(config.stop)
@@ -2773,7 +2777,10 @@ class SagaMainGuard(unittest.TestCase):
             with self.subTest(script=c[0]):
                 if os.path.exists(self.marker):
                     os.remove(self.marker)
-                r = subprocess.run(["bash", os.path.join(scripts, c[0]), *c[1:]], capture_output=True, text=True,
+                cmd = ["bash", os.path.join(scripts, c[0]), *c[1:]]
+                if c[0] == "deploy_gangleri.sh":
+                    cmd[1:1] = ["-c", read(os.path.join(EXAMPLE, "scripts", c[0]))]
+                r = subprocess.run(cmd, capture_output=True, text=True,
                                    env=self.env(), timeout=120)
                 self.assertEqual(r.returncode, 2, r.stderr)
                 self.assertIn("is not on saga main", r.stderr)

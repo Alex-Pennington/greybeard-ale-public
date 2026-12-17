@@ -24,6 +24,9 @@ import unittest
 import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from station_fixture import example_tree  # noqa: E402
+EXAMPLE = example_tree()
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "tools"))
 sys.path.insert(0, HERE)
@@ -590,7 +593,7 @@ class InterlockFile(unittest.TestCase):
     HAR_ANTENNA = "9b6d96903d5cccee9ce2bedc26ef97c67da93d4d87e226ffab9650889cb8fecb"
 
     def test_the_fixture_s_antenna_is_the_har_table_s(self):
-        with open(os.path.join(REPO, "plans", "radios-har.json")) as f:
+        with open(os.path.join(EXAMPLE, "plans", "radios-har.json")) as f:
             setup = radio_mode.antenna_setup(json.load(f), radio=UNIT)
         self.assertEqual(radio_mode.antenna_hash(setup), self.HAR_ANTENNA)
 
@@ -665,7 +668,7 @@ class Table(unittest.TestCase):
         self.assertEqual(gale_rx.cat_radio_of(radios), UNIT)
 
     def copy_har(self):
-        write(self.p, pathlib.Path(REPO, "plans", "radios-har.json").read_text(), 0o644)
+        write(self.p, pathlib.Path(EXAMPLE, "plans", "radios-har.json").read_text(), 0o644)
         return self.p
 
 

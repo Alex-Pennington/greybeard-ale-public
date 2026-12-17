@@ -883,7 +883,7 @@ class Running(unittest.TestCase):
         maps.mkdir(parents=True)
         for station in ('gangleri', 'har'):
             name = station + '.map'
-            (maps / name).write_bytes((Path(ROOT) / 'deploy/stations' / name).read_bytes())
+            (maps / name).write_bytes((Path(station_fixture.example_tree()) / 'deploy/stations' / name).read_bytes())
         with (maps / 'har.map').open('a') as f:
             f.write('\nrun greybeard-ale:docs/har-only.json\n')
         (repo / 'station_private').mkdir()

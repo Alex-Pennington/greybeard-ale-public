@@ -1,4 +1,0 @@
-# /etc/tmpfiles.d/gale-roundtrip.conf: the directory the core writes the kiosk's Run test trigger
-# into (/run/gale-roundtrip/start), read by gale-roundtrip-start.path. The core runs as {{gangleri_user}} on
-# Gangleri; group {{gangleri_user}}, so gale-roundtrip.service (User={{gangleri_user}}) removes the trigger.
-d /run/gale-roundtrip 0770 {{gangleri_user}} {{gangleri_user}} -

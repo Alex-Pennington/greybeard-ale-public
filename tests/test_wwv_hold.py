@@ -16,6 +16,9 @@ import threading
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from station_fixture import example_tree  # noqa: E402
+EXAMPLE = example_tree()
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
 import fresh_station as fs  # noqa: E402
 import wwv_hold as wh  # noqa: E402
@@ -150,7 +153,7 @@ class WwvHold(unittest.TestCase):
 
     def test_the_launcher_holds_on_every_start_while_the_file_is_there(self):
         """The hold survives any step that restarts the scanner: the launcher reads the file at every start."""
-        with open(os.path.join(os.path.dirname(HERE), "scripts", "ale_scan_gangleri.sh")) as fh:
+        with open(os.path.join(EXAMPLE, "scripts", "ale_scan_gangleri.sh")) as fh:
             text = fh.read()
         self.assertIn('if [ -f "$SCANDIR/wwv-off" ]; then\n  WWV+=(--no-wwv)', text)
 

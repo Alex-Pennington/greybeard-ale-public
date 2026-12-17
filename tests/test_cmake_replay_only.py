@@ -12,6 +12,10 @@ import tempfile
 import unittest
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from station_fixture import example_tree  # noqa: E402
+EXAMPLE = example_tree()
 TMP = os.path.join(REPO, ".tmp")
 
 
@@ -55,7 +59,7 @@ class ReplayOnly(unittest.TestCase):
         available = ["-DRTLSDR_LIB=/opt/test/librtlsdr.so", "-DRTLSDR_INC=/opt/test/include"]
         for script in ("scripts/deploy_gangleri.sh", "scripts/m4_measure.sh"):
             with self.subTest(script=script):
-                configs = [line for line in Path(REPO, script).read_text().replace("\\\n", " ").splitlines()
+                configs = [line for line in Path(EXAMPLE, script).read_text().replace("\\\n", " ").splitlines()
                            if "cmake -S ." in line or 'cmake -S "$REPO"' in line]
                 self.assertTrue(configs)
                 for config in configs:

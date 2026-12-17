@@ -45,6 +45,9 @@ import unittest.mock
 import wave
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from station_fixture import example_tree  # noqa: E402
+EXAMPLE = example_tree()
 REPO = os.path.dirname(HERE)
 TOOL = os.path.join(REPO, "tools", "gale_key.py")
 sys.path.insert(0, os.path.join(REPO, "tools"))
@@ -604,7 +607,7 @@ class Fixture(unittest.TestCase):
         # (docs/gale-tx.md, "The dummy-load interlock"): the repo's Gangleri table, and no table of
         # record until a test makes one.
         self.radios = os.path.join(self.d, "radios.json")
-        shutil.copyfile(os.path.join(REPO, "plans", "radios.json"), self.radios)
+        shutil.copyfile(os.path.join(EXAMPLE, "plans", "radios.json"), self.radios)
         os.chmod(self.radios, 0o644)
         self.chdir = os.path.join(self.d, "channels")
         self.conf = os.path.join(self.d, "gale-key.conf")
@@ -1544,7 +1547,7 @@ class ByIdPttPort(unittest.TestCase):
                     gale_key.check_ptt_port(link)
 
     def table(self, d, **cols):
-        with open(os.path.join(REPO, "plans", "radios.json")) as f:
+        with open(os.path.join(EXAMPLE, "plans", "radios.json")) as f:
             t = json.load(f)
         t["radios"][0].update(cols)
         p = os.path.join(d, "radios.json")
@@ -1868,7 +1871,7 @@ class StatusInterlock(InProcess):
                                                          "patchConnectionStatus": "seized"}),
         )
         for change in changes:
-            shutil.copyfile(os.path.join(REPO, "plans", "radios.json"), self.radios)  # each change on its own
+            shutil.copyfile(os.path.join(EXAMPLE, "plans", "radios.json"), self.radios)  # each change on its own
             self.interlock()
             self.assertTrue(self.il()["dummy_load"]["ok"])
             self.edit_radios(change)

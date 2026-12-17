@@ -38,8 +38,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 # Defaults belong to the checkout running this script. Explicit options also work in an export.
+station_file() { python3 -I "$REPO/tools/station_files.py" resolve "$1"; }
+config_path=$(station_file station_private/config.json 2>/dev/null || true)
 decoder_dirs='cd ~/bin'  # explicit deployment without a station checkout
-if [[ -z $HOST || ( $MODE == deploy && ( -z $BIN_FROM || -f $REPO/station_private/config.json ) ) ]] ||
+if [[ -z $HOST || ( $MODE == deploy && ( -z $BIN_FROM || -n $config_path ) ) ]] ||
    { [[ $MODE == deploy || $MODE == mounts ]] && (( ! ${#STORES[@]} )); }; then
   defaults=$(python3 -I - "$REPO" "$MODE" <<'PYTHON'
 import os, shlex, sys
@@ -78,6 +80,12 @@ station_addr() {  # the station's source address toward the host's LAN address
 case $MODE in
 deploy)
   python3 -I "$REPO/tools/fresh_station.py" saga-main || exit 2   # a commit not on saga main is not deployed (#230)
+  worker_files=(run.sh gale-recorded-decode@.service gale-recorded-decode@.timer)
+  worker_paths=()
+  for file in "${worker_files[@]}"; do
+    path=$(station_file "deploy/munin/$file") || exit 2
+    worker_paths+=(-C "$(dirname "$path")" "$file")
+  done
   mods=$(cd "$REPO/tools" && python3 -I - <<'PY'
 import ast, os, sys
 have = {f[:-3] for f in os.listdir('.') if f.endswith('.py')}
@@ -112,15 +120,15 @@ PY
          systemctl --user disable --now gale-recorded-decode.service || exit
        fi'
   (cd "$REPO/tools" && tar -cf - $mods) | rsh 'tar -xf - -C ~/recorded-decode/code/tools'
-  if [[ -f $REPO/station_private/config.json ]]; then
-    tar -C "$REPO" -cf - station_private/config.json | rsh 'umask 077; tar -xf - -C ~/recorded-decode/code'
+  if [[ -n $config_path ]]; then
+    tar -C "${config_path%/station_private/config.json}" -cf - station_private/config.json | rsh 'umask 077; tar -xf - -C ~/recorded-decode/code'
   fi
   # the decoder: the build the station decodes with
   ssh -o BatchMode=yes "$BIN_FROM" "$decoder_dirs; tar -cf - ale-rx appc_rx m110a_rx m110d_rx reencode_check.py" \
     | rsh 'tar -xf - -C ~/recorded-decode/bin'
   rsh 'chmod 700 ~/recorded-decode ~/recorded-decode/scratch'
-  tar -C "$REPO/deploy/munin" -cf - run.sh | rsh 'tar -xf - -C ~/recorded-decode'
-  tar -C "$REPO/deploy/munin" -cf - gale-recorded-decode@.service gale-recorded-decode@.timer | rsh 'tar -xf - -C ~/.config/systemd/user'
+  tar -cf - "${worker_paths[@]:0:3}" | rsh 'tar -xf - -C ~/recorded-decode'
+  tar -cf - "${worker_paths[@]:3}" | rsh 'tar -xf - -C ~/.config/systemd/user'
   printf '%s\n' "${STORES[@]}" | sed 's/:/ /' | rsh 'cat > ~/recorded-decode/stores.list'
   rsh 'systemctl --user daemon-reload || exit
        while read -r name radio rest || [ -n "$name" ]; do

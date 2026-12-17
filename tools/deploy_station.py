@@ -88,7 +88,11 @@ class MapError(Exception):
 
 # ---- the map --------------------------------------------------------------------------------
 
-CONFIG = "station_private/config.json"
+if "station_files" not in sys.modules:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import station_files as sf
+
+CONFIG = sf.CONFIG
 
 
 def setting(config, key):
@@ -99,7 +103,7 @@ def setting(config, key):
 
 def station_config(repo):
     try:
-        return json.loads(read_bytes(os.path.join(repo, CONFIG)))
+        return json.loads(sf.resolve(CONFIG, repo).read_bytes())
     except (OSError, ValueError) as ex:
         raise MapError(f"cannot load {CONFIG}: {ex}") from ex
 
@@ -111,7 +115,14 @@ def render(text, config):
 
 def load_map(path, config=None):
     """Resolve before parsing, hashing or sending the map to a standalone helper."""
-    text = read_bytes(path).decode()
+    file = sf.Path(path).absolute()
+    if file.parent.parts[-2:] == ("deploy", "stations"):
+        file = sf.resolve("deploy/stations/" + file.name, file.parents[2])
+    text = file.read_text()
+    # Older maps predate the helper imported by both deploy entry points.
+    if (re.search(r"(?m)^run\s+greybeard-ale:tools/deploy_station.py$", text)
+            and "greybeard-ale:tools/station_files.py" not in text):
+        text += "\nrun greybeard-ale:tools/station_files.py\n"
     if "{{" not in text:
         return text
     if config is None:
@@ -799,6 +810,7 @@ class Checkout:
         # base: the commit the working tree is at. It differs from head only when a deploy is checked against a
         # commit the checkout has not moved to yet; the working tree's files are then base's, not head's.
         self.base = self.head if rev == "HEAD" else git(path, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+        self.station_files = {}
         self._tree = None
         self._base_tree = None
 
@@ -817,11 +829,25 @@ class Checkout:
         return self._tree
 
     def blob(self, src):
-        """Bytes of src at HEAD, or None when HEAD does not track it."""
+        """Station input bytes or a source from the target commit, if tracked."""
         obj = self.tree().get(src)
-        if obj is None:
+        if src in self.station_files:
+            data = self.station_files[src]
+        elif src in sf.FILES:
+            try:
+                source = sf.resolve(src, self.path)
+            except FileNotFoundError:
+                if not obj:
+                    raise
+                source = None  # only present in the incoming Git commit
+            if obj and (source is None or source == sf.Path(self.path, src)):
+                data = git(self.path, "cat-file", "blob", obj, binary=True)
+            else:
+                data = source.read_bytes()
+        elif obj is None:
             return None
-        data = git(self.path, "cat-file", "blob", obj, binary=True)
+        else:
+            data = git(self.path, "cat-file", "blob", obj, binary=True)
         # Deploy and verify must hash exactly the bytes installed. During --fresh the
         # target commit (including its config) may only exist in the incoming bundle.
         if src.startswith("deploy/units/") and data and b"{{" in data:
@@ -1288,7 +1314,7 @@ def ssh_deploy(map_text, map_name, host, dry, extra, cache, source, out=sys.stdo
         print(f"REFUSED {ex}", file=out)
         print(f"deploy {m['station']}: refused on saga, nothing was sent", file=out)
         return 1
-    helper = read_bytes(os.path.abspath(__file__))
+    helper = sf.bundled_helper()
     cmd = ["python3", "-I", "-c", BOOT, "deploy", "--map-b64", base64.b64encode(map_text.encode()).decode(),
            "--map-name", map_name, "--runtime-stdin"] + (["--dry-run"] if dry else []) + list(extra)
     out.flush()
@@ -1943,6 +1969,7 @@ def fresh_builds(m, checkouts, dry):
                 run_cmd(["git", "clone", "--quiet", "--shared", "--no-checkout", co.path, path])
                 run_cmd(["git", "-C", path, "checkout", "--quiet", "--detach", co.head])
                 builds[name] = Checkout(path)
+                builds[name].station_files = co.station_files
             # A conditional build can use a side-loaded source directory absent from Git.
             if "when" in mk:
                 _, rel = mk["when"]
@@ -2002,6 +2029,8 @@ def deploy(m, map_text, map_name, manifest_path, checkouts, dry, out, payloads=N
                 want = co.blob_sha256(e["src"])
                 if want is None:
                     refused.append(f"{e['run']}: not tracked at {e['repo']} HEAD")
+                elif e["src"] in co.station_files:
+                    continue  # --fresh places the checked bytes at activation
                 elif co.base != co.head:
                     # checked against a commit the checkout moves to (--fresh): the working tree is base's; a
                     # clean file there is the target's after the fast-forward
@@ -2361,7 +2390,7 @@ def deploy(m, map_text, map_name, manifest_path, checkouts, dry, out, payloads=N
 # ---- main -----------------------------------------------------------------------------------
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="deploy_station.py", description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(prog="deploy_station.py", description=(__doc__ or "Deploy station files").split("\n")[0])
     ap.add_argument("action", choices=("deploy", "verify", "parse", "ssh-deploy", "fetch", "map-b64"))
     ap.add_argument("--map", help="the station map file")
     ap.add_argument("--map-b64", help="the map's text, base64 (for a run over ssh)")
@@ -2449,5 +2478,5 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except MapError as ex:
+    except (MapError, OSError) as ex:
         sys.exit(f"deploy_station: {ex}")

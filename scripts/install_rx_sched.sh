@@ -133,7 +133,7 @@ while [ $# -gt 0 ]; do
     --profile)
       need "$@"
       [ "$2" = gangleri ] || die "unknown profile $2 (the one profile is gangleri)"
-      CAT_PORT=/dev/scu17-cat AUDIO_CARD=CODEC TERMINAL=gangleri SCHED_LOCAL=greybeard-ale/local
+      CAT_PORT=/dev/scu17-cat AUDIO_CARD=CODEC TERMINAL=$2 SCHED_LOCAL=greybeard-ale/local
       DECODE_QUOTA=150% DEFER_LOAD=5.5 WP=1 PREFLIGHT=1 CORE_PORT=4100
       SYS_GROUP=scu17-audio
       shift 2 ;;

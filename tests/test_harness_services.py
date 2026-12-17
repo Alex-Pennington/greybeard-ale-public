@@ -78,6 +78,9 @@ import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from station_fixture import example_tree  # noqa: E402
+EXAMPLE = example_tree()
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "tools"))
 sys.path.insert(0, HERE)
@@ -236,7 +239,7 @@ class Harness(unittest.TestCase):
             cls.chans[s] = {r["label"]: r["dial_hz"] for r in rows}
             # Follow-on targets stay in the core and replay, outside the calling scan.
             cls.scan_labels[s] = {r["label"] for r in rows if r.get("ale_role") not in ("voice", "data")}
-        shutil.copyfile(os.path.join(REPO, "plans", "radios.json"), p("etc", "radios.json"))
+        shutil.copyfile(os.path.join(EXAMPLE, "plans", "radios.json"), p("etc", "radios.json"))
         for n in os.listdir(os.path.join(REPO, "plans", "radios")):
             shutil.copyfile(os.path.join(REPO, "plans", "radios", n), p("etc", "radios", n))
         for f in glob.glob(p("etc", "radios*")) + glob.glob(p("etc", "radios", "*")):
@@ -244,7 +247,7 @@ class Harness(unittest.TestCase):
         # The station's checkout: the launchers and the tools they run, and build/ale-scan, which
         # runs the real scanner on the replay files of the cycle in hand (build/replay.args).
         for n in ("ale_scan_gangleri.sh", "lib_store.sh", "ale_records_station.sh"):
-            shutil.copy(os.path.join(REPO, "scripts", n), os.path.join(cls.st, "scripts"))
+            shutil.copy(os.path.join(EXAMPLE, "scripts", n), os.path.join(cls.st, "scripts"))
         for n in glob.glob(os.path.join(REPO, "tools", "*.py")):
             shutil.copy(n, os.path.join(cls.st, "tools"))
         write(os.path.join(cls.st, "build", "ale-scan"),

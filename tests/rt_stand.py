@@ -44,6 +44,9 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from station_fixture import example_tree  # noqa: E402
+EXAMPLE = example_tree()
 REPO = os.path.dirname(HERE)
 TOOLS = os.path.join(REPO, "tools")
 sys.path.insert(0, TOOLS)
@@ -555,7 +558,7 @@ class Station:
         # each writable by its owner alone; the service's scan plan under the station directory.
         for sub in ("etc/services", "etc/channels"):
             os.chmod(p(sub), 0o755)
-        shutil.copyfile(os.path.join(REPO, "plans", "radios-har.json" if self.head else "radios.json"), p("etc", "radios.json"))
+        shutil.copyfile(os.path.join(EXAMPLE, "plans", "radios-har.json" if self.head else "radios.json"), p("etc", "radios.json"))
         os.chmod(p("etc", "radios.json"), 0o644)
         for sv in self.s["services"]:
             table, chans, root = SERVICE_FILES[sv]

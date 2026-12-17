@@ -25,7 +25,7 @@
 #   1. builds ale-scan and ale-engine (build/), and m110a_rx, m110a_tx, m110d_rx, m110_lan, modem_tx_wav from this repo's
 #      third_party/m110-modem (imported from pennington_m110a_demod), out of tree in
 #      local/m4/modem-build. Builds wwv_live at Gangleri's pin from the phoenix-wwv clone
-#      given by --wwv-src DIR (default ~/phoenix-wwv). Without a local clone, munin
+#      given by --wwv-src DIR (default ~/phoenix-wwv). Without a local clone, GALE_FETCH_WWV=1
 #      fetches the pin from saga over ssh into local/m4/phoenix-wwv.
 #   2. fetches T5 (tools/fetch_testdata.py --sets T5, through --via HOST when given);
 #   3. tools/m4_measure.py prepare: a bundle in local/m4/bundle with the programs, the scan plan
@@ -150,7 +150,7 @@ prepare_wwv() {
     WDIR=$base-$n
   done
 
-  if [ -z "$WWV_REPO" ] && [ ! -d "$HOME/phoenix-wwv" ] && [ "$(hostname -s)" = munin ]; then
+  if [ -z "$WWV_REPO" ] && [ ! -d "$HOME/phoenix-wwv" ] && [ "${GALE_FETCH_WWV:-0}" = 1 ]; then
     WWV_REPO=$M4/phoenix-wwv
     if [ ! -d "$WWV_REPO" ]; then git init -q --bare "$WWV_REPO"; fi
     if ! git --git-dir="$WWV_REPO" cat-file -e "$WPIN^{commit}" 2>/dev/null; then

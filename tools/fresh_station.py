@@ -51,6 +51,9 @@ import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
+if "station_files" not in sys.modules:
+    sys.path.insert(0, HERE)
+import station_files as sf
 DEFAULT_BARE = os.path.expanduser("~/.local/share/greybeard-ale/station-bare-files")
 STATIONS = ("gangleri", "har")
 STORE_ROOT = "/srv/greybeard-store"
@@ -151,9 +154,9 @@ IDLE_CPU_FLAG = "--idle-cpu-file"
 HEALTH_UNIT = "deploy/units/greybeard-health.service"
 # The commit --fresh deploys is this checkout's HEAD on saga. The station's own checkout of DEPLOY_REPO is moved to it
 # (fast-forward except for the private-to-public switch) from a git bundle saga sends, since the station cannot fetch saga (#32); the deploy's checks run
-# against that commit first. The map and the two tools --fresh sends must be HEAD's here.
+# against that commit first. Tracked deploy helpers must match HEAD. Station inputs come from the operator mirror.
 DEPLOY_REPO = "greybeard-ale"
-SENT_FILES = ("tools/deploy_station.py", "tools/fresh_station.py", "station_private/config.json")
+SENT_FILES = ("tools/station_files.py", "tools/deploy_station.py", "tools/fresh_station.py", "station_private/config.json")
 # The core --fresh deploys is what is merged: saga's CORE_BRANCH head, in saga's own repository. The station's checkout
 # of CORE_REPO moves to it as greybeard-ale's does (a bundle, fast-forward only, clean, just before the deploy), the
 # deploy builds it by the map's make line, and the core is restarted on that build.
@@ -376,6 +379,31 @@ MELPE = "third_party/melpe"
 PRIVATE_BRANCH = "pre-public-main"
 
 
+def station_path(root, rel):
+    dest = sf.Path(root, rel)
+    if rel not in sf.FILES or dest.resolve() != sf.Path(root).resolve() / rel:
+        raise Refused(f"unsafe station file {rel}")
+    return store_write(dest)
+
+
+def private_files(path, commit):
+    """Only tracked files disappearing at the switch need restoring."""
+    rc, files, _ = git_run(path, "ls-files", "--", *sf.FILES)
+    if rc:
+        raise Refused("cannot inventory private station files")
+    for rel in files.splitlines():
+        src = station_path(path, rel)
+        if not src.is_file():
+            raise Refused(f"missing private station file {rel}")
+        for part in (sf.Path(rel), *sf.Path(rel).parents):
+            if str(part) == ".":
+                continue
+            rc, entry, _ = git_run(path, "ls-tree", commit["sha"], str(part))
+            if rc or (entry and (str(part) == rel or not entry.startswith("040000 tree "))):
+                raise Refused(f"public target cannot host untracked {rel}")
+        yield rel
+
+
 def check_public_switch(path, commit):
     old, new = commit["from"], commit["sha"]
     if (commit["repo"] != DEPLOY_REPO or commit.get("pinned") or
@@ -423,15 +451,26 @@ def switch_public(path, commit, say):
     """Called after the staged build and the final clean checkout check."""
     src = store_write(os.path.realpath(os.path.join(path, MELPE)))
     backup = None
-    if os.path.isdir(src):
+    files = list(private_files(path, commit))
+    if files or os.path.isdir(src):
         rc, gd, _ = git_run(path, "rev-parse", "--absolute-git-dir")
         if rc:
             raise Failed("cannot locate git directory for MELPe backup")
         root = tempfile.mkdtemp(prefix="private-", dir=store_write(os.path.realpath(gd)))
+        saved = {}
+        for rel in files:
+            original = station_path(path, rel)
+            copy = sf.Path(root, rel)
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            saved[rel] = sha_file(original)
+            shutil.copy2(original, store_write(copy))
+            if sha_file(copy) != saved[rel]:
+                raise Failed(f"station file backup failed SHA256 verification: {rel}")
+    if os.path.isdir(src):
         backup = os.path.join(root, "melpe")
         say(f"Saving MELPe at {backup}")
         sums = tree_sums(src)
-        shutil.copytree(src, backup, symlinks=True)
+        shutil.copytree(src, store_write(backup), symlinks=True)
         if tree_sums(backup) != sums:
             raise Failed("MELPe backup failed SHA256 verification")
     if git_run(path, "branch", PRIVATE_BRANCH, commit["from"])[0]:
@@ -439,6 +478,14 @@ def switch_public(path, commit, say):
     rc, _, err = git_run(path, "checkout", "--quiet", "--no-overwrite-ignore", "-B", "main", commit["sha"])
     if rc:
         raise Failed(f"public checkout failed: {err}")
+    for rel in files:
+        dest = station_path(path, rel)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if not dest.exists():
+            shutil.copy2(sf.Path(root, rel), store_write(dest))
+        if sha_file(dest) != saved[rel]:
+            raise Failed(f"station file restore failed SHA256 verification: {rel}, backup at {root}")
+        say(f"RESTORED untracked {rel} (SHA256 verified)")
     if backup:
         # Ignored build outputs and other untracked files can survive checkout.
         def survivors(directory, names):
@@ -446,7 +493,7 @@ def switch_public(path, commit, say):
             return [name for name in names if os.path.lexists(os.path.join(dest, name))
                     and (os.path.islink(os.path.join(dest, name)) or not os.path.isdir(os.path.join(dest, name)))]
 
-        shutil.copytree(backup, src, symlinks=True, dirs_exist_ok=True, ignore=survivors)
+        shutil.copytree(backup, store_write(src), symlinks=True, dirs_exist_ok=True, ignore=survivors)
         if tree_sums(src) != sums:
             raise Failed(f"MELPe restore failed SHA256 verification; backup retained at {backup}")
         say("RESTORED untracked MELPe (SHA256 verified)")
@@ -1973,6 +2020,9 @@ class Station:
                 # not moved yet: the deploy's checks read the commit it will be moved to
                 checkouts[c["repo"]] = self.ds.Checkout(self.m["repos"][c["repo"]], rev=c["sha"])
 
+        if getattr(self, "station_files", None):
+            checkouts[DEPLOY_REPO].station_files = self.station_files
+
         def report():
             for ln in buf.getvalue().splitlines():
                 self.say(f"  deploy| {ln}")
@@ -2461,10 +2511,24 @@ class Station:
             checked.append(c)
             kept = take_commit(path, c, f"fresh-{self.utc}-{repo}.bundle")
             if c.get("public_switch"):
+                for rel in private_files(path, c):
+                    self.say(f"PLAN save and restore untracked {rel} (SHA256 verified)")
                 self.say(f"PLAN kept untracked: {kept} paths")
                 self.say(f"PLAN switch {repo} to public main {c['sha'][:12]}, save {c['from'][:12]} "
                          f"as {PRIVATE_BRANCH} and preserve {MELPE} if present")
             self.say(f"CHECKED the {repo} checkout is clean at {c['from'][:12]}; target {c['sha'][:12]}")
+        self.station_files = {}
+        switching = any(c.get("public_switch") for c in moving)
+        for rel, encoded in self.p.get("station_files", {}).items():
+            dest = station_path(self.m["repos"][DEPLOY_REPO], rel)
+            if dest.exists() and not dest.is_file():
+                raise Refused(f"station file path is not a regular file: {rel}")
+            if switching and dest.is_file():
+                self.station_files[rel] = dest.read_bytes()
+                self.say(f"PLAN keep existing {rel} through public switch")
+            else:
+                self.station_files[rel] = base64.b64decode(encoded, validate=True)
+                self.say(f"PLAN place station file {rel}")
         restart = any(needs_runner_restart(c) for c in extras.values())
         if restart:
             self.say(f"PLAN systemctl --user restart {GUIDE_UNIT} and check active")
@@ -2511,6 +2575,18 @@ class Station:
                     continue
                 move_checkout(self.m["repos"][c["repo"]], c["sha"], c["repo"])
                 self.say(f"MOVED the {c['repo']} checkout {c['from'][:12]} to {c['sha'][:12]} (fast-forward)")
+            for rel, data in self.station_files.items():
+                dest = station_path(self.m["repos"][DEPLOY_REPO], rel)
+                if dest.is_file() and dest.read_bytes() == data:
+                    continue
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as tmp:
+                    tmp.write(data)
+                    os.fchmod(tmp.fileno(), 0o755 if rel.endswith(".sh") else
+                              0o600 if rel == sf.CONFIG else 0o644)
+                os.replace(self.w(tmp.name), self.w(dest))
+                if sha_file(dest) != sha_bytes(data):
+                    raise Failed(f"station file SHA256 mismatch: {rel}")
             if not pin:
                 self.stop_core()
 
@@ -2742,7 +2818,7 @@ def station_main(stream, out=sys.stdout, ds=None, sysx=None, manifest=None):
     return rc
 
 
-# BOOT: the station runs `python3 -I -c BOOT`; stdin is deploy_station.py and this file, each after its
+# BOOT: the station runs `python3 -I -c BOOT`; stdin is deploy_station.py (including the resolver) and this file, each after its
 # length, then the payload line.
 BOOT = ("import io,sys,types\nf=sys.stdin.buffer\n"
         "def m(name):\n"
@@ -2784,6 +2860,8 @@ def ssh_out(host, command):
 
 def git_blob(repo_path):
     def blob(_repo, src):
+        if _repo == DEPLOY_REPO and src in sf.FILES:
+            return sf.resolve(src, repo_path).read_bytes()
         r = subprocess.run(["git", "-C", repo_path, "show", f"HEAD:{src}"], capture_output=True)
         return r.stdout if r.returncode == 0 else None
     return blob
@@ -2843,6 +2921,11 @@ def run(station, source, dry, ssh_host=None, repo=REPO, t2=None, out_dir=None, c
         clock_path = ds.setting(config, "wwv")
         core_saga = core_saga or CORE_SAGA or os.path.join(repo_dir, CORE_REPO + ".git")
         m = ds.parse_map(m_text, "/nonexistent-home", map_name)
+        sources = {e["src"] for e in m["entries"] if e["repo"] == DEPLOY_REPO
+                   and e["kind"] in ("copy", "run") and e["src"] in sf.FILES}
+        sources.update((map_name, sf.CONFIG))
+        station_files = {rel: base64.b64encode(sf.resolve(rel, repo).read_bytes()).decode()
+                         for rel in sorted(sources)}
         log(f"fresh {station}: bare files from {source if source != DEFAULT_BARE else 'the master on saga'}"
             f"{' (dry run)' if dry else ''}; log {logpath}")
         why = None if dry else saga_main_refusal(source_repo, comparison=bool(dev_head and pin == dev_head))
@@ -2926,11 +3009,12 @@ def run(station, source, dry, ssh_host=None, repo=REPO, t2=None, out_dir=None, c
     log(f"VALID {len(sets[station])} bare file(s); the station call is every worked service's address; "
         f"the book names the other station's address")
     p = payload(station, v, sets, m_text, map_name, dry, utc, mask.pairs)
+    p["station_files"] = station_files
     p["wwv"] = clock_path
     p["commits"] = commits
     if pin:
         p["pin"] = pin
-    helper = open(os.path.join(repo, "tools", "deploy_station.py"), "rb").read()
+    helper = sf.bundled_helper()
     me = open(os.path.join(repo, "tools", "fresh_station.py"), "rb").read()
     stream = (b"%d\n" % len(helper) + helper + b"%d\n" % len(me) + me + json.dumps(p).encode() + b"\n")
     argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", ssh_host or station, "python3 -I -c " + shlex.quote(BOOT)]

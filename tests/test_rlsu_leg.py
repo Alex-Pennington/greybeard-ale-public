@@ -20,7 +20,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from station_fixture import CONFIG  # noqa: E402
+from station_fixture import CONFIG, example_tree, isolate_station_files  # noqa: E402
+EXAMPLE = example_tree()
 
 import rlsu_leg as rl  # noqa: E402
 
@@ -39,6 +40,9 @@ def setUpModule():
 
 
 class Values(unittest.TestCase):
+    def setUp(self):
+        isolate_station_files(self)
+
     def test_addresses_go_in_sorted_station_order_from_one(self):
         self.assertEqual(rl.address_map({"har": B, "gangleri": A}), {A: 1, B: 2})
 
@@ -269,7 +273,7 @@ class Values(unittest.TestCase):
 
     def test_the_programs_come_from_each_station_s_map(self):
         for st in ("gangleri", "har"):
-            got = rl.map_programs(st)
+            got = rl.map_programs(st, EXAMPLE)
             self.assertTrue(got["ale-rlsu-generator"].endswith("/ale3g-gen"), got)
             self.assertTrue(got["ale-rlsu-decoder"].endswith("/ale3g-decode"), got)
 

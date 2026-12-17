@@ -879,7 +879,9 @@ done""")
             subprocess.run(['git', 'ls-remote', '--exit-code', self.archive, 'refs/heads/' + self.branch],
                            cwd=REPO, timeout=6, capture_output=True, check=True, stdin=subprocess.DEVNULL,
                            env=dict(os.environ, GIT_TERMINAL_PROMPT='0'))
-        except (ds.MapError, OSError, subprocess.SubprocessError):
+        except ds.MapError as ex:
+            raise preflight.Refusal('remote', str(ex), 'check the station files') from ex
+        except (OSError, subprocess.SubprocessError):
             raise preflight.Refusal('remote', f'cannot read {self.branch}', 'check core_archive and its branch')
         try:
             hosts = self.hosts(probe=True)

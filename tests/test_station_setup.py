@@ -17,10 +17,14 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from station_fixture import example_tree  # noqa: E402
+EXAMPLE = example_tree()
 REPO = os.path.dirname(HERE)
 TMP = os.environ.get("TMPDIR") or os.path.join(REPO, ".tmp")
-SCRIPT = os.path.join(REPO, "scripts", "station_setup.sh")
-BECOME = os.path.join(REPO, "scripts", "become_gangleri.sh")
+SCRIPT = os.path.join(EXAMPLE, "scripts", "station_setup.sh")
+BECOME = os.path.join(EXAMPLE, "scripts", "become_gangleri.sh")
 STAGING = os.path.join(REPO, "docs", "station-build-voror", "store")
 
 
@@ -45,7 +49,7 @@ class Helpers(unittest.TestCase):
                 self.assertEqual(rc, want)
 
     def test_route_on(self):
-        routes = ("default via 192.168.5.1 dev eno1 proto dhcp src 192.168.5.40 metric 100\n"
+        routes = ("default via 198.51.100.1 dev eno1 proto dhcp src 198.51.100.40 metric 100\n"
                   "default via fe80::1 dev wlx00c0ca proto ra metric 600 pref medium\n")
         self.assertEqual(sh('route_on eno1', routes)[0], 0)
         self.assertEqual(sh('route_on wlx00c0ca', routes)[0], 0)
@@ -55,17 +59,17 @@ class Helpers(unittest.TestCase):
         self.assertEqual(sh('route_on eno1', "")[0], 1)
 
     def test_listen_only(self):
-        one = "LISTEN 0 128 10.77.77.23:22 0.0.0.0:*\n"
+        one = "LISTEN 0 128 192.0.2.23:22 0.0.0.0:*\n"
         both = one + "LISTEN 0 128 0.0.0.0:22 0.0.0.0:*\n"
-        self.assertEqual(sh('listen_only 10.77.77.23:22', one)[0], 0)
-        self.assertEqual(sh('listen_only 10.77.77.23:22', both)[0], 1)
-        self.assertEqual(sh('listen_only 10.77.77.23:22', "")[0], 1)
+        self.assertEqual(sh('listen_only 192.0.2.23:22', one)[0], 0)
+        self.assertEqual(sh('listen_only 192.0.2.23:22', both)[0], 1)
+        self.assertEqual(sh('listen_only 192.0.2.23:22', "")[0], 1)
         self.assertEqual(sh('listen_only 10.77.0.1:2049', "LISTEN 0 64 10.77.0.1:2049 0.0.0.0:*\n")[0], 0)
 
     def test_listen_set(self):
-        wg = "LISTEN 0 4096 10.77.77.23:22 0.0.0.0:*\n"
-        lan = "LISTEN 0 4096 192.168.5.197:22 0.0.0.0:*\n"
-        call = 'listen_set 10.77.77.23:22 192.168.5.197:22'
+        wg = "LISTEN 0 4096 192.0.2.23:22 0.0.0.0:*\n"
+        lan = "LISTEN 0 4096 198.51.100.197:22 0.0.0.0:*\n"
+        call = 'listen_set 192.0.2.23:22 198.51.100.197:22'
         self.assertEqual(sh(call, wg + lan)[0], 0)
         self.assertEqual(sh(call, lan + wg)[0], 0)
         self.assertEqual(sh(call, wg)[0], 1)                       # the LAN address missing
@@ -363,7 +367,7 @@ class CoreReaders(unittest.TestCase):
         self.assertIn("unknown  $1", src)
 
     def test_launcher_arg_matches_the_installer(self):
-        with open(os.path.join(REPO, "scripts", "install_core.sh")) as f:
+        with open(os.path.join(EXAMPLE, "scripts", "install_core.sh")) as f:
             self.assertIn('FIXED=(--db-dir "$DB" --captures "$CAPS" --outbox "$OUTBOX"', f.read())
 
     def test_arg_of(self):
@@ -374,7 +378,7 @@ class CoreReaders(unittest.TestCase):
         self.assertEqual(sh('arg_of --outbox', args)[1], "")
 
     def test_core_folder_is_not_made_by_station_setup(self):
-        for path in (SCRIPT, os.path.join(REPO, "scripts", "store_first_run.sh")):
+        for path in (SCRIPT, os.path.join(EXAMPLE, "scripts", "store_first_run.sh")):
             with open(path) as f:
                 dirs = f.read().split("HOST_DIRS=(", 1)[1].split(")", 1)[0].split()
             self.assertEqual(dirs, ["words", "scan-log", "captures", "wwv-runs"], path)
@@ -390,40 +394,40 @@ def bsh(body, stdin=""):
 class BecomeSshLan(unittest.TestCase):
     """become-gangleri puts ssh on the LAN as well as wg0 (Alex 2026-12-03: "USE THE LAN")."""
     SOCKET_OLD = ("# gangleri: sshd listens on the WireGuard address only.\n[Socket]\nListenStream=\n"
-                  "ListenStream=10.77.77.23:22\nFreeBind=yes\n")
-    SOCKET_LIVE = SOCKET_OLD + "ListenStream=192.168.5.197:22\n"
-    SSHD_OLD = "PasswordAuthentication no\nAllowUsers user\nListenAddress 10.77.77.23\n"
-    SSHD_LIVE = SSHD_OLD + "ListenAddress 192.168.5.197\n"
+                  "ListenStream=192.0.2.23:22\nFreeBind=yes\n")
+    SOCKET_LIVE = SOCKET_OLD + "ListenStream=198.51.100.197:22\n"
+    SSHD_OLD = "PasswordAuthentication no\nAllowUsers user\nListenAddress 192.0.2.23\n"
+    SSHD_LIVE = SSHD_OLD + "ListenAddress 198.51.100.197\n"
 
     def test_with_line_gives_the_live_files(self):
-        self.assertEqual(bsh('with_line "ListenStream=192.168.5.197:22"', self.SOCKET_OLD), (0, self.SOCKET_LIVE))
-        self.assertEqual(bsh('with_line "ListenStream=192.168.5.197:22"', self.SOCKET_LIVE), (0, self.SOCKET_LIVE))
-        self.assertEqual(bsh('with_line "ListenAddress 192.168.5.197"', self.SSHD_OLD), (0, self.SSHD_LIVE))
-        self.assertEqual(bsh('with_line "ListenAddress 192.168.5.197"', self.SSHD_LIVE), (0, self.SSHD_LIVE))
+        self.assertEqual(bsh('with_line "ListenStream=198.51.100.197:22"', self.SOCKET_OLD), (0, self.SOCKET_LIVE))
+        self.assertEqual(bsh('with_line "ListenStream=198.51.100.197:22"', self.SOCKET_LIVE), (0, self.SOCKET_LIVE))
+        self.assertEqual(bsh('with_line "ListenAddress 198.51.100.197"', self.SSHD_OLD), (0, self.SSHD_LIVE))
+        self.assertEqual(bsh('with_line "ListenAddress 198.51.100.197"', self.SSHD_LIVE), (0, self.SSHD_LIVE))
 
-    KEYS_OLD = ('from="10.77.77.2" ssh-ed25519 AAAAsaga saga@host\n'
+    KEYS_OLD = ('from="192.0.2.2" ssh-ed25519 AAAAsaga saga@host\n'
                 'ssh-ed25519 AAAAmunin munin@host\n'
-                'from="10.77.77.9,10.77.77.10" ssh-ed25519 AAAAother other@host\n')
-    KEYS_LIVE = KEYS_OLD.replace('from="10.77.77.2"', 'from="10.77.77.2,192.168.5.241"')
+                'from="192.0.2.9,192.0.2.10" ssh-ed25519 AAAAother other@host\n')
+    KEYS_LIVE = KEYS_OLD.replace('from="192.0.2.2"', 'from="192.0.2.2,198.51.100.241"')
 
     def test_from_add_extends_saga_only(self):
-        call = 'from_add 10.77.77.2 192.168.5.241'
+        call = 'from_add 192.0.2.2 198.51.100.241'
         self.assertEqual(bsh(call, self.KEYS_OLD), (0, self.KEYS_LIVE))
         self.assertEqual(bsh(call, self.KEYS_LIVE), (0, self.KEYS_LIVE))
-        # 10.77.77.2 must be a whole entry: 10.77.77.20 is not saga.
-        other = 'from="10.77.77.20" ssh-ed25519 AAAAx x@host\n'
+        # 192.0.2.2 must be a whole entry: 192.0.2.20 is not saga.
+        other = 'from="192.0.2.20" ssh-ed25519 AAAAx x@host\n'
         self.assertEqual(bsh(call, other), (0, other))
 
     def test_from_has(self):
-        self.assertEqual(bsh('from_has 10.77.77.2 192.168.5.241', self.KEYS_LIVE)[0], 0)
-        self.assertEqual(bsh('from_has 10.77.77.2 192.168.5.241', self.KEYS_OLD)[0], 1)
-        self.assertEqual(bsh('from_has 10.77.77.2 192.168.5.241', "ssh-ed25519 AAAAsaga saga@host\n")[0], 1)
+        self.assertEqual(bsh('from_has 192.0.2.2 198.51.100.241', self.KEYS_LIVE)[0], 0)
+        self.assertEqual(bsh('from_has 192.0.2.2 198.51.100.241', self.KEYS_OLD)[0], 1)
+        self.assertEqual(bsh('from_has 192.0.2.2 198.51.100.241', "ssh-ed25519 AAAAsaga saga@host\n")[0], 1)
 
     def test_ufw_has_ssh_from(self):
         live = StoreShare.RULES_LIVE
-        self.assertEqual(bsh('ufw_has_ssh_from 192.168.5.241 eno1', live)[0], 0)
-        self.assertEqual(bsh('ufw_has_ssh_from 192.168.5.241 eno1', StoreShare.RULES_OLD)[0], 1)
-        self.assertEqual(bsh('ufw_has_ssh_from 192.168.5.241 wlp2s0', live)[0], 1)
+        self.assertEqual(bsh('ufw_has_ssh_from 198.51.100.241 eno1', live)[0], 0)
+        self.assertEqual(bsh('ufw_has_ssh_from 198.51.100.241 eno1', StoreShare.RULES_OLD)[0], 1)
+        self.assertEqual(bsh('ufw_has_ssh_from 198.51.100.241 wlp2s0', live)[0], 1)
 
     def test_become_uses_them(self):
         with open(BECOME) as f:
@@ -432,7 +436,7 @@ class BecomeSshLan(unittest.TestCase):
         self.assertNotRegex(src, r"(?m)^(SAGA_)?LAN_ADDR=[0-9]")
         self.assertIn('SAGA_LAN_ADDR=$(lan_conf_get ssh-from-lan < "$LAN_CONF")', src)
         self.assertIn('LAN_CIDR=$(lan_conf_get lan-addr < "$LAN_CONF"); LAN_ADDR=${LAN_CIDR%/*}', src)
-        self.assertRegex(src, r"(?m)^SAGA_WG_ADDR=10\.77\.77\.2 ")
+        self.assertRegex(src, r"(?m)^SAGA_WG_ADDR=192\.0\.2\.2 ")
         self.assertNotIn("copy_up etc/systemd/system/ssh.socket.d/addresses.conf", src)
         self.assertNotIn("copy_up etc/ssh/sshd_config.d/10-gangleri.conf", src)
         self.assertIn('with_line "ListenStream=$LAN_ADDR:22"', src)
@@ -734,7 +738,7 @@ class DecodeChain(unittest.TestCase):
 
 class StoreShare(unittest.TestCase):
     """Stage 3: the store over the station LAN to BIG_BRAIN_ADDRS, firewalled (Finding 11)."""
-    UPLINK_ROUTES = "default via 192.168.5.1 dev eno1 proto dhcp src 192.168.5.40 metric 50\n"
+    UPLINK_ROUTES = "default via 198.51.100.1 dev eno1 proto dhcp src 198.51.100.40 metric 50\n"
 
     def fn(self, name):
         with open(SCRIPT) as f:
@@ -745,38 +749,38 @@ class StoreShare(unittest.TestCase):
         with open(SCRIPT) as f:
             src = f.read()
         block = src.split("# ---- this station: change these for another box", 1)[1].split("# ----", 1)[0]
-        self.assertRegex(block, r"(?m)^BIG_BRAIN_ADDRS=\(192\.168\.5\.238\)")
-        self.assertRegex(block, r"(?m)^WG_ADDR=10\.77\.77\.23 ")
+        self.assertRegex(block, r"(?m)^BIG_BRAIN_ADDRS=\(198\.51\.100\.238\)")
+        self.assertRegex(block, r"(?m)^WG_ADDR=192\.0\.2\.23 ")
         # the LAN values are in lan.conf (the bare network/lan.conf), never in the script
         self.assertNotRegex(src, r"(?m)^\s*(SAGA_)?LAN_ADDR=[0-9]")
         self.assertRegex(src, r"(?m)^LAN_CONF=/etc/greybeard-ale/lan\.conf ")
         self.assertNotRegex(src, r"(?m)^STORE_IF=")
 
     def test_valid_ipv4(self):
-        for a, want in (("192.168.5.238", 0), ("10.0.0.1", 0), ("256.1.1.1", 1), ("192.168.5", 1),
-                        ("192.168.5.0/24", 1), ("munin", 1), ("", 1), ("1.2.3.4 5.6.7.8", 1)):
+        for a, want in (("198.51.100.238", 0), ("10.0.0.1", 0), ("256.1.1.1", 1), ("192.168.5", 1),
+                        ("198.51.100.0/24", 1), ("munin", 1), ("", 1), ("1.2.3.4 5.6.7.8", 1)):
             with self.subTest(addr=a):
                 self.assertEqual(sh(f'valid_ipv4 "{a}"')[0], want)
 
     def test_export_line_one_and_two_addresses(self):
         opts = "(rw,sync,no_subtree_check,all_squash,anonuid=1001,anongid=1002,sec=sys)"
-        rc, out = sh('store_exports 1001 1002 192.168.5.238')
+        rc, out = sh('store_exports 1001 1002 198.51.100.238')
         self.assertEqual(rc, 0)
         lines = [l for l in out.splitlines() if not l.startswith("#")]
-        self.assertEqual(lines, ["/srv/greybeard-store 192.168.5.238" + opts])
-        rc, out = sh('store_exports 1001 1002 192.168.5.238 192.168.5.40')
+        self.assertEqual(lines, ["/srv/greybeard-store 198.51.100.238" + opts])
+        rc, out = sh('store_exports 1001 1002 198.51.100.238 198.51.100.40')
         lines = [l for l in out.splitlines() if not l.startswith("#")]
-        self.assertEqual(lines, ["/srv/greybeard-store 192.168.5.238" + opts + " 192.168.5.40" + opts])
-        for bad in ('store_exports 1001 1002', 'store_exports 1001 1002 192.168.5.0/24',
-                    'store_exports x 1002 192.168.5.238', 'store_exports 1001 1002 munin'):
+        self.assertEqual(lines, ["/srv/greybeard-store 198.51.100.238" + opts + " 198.51.100.40" + opts])
+        for bad in ('store_exports 1001 1002', 'store_exports 1001 1002 198.51.100.0/24',
+                    'store_exports x 1002 198.51.100.238', 'store_exports 1001 1002 munin'):
             with self.subTest(call=bad):
                 self.assertNotEqual(sh(bad)[0], 0)
 
     def test_export_clients(self):
-        out = ("/srv/greybeard-store\n\t\t192.168.5.238(sync,wdelay,hide,no_subtree_check,sec=sys,rw,secure,root_squash,all_squash)\n"
-               "/srv/greybeard-store\n\t\t192.168.5.40(sync,rw,all_squash)\n"
+        out = ("/srv/greybeard-store\n\t\t198.51.100.238(sync,wdelay,hide,no_subtree_check,sec=sys,rw,secure,root_squash,all_squash)\n"
+               "/srv/greybeard-store\n\t\t198.51.100.40(sync,rw,all_squash)\n"
                "/srv/other\t10.0.0.9(rw)\n")
-        self.assertEqual(sh('export_clients /srv/greybeard-store', out)[1], "192.168.5.238\n192.168.5.40\n")
+        self.assertEqual(sh('export_clients /srv/greybeard-store', out)[1], "198.51.100.238\n198.51.100.40\n")
         self.assertEqual(sh('export_clients /srv/greybeard-store', "")[1], "")
 
     def test_uplink_if(self):
@@ -792,44 +796,44 @@ class StoreShare(unittest.TestCase):
         "-A ufw-user-input -i eno1 -p udp --dport 67 --sport 68 -j ACCEPT",
         "### tuple ### allow tcp 2049 10.77.0.1 any 10.77.0.0/24 in_eno1 comment=73746f7265204e46537634",
         "-A ufw-user-input -i eno1 -p tcp -d 10.77.0.1 --dport 2049 -s 10.77.0.0/24 -j ACCEPT",
-        "### tuple ### allow tcp 8080 0.0.0.0/0 any 192.168.5.0/24 in_eno1",
+        "### tuple ### allow tcp 8080 0.0.0.0/0 any 198.51.100.0/24 in_eno1",
         "COMMIT",
     ]) + "\n"
 
     def test_ufw_audit_old_rules(self):
-        out = sh('ufw_store_audit eno1 192.168.5.238', self.RULES_OLD)[1].splitlines()
-        self.assertEqual(sorted(out), ["missing 192.168.5.238", "old dhcp", "old nfs"])
+        out = sh('ufw_store_audit eno1 198.51.100.238', self.RULES_OLD)[1].splitlines()
+        self.assertEqual(sorted(out), ["missing 198.51.100.238", "old dhcp", "old nfs"])
 
     def test_ufw_audit_wanted_rules_only_those_addresses_on_the_uplink(self):
         good = self.RULES_OLD.replace(
-            "### tuple ### allow udp 67", "### tuple ### allow tcp 2049 0.0.0.0/0 any 192.168.5.238 in_eno1 comment=7374\n#x allow udp 67")
+            "### tuple ### allow udp 67", "### tuple ### allow tcp 2049 0.0.0.0/0 any 198.51.100.238 in_eno1 comment=7374\n#x allow udp 67")
         good = "\n".join(l for l in good.splitlines() if "10.77.0" not in l and not l.startswith("#x")) + "\n"
-        self.assertEqual(sh('ufw_store_audit eno1 192.168.5.238', good)[1], "")
+        self.assertEqual(sh('ufw_store_audit eno1 198.51.100.238', good)[1], "")
         # Two big brains: the second one missing.
-        self.assertEqual(sh('ufw_store_audit eno1 192.168.5.238 192.168.5.40', good)[1], "missing 192.168.5.40\n")
+        self.assertEqual(sh('ufw_store_audit eno1 198.51.100.238 198.51.100.40', good)[1], "missing 198.51.100.40\n")
         # The rule on another interface is not the wanted one, and is an extra.
         wrong_if = good.replace("in_eno1 comment=7374", "in_wlp2s0 comment=7374")
-        out = sh('ufw_store_audit eno1 192.168.5.238', wrong_if)[1].splitlines()
-        self.assertIn("missing 192.168.5.238", out)
-        self.assertIn("extra allow tcp 2049 0.0.0.0/0 any 192.168.5.238 in_wlp2s0", out)
+        out = sh('ufw_store_audit eno1 198.51.100.238', wrong_if)[1].splitlines()
+        self.assertIn("missing 198.51.100.238", out)
+        self.assertIn("extra allow tcp 2049 0.0.0.0/0 any 198.51.100.238 in_wlp2s0", out)
         # A 2049 rule from a subnet is an extra, never accepted.
-        subnet = good + "### tuple ### allow tcp 2049 0.0.0.0/0 any 192.168.5.0/24 in_eno1\n"
-        self.assertIn("extra allow tcp 2049 0.0.0.0/0 any 192.168.5.0/24 in_eno1",
-                      sh('ufw_store_audit eno1 192.168.5.238', subnet)[1].splitlines())
+        subnet = good + "### tuple ### allow tcp 2049 0.0.0.0/0 any 198.51.100.0/24 in_eno1\n"
+        self.assertIn("extra allow tcp 2049 0.0.0.0/0 any 198.51.100.0/24 in_eno1",
+                      sh('ufw_store_audit eno1 198.51.100.238', subnet)[1].splitlines())
 
     # Gangleri's rules on 2026-12-03 (Alex: "USE THE LAN"), v4 then v6.
     RULES_LIVE = "\n".join([
         "### tuple ### allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in_wg0 comment=737368",
-        "### tuple ### allow tcp 2049 0.0.0.0/0 any 192.168.5.238 in_eno1 comment=7374",
-        "### tuple ### allow tcp 22 0.0.0.0/0 any 192.168.5.241 in_eno1 comment=7373682066",
+        "### tuple ### allow tcp 2049 0.0.0.0/0 any 198.51.100.238 in_eno1 comment=7374",
+        "### tuple ### allow tcp 22 0.0.0.0/0 any 198.51.100.241 in_eno1 comment=7373682066",
         "### tuple ### allow tcp 22 ::/0 any ::/0 in_wg0 comment=737368",
     ]) + "\n"
-    SSH = 'ufw_ssh_audit eno1 192.168.5.241'
+    SSH = 'ufw_ssh_audit eno1 198.51.100.241'
 
     def test_ufw_ssh_audit_live_rules(self):
         self.assertEqual(sh(self.SSH, self.RULES_LIVE), (0, ""))
         # The 2049 audit is not disturbed by the ssh rule.
-        self.assertEqual(sh('ufw_store_audit eno1 192.168.5.238', self.RULES_LIVE)[1], "")
+        self.assertEqual(sh('ufw_store_audit eno1 198.51.100.238', self.RULES_LIVE)[1], "")
 
     def test_ufw_ssh_audit_missing(self):
         self.assertEqual(sh(self.SSH, self.RULES_OLD)[1], "missing saga\n")
@@ -843,22 +847,22 @@ class StoreShare(unittest.TestCase):
     def test_ufw_ssh_audit_nothing_broader(self):
         extras = {
             "### tuple ### allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in_eno1 comment=78": "allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in_eno1",
-            "### tuple ### allow tcp 22 0.0.0.0/0 any 192.168.5.0/24 in_eno1": "allow tcp 22 0.0.0.0/0 any 192.168.5.0/24 in_eno1",
-            "### tuple ### allow tcp 22 0.0.0.0/0 any 192.168.5.241 in_wlp2s0": "allow tcp 22 0.0.0.0/0 any 192.168.5.241 in_wlp2s0",
-            "### tuple ### allow tcp 22 0.0.0.0/0 any 192.168.5.40 in_eno1": "allow tcp 22 0.0.0.0/0 any 192.168.5.40 in_eno1",
+            "### tuple ### allow tcp 22 0.0.0.0/0 any 198.51.100.0/24 in_eno1": "allow tcp 22 0.0.0.0/0 any 198.51.100.0/24 in_eno1",
+            "### tuple ### allow tcp 22 0.0.0.0/0 any 198.51.100.241 in_wlp2s0": "allow tcp 22 0.0.0.0/0 any 198.51.100.241 in_wlp2s0",
+            "### tuple ### allow tcp 22 0.0.0.0/0 any 198.51.100.40 in_eno1": "allow tcp 22 0.0.0.0/0 any 198.51.100.40 in_eno1",
             "### tuple ### allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in": "allow tcp 22 0.0.0.0/0 any 0.0.0.0/0 in",
-            "### tuple ### allow any 22 0.0.0.0/0 any 192.168.5.241 in_eno1": "allow any 22 0.0.0.0/0 any 192.168.5.241 in_eno1",
+            "### tuple ### allow any 22 0.0.0.0/0 any 198.51.100.241 in_eno1": "allow any 22 0.0.0.0/0 any 198.51.100.241 in_eno1",
             "### tuple ### allow tcp 22 ::/0 any ::/0 in_eno1": "allow tcp 22 ::/0 any ::/0 in_eno1",
             "### tuple ### limit tcp 22 0.0.0.0/0 any 0.0.0.0/0 in_eno1": "limit tcp 22 0.0.0.0/0 any 0.0.0.0/0 in_eno1",
             "### tuple ### allow tcp 20:30 0.0.0.0/0 any 0.0.0.0/0 in_eno1": "allow tcp 20:30 0.0.0.0/0 any 0.0.0.0/0 in_eno1",
             "### tuple ### allow tcp 80,22 0.0.0.0/0 any 0.0.0.0/0 in_eno1": "allow tcp 80,22 0.0.0.0/0 any 0.0.0.0/0 in_eno1",
-            "### tuple ### allow any any 0.0.0.0/0 any 192.168.5.0/24 in_eno1": "allow any any 0.0.0.0/0 any 192.168.5.0/24 in_eno1",
+            "### tuple ### allow any any 0.0.0.0/0 any 198.51.100.0/24 in_eno1": "allow any any 0.0.0.0/0 any 198.51.100.0/24 in_eno1",
         }
         for rule, want in extras.items():
             with self.subTest(rule=rule):
                 self.assertEqual(sh(self.SSH, self.RULES_LIVE + rule + "\n")[1], "extra " + want + "\n")
         # Rules that do not take in 22 are not this audit's.
-        for rule in ("### tuple ### allow tcp 8080 0.0.0.0/0 any 192.168.5.0/24 in_eno1",
+        for rule in ("### tuple ### allow tcp 8080 0.0.0.0/0 any 198.51.100.0/24 in_eno1",
                      "### tuple ### allow tcp 2200:2300 0.0.0.0/0 any 0.0.0.0/0 in_eno1",
                      "### tuple ### deny tcp 22 0.0.0.0/0 any 0.0.0.0/0 in_eno1"):
             with self.subTest(rule=rule):
@@ -886,7 +890,7 @@ s3_profile_delete() {{ :; }}
 ufw_rules() {{ cat "$W/user.rules"; }}
 s3_todo() {{ echo x >> "$W/n"; if [ "$(wc -l < "$W/n")" = 1 ]; then printf '%b' {repr(todo_before)}; else printf '%b' {repr(todo_after)}; fi; }}
 declare -A ST; ST[2]=DONE; DRY={dry}; WORK=$W; STORE_MNT=/srv/greybeard-store; STAGING={STAGING}
-BIG_BRAIN_ADDRS=(192.168.5.238); SAGA_LAN_ADDR=192.168.5.241; LAN_BAD={lan_bad!r}
+BIG_BRAIN_ADDRS=(198.51.100.238); SAGA_LAN_ADDR=198.51.100.241; LAN_BAD={lan_bad!r}
 """ + self.fn("s3_files") + self.fn("stage3").replace("/etc/ufw/user.rules", '"$W/user.rules"') + \
             'stage3; command rm -rf "$W"'
         return sh(body)[1]
@@ -905,20 +909,20 @@ BIG_BRAIN_ADDRS=(192.168.5.238); SAGA_LAN_ADDR=192.168.5.241; LAN_BAD={lan_bad!r
             self.assertNotIn(bad + " ", out)
 
     def test_stage3_not_done_while_any_check_fails(self):
-        out = self.run_stage3(todo_before="ufw missing 192.168.5.238\n",
+        out = self.run_stage3(todo_before="ufw missing 198.51.100.238\n",
                               todo_after="a DHCP server listens on 0.0.0.0:67\n")
         self.assertIn("STAGE 3 BLOCKED | still not done: a DHCP server listens on 0.0.0.0:67", out)
         self.assertNotIn("STAGE 3 DONE", out)
 
     def test_stage3_one_question_then_the_changes(self):
-        out = self.run_stage3(todo_before="ufw missing 192.168.5.238\nufw old nfs\nufw old dhcp\n")
+        out = self.run_stage3(todo_before="ufw missing 198.51.100.238\nufw old nfs\nufw old dhcp\n")
         self.assertEqual(out.count("ASK "), 1)
-        self.assertIn("ASK Y Share the store with 192.168.5.238 over the LAN (eno1)", out)
+        self.assertIn("ASK Y Share the store with 198.51.100.238 over the LAN (eno1)", out)
         acts = [l for l in out.splitlines() if l.startswith("ACT ")]
-        self.assertIn("ACT ufw allow in on eno1 proto tcp from 192.168.5.238 to any port 2049 comment store NFSv4 to the big brain", acts)
+        self.assertIn("ACT ufw allow in on eno1 proto tcp from 198.51.100.238 to any port 2049 comment store NFSv4 to the big brain", acts)
         # ssh from saga on the LAN: added, because Gangleri's old rules lack it. wg0 is there already.
         ssh = [l for l in acts if l.startswith("ACT ufw allow") and "port 22 " in l + " "]
-        self.assertEqual(ssh, ["ACT ufw allow in on eno1 proto tcp from 192.168.5.241 to any port 22 comment ssh from saga on the LAN (Alex 2026-12-03: use the LAN)"])
+        self.assertEqual(ssh, ["ACT ufw allow in on eno1 proto tcp from 198.51.100.241 to any port 22 comment ssh from saga on the LAN (Alex 2026-12-03: use the LAN)"])
         # The old rules: exactly these two deletes, nothing else deleted.
         deletes = [l for l in acts if l.startswith("ACT ufw delete")]
         self.assertEqual(deletes, ["ACT ufw delete allow in on eno1 proto tcp from 10.77.0.0/24 to 10.77.0.1 port 2049",
@@ -929,12 +933,12 @@ BIG_BRAIN_ADDRS=(192.168.5.238); SAGA_LAN_ADDR=192.168.5.241; LAN_BAD={lan_bad!r
         self.assertLess(out.index("ASK "), out.index("ACT "))
 
     def test_stage3_ssh_rules_only_when_missing(self):
-        out = self.run_stage3(todo_before="ufw missing 192.168.5.238\n", rules=self.RULES_LIVE)
+        out = self.run_stage3(todo_before="ufw missing 198.51.100.238\n", rules=self.RULES_LIVE)
         self.assertEqual([l for l in out.splitlines() if l.startswith("ACT ufw allow") and " port 22 " in l], [])
         out = self.run_stage3(todo_before="ufw ssh missing wg0\nufw ssh missing saga\n", rules="")
         ssh = [l for l in out.splitlines() if l.startswith("ACT ufw allow") and " port 22 " in l]
         self.assertEqual(ssh, ["ACT ufw allow in on wg0 to any port 22 proto tcp comment ssh from the mesh only",
-                               "ACT ufw allow in on eno1 proto tcp from 192.168.5.241 to any port 22 comment ssh from saga on the LAN (Alex 2026-12-03: use the LAN)"])
+                               "ACT ufw allow in on eno1 proto tcp from 198.51.100.241 to any port 22 comment ssh from saga on the LAN (Alex 2026-12-03: use the LAN)"])
 
     def test_stage3_never_widens_ssh(self):
         with open(SCRIPT) as f:
@@ -952,7 +956,7 @@ BIG_BRAIN_ADDRS=(192.168.5.238); SAGA_LAN_ADDR=192.168.5.241; LAN_BAD={lan_bad!r
         self.assertEqual(deletes, ["ACT ufw delete allow in on eno1 proto udp from any port 68 to any port 67"])
 
     def test_no_without_a_yes(self):
-        out = self.run_stage3(todo_before="ufw missing 192.168.5.238\n", answer=False)
+        out = self.run_stage3(todo_before="ufw missing 198.51.100.238\n", answer=False)
         self.assertIn("STAGE 3 TODO | not done: you said no", out)
         for bad in ("ACT", "PUT"):
             self.assertNotIn(bad + " ", out)
@@ -980,7 +984,7 @@ BIG_BRAIN_ADDRS=(192.168.5.238); SAGA_LAN_ADDR=192.168.5.241; LAN_BAD={lan_bad!r
         self.assertIn("ask N \"Delete the old store-link profile", src)
 
     def test_dry_run_changes_nothing(self):
-        out = self.run_stage3(todo_before="ufw missing 192.168.5.238\nufw old nfs\n", dry=1)
+        out = self.run_stage3(todo_before="ufw missing 198.51.100.238\nufw old nfs\n", dry=1)
         self.assertIn("STAGE 3 TODO", out)
         # act and put_file are stubs here; in the script they print and do nothing when DRY=1.
         with open(SCRIPT) as f:

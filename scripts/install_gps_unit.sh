@@ -4,7 +4,7 @@
 # Run Gangleri's GPS PPS reader (tools/gps_pps.py, deployed as ~/gps-pps/gps_pps.py)
 # as an enabled user unit, so it starts again after a reboot (lingering is on there).
 #
-#   scripts/install_gps_unit.sh [--host gangleri]
+#   scripts/install_gps_unit.sh --host HOST
 #   scripts/install_gps_unit.sh --render DIR
 #
 # One unit, enabled:
@@ -17,7 +17,7 @@
 # --render DIR writes the unit file into DIR and touches no host.
 set -euo pipefail
 
-HOST=gangleri RENDER=
+HOST= RENDER=
 while [ $# -gt 0 ]; do
   case $1 in
     --host) HOST=$2; shift 2 ;;
@@ -51,6 +51,7 @@ if [ -n "$RENDER" ]; then
   exit 0
 fi
 
+[ -n "$HOST" ] || { echo "--host HOST is required" >&2; exit 2; }
 R=(ssh -o BatchMode=yes "$HOST")
 "${R[@]}" "test -f ~/gps-pps/gps_pps.py" || { echo "no ~/gps-pps/gps_pps.py on $HOST" >&2; exit 1; }
 

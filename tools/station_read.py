@@ -141,7 +141,7 @@ def deploy_pin(value, repo=REPO):
     if changes.returncode:
         raise ValueError("cannot compare station interfaces")
     paths = set(changes.stdout.split("\0")) - {""}
-    protected = {"tools/deploy_station.py", "scripts/deploy_station.sh", "station_private/config.json"}
+    protected = {"tools/station_files.py", "tools/deploy_station.py", "scripts/deploy_station.sh", "station_private/config.json"}
     if paths & protected or any(re.search(r"migrat|schema|store|(?:^|_)db[./]|\.sql$", path, re.I)
                                 for path in paths if not path.startswith(("docs/", "tests/"))):
         raise ValueError("store migration or older schema cannot be excluded")
@@ -178,13 +178,15 @@ def deploy_pin(value, repo=REPO):
     # These mapped harness clients run from the current saga checkout.
     clients = {"tools/" + name + ".py" for name in ("agent_walk", "link_quality", "mode_table",
                "payload_modes_leg", "prekey_check", "rlsu_leg", "station_read")}
-    maps = git("grep", "-h", "-e", "greybeard-ale:", main, "--", "deploy/stations")
-    if maps.returncode not in (0, 1):
-        raise ValueError("cannot read station service maps")
+    import station_files as sf
+    try:
+        maps = "\n".join(sf.resolve(f"deploy/stations/{st}.map", repo).read_text() for st in STATIONS)
+    except OSError as ex:
+        raise ValueError(str(ex)) from ex
     for path in sorted(paths.difference(interface, clients)):
         if path.startswith(("deploy/", "plans/", "src/", "third_party/")) or path in ("CMakeLists.txt",
                 "apps/gale-web/package.json", "apps/gale-web/package-lock.json") or (
-                path.startswith(("scripts/", "tools/")) and path in maps.stdout):
+                path.startswith(("scripts/", "tools/")) and path in maps):
             raise ValueError(f"station service interface drift: {path} differs from saga/main")
     return pin
 

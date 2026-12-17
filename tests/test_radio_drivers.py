@@ -21,6 +21,9 @@ import unittest
 import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from station_fixture import example_tree  # noqa: E402
+EXAMPLE = example_tree()
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "tools"))
 sys.path.insert(0, HERE)
@@ -563,7 +566,7 @@ class PCR2500(unittest.TestCase):
             os.chmod(p, 0o644)
 
         def load(rows):
-            t = json.loads(pathlib.Path(REPO, "plans", "radios.json").read_text())
+            t = json.loads(pathlib.Path(EXAMPLE, "plans", "radios.json").read_text())
             rows(t["radios"])
             p = os.path.join(tmp.name, "radios.json")
             pathlib.Path(p).write_text(json.dumps(t))
@@ -600,7 +603,7 @@ class RowPorts(unittest.TestCase):
             os.chmod(p, 0o644)
 
     def table(self, **cols):
-        t = json.loads(pathlib.Path(REPO, "plans", "radios.json").read_text())
+        t = json.loads(pathlib.Path(EXAMPLE, "plans", "radios.json").read_text())
         t["radios"][0].update(driver_file="ic746pro.json", hfPortDescr="a test IC-746PRO", **cols)
         p = os.path.join(self.d, "radios.json")
         pathlib.Path(p).write_text(json.dumps(t))
@@ -617,7 +620,7 @@ class RowPorts(unittest.TestCase):
                           ({"ptt_port": self.BYID, "cat_port": self.BYID}, "not its cat_port")):
             with self.assertRaisesRegex(self.rx.Refused, why, msg=cols):
                 self.table(**cols)
-        t = json.loads(pathlib.Path(REPO, "plans", "radios.json").read_text())
+        t = json.loads(pathlib.Path(EXAMPLE, "plans", "radios.json").read_text())
         t["radios"][1]["cat_port"] = self.BYID  # the ale-scan row
         p = os.path.join(self.d, "radios.json")
         pathlib.Path(p).write_text(json.dumps(t))
@@ -851,7 +854,7 @@ class SecondReceiver(T.Base):
         self.radio = T.FakeFT897()
         self.civ = SimCIV()
         self.rx2 = PtyRadio(self.civ)
-        table = json.loads(pathlib.Path(REPO, "plans", "radios.json").read_text())
+        table = json.loads(pathlib.Path(EXAMPLE, "plans", "radios.json").read_text())
         table["radios"].append(self.ROW)  # the one change: a row
         T.write(self.radio_table, json.dumps(table), 0o644)
         self.sock = os.path.join(self.d, "ctl.sock")

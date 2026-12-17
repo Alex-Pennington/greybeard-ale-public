@@ -19,6 +19,9 @@ import numpy as np
 from scipy.signal import butter, sosfilt
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from station_fixture import example_tree  # noqa: E402
+EXAMPLE = example_tree()
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "tools"))
 
@@ -261,16 +264,16 @@ class StationFiles(unittest.TestCase):
         self.assertTrue(configured["keying"]["step0_bench"])
 
     def test_gangleri_table_is_worked(self):
-        f = s0.station_facts(os.path.join(REPO, "plans", "radios.json"), os.path.join(self.d, "services"), owner_uid=os.getuid())
+        f = s0.station_facts(os.path.join(EXAMPLE, "plans", "radios.json"), os.path.join(self.d, "services"), owner_uid=os.getuid())
         self.assertEqual(f["sdr"]["driver"], "ale-scan")
         self.assertEqual(f["payload_modes"], ["600S"])
 
     def test_radio_head_is_refused(self):
         with self.assertRaisesRegex(s0.Refused, "radio head"):
-            s0.station_facts(os.path.join(REPO, "plans", "radios-har.json"), os.path.join(self.d, "services"), owner_uid=os.getuid())
+            s0.station_facts(os.path.join(EXAMPLE, "plans", "radios-har.json"), os.path.join(self.d, "services"), owner_uid=os.getuid())
 
     def test_no_sdr_row_is_refused(self):
-        with open(os.path.join(REPO, "plans", "radios.json")) as f:
+        with open(os.path.join(EXAMPLE, "plans", "radios.json")) as f:
             t = json.load(f)
         t["radios"] = [r for r in t["radios"] if r["transmit"]]
         p = os.path.join(self.d, "radios.json")
@@ -280,7 +283,7 @@ class StationFiles(unittest.TestCase):
             s0.station_facts(p, os.path.join(self.d, "services"), owner_uid=os.getuid())
 
     def test_no_sdr_row_is_worked_when_none_is_needed(self):
-        with open(os.path.join(REPO, "plans", "radios.json")) as f:
+        with open(os.path.join(EXAMPLE, "plans", "radios.json")) as f:
             t = json.load(f)
         t["radios"] = [r for r in t["radios"] if r["transmit"]]
         p = os.path.join(self.d, "radios.json")
@@ -294,11 +297,11 @@ class StationFiles(unittest.TestCase):
         self.svc["transmit"] = False
         self.write_svc()
         with self.assertRaisesRegex(s0.Refused, "does not transmit"):
-            s0.station_facts(os.path.join(REPO, "plans", "radios.json"), os.path.join(self.d, "services"), owner_uid=os.getuid())
+            s0.station_facts(os.path.join(EXAMPLE, "plans", "radios.json"), os.path.join(self.d, "services"), owner_uid=os.getuid())
 
     def test_service_must_match_opt_in(self):
         with self.assertRaisesRegex(s0.Refused, "not the opted-in Step 0 service"):
-            s0.station_facts(os.path.join(REPO, "plans", "radios.json"), os.path.join(self.d, "services"),
+            s0.station_facts(os.path.join(EXAMPLE, "plans", "radios.json"), os.path.join(self.d, "services"),
                              service="test-svc", owner_uid=os.getuid())
 
 # ---- preconditions ---------------------------------------------------------------------------

@@ -6,12 +6,12 @@
 #
 #   gangleri 127.0.0.1:PORT --(ssh -R)--> saga 127.0.0.1:PORT --(ssh -L)--> munin 127.0.0.1:PORT
 #
-#   scripts/engine_tunnel.sh [--radio gangleri] [--engine munin.internal] [--port 7373]
+#   scripts/engine_tunnel.sh --radio HOST --engine HOST [--port 7373]
 #
 # Runs in the foreground until killed. On Gangleri: ale-scan --engine 127.0.0.1:PORT.
 set -euo pipefail
 
-RADIO=gangleri ENGINE=munin.internal PORT=7373
+RADIO= ENGINE= PORT=7373
 while [ $# -gt 0 ]; do
   case $1 in
     --radio) RADIO=$2; shift 2 ;;
@@ -21,6 +21,7 @@ while [ $# -gt 0 ]; do
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
+[ -n "$RADIO" ] && [ -n "$ENGINE" ] || { echo "--radio and --engine are required" >&2; exit 2; }
 OPTS=(-o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -N)
 
 ssh "${OPTS[@]}" -L "127.0.0.1:$PORT:127.0.0.1:$PORT" "$ENGINE" &

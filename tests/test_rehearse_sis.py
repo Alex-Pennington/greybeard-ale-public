@@ -71,6 +71,9 @@ import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from station_fixture import example_tree  # noqa: E402
+EXAMPLE = example_tree()
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "tools"))
 sys.path.insert(0, HERE)
@@ -211,7 +214,7 @@ class Rehearsal(unittest.TestCase):
         for sub in ("etc/services", "etc/channels"):
             os.chmod(p(sub), 0o755)
         for src, dst in ((os.path.join(REPO, "plans", "services", f"{SERVICE}.json"), p("etc/services", f"{SERVICE}.json")),
-                         (os.path.join(REPO, "plans", "radios.json"), p("etc", "radios.json"))):
+                         (os.path.join(EXAMPLE, "plans", "radios.json"), p("etc", "radios.json"))):
             shutil.copyfile(src, dst)
             os.chmod(dst, 0o644)
         os.makedirs(p("etc", "radios"), mode=0o755, exist_ok=True)  # the radios' data files, beside the table

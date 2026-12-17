@@ -1586,8 +1586,10 @@ given, so a launcher that does not pass it runs as before.
   file is replaced. A socket another process still answers on, or a file of any other kind,
   is refused, and ale-scan exits 2.
 - **The radio path.** The server runs on its own thread at nice 10
-  (`src/control_socket.h:277-280`). The scan loop pays two relaxed stores and two atomic loads
-  per 20 ms block. It takes orders at block or visit boundaries, and never during a WWV block
+  (`src/control_socket.h:277-280`). The scan loop checks for spectrum subscribers once per
+  20 ms block. While subscribed it copies channel audio into a bounded queue. The control
+  thread computes and sends the rows. The scan loop takes orders at block or visit
+  boundaries, and never during a WWV block
   (`src/ale_scan.cpp:889`). While it scans, it never waits for the control thread: it only
   try-locks the shared state, and an order it cannot take now waits for the next block. A publish that finds the lock taken
   is retried at every block until it lands, in a visit and in a WWV block alike
@@ -1602,7 +1604,7 @@ given, so a launcher that does not pass it runs as before.
 - **Limits.** At most 4 clients at once; a fifth is told `busy`. A line over 512 bytes is
   refused and its client dropped. So is a line not finished 5 s after its first byte, so
   clients sending a byte at a time cannot hold every place. A client silent for 120 s is
-  dropped.
+  dropped unless subscribed to spectrum rows.
 
 `--plan-dir DIR` says where `plan NAME` looks: `DIR/NAME`, then `DIR/NAME.plan`. The default
 is `--plan`'s directory. A name whose real path (symlinks followed) is outside DIR is refused.
@@ -1625,8 +1627,28 @@ or hex.
 | `release` | end a hold or a recording; scanning goes on from the next window |
 | `record CHANNEL SECONDS` | hold CHANNEL's window and have the engine record CHANNEL for SECONDS (at most 900). CHANNEL is its dial in kHz or its plan label. The reply gives `window` |
 | `plan NAME` | switch to plan NAME without a restart. The reply gives `plan`, `windows` and `releases_hold` |
+| `spectrum on` / `spectrum off` | start or stop waterfall rows on this connection. The reply gives `subscribed` (true or false) |
 
-The rules behind them:
+**Waterfall.** After `spectrum on`, expect extra JSON lines between command replies.
+Each row has a `spectrum` object. Command replies have `ok`. A row looks like this
+(bins shortened here).
+
+```text
+{"spectrum":{"window":3,"channel":"FAKE-A","channel_hz":1234567,"at":1700000000.100000,"unit":"dBFS","count":1025,"hz_per_bin":3.90625,"bins":[-91.2,...]}}
+```
+
+`window` is the 1-based plan window, `channel` the plan label (empty if absent),
+`channel_hz` the dial in whole Hz and `at` the end of the row in Unix seconds.
+For each channel in a visit, openALE analyses the decoder's 8 kHz audio every
+800 samples (100 ms). The 1,025 bins run from 0 to 4,000 Hz in steps of 3.90625 Hz,
+in dBFS to one decimal place. The 2,048-sample window starts with zero history
+on a new visit or after a gap in display audio.
+
+Rows are off by default. `spectrum off` or disconnect ends this connection's
+subscription. With no subscribers the analyser stays off. Slow readers can miss
+rows. Rows go only to subscribers and never to logs or station records.
+
+The following rules apply to scan orders.
 
 - **Hold.** Every hold ends: at SECONDS (default 600, at most 900), or at `release`. While a
   window is held, dwell and quiet do not end its visit. A visit still ends at

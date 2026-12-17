@@ -129,7 +129,7 @@ target_link_libraries(decode_route_unit PRIVATE Threads::Threads)
 add_executable(control_socket_test tests/control_socket_test.cpp)
 target_include_directories(control_socket_test PRIVATE src)
 target_compile_options(control_socket_test PRIVATE -Wall -Wextra)
-target_link_libraries(control_socket_test PRIVATE Threads::Threads)
+target_link_libraries(control_socket_test PRIVATE openale_rx Threads::Threads)
 
 # STANAG 5066 node: SIS server and ARQ data transfer sublayer (docs/s5066-node.md).
 add_executable(s5066-node src/s5066_node.cpp)

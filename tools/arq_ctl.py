@@ -1282,16 +1282,20 @@ class Manager:
             self.log_refusal(entry, why)
             self.to_node(put_record("D"))
 
-    def peer_label(self, svc, peer):
-        """First self address for this node in the service map (the book call when known)."""
+    def peer_addresses(self, svc, peer):
+        """Self addresses for this node in service map order, or the wire peer alone."""
         if self.proc_key and self.proc_key[0] == svc:
             peers = dict(self.proc_key[2])
         elif svc and self.r.local_dir():
             peers = read_peers(os.path.join(self.r.local_dir(), svc, PEERS_FILE))
         else:
-            return peer
+            return [peer]
         addr = peers.get(peer.upper())
-        return next((p for p, a in peers.items() if a == addr), peer)
+        return [p for p, a in peers.items() if a == addr] or [peer]
+
+    def peer_label(self, svc, peer):
+        """First self address for this node in the service map (the book call when known)."""
+        return self.peer_addresses(svc, peer)[0]
 
     def established(self, svc):
         """A two-way CAS link on this ALE claim (Annex B B-0005), on either side.

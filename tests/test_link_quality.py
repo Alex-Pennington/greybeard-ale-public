@@ -38,7 +38,7 @@ class Probe:
             return self.ale[min(self.n - 1, len(self.ale) - 1)]
         return {"t": 0, "key_used": self.keys[0 if self.n <= 2 else 1], "orders": []}
 
-    def window(self, station, t0, t1):
+    def window(self, station, t0, t1, kind="110a"):
         return self.win
 
 
@@ -126,6 +126,50 @@ class StationSide(unittest.TestCase):
         env = dict(os.environ, HOME=home)
         p = subprocess.run([sys.executable, "-I", "-", *args], input=lq.STATION_PY, capture_output=True, text=True, env=env)
         return json.loads(p.stdout.strip().splitlines()[-1])
+
+    def test_standalone_110d_window(self):
+        burst = dict(event="burst", burst=12, wid=10, interleaver="long", eom=False, complete=False,
+                     bytes=9216, quality_db=-12.7, snr_db=17.3, end_reason="lost-sync")
+        feed = dict(event="feed", burst=12, ok=False, why="live modem did not verify the burst (no-eom)")
+        complete = dict(burst, burst=13, eom=True, complete=True, end_reason="eom")
+
+        def judge(records, keys=(5, 6), expected=1):
+            def run(argv, **kwargs):
+                self.assertEqual(argv[-3:], ["110d", "97.000", "106.000"])
+                # Run the actual station script with only the journal command replaced.
+                output = None if records is None else "\n".join(map(json.dumps, records))
+                stub = f"""
+import subprocess
+def journal(argv, **kwargs):
+    assert argv[0] == 'journalctl' and 'gale-live-110d.service' in argv and 'gale-live-110d-ft897d.service' in argv
+    assert argv[-4:] == ['--since', '@97.000', '--until', '@106.000']
+    output = {output!r}
+    if output is None:
+        raise OSError()
+    return subprocess.CompletedProcess(argv, 0, output)
+subprocess.run = journal
+"""
+                kwargs["input"] = stub + kwargs["input"]
+                result = subprocess.run([sys.executable, "-I", "-", *argv[-3:]], env=dict(os.environ, HOME=home), **kwargs)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return result
+
+            probe = lq.Probe(run=run)
+            probe.mark = Probe(keys=keys).mark
+            return watch(probe).judge("decode timeout", kind="110d", mode="D10L", expected=expected)
+
+        with self.scratch() as home:
+            for reason in ("lost-sync", "no-eom"):
+                got = judge([dict(burst, end_reason=reason), feed])
+                self.assertTrue(lq.is_line(got))
+                for word in ("110D", "1 burst", "WID 10", "end_reason=" + reason, "snr_db=17.3", "quality_db=-12.7"):
+                    self.assertIn(word, got)
+            self.assertIsNone(judge([burst], keys=(5, 5)))
+            for records in (None, [], [feed], [dict(burst, wid=11)], [complete], [burst, complete],
+                            [dict(burst, bytes=0)], [dict(burst, end_reason="no-preamble")]):
+                with self.subTest(records=records):
+                    self.assertIsNone(judge(records))
+            self.assertIn("1 complete of 2 expected", judge([complete, burst], expected=2))
 
     def test_previous_clip_finished_inside_clock_slack_but_started_before_it(self):
         previous = {"event": "burst", "burst": 221, "mode": "1200H", "bytes": 1843, "last_flag": True,
@@ -313,15 +357,12 @@ class StationSide(unittest.TestCase):
 
             burst = {"event": "burst", "wall": 100, "waveform": "110D", "rate": 3200, "burst": 100,
                      "mode": "D6U", "bytes": 192, "modem_verdict": "no-eom"}
-            prefix = (lq.PREFIX + "gangleri to har: {mode}: the far station's core never held the decode: "
-                      "gangleri keyed (gale-key's last key timestamp rose 21 to 22); har: its 110D decoder logged burst ")
-            self.assertEqual(report("D6U", [burst]), (0, prefix.format(mode="D6U") +
-                             "100 (3200 bps) synced, decoded 192 bytes, no EOM: not verified"))
+            # Neither legacy live-110a events nor controller refusals prove a standalone sync.
+            self.assertEqual(report("D6U", [burst])[0], 1)
             eom = dict(burst, burst=25, mode="D8M", rate=6400, bytes=26, eom=True,
                        modem_verdict="accepted", sha256="4cd10968e57d" + "0" * 52)
             feed = {"event": "feed", "wall": 101, "burst": 25, "ok": True}
-            self.assertEqual(report("D8M", [eom, feed]), (0, prefix.format(mode="D8M") +
-                             "25 (6400 bps) decoded 26 bytes with EOM, sha256 4cd10968e57d, sent 0e5a14222c3d"))
+            self.assertEqual(report("D8M", [eom, feed])[0], 1)
             matching = dict(eom, sha256="0e5a14222c3d" + "0" * 52)
             for events in ([matching], [eom, matching], [dict(eom, mode="D6M")], [dict(eom, eom=False)],
                            [dict(eom, sha256=None)], [dict(eom, sha256="invalid")]):
@@ -355,12 +396,10 @@ class StationSide(unittest.TestCase):
                 self.assertEqual(rc, 1, detail)
                 self.assertNotIn("payload mismatch", detail)
             empty = dict(burst, burst=101, mode="D6M", bytes=0, modem_verdict="decode-failed", ok=False)
-            for events, records, suffix in (([], [failed], "101"), (None, [failed], "101"),
-                                            ([empty], [], "101 (3200 bps)"),
-                                            ([dict(empty, ok=None)], [failed], "101 (3200 bps)")):
-                with self.subTest(events=events, suffix=suffix):
-                    self.assertEqual(report("D6M", events, records),
-                                     (0, prefix.format(mode="D6M") + suffix + " ok=False, no bytes"))
+            for events, records in (([], [failed]), (None, [failed]), ([empty], []),
+                                    ([dict(empty, ok=None)], [failed])):
+                with self.subTest(events=events):
+                    self.assertEqual(report("D6M", events, records)[0], 1)
             refusal = dict(failed, why="no such radio in the radio table")
             self.assertEqual(report("C4800US", [before, after], [refusal])[0], 1)
             for events, records, keys in (([], [], (21, 22)), ([empty], [failed], (21, 21)),

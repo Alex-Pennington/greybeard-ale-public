@@ -64,7 +64,7 @@ function movedSince(held: BbsValues, fresh: CoreReply, changes: BbsValues): stri
  * BBS-SETUP s: save the changed fields. Turning machine mode ON makes it the protected question
  * (gate traffic); otherwise a plain question.
  */
-export function askBbsSave(ask: Ask, api: Api, held: BbsValues, draft: BbsValues, after: () => void, say: (t: string, e?: boolean) => void): void {
+export function askBbsSave(ask: Ask, api: Api, held: BbsValues, draft: BbsValues, after: (reply: CoreReply) => void, say: (t: string, e?: boolean) => void): void {
   const changes = bbsChanges(held, draft);
   // Machine mode OFF is never saved here: it goes at once (direct.ts), on Enter.
   if (changes.machine_mode === false) delete changes.machine_mode;
@@ -110,7 +110,7 @@ export function askBbsSave(ask: Ask, api: Api, held: BbsValues, draft: BbsValues
         const no = await doubt();
         if (no) return no;
         const r = await api.bbs_set({ ...plain, machine_mode: true });
-        after();
+        after(r);
         return r.ok ? { text: t('bbs-acts.mm-done', { practice: practice(r) }) } : { text: lost(r, 'bbs-acts.what-save') ?? t('bbs-acts.not-saved', { why: err(r) }), error: true };
       },
     });
@@ -130,7 +130,7 @@ export function askBbsSave(ask: Ask, api: Api, held: BbsValues, draft: BbsValues
       if (no) return no;
       // machine_mode and routing never travel on this save: their last word is undefined.
       const r = await api.bbs_set({ ...plain, machine_mode: undefined, routing: undefined });
-      after();
+      after(r);
       return r.ok ? { text: t('bbs-acts.save-done', { practice: practice(r) }) } : { text: lost(r, 'bbs-acts.what-save') ?? t('bbs-acts.not-saved', { why: err(r) }), error: true };
     },
   });

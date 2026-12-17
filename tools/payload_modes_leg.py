@@ -151,9 +151,12 @@ def air_miss(result, watch):
     err, mode = str(bad[0].get("error") or ""), str(bad[0].get("mode") or "")
     if not mode or AIR_WAIT.format(mode=mode) not in err or "not within" not in err or "content check" in err:
         return None
-    sent = sum(1 for x in steps if x.get("ok")) + 1
+    kind = "110d" if mode.startswith("D") else "payload"
+    # The standalone decoder reports WIDs. Earlier sends of other WIDs cannot raise this count.
+    sent = 1 + sum(1 for x in steps if x.get("ok") and
+                   (kind != "110d" or str(x.get("mode") or "")[:-1] == mode[:-1]))
     dec = re.search(re.escape(AIR_WAIT.format(mode=mode)) + r", DEC-([0-9a-f]{12}):", err)
-    return watch.judge(f"{mode}: the far station's core never held the decode", expected=sent, kind="payload",
+    return watch.judge(f"{mode}: the far station's core never held the decode", expected=sent, kind=kind,
                        payload=dec.group(1) if dec else None, mode=mode,
                        row_missing=bool(ROW_NONE.search(err)))
 

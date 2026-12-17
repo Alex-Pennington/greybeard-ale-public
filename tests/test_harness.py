@@ -294,6 +294,45 @@ class PathMap(unittest.TestCase):
             self.assertEqual(unmapped, [])
             self.assertEqual(picked, [*groups, 't1:appa-tx', 't1:wid0-poor', 't1:payload-modes'], name)
 
+    def test_receiver_changes_require_channel_gate(self):
+        for path in ('appd_rx.h', 'nested/new.cpp'):
+            picked, gaps = harness.select(self.m, ['third_party/m110-modem/src/m110d/' + path])
+            self.assertFalse(gaps)
+            self.assertIn('t1:110d-channel', picked)
+            self.assertNotIn('t1:110d-full', picked)
+
+    def test_channel_worker_cap(self):
+        with mock.patch.object(sys, 'path', sys.path.copy()):
+            import m110d_channel as bench
+        for full, workers in ((True, 4), (False, 2)):
+            with mock.patch.object(bench, 'cells', return_value=[]), \
+                    mock.patch.object(bench, 'ThreadPoolExecutor') as pool, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                bench.measure(None, full)
+                pool.assert_called_once_with(max_workers=workers)
+
+    def test_channel_coverage_and_ber(self):
+        with mock.patch.object(sys, 'path', sys.path.copy()):
+            import m110d_channel as bench
+        gate = list(bench.cells(False))
+        self.assertEqual([(c.wid, int(c.snr)) for c in gate],
+                         [(7, 13), (8, 16), (9, 19), (10, 21), (12, 30), (3, 7)])
+        self.assertIn('poor', gate[-1].args)
+        full = list(bench.cells(True))
+        self.assertEqual(len(full), 29)
+        for name, wids, seconds in [('AWGN', range(14), 3600), ('Poor', [*range(11), 13], 18000),
+                                    ('D.6.5', [10], 3600)]:
+            self.assertEqual({c.wid: c.seconds * len(c.seeds) for c in full if c.name == name},
+                             dict.fromkeys(wids, seconds))
+        for c in full[-3:-1]:
+            self.assertEqual(c.seconds, 300)
+            self.assertTrue(bench.passed(c, True, 2, 100000))
+            self.assertFalse(bench.passed(c, False, 0, 100000))
+        for c in gate + [full[-1]]:
+            self.assertTrue(bench.passed(c, True, 1, 100000))
+            self.assertFalse(bench.passed(c, True, 1, 99999))
+            self.assertFalse(bench.passed(c, False, 0, 100000))
+
     def test_modem_cases_are_disjoint(self):
         cases = [case for _, names in m110_modem.GROUPS.values() for case in names]
         self.assertEqual(len(cases), 45)
@@ -760,6 +799,20 @@ class Running(unittest.TestCase):
         with open(os.path.join(harness.SUMMARY_DIR, 'last.json')) as f:
             res = {x['target']: x['result'] for x in json.load(f)['targets']}
         return rc, res, r, held
+
+    def test_full_channel_runs_locally_at_idle_priority(self):
+        args = ['run', 't1:110d-full', '--no-reuse']
+        with mock.patch.object(harness.test_slot, 'acquire'), \
+                mock.patch.object(harness.preflight, 't1'), \
+                mock.patch.object(harness.Runner, 'call', return_value=(0, '', 1)) as call, \
+                mock.patch.object(harness, 'RemoteT1') as remote:
+            self.assertEqual(harness.main(args, out=lambda _: None), 0)
+            cmd, = call.call_args.args
+            self.assertEqual(cmd[:5], ['nice', '-n', '19', 'ionice', '-c3'])
+            self.assertIn('--channel-full', cmd)
+            self.assertEqual(harness.main([*args, '--remote'], out=lambda _: None), 2)
+            call.assert_called_once()
+            remote.assert_not_called()
 
     def test_gate_passes_local_mode_policy_to_child(self):
         with mock.patch.object(harness, 'select', return_value=(['t1:appa-tx'], [])), \
@@ -1329,11 +1382,21 @@ class Remote(unittest.TestCase):
                 elif '/test-results/T0' in args[1]:
                     json.dump(dict(tier='T0', result='fail' if self.rc else 'pass'), f)
                 else:
-                    json.dump({'result': 'fail' if self.rc else 'pass', 'mode_rows': self.mode_rows}, f)
+                    doc = {'result': 'fail' if self.rc else 'pass', 'mode_rows': self.mode_rows}
+                    if 't1-110d-channel' in args[1]:
+                        doc['channel_report'] = 'measurement'
+                    json.dump(doc, f)
         return subprocess.CompletedProcess(args, rc, text, '')
 
     def remote(self, *args):
         return harness.main([*(args or ('run', 't1:appa-tx')), '--remote'], out=self.output.append)
+
+    def test_short_channel_report_survives_failure(self):
+        self.rc = 1
+        self.assertEqual(self.remote('run', '--no-reuse', 't1:110d-channel'), 1)
+        self.assertTrue(any('--channel-gate' in c[-1] for c in self.calls))
+        report = Path(harness.SUMMARY_DIR, 'remote/t1:110d-channel/result.md')
+        self.assertEqual(report.read_text(), 'measurement')
 
     def test_mode_rows_stay_local_for_gate_and_no_table(self):
         import mode_table as mt

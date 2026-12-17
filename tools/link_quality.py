@@ -9,10 +9,10 @@ logged, cites #190, and does not fail the run. Every other failure fails exactly
 A miss counts as link quality only with both of these, read from the stations (never from the step's own failure):
   (a) the sender keyed: gale-key's last key timestamp rose, the controller recorded the payload keyed, the 857Draws unit
       logged a PTT on, or the peer confirmed the ARQ keys in the step's window;
-  (b) the receiver had nothing decodable for it: its decoder delivered fewer bursts (events.jsonl of
-      tools/live_110a.py), or logged no called-side outcome for an ALE call (the controller's status.ale.last), than the
-      step sent in the window. The evidence names what it logged: a quality-gate rejection, a sync with no delivery, or
-      no decode at all.
+  (b) the receiver delivered fewer bursts than expected (live_110a events.jsonl or the live-110d journal)
+      or logged no called-side outcome for an ALE call (the controller's status.ale.last).
+      A 110D miss requires a matching WID and a payload attempt ending in lost-sync or no-eom.
+      The evidence names what it logged: a quality-gate rejection, a sync with no delivery, or no decode at all.
 A burst the receiver's own check decoder decoded otherwise on the same audio counts as nothing decodable: two
 decoders disagreeing on one recording is noise on the air, not a wrong send (choice 6 run 20261211T094419Z).
 For a payload-mode timeout, a burst in that mode with EOM and a different SHA-256 from the sent DEC id also
@@ -56,6 +56,7 @@ def lines_in(text):
 #   mark          -> {"t", "key_used", "payloads", "orders", "ale_called", "ale_levels"}: gale-key's last key timestamp, the 857Draws
 #                    unit's orders, the called-side ALE outcomes and the ALE frames measured (the controller's status)
 #   arq T0 T1     -> live-burst, arq-withheld and arq-frame-done records in the exchange
+#   110d T0 T1    -> standalone decoder bursts from the journal, plus controller diagnostics
 #   window T0 T1  -> {"bursts", "carriers", "gate"}: the live decoder's events in [T0, T1] and the modem's
 #                    quality-gate lines for the rejected bursts, plus an optional zero-byte gale-rx live_miss
 STATION_PY = r'''
@@ -145,7 +146,30 @@ def live_pid(start):
         pass
     return None
 
-paths = glob.glob(os.path.join(home, "local", "live-110a", "*", "events.jsonl"))
+def journal_110d():
+    import subprocess
+    # live_110d prints JSON without wall times. Let the journal bound the window.
+    try:
+        result = subprocess.run(
+            ["journalctl", "--no-pager", "-q", "-o", "cat", "-u", "gale-live-110d.service",
+             "-u", "gale-live-110d-ft897d.service", "--since", "@" + sys.argv[2], "--until", "@" + sys.argv[3]],
+            check=True, capture_output=True, text=True)
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return None
+    bursts = []
+    for ln in result.stdout.splitlines():
+        if not ln.startswith("{"):
+            continue
+        try:
+            rec = json.loads(ln)
+        except ValueError:
+            return None
+        if rec.get("event") == "burst":
+            bursts.append({k: rec.get(k) for k in ("wid", "complete", "eom", "bytes", "end_reason",
+                                                   "snr_db", "quality_db")})
+    return bursts
+
+paths = [] if mode == "110d" else glob.glob(os.path.join(home, "local", "live-110a", "*", "events.jsonl"))
 d = os.path.dirname(paths[0]) if paths else None
 bursts, carriers, checks = [], 0, {}
 pending = {}
@@ -273,6 +297,8 @@ def read_controller():
         win.pop("after", None)
         win.pop("live_pid", None)
 read_controller()
+if mode == "110d":
+    win["bursts"] = journal_110d()
 print(json.dumps(win))
 '''
 
@@ -303,8 +329,8 @@ class Probe:
     def arq_events(self, station, t0, t1):
         return run_on(station, "arq", t0, t1, run=self.run)
 
-    def window(self, station, t0, t1):
-        return run_on(station, "window", f"{t0:.3f}", f"{t1:.3f}", run=self.run)
+    def window(self, station, t0, t1, kind="110a"):
+        return run_on(station, "110d" if kind == "110d" else "window", f"{t0:.3f}", f"{t1:.3f}", run=self.run)
 
 
 def _keyed(before, after, payload=None):
@@ -373,6 +399,24 @@ def _heard(win, expected):
     if win.get("carriers"):
         return len(ok), f"its decoder saw {win['carriers']} carrier(s) and no burst delivered"
     return len(ok), "its decoder logged no carrier and no burst in the window"
+
+
+def _heard_110d(win, expected, mode):
+    """Only a matching WID with attempted payload bytes proves a sync loss."""
+    match = re.fullmatch(r"D([0-9]|1[0-3])[USML]", mode or "")
+    if not match or not isinstance(win.get("bursts"), list):
+        return None
+    wid = int(match[1])
+    bursts = [b for b in win["bursts"] if isinstance(b, dict) and type(b.get("wid")) is int and b["wid"] == wid]
+    complete = sum(b.get("complete") is True or b.get("eom") is True for b in bursts)
+    missed = [b for b in bursts if b.get("complete") is False and b.get("eom") is False
+              and type(b.get("bytes")) is int and b["bytes"] > 0 and b.get("end_reason") in ("lost-sync", "no-eom")]
+    if complete >= expected or not missed:
+        return None
+    last = missed[-1]
+    return (f"its 110D decoder synced {len(missed) + complete} burst(s) of WID {wid}, "
+            f"{complete} complete of {expected} expected, last miss end_reason={last['end_reason']}, "
+            f"snr_db={last.get('snr_db')}, quality_db={last.get('quality_db')}")
 
 
 def _ale_heard(before, after, since):
@@ -493,12 +537,15 @@ class Watch:
             if heard is None:
                 return unproved(f"no proof of a missed ALE call at {self.receiver}")
         else:
-            if kind == "payload" and self.matrix_start:
+            if kind in ("payload", "110d") and self.matrix_start:
                 # Read only once the trailing clock slack is covered too.
                 _sleep_within_slack(t1 + SLACK_AFTER_S - time.time())
-            win = self.probe.window(self.receiver, self.t0 - SLACK_BEFORE_S, t1 + SLACK_AFTER_S)
-            if kind == "payload" and isinstance(win, dict):
-                if row_missing and payload and mode and mode.startswith("D"):
+            window = (self.receiver, self.t0 - SLACK_BEFORE_S, t1 + SLACK_AFTER_S)
+            win = self.probe.window(*window, kind="110d") if kind == "110d" else self.probe.window(*window)
+            if kind == "110d":
+                if not isinstance(win, dict):
+                    return unproved(f"missing decoder evidence from {self.receiver}")
+                if row_missing and payload and mode:
                     for rec in win.get("appd", []):
                         sha, size = rec["sha256"], rec["bytes"]
                         if (rec["mode"] != mode or type(size) is not int or size <= 0
@@ -515,6 +562,11 @@ class Watch:
                         status = f"SIS delivered {delivered}" if type(delivered) is int else "no SIS delivery recorded"
                         self.payload_detail = (f"decoded {size} bytes with EOM, payload mismatch "
                                                f"(DEC-{sha[:12]}, {status})")
+                heard = _heard_110d(win, expected, mode)
+                if not heard:
+                    return unproved(f"no matching incomplete 110D payload at {self.receiver}")
+                return line(pair, what, f"{self.sender} keyed ({keyed}); {self.receiver}: {heard}")
+            if kind == "payload" and isinstance(win, dict):
                 bursts = win.get("bursts") or []
                 miss = win.get("live_miss")
                 if miss and not bursts:

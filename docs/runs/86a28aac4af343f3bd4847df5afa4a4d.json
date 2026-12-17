@@ -1,0 +1,122 @@
+{
+  "run_id": "86a28aac4af343f3bd4847df5afa4a4d",
+  "kind": "station",
+  "start_utc": "2026-12-16T16:41:36Z",
+  "end_utc": "2026-12-16T17:17:17.676284Z",
+  "commits": [
+    "2c6960008230aad159991cfd0d4833e8ef39892c"
+  ],
+  "counts": {
+    "Payload": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 1,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "ARQ": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 2,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 6,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "Voice": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "Link setup": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    }
+  },
+  "results": {
+    "PASS": [
+      [
+        "ARQ 1200L",
+        "B>A"
+      ],
+      [
+        "ARQ 1200S",
+        "B>A"
+      ],
+      [
+        "ARQ 150L",
+        "B>A"
+      ],
+      [
+        "ARQ 150S",
+        "B>A"
+      ],
+      [
+        "ARQ 600L",
+        "B>A"
+      ],
+      [
+        "ARQ 600S",
+        "B>A"
+      ]
+    ],
+    "FAIL": [],
+    "LINK QUALITY": [
+      [
+        "C4800M",
+        "A>B"
+      ],
+      [
+        "ARQ 1200L",
+        "A>B"
+      ],
+      [
+        "ARQ 2400S",
+        "A>B"
+      ]
+    ],
+    "NOT RUN": [],
+    "NOT APPLICABLE": []
+  },
+  "log": "local/test-menu/86a28aac4af343f3bd4847df5afa4a4d-mode-matrix.log",
+  "exit_code": 0
+}

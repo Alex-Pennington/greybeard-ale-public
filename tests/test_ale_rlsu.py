@@ -247,6 +247,50 @@ class ReplyKeysInItsSlot(unittest.TestCase):
         self.assertIsNotNone(e.frame)
         self.assertEqual(e.frame["state"], "calling")
 
+    def test_local_key_preserves_floor_and_idle_listen(self):
+        e = endpoint(self)
+        s = Stream(e, 1000)
+        with unittest.mock.patch.object(ale_rlsu.time, "time", s.at):
+            s.blocks(1, NOISE)
+            e.command("LOCAL-TX ON")
+            s.blocks(2, NOISE - 15)
+            self.assertEqual(e.call_busy, BUSY)
+            e.command("LOCAL-TX OFF")
+            e.command(f"LINK {PEER}")
+            s.blocks(1.96, NOISE)
+            self.assertIsNone(e.frame)
+            s.blocks(0.08, NOISE)
+            self.assertEqual(e.frame["state"], "calling")
+
+    def test_learning_restarts_with_first_whole_block_after_recovery(self):
+        e = endpoint(self)
+        s = Stream(e, 1000)
+        with unittest.mock.patch.object(ale_rlsu.time, "time", s.at):
+            s.blocks(1, NOISE)
+            e.command("LOCAL-TX ON")
+            e.command("LOCAL-TX OFF")
+            s.blocks(0.28, NOISE - 15)
+            self.assertFalse(e.noise)
+            s.blocks(0.96, NOISE - 5)
+            self.assertEqual(e.call_busy, BUSY)
+            s.blocks(0.04, NOISE - 5)
+            self.assertEqual(e.call_busy, BUSY - 5)
+
+    def test_early_local_tx_off_does_not_shorten_recovery_after_txdone(self):
+        e = endpoint(self)
+        s = Stream(e, 1000)
+        with unittest.mock.patch.object(ale_rlsu.time, "time", s.at):
+            e.command(f"LINK {PEER}")
+            s.blocks(2.04, NOISE)
+            e.command("LOCAL-TX ON")
+            e.command("LOCAL-TX OFF")
+            s.blocks(1.2, NOISE - 15)
+            e.command(f"TXDONE 1 start={s.at()}")
+            e.command(f"RELEASE {PEER}")
+            s.blocks(0.28, NOISE - 15)
+            self.assertFalse(e.noise)
+            self.assertEqual(e.call_busy, BUSY)
+
     def test_muted_blocks_do_not_set_the_caller_floor(self):
         e = endpoint(self)
         s = Stream(e, time.time() - 3.04)
@@ -616,6 +660,37 @@ class Coexistence(unittest.TestCase):
             e.tick()
             self.assertIsNone(e.linked)
             self.assertFalse(e.hold)
+
+    def test_radio_key_reaches_both_modems(self):
+        self.r.key_state = lambda: self.rx.Runner.key_state(self.r)
+        for unit in (False, True):
+            with self.subTest(unit=unit):
+                self.r.unit = lambda: unit
+                claim = {"radio": "radio"}
+                self.rx.Runner.key_on(self.r, claim)
+                self.m.sync_local_tx()
+                self.rx.Runner.key_off(self.r, claim)
+                for proc in self.m.modems.values():
+                    self.assertEqual(proc.out, b"LOCAL-TX ON\nLOCAL-TX OFF\n")
+                    proc.out = b""
+
+    def test_gale_key_freezes_rlsu_floor_through_recovery(self):
+        self.r.unit = lambda: False
+        self.r.key_state = lambda: self.rx.Runner.key_state(self.r)
+        claim = {"radio": "radio"}
+        e = endpoint(self)
+        self.m.modems["3g"].send = e.command
+        s = Stream(e, 1000)
+        with unittest.mock.patch.object(ale_rlsu.time, "time", s.at):
+            s.blocks(1, NOISE)
+            self.rx.Runner.key_on(self.r, claim)
+            s.blocks(2, NOISE - 15)
+            self.assertEqual(e.call_busy, BUSY)
+            self.rx.Runner.key_off(self.r, claim)
+            s.blocks(0.28, NOISE - 15)
+            self.assertFalse(e.noise)
+            s.blocks(1, NOISE - 5)
+            self.assertEqual(e.call_busy, BUSY - 5)
 
     def test_same_dwell_and_distinct_control_sockets(self):
         two, three = (self.m.modems[g] for g in ("2g", "3g"))

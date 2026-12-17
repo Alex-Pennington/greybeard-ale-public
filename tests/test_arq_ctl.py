@@ -217,6 +217,18 @@ class Gate(unittest.TestCase):
         kw.setdefault("src", A_ADDR)
         return aq.encode(t, kw.pop("dst"), kw.pop("src"), **kw)
 
+    def test_linked_addresses(self):
+        first, second, single, raw = "Z" * 7, "A" * 6, "B" * 6, "C" * 6
+        self.m.proc_key = (SVC, A_ADDR, ((first, B_ADDR), (single, C_ADDR), (second, B_ADDR)))
+        for peer, expected in ((second, [first, second]), (single, [single]), (raw, [raw])):
+            with self.subTest(peer=peer):
+                self.r.link_up(peer, "caller")
+                self.r.ale.links[peer].update(since="", rx=None, tx=None)
+                self.r.ale.r = types.SimpleNamespace(claims={"r1": self.r.claims[0]}, arq=self.m)
+                entry = ale_ctl.Manager.linked_view(self.r.ale)[0]
+                self.assertEqual(entry["addresses"], expected)
+                self.assertEqual(entry["to"], expected[0])
+
     def test_second_self_address_labels_main_and_accepts_station_recipient(self):
         station, short = "TEST123", "AA1"
         self.r = FakeRunner(self.root, A_ADDR, {station: B_ADDR, short: B_ADDR, "OTHER": C_ADDR})

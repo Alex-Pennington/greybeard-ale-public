@@ -551,7 +551,10 @@ class Runner:
         return {tid: (rc_result(rc), secs, '' if rc == 0 else tail(text))}
 
     def run_t1(self, tid):
-        rc, text, secs = self.call(self.walk('t1', self.m['by_id'][tid]['run']))
+        cmd = self.walk('t1', self.m['by_id'][tid]['run'])
+        if tid == 't1:110d-full':
+            cmd = [*FULL_CHANNEL_PRIORITY, *cmd]
+        rc, text, secs = self.call(cmd)
         return {tid: (rc_result(rc), secs, '' if rc == 0 else tail(text))}
 
     def run_station(self, tids):
@@ -961,6 +964,10 @@ done""")
                     summary = json.load(f)
                     if summary['result'] != result.lower():
                         raise ValueError('inconsistent remote T1 summary')
+                if tid == 't1:110d-channel':
+                    report = Path(dest, 'result.md')
+                    report.write_text(summary['channel_report'])
+                    self.out(f'110D results in {report}')
                 if summary.get('mode_rows'):
                     import agent_walk
                     import mode_table
@@ -1076,7 +1083,12 @@ def run_local(m, plan, wanted, slot_kind, out, runner):
         return runner.run(plan)
 
 
+FULL_CHANNEL_PRIORITY = ('nice', '-n', '19', 'ionice', '-c3')
+
+
 def split_plan(m, plan, remote):
+    if remote and 't1:110d-full' in plan:
+        raise UsageError('t1:110d-full runs locally only. Omit --remote')
     tables = 't1:station-tables'
     distant = [t for t in plan if remote and t != tables
                and m['by_id'][t]['kind'] in ('tier', 't0', 'unit', 't1')]
@@ -1097,7 +1109,10 @@ def show_plan(m, plan, remote, out, workers=UNIT_WORKERS):
         if kind == 'unit':
             out(f'unit batch (up to {workers} processes)')
         for tid in tids:
-            out(tid)
+            if tid == 't1:110d-full':
+                out(f'{tid} (local, {shlex.join(FULL_CHANNEL_PRIORITY)}, up to 4 parallel decodes)')
+            else:
+                out(tid)
 
 
 def plan_preflight(m, local, cloud):

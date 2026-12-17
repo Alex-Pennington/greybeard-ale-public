@@ -320,6 +320,10 @@ int main(int argc, char** argv) {
         ctl.on_word(w, w.t_end);
     }, cfg.aqc_enabled);
     al::Level level(busy_db);
+    ctl.diagnostic = [&](const std::string& line, bool include_level) {
+        if (include_level) logf("%s %s", line.c_str(), level.readings().c_str());
+        else logf("%s", line.c_str());
+    };
     double hold_start = 0;
 
     logf("self %s, control %s, audio %u Hz, peak %.0f; Twr %.1f ms, Twt %.0f ms, Twa %.0f ms, %u tries, LQA %s, "
@@ -507,6 +511,10 @@ int main(int argc, char** argv) {
                      (ctl.hold_asked() ? std::string(" wait=") +
                          (ctl.transmitting() ? "tx" : !level.observed_since(hold_start) ? "audio" :
                           level.busy(now) ? "busy" : "frame-or-handshake") : "") + "\n";
+            return;
+        }
+        if (verb == "DIAL-CHANGED") {
+            ctl.dial_changed();
             return;
         }
         if (verb == "LOCAL-TX" && (addr == "ON" || addr == "OFF")) {
@@ -754,10 +762,6 @@ int main(int argc, char** argv) {
             }
         }
 
-        level.local_tx(std::any_of(clients.begin(), clients.end(), [](const auto& item) {
-            return !item.second.dead && item.second.local_tx;
-        }));
-
         // The protocol.
         if (tx_draining && now >= tx_end_at) {
             tx_draining = false;
@@ -812,6 +816,10 @@ int main(int argc, char** argv) {
                 logf("tx start: %zu words, %.0f ms: %s", w->size(), audio.size() * 1000.0 / rate, ws.c_str());
             }
         }
+        // Sample after both TXDONE and take_tx, before the next batch of receive audio.
+        level.local_tx(std::any_of(clients.begin(), clients.end(), [](const auto& item) {
+            return !item.second.dead && item.second.local_tx;
+        }), now, ctl.transmitting());
         handle_events();
         if (txoff < txbuf.size()) {
             for (;;) {

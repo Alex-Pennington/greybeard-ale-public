@@ -17,7 +17,7 @@ The tiers (ROADMAP 4.1 rule 9, the appliance test protocol). The round trip is a
         no-service-names check (npm ci first when apps/gale-web has no node_modules); then the stub e2e specs
         (apps/gale-web/e2e, playwright.config.ts: the dev server's stub core and the built app), with the
         Playwright browser T1 uses (tools/t1_inputs.py: .t/pw, installed there when it is not)
-    agent_walk.py t1 [--skip-station-tables] [--payload-modes | --standing-routing | --emcon | --frontend | --idle-cpu | --aqc | --lqa | --power | --tuner | --wwv-clock | --groundzero | --appa-tx | --wid0-poor | --station-tables | --pair | --stand] [--core BIN] [--services-from DIR] [--modem-bin DIR] [--use-running] [--no-build]
+    agent_walk.py t1 [--skip-station-tables] [--payload-modes | --standing-routing | --emcon | --frontend | --idle-cpu | --aqc | --lqa | --power | --tuner | --wwv-clock | --groundzero | --appa-tx | --wid0-poor | --channel-gate | --channel-full | --station-tables | --pair | --stand] [--core BIN] [--services-from DIR] [--modem-bin DIR] [--use-running] [--no-build]
                      [--summary-dir DIR] [--slot gate|worker|choice6]
         --slot choice6 is for the local --station-tables half of remote T1 only.
         no flag needed: first it finds or makes every input (tools/t1_inputs.py): gale-web's
@@ -1129,7 +1129,7 @@ while read -r name radio rest || [ -n "$name" ]; do
   [ -d "/mnt/greybeard-store/$name/$radio/rec" ] || B=$((B + 1))
 done < ~/recorded-decode/stores.list
 echo "unmounted $B"
-if [ "$(find ~/recorded-decode/scratch -mindepth 1 -name 'decode-*' 2>/dev/null | wc -l)" = 0 ] || pgrep -f "recorded_decode[.]py" >/dev/null; then echo "scratch ok"; else echo "scratch left"; fi
+if [ "$(find -L ~/recorded-decode/scratch -mindepth 1 -name 'decode-*' 2>/dev/null | wc -l)" = 0 ] || pgrep -f "recorded_decode[.]py" >/dev/null; then echo "scratch ok"; else echo "scratch left"; fi
 ''',
 }
 
@@ -4061,6 +4061,25 @@ def run_m110d_wid0_phase(summary, rundir, modem_bin, out=print):
                                     'last_event': st['evidence'][-1]}
 
 
+def run_channel_phase(summary, rundir, modem_bin, out, full=False):
+    name = '110D channel measurement'
+    argv = [sys.executable, '-I', 'tests/m110d_channel.py', '--modem-bin', modem_bin]
+    env = None
+    if full:
+        argv.append('--full')
+        env = dict(os.environ, GALE_ALE_COMMIT=test_slot.clean_commit(REPO) or 'uncommitted')
+    # Allow twice the original three hours with half the decode workers.
+    st = _check(name, argv, REPO, rundir, env=env, timeout=21600 if full else 900)
+    summary['phases'].append({'name': name, 'result': st['result'], 'seconds': st['seconds'], 'steps': [st]})
+    report = Path(rundir, '110d-channel-measurement.log')
+    if report.exists():
+        summary['channel_report'] = report.read_text()
+        out(summary['channel_report'])
+    if st['result'] == 'fail' and not summary['first_failure']:
+        summary['first_failure'] = {'phase': name, 'walk': None, 'step': name,
+                                    'reason': st['evidence'][0], 'last_event': st['evidence'][-1]}
+
+
 def run_payload_mode_phase(summary, rundir, core_bin, modem_bin, out, extra_env):
     """Run the kiosk against a fresh self-receive controller stand."""
     sys.path.insert(0, os.path.join(REPO, 'tests'))
@@ -4895,7 +4914,7 @@ def follow_on_direction(case, x, y, calling, traffic, head, prepare, watch=None,
 def t1_case(options):
     """Validate the CLI and programmatic T1 switches before taking the slot."""
     names = ('payload_modes', 'standing_routing', 'emcon', 'frontend', 'idle_cpu', 'aqc', 'lqa', 'power',
-             'wwv_clock', 'groundzero', 'tuner', 'appa_tx', 'wid0_poor', 'pair', 'stand', 'station_tables')
+             'wwv_clock', 'groundzero', 'tuner', 'appa_tx', 'wid0_poor', 'channel_gate', 'channel_full', 'pair', 'stand', 'station_tables')
     selected = [name.replace('_', '-') for name in names if options[name]]
     if os.environ.get('GALE_T1_RLSU') == '1':
         selected.append('rlsu')
@@ -4911,6 +4930,7 @@ def t1_case(options):
 def run_t1(core_bin=None, services_from=None, use_running=False, build=True, summary_dir=None, out=print,
            modem_bin=None, payload_modes=False, standing_routing=False, emcon=False, idle_cpu=False, aqc=False, lqa=False,
            frontend=False, power=False, wwv_clock=False, groundzero=False, tuner=False, appa_tx=False, wid0_poor=False,
+           channel_gate=False, channel_full=False,
            pair=False, stand=False, station_tables=False, skip_station_tables=False, guard_core=False):
     """T1: the round trip on a real core --loopback-pair (screens read, sends by the line API), then on
     the controller stand (screens send and receipt), then the reply-windows stand (the live ALE and 5066
@@ -4923,6 +4943,7 @@ def run_t1(core_bin=None, services_from=None, use_running=False, build=True, sum
     The reply-windows stand is no flag: it runs in the full T1 (and alone with the RLSU case, GALE_T1_RLSU=1)."""
     rlsu = os.environ.get('GALE_T1_RLSU') == '1'
     case = t1_case(locals())
+    modem_only = appa_tx or wid0_poor or channel_gate or channel_full
     try:
         preflight.t1(case, core_bin, services_from, modem_bin, use_running, build)
     except preflight.Refusal as exc:
@@ -4935,6 +4956,7 @@ def run_t1(core_bin=None, services_from=None, use_running=False, build=True, sum
                             else 'T1 ALE LQA' if lqa
                             else 'T1 power primitive' if power else 'T1 tuner primitive' if tuner else 'T1 WWV clock' if wwv_clock else 'T1 Ground Zero' if groundzero
                             else 'T1 Appendix A transmit loopback' if appa_tx else 'T1 110D WID 0 on ITU Poor' if wid0_poor
+                            else 'T1 110D channel measurement' if channel_gate or channel_full
                             else 'T1 station service tables' if station_tables
                             else 'T1 round trip on the loopback pair' if pair else 'T1 controller stand' if stand
                             else 'T1 round trip (e2e-roundtrip)')
@@ -4956,7 +4978,7 @@ def run_t1(core_bin=None, services_from=None, use_running=False, build=True, sum
     import t1_inputs
     try:
         got = t1_inputs.resolve(core_bin, services_from, modem_bin, use_running, logdir=rundir, out=out,
-                                modem_only=appa_tx or wid0_poor, core_only=station_tables,
+                                modem_only=modem_only, core_only=station_tables,
                                 ops=t1_inputs.Ops(out, guard_core=True) if guard_core else None)
     except t1_inputs.InputsMissing as e:
         raise WalkError(f'{e}\n  logs: {rundir}') from None
@@ -4968,15 +4990,18 @@ def run_t1(core_bin=None, services_from=None, use_running=False, build=True, sum
         summary['versions']['commits']['core'] = got['core_commit'][:9]
     summary['phases'].append({'name': 'inputs', 'result': 'pass', 'seconds': round(time.time() - started, 1),
                               'steps': [_step_rec(f'{x["label"]}: {x["how"]}', True, x['seconds'], []) for x in got['steps']]})
-    if not (use_running or appa_tx or wid0_poor or station_tables):
+    if not (use_running or modem_only or station_tables):
         service = pair_service(services_from)
     if station_tables:         # the core alone: each station's installed tables through its loader (#229)
         run_station_tables_phase(summary, rundir, core_bin, out)
         return _tier_end(summary, summary_dir, started, out)
-    if appa_tx or wid0_poor:   # the modem programs alone: no build, no stand, no ports
+    if modem_only:   # the modem programs alone: no build, no stand, no ports
         with interrupts_raise():
             try:
-                (run_appa_tx_phase if appa_tx else run_m110d_wid0_phase)(summary, rundir, modem_bin, out)
+                if channel_gate or channel_full:
+                    run_channel_phase(summary, rundir, modem_bin, out, full=channel_full)
+                else:
+                    (run_appa_tx_phase if appa_tx else run_m110d_wid0_phase)(summary, rundir, modem_bin, out)
             except _Interrupted as e:
                 summary['first_failure'] = summary['first_failure'] or {
                     'phase': 'T1', 'walk': None, 'step': None, 'reason': f'interrupted ({e})', 'last_event': None}
@@ -4990,6 +5015,8 @@ def run_t1(core_bin=None, services_from=None, use_running=False, build=True, sum
                     or pair or stand):
                 run_appa_tx_phase(summary, rundir, modem_bin, out)
                 run_m110d_wid0_phase(summary, rundir, modem_bin, out)
+                if modem_bin:
+                    run_channel_phase(summary, rundir, modem_bin, out)
                 run_power_phase(summary, rundir, out)
                 run_tuner_phase(summary, rundir, out)
                 if not use_running and not skip_station_tables:
@@ -5881,7 +5908,8 @@ def book_lqa(words):
             'tx': {'ber': code(m['tx_ber']), 'sinad': code(m['tx_sinad'])}}
 
 
-def ale_call_walk(io, drv, to, cap_s=None, channel=None, rows=None, asked=None, polled=False, cells=None, book_address=None):
+def ale_call_walk(io, drv, to, cap_s=None, channel=None, rows=None, asked=None, polled=False, cells=None, book_address=None,
+                  call_view=None):
     """The ALE call to the address `to`, placed from this kiosk (drv): SETTINGS > BOOK (b), the row that holds
     `to` (Home, ArrowDown), l, the pick of channel (BOOK picks the channel: Home, then ArrowDown to the row of
     `channel`, or the first row, the radio's channel as now, when none is given; Enter), the question
@@ -5894,7 +5922,8 @@ def ale_call_walk(io, drv, to, cap_s=None, channel=None, rows=None, asked=None, 
     cells, a list: the pick's tagged cells, as screen_tags gives them (each with its row's data-id, rid, and its
     entry, id); asked, a list: the question's lines (confirm-line elements). polled: the call is an LQA poll, which
     BOOK reads polled (ale.call-polled) and ale_calls reads polled. With book_address, pick that station
-    and enter the collective destination through the channel pick's address editor."""
+    and enter the collective destination through the channel pick's address editor. Save the confirming
+    ale_calls reply in call_view when the next walk needs the live link."""
     cap_s = cap_s or ALE_CALL_S
     question = ('book-ale-call.ask', {'to': to})
 
@@ -5948,7 +5977,10 @@ def ale_call_walk(io, drv, to, cap_s=None, channel=None, rows=None, asked=None, 
         line = next(x for x in _call_lines(text, to) if x.slots.get('at') not in before)
         state = line.what
         # The core's read, to confirm what the screen showed.
-        got = next((c for c in ale_calls_read(io).get('calls') or [] if c.get('to') == to), {})
+        view = ale_calls_read(io)
+        if call_view is not None:
+            call_view.update(view)
+        got = next((c for c in view.get('calls') or [] if c.get('to') == to), {})
         if got.get('state') != state:
             raise DriverError(mask(f'BOOK reads the call {state}, and ale_calls reads it {got.get("state")}'))
         return state, line
@@ -6185,7 +6217,16 @@ def ale_end_said(text, to):
     return None
 
 
-def ale_end_walk(io, drv, to):
+def collective_link(io, destination, view):
+    """Find our caller link in ale_calls, keeping the live BOOK name for the end question."""
+    for link in view.get('linked') or []:
+        if (link.get('role') == 'caller' and link.get('to') and
+                link_peer(io, destination, link['to'], link.get('service'))):
+            return link
+    raise DriverError('BOOK: no live caller link to the collective responder')
+
+
+def ale_end_walk(io, drv, to, *, mark=None, call_view=None):
     """The call placed here to `to` ended from BOOK: r, the question book-ale-end.ask naming `to`, then y; the
     screen says ended (or ending, the TWAS under way), and the panel shows no link to `to`. Returns (the screen's
     line, the keys pressed)."""
@@ -6193,11 +6234,31 @@ def ale_end_walk(io, drv, to):
 
     def steps(press):
         _to_book(drv, press)
+        remaining = mark('r') if mark else ALE_STEP_S
         press('r')
-        text = _wait_screen(drv, lambda t: question_shows(t, question) or shows(help_line(t), 'book-say.no-call'),
-                            ALE_STEP_S, mask(f'the question {question[0]} ({to})'))
+        last = ''
+
+        def answered(t):
+            nonlocal last
+            last = t
+            return question_shows(t, question) or shows(help_line(t), 'book-say.no-call')
+
+        try:
+            text = _wait_screen(drv, answered, min(ALE_STEP_S, remaining), mask(f'the question {question[0]} ({to})'))
+        except DriverError as e:
+            # Keep the last visible words before _walk goes home. Omit field values and tag metadata.
+            screen = re.split(r'\n\[(?:fields|selected|tags)\]', last, maxsplit=1)[0]
+            for key in ('linked', 'calls', 'answers'):
+                for row in (call_view or {}).get(key) or []:
+                    if row.get('channel'):
+                        screen = screen.replace(row['channel'], '<channel>')
+            prompt = first_text(last, 'confirm-question') or ''
+            matches = bool(prompt and to in prompt)
+            raise DriverError(mask(f'{e}; expected to={to}; name present={matches}; screen: {screen}')) from e
         if not question_shows(text, question):
-            raise DriverError(f'BOOK: {help_line(text)["text"]}')
+            raise DriverError(mask(f'BOOK: {help_line(text)["text"]}'))
+        if mark:
+            mark('question')
         _answer_y(drv, press, question)
         text = _wait_screen(drv, lambda t: ale_end_said(t, to) and not question_open(t), ALE_STEP_S,
                             'the end of the link\'s result line')
@@ -7236,7 +7297,7 @@ def main_tier(tier, rest):
     slot_kind = 'worker'
     modem_bin = None
     payload_modes = standing_routing = emcon = frontend = idle_cpu = aqc = lqa = power = wwv_clock = groundzero = tuner = False
-    appa_tx = wid0_poor = pair = stand = station_tables = skip_station_tables = False
+    appa_tx = wid0_poor = channel_gate = channel_full = pair = stand = station_tables = skip_station_tables = False
     only = None
     while rest:
         a = rest.pop(0)
@@ -7279,6 +7340,10 @@ def main_tier(tier, rest):
                 appa_tx = True
             elif a == '--wid0-poor' and tier == 't1':
                 wid0_poor = True
+            elif a == '--channel-gate' and tier == 't1':
+                channel_gate = True
+            elif a == '--channel-full' and tier == 't1':
+                channel_full = True
             elif a == '--station-tables' and tier == 't1':
                 station_tables = True
             elif a == '--skip-station-tables' and tier == 't1':
@@ -7341,7 +7406,8 @@ def main_tier(tier, rest):
         return run_t1(core_bin, services_from, use_running, build, summary_dir, modem_bin=modem_bin,
                       payload_modes=payload_modes, standing_routing=standing_routing, emcon=emcon, frontend=frontend,
                       idle_cpu=idle_cpu, aqc=aqc, lqa=lqa, power=power, wwv_clock=wwv_clock, groundzero=groundzero,
-                      tuner=tuner, appa_tx=appa_tx, wid0_poor=wid0_poor, pair=pair, stand=stand,
+                      tuner=tuner, appa_tx=appa_tx, wid0_poor=wid0_poor,
+                      channel_gate=channel_gate, channel_full=channel_full, pair=pair, stand=stand,
                       station_tables=station_tables, skip_station_tables=skip_station_tables,
                       guard_core=slot_kind == 'choice6')
 

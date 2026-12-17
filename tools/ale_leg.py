@@ -65,8 +65,8 @@ and always clears it (arq_test_drop; Alex, 2026-12-01: only choice 6 sets it). N
      message went out, for LEG_KEEP_S (roundtrip.spec.ts, "ALE leg: traffic keeps the link up past the old bound"). At
      once after the last exchange that test lets the kiosks go, and the caller's ale_calls, read only, must read the
      call still linked, at least OLD_BOUND_S after BOOK showed it (the controller cut a link 10 s before its claim's
-     120 s), and the caller's BOOK r, y ends it at once (its TWAS). A link that Twa ended first fails here: traffic
-     was to keep it. Then the traffic's lines, and a MEASURED line per station: the longest gap between frames there,
+     120 s). The caller waits up to ARQ_RELEASE_WAIT_S for both nodes before BOOK r, y (its TWAS).
+     A link that Twa ended first fails here: traffic was to keep it. Then the traffic's lines, and a MEASURED line per station: the longest gap between frames there,
      as its core reported them, from the link up to r (the on-air gap: to the link's end, if its controller stamped
      that before r), against Twa. MAIN on both then shows it ended, as 6. Then, at
      each station, no ARQ key started after its own link's end (issue #95): status.arq's key starts (key_at) against
@@ -176,6 +176,9 @@ LEG_SEND_RESULT = "leg-send"
 LEG_KEEP_TEST = "ALE leg: traffic keeps the link up past the old bound"
 LEG_KEEP_RESULT = "leg-keep"
 LEG_KEEP_S = 130
+# Two observed resend intervals (~13.6 s each) plus time for the returning ACK and status reads.
+ARQ_RELEASE_WAIT_S = 35
+ARQ_RELEASE_POLL_S = 0.25
 LEG_KEEP_DONE_S = LEG_KEEP_S + 180  # the leg's wait for the traffic to end and the kiosks to be let go
 OLD_BOUND_S = 120
 # 6c, a message by STANAG 5066 ARQ on the link (Alex, 2026-12-01: ARQ through Appendix A in both directions, and the
@@ -985,10 +988,42 @@ def refused_after_r(ios, what, out):
     return rc
 
 
+def wait_arq_release(ios, stations, t_up, out):
+    """6b. A sent key can still await confirmation. Check submissions and active keys on this link."""
+    since = utc(t_up)
+    deadline = time.monotonic() + ARQ_RELEASE_WAIT_S
+    while True:
+        pending = []
+        for st in stations:
+            try:
+                status = arq_status(ios[st])
+                if not all(isinstance(status.get(k), list) for k in ("requests", "tx")):
+                    raise aw.DriverError("missing status.arq request or transmission history")
+            except FAILURES as e:
+                out(f"FAIL {st}: before r on the link past the old bound: {why(e)}")
+                return 1
+            for req in status["requests"]:
+                if req.get("submitted_at", "") >= since and req.get("state") == "with the node":
+                    pending.append(f"{st} {req['kind']} request ({req['state']})")
+            for tx in status["tx"]:
+                if tx.get("at", "") >= since and tx.get("result") == "taken":
+                    kinds = ", ".join(f["type"] for f in tx["frames"])
+                    pending.append(f"{st} {kinds} ({tx.get('state') or tx['result']})")
+        if not pending:
+            return 0
+        left = deadline - time.monotonic()
+        if left <= 0:
+            out(f"FAIL before r on the link past the old bound: ARQ still unconfirmed or in flight after "
+                f"{ARQ_RELEASE_WAIT_S} s: " + ", ".join(pending))
+            return 1
+        poll = min(ARQ_RELEASE_POLL_S, left)
+        time.sleep(poll)
+
+
 def outlive_link(caller, called, ios, addrs, pick, on_kiosk, out, keep):
     """6b. A call the same way; once BOOK shows it linked, the caller's messages and the called station's receipts,
     strictly alternating, on the link for LEG_KEEP_S (keep). Once keep has let the kiosks go, the
-    caller's ale_calls reads it still linked at least OLD_BOUND_S after BOOK showed it, and BOOK r, y ends it at once;
+    caller's ale_calls reads it still linked at least OLD_BOUND_S after BOOK showed it, then both stations finish ARQ before BOOK r, y;
     then keep's lines, the longest gap at each station up to r, and MAIN on both showing the end. 0 or 1."""
     ready = traffic_ready(keep, caller, out, what="the link past the old bound")
     try:
@@ -1023,6 +1058,7 @@ def outlive_link(caller, called, ios, addrs, pick, on_kiosk, out, keep):
             f"{': ' + row['why'] if row.get('why') else ''}, {lived:.0f} s after BOOK showed it linked "
             f"(it must read linked past {OLD_BOUND_S} s)")
         rc = 1
+    rc = wait_arq_release(ios, (caller, called), t_up, out) or rc
     try:
         said, keys = on_kiosk(ios[caller], lambda d: aw.ale_end_walk(ios[caller], d, addrs[called]))
         t_end = now()
@@ -2070,7 +2106,7 @@ def traffic_checks(traffic, ready, linked, caller, called, t_up, out, what=None)
         got = [str(s['name']).rsplit(' ', 1)[-1] for s in steps if str(s.get('name', '')).startswith('B receipts') and s.get('ok')]
         lost = [str(s['name']).rsplit(' ', 1)[-1] for s in steps if str(s.get('name', '')).startswith('B receipts')
                 and not s.get('ok')]
-        out(f"FAIL {called}: {where}: {sends} messages sent; {len(got)} receipted by {called} "
+        out(f"INFO {called}: {where}: receipt step counts for {sends} sends, {len(got)} receipted by {called} "
             f"({', '.join(got) or 'none'}), {len(lost)} not ({', '.join(lost) or 'none'})")
     took = sum(float(s.get('ms') or 0) for s in steps) / 1000
     out(f"MEASURED {caller}: the message{'s' if what else ''} and {'their receipts' if what else 'its receipt'} "
@@ -2441,6 +2477,31 @@ def collective_judge(kind, source, destination, state, sent, received, answers):
             and (heard.get("addresses") == target or (kind == "group" and heard.get("addresses") == destination)))
 
 
+def collective_end(io, drv, destination, kind, view, out):
+    """Use the controller's link start, including the time spent leaving the call walk."""
+    link = aw.collective_link(io, destination, view)
+    linked_at = epoch(link.get("since"))
+    if linked_at is None:
+        raise aw.DriverError("BOOK: no controller timestamp for the collective link")
+    margin = 5  # allow time for the question, arming and y
+    stamps = {"r": "-", "question": "-"}
+
+    def mark(event):
+        at = time.time()
+        age = at - linked_at
+        if event == "r" and age >= TWA_S - margin:
+            raise aw.DriverError(f"BOOK r too late at +{age:.2f} s (Twa {TWA_S} s minus {margin} s margin)")
+        stamps[event] = utc(at)
+        if event == "question" and age + aw.ARM_S >= TWA_S:
+            raise aw.DriverError("BOOK question too late to confirm before Twa")
+        return min(TWA_S, TWA_S - age)
+
+    try:
+        aw.ale_end_walk(io, drv, link["to"], mark=mark, call_view=view)
+    finally:
+        out(f"{kind} BOOK linked-at={utc(linked_at)} r-pressed-at={stamps['r']} question-at={stamps['question']}")
+
+
 def collective_leg(caller, called, ios, addrs, on_kiosk=aw.on_kiosk, out=print, scanning=False):
     """Use only the two stations' identities. Last member answers first. AllCall leaves a receive-only Twa."""
     source, destination = addrs[caller], addrs[called]
@@ -2473,8 +2534,17 @@ def collective_leg(caller, called, ios, addrs, on_kiosk=aw.on_kiosk, out=print, 
                     raise aw.DriverError("park is not an automatic-control channel in the scan plan")
             before = {st: read(st) for st in (caller, called)}
             watch = watch_call(caller, called)
-            (state, _), _ = on_kiosk(ios[caller], lambda d: aw.ale_call_walk(
-                ios[caller], d, to, channel=channel, book_address=destination, cap_s=COLLECTIVE_CALL_S))
+
+            def place_and_end(drv):
+                io = ios[caller]
+                view = {}
+                (state, _), _ = aw.ale_call_walk(io, drv, to, channel=channel, book_address=destination,
+                                                 cap_s=COLLECTIVE_CALL_S, call_view=view)
+                if state == "linked":
+                    collective_end(io, drv, destination, kind, view, out)
+                return state
+
+            state = on_kiosk(ios[caller], place_and_end)
             linked = state == "linked"
             # The caller may report its ACK before the called station finishes decoding.
             until = time.monotonic() + 6
@@ -2482,7 +2552,18 @@ def collective_leg(caller, called, ios, addrs, on_kiosk=aw.on_kiosk, out=print, 
                 after = {st: read(st) for st in (caller, called)}
                 fresh = {st: [e for e in after[st]["last"] if e not in before[st]["last"]] for st in after}
                 answers = after[called]["answer_keys"] - before[called]["answer_keys"]
+                if linked:
+                    # last is newest first. The end now precedes our read of the link evidence.
+                    released = next((e for e in fresh[caller] if e.get("role") == "caller" and e.get("to") == to
+                                     and e.get("result") == "released"), {})
+                    if released and released.get("why") != "released":
+                        raise aw.DriverError("BOOK r/y did not release the link (Twa or another end)")
+                    for st in fresh:
+                        fresh[st] = [e for e in fresh[st] if e.get("result") != "released"]
                 ok = collective_judge(kind, source, destination, state, fresh[caller], fresh[called], answers)
+                if linked and not released:
+                    ok = False
+                    reason = "no operator release after BOOK r/y"
                 if ok or time.monotonic() >= until:
                     break
                 time.sleep(.25)
@@ -2490,17 +2571,6 @@ def collective_leg(caller, called, ios, addrs, on_kiosk=aw.on_kiosk, out=print, 
                 miss = call_miss(watch, caller, called, f"{kind} not decoded")
         except FAILURES as e:
             reason = why(e)
-        finally:
-            if linked:
-                try:
-                    # BOOK can name the responder by its service's book label.
-                    io = ios[caller]
-                    lines, _ = on_kiosk(io, lambda d: aw.ale_book_read(io, d))
-                    links = aw.book_links(lines, to=destination, role="placed", io=io)
-                    end_to = links[0].slots["to"] if links else destination
-                    on_kiosk(io, lambda d: aw.ale_end_walk(io, d, end_to))
-                except FAILURES as e:
-                    reason, ok = why(e), False
         mode_table.record("ale", caller, ok, None if ok else f"{kind}: {reason}", miss)
         out(miss or (f"PASS {kind} Appendix A" if ok else f"FAIL {kind}: {reason}"))
         failed |= not ok and not miss

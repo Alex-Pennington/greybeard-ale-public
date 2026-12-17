@@ -5860,6 +5860,17 @@ class CoreTunerRun(Base):
         self.assertNotIn('"P1"', text)
         self.assert_no_frequency([("log", text)])
 
+    def test_refusal_logs_reason_without_designator(self):
+        why = "no such channel in the plan"
+        core = FakeCore({"ok": False, "code": "refused-args", "why": why})
+        self.addCleanup(core.close)
+        self.run_for(0, after=2.0, until=lambda: any(
+            e["event"] == "tuner-channel" for e in self.log_events()), **{"core-port": str(core.port)})
+        event = next(e for e in self.log_events() if e["event"] == "tuner-channel")
+        self.assertEqual((event["ok"], event["why_code"], event["why"]),
+                         (False, "refused-args", why))
+        self.assertNotIn("channel", event)
+
     def test_park_naming_no_channel_is_not_tuned(self):
         # No back door: a park dial that names no channel of a service with a table is never set.
         write(self.core_plan, plan_rows(BASE_ROWS[:4]))
@@ -11269,6 +11280,30 @@ class AleOutcomes(unittest.TestCase):
         m.radio = lambda: ("ft897d", None)
         return m, r, claims
 
+    def dial_runner(self):
+        m, r, _ = self.manager()
+        r.ale, r.cat_stopped = m, False
+        r.cat_radio = lambda: m.radio()[0]
+        r.unit = lambda: True
+        r.cat_open = lambda now: True
+        r.cat = types.SimpleNamespace(tune=lambda hz, mode: (hz, mode), diag=lambda: {})
+        r.clock = types.SimpleNamespace(now=lambda: datetime.datetime.now(datetime.timezone.utc))
+        r.note_at = lambda *args: None
+        return r
+
+    def test_first_tune_without_previous_dial_sends_notice(self):
+        r = self.dial_runner()
+        result = gale_rx.Runner.tune(r, {"kind": "net", "hz": NET_HZ, "mode": gale_rx.DEFAULT_MODE})
+        self.assertTrue(result["readback_ok"])
+        self.assertEqual(r.ale.proc.sent, ["DIAL-CHANGED"])
+
+    def test_dial_notice_only_on_changed_readback(self):
+        r = self.dial_runner()
+        r.tuned = None
+        for hz in (NET_HZ, NET_HZ, NET2_HZ):
+            gale_rx.Runner.tune(r, {"kind": "net", "hz": hz, "mode": gale_rx.DEFAULT_MODE})
+        self.assertEqual(r.ale.proc.sent, ["DIAL-CHANGED", "DIAL-CHANGED"])
+
     def test_slotted_order_and_silent_allcall(self):
         m, r, _ = self.manager()
         m.on_line("LINKED XYZ called call=allcall")
@@ -11755,7 +11790,7 @@ class AleOutcomes(unittest.TestCase):
         self.assertEqual(gale_rx.Runner.req_ale_lqa_channel(r, query),
                          {"ok": True, "channel": "park", "ranked": False})
 
-    def test_radio_head_key_orders_mark_the_2g_level_detector_until_completion(self):
+    def test_radio_head_key_orders_mark_each_level_detector_until_completion(self):
         m, r, _ = self.manager()
         r.unit = lambda: True
         r.cat_radio = lambda: "bench-head"
@@ -11773,7 +11808,7 @@ class AleOutcomes(unittest.TestCase):
         r.conf["ale-rlsu-addresses"] = "bench"
         gale_rx.Runner.key_on(r, claim)
         gale_rx.Runner.key_off(r, claim)
-        self.assertEqual(m.proc.sent, ["LOCAL-TX ON", "LOCAL-TX OFF"])
+        self.assertEqual(m.proc.sent, ["LOCAL-TX ON", "LOCAL-TX OFF"] * 2)
 
     def test_each_far_frame_s_level_over_the_floor_is_in_status_newest_first(self):
         """ale-link's LEVEL lines (docs/ale-link.md, "Listen before transmit and the floor"): status.ale.rx_level, for
@@ -12515,6 +12550,7 @@ class ScanCue(AleLinkBase):
 
     def test_unit_follows_cue_and_reads_back(self):
         r = self.unit_runner()
+        r.ale.proc = unittest.mock.Mock()
         r.poll_cues(10)
         self.assertIsNotNone(r.cue, r.cue_last)
         r.park_file, r.park_file_refused, r.cat_stopped = None, False, False

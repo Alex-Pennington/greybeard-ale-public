@@ -1,0 +1,219 @@
+{
+  "run_id": "a0a00d72ab054a339c58e64650e603d2",
+  "kind": "t1",
+  "start_utc": "2026-12-16T06:12:07.487071Z",
+  "end_utc": "2026-12-16T06:16:45.882374Z",
+  "commits": [
+    "653e6a4917c07aa60af2fe07b50dee7dc733e145"
+  ],
+  "counts": {
+    "Payload": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "self": {
+        "PASS": 27,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "ARQ": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "self": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "Voice": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "self": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    },
+    "Link setup": {
+      "A>B": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "B>A": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      },
+      "self": {
+        "PASS": 0,
+        "FAIL": 0,
+        "LINK QUALITY": 0,
+        "NOT RUN": 0,
+        "NOT APPLICABLE": 0
+      }
+    }
+  },
+  "results": {
+    "PASS": [
+      [
+        "600S",
+        "self"
+      ],
+      [
+        "600S",
+        "self"
+      ],
+      [
+        "600S",
+        "self"
+      ],
+      [
+        "600S",
+        "self"
+      ],
+      [
+        "600S",
+        "self"
+      ],
+      [
+        "600S",
+        "self"
+      ],
+      [
+        "600S",
+        "self"
+      ],
+      [
+        "600S",
+        "self"
+      ],
+      [
+        "75S",
+        "self"
+      ],
+      [
+        "75L",
+        "self"
+      ],
+      [
+        "150S",
+        "self"
+      ],
+      [
+        "150L",
+        "self"
+      ],
+      [
+        "300S",
+        "self"
+      ],
+      [
+        "300L",
+        "self"
+      ],
+      [
+        "600S",
+        "self"
+      ],
+      [
+        "600L",
+        "self"
+      ],
+      [
+        "1200S",
+        "self"
+      ],
+      [
+        "1200L",
+        "self"
+      ],
+      [
+        "2400S",
+        "self"
+      ],
+      [
+        "2400L",
+        "self"
+      ],
+      [
+        "600S",
+        "self"
+      ],
+      [
+        "D0L BW3kHz",
+        "self"
+      ],
+      [
+        "600S",
+        "self"
+      ],
+      [
+        "75S",
+        "self"
+      ],
+      [
+        "75L",
+        "self"
+      ],
+      [
+        "1200S",
+        "self"
+      ],
+      [
+        "4800S",
+        "self"
+      ]
+    ],
+    "FAIL": [],
+    "LINK QUALITY": [],
+    "NOT RUN": [],
+    "NOT APPLICABLE": []
+  }
+}

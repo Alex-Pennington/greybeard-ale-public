@@ -873,11 +873,13 @@ def validate(station, m, sets, blob):
         causes.append("no services/<service>.json: the station would work no service")
     # ALE ANSWER: every worked table that sends and offers the ale waveform lists ale in automatic_modes, or
     # --fresh refuses before it changes anything (the step would have nothing to grant)
+    service_tables = {}
     for rel in sorted(r for r in real if re.fullmatch(r"services/[a-z0-9_-]+\.json", r)):
         try:
             t = json.loads(real[rel])
         except ValueError:
             continue
+        service_tables[os.path.splitext(os.path.basename(rel))[0]] = t
         if t.get("worked") is True and t.get("transmit") is True and ALE_MODE in ((t.get("radio") or {}).get("waveforms") or []) \
                 and ALE_MODE not in ((t.get("messages") or {}).get("automatic_modes") or []):
             causes.append(f"{rel}: automatic_modes has no {ALE_MODE}: --fresh grants ALE ANSWER through the steps, "
@@ -944,9 +946,23 @@ def validate(station, m, sets, blob):
             causes.append("book.csv holds no row")
     else:
         causes.append("book.csv is missing (the other station's address, for the book)")
-    # the core's channel plan: every worked, transmitting service's park channel is in it
+    # Start with the operator's rows. The controller's table can be bare or a map copy.
     chan_rows = []
     if "core-channels.csv" in real:
+        tables = {}
+        for svc in service_tables:
+            path = f"channels/{svc}.json"
+            data = real.get(path)
+            entry = copies.get(table_target(path))
+            if data is None and entry:
+                data = blob(entry["repo"], entry["src"])
+                if data is None:
+                    causes.append(f"cannot read the mapped {path}")
+            if data is not None:
+                try:
+                    tables[svc] = {c["label"].upper(): c for c in json.loads(data)["channels"]}
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    causes.append(f"{path} has no readable channel list")
         try:
             text = real["core-channels.csv"].decode()
             head = tuple(next(csv.reader(io.StringIO(text))))
@@ -958,25 +974,35 @@ def validate(station, m, sets, blob):
             causes.append(f"core-channels.csv's columns must be name and service, with any of {', '.join(CHANNEL_COLUMNS)}")
         for r in rows:
             svc, name = r.get("service"), (r.get("name") or "").strip()
-            table = real.get(f"channels/{svc}.json")
             if f"services/{svc}.json" not in real:
                 causes.append("a core-channels.csv row names a service this station has no table for")
             elif not CALL_RE.fullmatch(name.upper()):
                 causes.append("a core-channels.csv row's name is not a designator")
-            elif table is not None and name.upper() not in {(c.get("label") or "").upper()
-                                                             for c in json.loads(table).get("channels") or []}:
-                causes.append(f"core-channels.csv's {name} is not in channels/{svc}.json (the controller's table)")
+            elif svc in tables and name.upper() not in tables[svc]:
+                causes.append(f"a core-channels.csv row is not in channels/{svc}.json (the controller's table)")
             else:
-                chan_rows.append({k: r[k] for k in CHANNEL_COLUMNS if k in r and r[k] is not None})
-        for rel, data in sorted(real.items()):
-            mt = re.fullmatch(r"services/([a-z0-9_-]+)\.json", rel)
-            if not mt:
+                chan_rows.append({k: name if k == "name" else r[k] for k in CHANNEL_COLUMNS if r.get(k) is not None})
+        planned = {(c["service"], c["name"].upper()): c for c in chan_rows}
+        for svc, t in service_tables.items():
+            if t.get("worked") is not True:
                 continue
-            t = json.loads(data)
+            # channels.follow_on selects traffic by ale_role. Keep the role local for readback.
+            for name, channel in tables.get(svc, {}).items():
+                role = channel.get("ale_role")
+                if role not in ("calling", "data", "voice"):
+                    continue
+                if not CALL_RE.fullmatch(name):
+                    causes.append(f"the {svc} {role} channel is not a designator")
+                    continue
+                if (svc, name) not in planned:
+                    row = {"name": channel["label"], "service": svc}
+                    row.update({k: channel[k] for k in ("ant_rx", "ant_tx") if k in channel})
+                    planned[svc, name] = row
+                    chan_rows.append(row)
+                planned[svc, name]["ale_role"] = role
             park = (t.get("receive") or {}).get("park_channel")
-            if t.get("worked") is True and t.get("transmit") is True and park and \
-                    park.upper() not in {c["name"].upper() for c in chan_rows if c.get("service") == mt.group(1)}:
-                causes.append(f"core-channels.csv lacks the {mt.group(1)} park channel {park}: every send would be refused")
+            if t.get("transmit") is True and park and (svc, park.upper()) not in planned:
+                causes.append(f"the plan lacks the {svc} park channel: every send would be refused")
     else:
         causes.append("core-channels.csv is missing (the core's channel plan: an empty plan refuses every send)")
     # the core's settings: only the keys --fresh knows, and the PTT line the same as gale-key's
@@ -2458,12 +2484,13 @@ class Station:
             req.update({k: c[k] for k in ("label", "ant_rx", "ant_tx") if c.get(k) not in (None, "")})
             r = sx.api(p["port"], req)
             if not r.get("ok") or r.get("result") not in ("added", "replaced", "same"):
-                raise Failed(f"channel_put {c['name']} was refused: {r.get('error')}")
+                raise Failed(f"channel_put refused a {c.get('ale_role', 'calling')} channel")
         plan = sx.api(p["port"], {"cmd": "channels_list"}).get("channels") or []
         held = {((x.get("name") or "").upper(), x.get("service")) for x in plan if x.get("held") is not False}
-        missing = [c["name"] for c in p["channels"] if (c["name"].upper(), c["service"]) not in held]
+        missing = sorted({c.get("ale_role", "calling") for c in p["channels"]
+                          if (c["name"].upper(), c["service"]) not in held})
         if missing:
-            raise Failed(f"channels_list does not hold {', '.join(missing)} after channel_put")
+            raise Failed(f"channels_list does not hold every {', '.join(missing)} channel after channel_put")
         self.say(f"CHANNELS {len(p['channels'])} row(s) put in the core's plan (channel_put) and read back (channels_list)")
         # 7a. a recorded decode started before the deploy copied its decoders runs the replaced build and outlives the
         # controller's restart (the new one adopts it): stop it, and the controller queues the recording again to run

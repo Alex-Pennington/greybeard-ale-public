@@ -540,9 +540,20 @@ def station_check(io, service, out, peer, walks=None, gk=None, sleep=time.sleep,
         except Exception as e:  # noqa: BLE001
             out(f"FAIL {io.station}: EMCON off: {type(e).__name__}: {e}")
             return 1
-        s = io.api({"cmd": "status"})
-        left = ([] if s.get("emcon") is False else ["the core: status.emcon not false"]) + \
-            left_on(core_grants(s), controller_grants(io), grants())
+        # The question closes before the core applies y. Never retry away a grant.
+        deadline = clock() + REVOKE_S
+        left = []
+        while True:
+            s = io.api({"cmd": "status"})
+            for problem in left_on(core_grants(s), controller_grants(io), grants()):
+                if problem not in left:
+                    left.append(problem)
+            if s.get("emcon") is False:
+                break
+            if clock() >= deadline:
+                left.insert(0, f"the core: status.emcon not false after {REVOKE_S} s (last value {s.get('emcon')!r})")
+                break
+            sleep(0.5)
         got, ok = screen_until(walks, lambda g: g["emcon"] == "off" and g["grants"] == "none"
                                and g["ale"] in (None, "off"), 15, sleep, clock)
         if left or not ok:

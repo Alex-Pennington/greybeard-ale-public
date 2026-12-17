@@ -436,7 +436,7 @@ test('ALE leg: the caller sends to the called station on the link, both kiosks t
 // sends B a short message and B receipts it, strictly alternating as an ARQ exchange: A's next goes once B's receipt
 // is in at A, or the exchange is known lost, or 25 s after A's message went out (roundtrip.ts keepLink), for
 // GALE_RT_LEG_KEEP_S. At once after the last exchange this lets the relays go and writes GALE_RT_LEG_KEEP_DONE, so the
-// leg reads the link and ends it with r from the kiosk with no idle wait; each core is read on until the leg writes
+// leg checks the link and waits for both nodes before pressing r; each core is read on until the leg writes
 // GALE_RT_LEG_KEEP_END (r pressed), so the result's frames reach r, for the leg's MEASURED gaps. Without
 // GALE_RT_LEG_KEEP_GO it is skipped.
 const KEEP_GO = process.env.GALE_RT_LEG_KEEP_GO ?? '';

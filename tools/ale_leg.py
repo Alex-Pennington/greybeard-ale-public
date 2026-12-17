@@ -2517,7 +2517,7 @@ def collective_judge(kind, source, destination, state, sent, received, answers):
             and (heard.get("addresses") == target or (kind == "group" and heard.get("addresses") == destination)))
 
 
-def collective_end(io, drv, destination, kind, view, out):
+def collective_end(io, drv, destination, kind, view, out, *, target):
     """Use the controller's link start, including the time spent leaving the call walk."""
     link = aw.collective_link(io, destination, view)
     linked_at = epoch(link.get("since"))
@@ -2536,8 +2536,9 @@ def collective_end(io, drv, destination, kind, view, out):
             raise aw.DriverError("BOOK question too late to confirm before Twa")
         return min(TWA_S, TWA_S - age)
 
+    # BOOK names the collective target confirmed by ale_call_walk. The panel lists the responder.
     try:
-        aw.ale_end_walk(io, drv, link["to"], mark=mark, call_view=view)
+        aw.ale_end_walk(io, drv, target, link_to=link["to"], mark=mark, call_view=view)
     finally:
         out(f"{kind} BOOK linked-at={utc(linked_at)} r-pressed-at={stamps['r']} question-at={stamps['question']}")
 
@@ -2581,7 +2582,7 @@ def collective_leg(caller, called, ios, addrs, on_kiosk=aw.on_kiosk, out=print, 
                 (state, _), _ = aw.ale_call_walk(io, drv, to, channel=channel, book_address=destination,
                                                  cap_s=COLLECTIVE_CALL_S, call_view=view)
                 if state == "linked":
-                    collective_end(io, drv, destination, kind, view, out)
+                    collective_end(io, drv, destination, kind, view, out, target=to)
                 return state
 
             state = on_kiosk(ios[caller], place_and_end)

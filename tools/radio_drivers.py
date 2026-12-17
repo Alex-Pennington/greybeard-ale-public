@@ -72,8 +72,7 @@ SETTLE_KEYS = ("resync_idle", "ack", "reply_quiet", "reply", "write", "after_set
 # A set-only family's settle_s also carries "cat": the CAT time from the set to its confirmation, p95 in seconds, as the
 # receive-only walk's measure step gives it (issue #172), or null until the walk has measured it. Null means after_set
 # is not measured either: the walk measures both together.
-# The fixed scan slot also pays for the previous period's audio hand-over (p50 seconds, issue #180).
-SET_ONLY_SETTLE_KEYS = SETTLE_KEYS + ("cat", "handover")
+SET_ONLY_SETTLE_KEYS = SETTLE_KEYS + ("cat",)
 TUNE_STEPS = ("freq", "mode", "data")
 FILE_KEYS = {"version", "model", "family", "tested", "tested_on", "address", "baud", "stop_bits", "modes",
              "read_modes", "tune_order", "settle_s", "quirks", "sources"}
@@ -931,9 +930,14 @@ class YaesuASCII(Ascii):
 PCR_END = b"\n"
 PCR_OK, PCR_REJECTED = "G000", "G001"
 PCR_EXACT = frozenset({b"H101\n", b"H1?\n", b"G300\n", b"G0?\n", b"I0?\n", b"I1?\n"})
-PCR_MODE_USB, PCR_FILTER, PCR_K0_TAIL = "01", "00", "00"  # USB, the 2.8 kHz filter, then 00
+PCR_MODE_USB, PCR_K0_TAIL = "01", "00"
+# Hamlib rigs/pcr/pcr.c (FLT_2_8kHz, FLT_6kHz and pcr_set_volume): K0 filters and main AF volume J40.
+PCR_FILTERS = {"2.8": "00", "6": "01"}
 PCR_K0_RE = re.compile(rb"^K0(\d{10})(\d{2})(\d{2})(\d{2})\n$")
-PCR_J41_RE = re.compile(rb"^J41[0-9A-F]{2}\n$")
+PCR_LEVEL_RE = re.compile(rb"^J4[013][0-9A-F]{2}\n$")
+PCR_SWITCH_RE = re.compile(rb"^J4[57]0[01]\n$")
+PCR_SWITCHES = {"off": "00", "on": "01"}
+PCR_IF_SHIFTS = range(-1270, 1271, 10)
 PCR_SQUELCH = {"04": "closed", "07": "open"}  # I0's answer (Hamlib rigs/pcr/pcr.c)
 PCR_SQUELCH_OPEN = b"J4100\n"  # squelch level 00: fully open, so the audio always carries the band (issue #172)
 # The radio's answers and status are frames: I, G or H and three hex digits (G000, H101, I004), or NE and a run of hex
@@ -954,30 +958,34 @@ PCR_UNSOLICITED_RE = re.compile(r"^I[0-9A-F]{3}$|^NE$")
 PCR_RESYNC_S = 2.0
 
 
-def pcr_k0(hz):
-    """The one K0 frame: K0, 10-digit Hz, USB 01, filter 00, 00, LF. HF only (check_hz)."""
+def pcr_k0(hz, filter_khz="2.8"):
+    """The one K0 frame: K0, 10-digit Hz, USB 01, filter 00 or 01, tail 00, LF. HF only (check_hz)."""
     check_hz(hz)
-    return f"K0{hz:010d}{PCR_MODE_USB}{PCR_FILTER}{PCR_K0_TAIL}".encode() + PCR_END
+    if filter_khz not in PCR_FILTERS:
+        raise Refused("K0: unsupported filter")
+    return f"K0{hz:010d}{PCR_MODE_USB}{PCR_FILTERS[filter_khz]}{PCR_K0_TAIL}".encode() + PCR_END
 
 
 def pcr_check_frame(frame):
     """The frame as bytes when it may be sent to an icom-pcr radio; Refused otherwise. The allow-list:
-    H101, H1?, G300, G0?, I0?, I1?, J41xx, and K0 with 10-digit Hz on HF, USB 01, filter 00, 00. The
-    caller has run guard() first."""
+    H101, H1?, G300, G0?, I0?, I1?, J40xx, J41xx, J43xx, J45 and J47 (00 or 01 only),
+    and K0 with 10-digit Hz on HF, USB 01, filter 00 or 01, tail 00. The caller has run guard() first."""
     frame = bytes(frame)
-    if frame in PCR_EXACT or PCR_J41_RE.match(frame):
+    if frame in PCR_EXACT or PCR_LEVEL_RE.fullmatch(frame) or PCR_SWITCH_RE.fullmatch(frame):
         return frame
-    m = PCR_K0_RE.match(frame)
+    m = PCR_K0_RE.fullmatch(frame)
     if m:
         hz = int(m.group(1))
         if not FREQ_RANGE_HZ[0] <= hz <= FREQ_RANGE_HZ[1]:
             raise Refused("K0: outside HF")
-        if m.group(2).decode() != PCR_MODE_USB or m.group(3).decode() != PCR_FILTER or m.group(4).decode() != PCR_K0_TAIL:
-            raise Refused("K0: USB (01), filter 00 and 00 only")
+        if (m.group(2).decode() != PCR_MODE_USB or m.group(3).decode() not in PCR_FILTERS.values()
+                or m.group(4).decode() != PCR_K0_TAIL):
+            raise Refused("K0: USB (01), filter 00 or 01 and tail 00 only")
         return frame
     if frame.startswith(b"K1"):
         raise Refused("K1 (the sub receiver) is refused")
-    raise Refused("command is not in the icom-pcr allow-list (H101, H1?, G300, G0?, K0, J41xx, I0?, I1?)")
+    raise Refused("command is not in the icom-pcr allow-list (H101, H1?, G300, G0?, K0, J40xx, J41xx, "
+                  "J43xx, J45/J47 (00 or 01), I0?, I1?)")
 
 
 class IcomPCR(Driver):
@@ -1000,9 +1008,9 @@ class IcomPCR(Driver):
     def check_frame(self, frame):
         return pcr_check_frame(frame)
 
-    def frames_for(self, hz, mode):
+    def frames_for(self, hz, mode, filter_khz="2.8"):
         self.mode_entry(mode)
-        return [pcr_k0(hz)]
+        return [pcr_k0(hz, filter_khz)]
 
     def _flush_input(self):
         self._held = b""
@@ -1126,10 +1134,32 @@ class IcomPCR(Driver):
         self._accepted(b"G0?\n", "the check (G0?)")
         self._accepted(PCR_SQUELCH_OPEN, "squelch open (J4100)")
 
-    def set(self, hz, mode):
+    def set_volume(self, volume):
+        """Set main receiver AF volume and wait for G000."""
+        if type(volume) is not int or not 0 <= volume <= 255:
+            raise Refused("AF volume must be an integer from 0 to 255")
+        self._accepted(f"J40{volume:02X}".encode() + PCR_END, "AF volume (J40)")
+
+    def set_if_shift(self, hz):
+        """Set main receiver IF shift in Hz, centred at 0x80."""
+        if type(hz) is not int or hz not in PCR_IF_SHIFTS:
+            raise Refused("IF shift must be -1270 to 1270 Hz in steps of 10")
+        self._accepted(f"J43{0x80 + hz // 10:02X}".encode() + PCR_END, "IF shift (J43)")
+
+    def set_att(self, state):
+        if state not in PCR_SWITCHES:
+            raise Refused("attenuator must be on or off")
+        self._accepted(f"J47{PCR_SWITCHES[state]}".encode() + PCR_END, "attenuator (J47)")
+
+    def set_agc(self, state):
+        if state not in PCR_SWITCHES:
+            raise Refused("AGC must be on or off")
+        self._accepted(f"J45{PCR_SWITCHES[state]}".encode() + PCR_END, "AGC (J45)")
+
+    def set(self, hz, mode, *, filter_khz="2.8"):
         """One K0 frame for (hz, mode), confirmed by G000: the seconds from the write to the G000. A set,
         not a tune: nothing is read back. after_set is slept after the G000, outside the seconds."""
-        frame = self.frames_for(hz, mode)[0]
+        frame = self.frames_for(hz, mode, filter_khz)[0]
         t0 = time.monotonic()
         self._accepted(frame, "set frequency (K0)")
         took = time.monotonic() - t0

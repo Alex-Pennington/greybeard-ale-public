@@ -2428,7 +2428,7 @@ class TestScanRowPlan(Base):
 
 
 def walk_profile():
-    """A tester station whose radio is on a USB CI-V cable: the radio walk's ports in the profile (issue #169)."""
+    """The alpha-01 profile uses a USB CI-V cable for the radio walk (issue #169)."""
     p = full_profile()
     p["cat"].update(interface="usb-serial", port="/dev/serial/by-id/usb-SECRETCAT-if00-port0")
     p["ptt"]["port"] = "/dev/serial/by-id/usb-SECRETPTT-if00-port0"
@@ -2440,7 +2440,7 @@ def walk_profile():
 
 class TestWalkFields(Base):
     """ptt.port and sound_card.device: optional, private, set like any free-text field; the walk's checklist parts
-    stand in for e2 and e12 on a station whose CAT is a USB cable rather than the SCU-17."""
+    stand in for e2 and e12 on alpha-01, where CAT uses a USB cable."""
 
     def test_optional_private_and_set(self):
         fields = sc.field_schemas(sc.template("profile.schema.json"))

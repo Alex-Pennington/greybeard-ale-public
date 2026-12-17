@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import follow_on_leg as leg
+from link_quality import Watch
 
 SERVICE = "amateur"
 ORIGINAL, TEMP, CALLING, TRAFFIC = leg.fixture(SERVICE)
@@ -247,6 +248,78 @@ class FollowOn(unittest.TestCase):
         mt.check_public(row)
         path, line = row["log"].rsplit(":", 1)
         self.assertEqual(json.loads((root / path).read_text().splitlines()[int(line)-1]), row)
+
+    def offer_timeout(self, keyed=True, why="follow-on channel offer failed: no reply"):
+        run = leg.mode_table.Run(str)
+        self.mock(leg.mode_table, "active", run)
+        self.mock(leg.mode_table, "selected", lambda mode, sender: sender == self.a.k)
+        self.mock(leg.aw.time, "time", lambda: 110.)
+        probe = unittest.mock.Mock()
+        before = dict(ale=True, key_used=1)
+        probe.mark.side_effect = [before] * 4 + [dict(before, key_used=2 if keyed else 1), before]
+        leg.lq.Watch.side_effect = lambda a, b: Watch(a, b, probe=probe, clock=lambda: 100.)
+        status = self.a.ctl_status
+
+        def timeout():
+            if not self.a.claim and (self.a.k, "call") not in self.events:
+                return status()
+            self.a.claim = self.b.claim = None
+            st = status()
+            st["ale"]["last"] = [
+                dict(claim="link", role="caller", result="failed", channel=CALLING, why=why, at="1970-01-01T00:01:48.000Z"),
+                dict(claim="link", role="caller", result="moving", channel=CALLING, at="1970-01-01T00:01:42.000Z")]
+            return st
+
+        far = self.b.ctl_status
+
+        def replies():
+            st = far()
+            st["ale"]["key_leads"] = [dict(what="channel-reply", ptt_on=t) for t in (101, 103, 106, 108, 109)]
+            st["ale"]["key_leads"].append(dict(what="responding", ptt_on=104))
+            return st
+
+        self.a.ctl_status = timeout
+        self.b.ctl_status = replies
+        rc = self.walk()
+        self.restored()
+        return rc, run.rows[0]
+
+    def test_offer_timeout_counts_only_far_replies_before_deadline(self):
+        rc, row = self.offer_timeout()
+        self.assertEqual((rc, row["result"]), (0, "LINK QUALITY"))
+        miss, = [line for line in self.rows if leg.lq.is_line(line)]
+        self.assertIn(f"{self.b.k} to {self.a.k}", miss)
+        self.assertIn("2 keyed ALE channel-reply", miss)
+
+    def test_offer_timeout_without_watch_proof_fails(self):
+        rc, row = self.offer_timeout(keyed=False)
+        self.assertEqual((rc, row["result"]), (1, "FAIL"))
+
+    def test_offer_rejection_still_fails(self):
+        rc, row = self.offer_timeout(why="follow-on channel offer failed: rejected")
+        self.assertEqual((rc, row["result"]), (1, "FAIL"))
+
+    def test_unanswered_call_counts_only_keyed_responses(self):
+        window = unittest.mock.Mock(t0=100.)
+        caller = dict(last=[dict(role="caller", claim="link", result="failed", why="no response (2 calls)",
+                                 at="1970-01-01T00:01:48.000Z")])
+        called = dict(key_leads=[dict(what="responding", ptt_on=t) for t in (99, 102, 105, 109)])
+        leg.aw.follow_on_reply_miss(window, caller, called, "link", False, 110.)
+        self.assertEqual(window.judge.call_args.kwargs, dict(kind="ale", expected=2, t1=108.))
+
+    def test_late_reply_or_far_rejection_cannot_prove_a_miss(self):
+        window = unittest.mock.Mock(t0=100.)
+        caller = dict(last=[
+            dict(claim="link", role="caller", result="failed", channel=CALLING,
+                 why="follow-on channel offer failed: no reply", at="1970-01-01T00:01:48.000Z"),
+            dict(claim="link", role="caller", result="moving", channel=CALLING, at="1970-01-01T00:01:42.000Z")])
+        called = dict(key_leads=[dict(what="channel-reply", ptt_on=109)])
+        self.assertIsNone(leg.aw.follow_on_reply_miss(window, caller, called, "link", True, 110.))
+        called["key_leads"][0]["ptt_on"] = 105
+        called["last"] = [dict(role="called", result="failed", why="follow-on channel offer failed: rejection sent",
+                               at="1970-01-01T00:01:46.000Z")]
+        self.assertIsNone(leg.aw.follow_on_reply_miss(window, caller, called, "link", True, 110.))
+        window.judge.assert_not_called()
 
     def test_air_miss_is_link_quality_in_both_modes(self):
         run = leg.mode_table.Run(str)

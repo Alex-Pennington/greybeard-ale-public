@@ -1,0 +1,1 @@
+{"group": "control-A", "w": 6, "s": 5008, "sec": 600, "ch": "poor", "il": "long", "offset": 0, "snr": 14, "bits": 1920000, "fix": {"err": 0, "missing": 0, "excess": 0, "sync": true, "eom": true, "sha": "551beaf5c14457442bb69786ad60b0092736cde3f78a33a8259c2936dc4d02a7"}, "elapsed": 30.74}

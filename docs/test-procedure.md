@@ -18,7 +18,36 @@ fetched. An untracked file does not count. A moved `.ai-rules` pointer (` M .ai-
 the menu runs nothing from it, and its commits stay in its own repository. A changed file inside `.ai-rules`
 is refused when the pointer has to move.
 
-Choice 6 is the whole test in one command: `--fresh` Gangleri, `--fresh` Har (section 1; each runs T2 on its own
+For an on-air bisect only, use
+`GALE_DEPLOY_COMMIT="$reviewed_sha" scripts/test-menu.sh steps fresh-gangleri fresh-har t2-both ale`.
+The current menu checks a unique SHA against fetched saga/main, uses a temporary
+detached checkout and labels the log and steps `PINNED`. Pinned fresh keeps the
+running core, setup and data store intact. Unknown service interfaces and
+migration or schema changes refuse before deployment. Numbered choices
+(including 6), daily, gate and mode-table publication refuse the pin.
+Run `scripts/test-menu.sh steps fresh-gangleri fresh-har` without the
+variable to restore both stations to main. See [the harness limits](harness.md#pinned-station-bisect).
+
+For the batch 52 alpha comparison, the historical batch 48 pin fails preflight.
+The external core's schema history is unavailable here. Use the reviewed two-revert
+control on saga with the current menu. Keep the branch available through restoration.
+
+```sh
+branch=test/b52-revert-0b3105a2-b22db760
+scripts/test-menu.sh steps --dev-branch "$branch" fresh-gangleri fresh-har t2-both ale
+scripts/test-menu.sh steps --dev-branch "$branch" --restore-main fresh-gangleri fresh-har
+```
+
+Both operations use pinned fresh and leave the core and store in place. The first
+requires the exact reviewed branch tip and rejects changes to station code on main
+since batch 52. The second permits that tip as the starting checkout and targets
+fetched main. Ordinary fresh requires a fast-forward and cannot return from this branch.
+
+Choice 6 checks T0 and T1 before taking the station lock and reuses whole-tier passes from any worktree on saga
+for the exact clean commit. It runs missing tiers in order, T0 locally and T1 remotely with a local station-table
+check, so only T0 takes saga's test slot.
+
+Choice 6 then runs `--fresh` Gangleri, `--fresh` Har (section 1; each runs T2 on its own
 station), T2 on both stations (section 2), T3 (section 4), the ALE leg (section 4a), the station runs itself
 ("Choice 6: the station runs itself"), RLSU (docs/ale3g.md, "The choice 6 RLSU step") and the voice step (Alex,
 2026-12-04: "Run 5 and 6 first"). It stops at
@@ -27,24 +56,33 @@ the standing grants off on both stations (Alex, 2026-11-30: "The station is neve
 step and its exit, or `not run`. The stations are updated from saga's main before the round trip. It asks nothing
 (ROADMAP 4.1 rule 13, "No user gates"): a precondition that is not met is a non-zero exit with the reason.
 
-Choice 6 does not wait for key room. Alex, 2026-12-07: *"during dev there is no key limit on dummy loads"*. The dev
-stations keep no hourly key cap: Gangleri's `gale-key.conf` sets `key-per-hour = off`, which turns off gale-key's own
-cap and the service tables' `keys_per_hour` there, and Har's `gale-rx.conf` sets `key-per-hour = off`, which turns off
-the station controller's count of its orders to draws-send against the table's `keys_per_hour`. The same two dev files
-use `max-key-s = off` to lift the table's `max_key_s` and gale-key's host and 120 s caps. The Pi keeps
-`TX_MAX_SECONDS`. The steps list keeps the key room line, as `not waited for`.
-
-`tools/key_room.py` stays for the engineering kiosk's e12 and `tools/step0_keyed.py`. It reads the hourly key count of
-each station's own controller, read only, and passes at once where the cap is off. Where a cap is on, it waits, with a
-log line at each change, until the station has room, and exits 2, naming the station, when it cannot. The kiosk's "room
-N of 120" is the core's count over its automatic sources, not the controller's.
-
 Choice 9 is the ALE leg alone, then EMCON, ALE answers and the standing grants off on both stations.
 
 The off step sends `standing_off` (mode `ale`) through each station's core, then reads that core's `steps`
-ALE ANSWER row back. It prints `ALE answers OFF` only when the row reads not granted (`ok` not true). A row that
-does not apply counts as off. A row that still reads granted prints `<station>: ALE answers still granted after
-standing_off`, and the step, and so choice 6 or 9, exits non-zero.
+ALE ANSWER row back. While grants remain, it polls every quarter second for up to five seconds per station
+to allow the controller to refresh its grant list. It prints `ALE answers OFF` when the row reads false and
+no service remains granted. A non-applicable row counts as off. A partial grant still permits answers even
+though the row reads false. If any grant remains, the step prints `<station>: ALE answers still granted after
+standing_off`. Both a persistent grant and an unconfirmed readback fail the step and the run.
+
+## First send on the real kiosk (row 3.3)
+
+**Never queue first-send-live.** Choice 6, mode-matrix and daily skip it. The harness and named
+step chains refuse it. On an encrypted station, reboot needs a person at the host to enter the
+disk passphrase. Only that person enters it at the disk prompt. Agents never hold, store or send it.
+
+1. Before a test reboot, run `python3 -I tools/first_send_live.py --check-disk gangleri` on Saga
+   (use `har` for Har). This reads the root device and its parents on the station. Har uses LUKS.
+   Check Gangleri each time too. If the check fails, stop.
+2. Arrange an attended reboot. Leave the kiosk on its initial MAIN screen in OPERATE.
+3. In an interactive terminal on Saga run `scripts/test-menu.sh first-send-live --station gangleri`
+   or `scripts/test-menu.sh first-send-live --station har` alone. Neither command reboots a station.
+
+[Row 3.3](appliance-ready-done-when.md) calls for “A run on the real kiosk from power-on”.
+The [keyboard test](../apps/gale-web/e2e/first-send.spec.ts) starts at boot MAIN. The step requires
+`boot_age_s` strictly below 300 seconds. On encrypted roots it counts from systemd activation of the
+root mount (`-.mount`) after unlock, excluding the passphrase wait. On plain roots it uses kernel
+uptime. Restarting the kiosk or core cannot restart the clock. Both services must be active.
 
 ## 0. Before you start
 
@@ -243,7 +281,11 @@ hears the call, the controller moves the FT-897D to its channel, and the FT-897D
 **Traffic on the link, the end, and the end key, since 2026-12-01.** Alex: *"once linked, send traffic over the
 link (a short message), then end it. That's what a real MARS link does, and the traffic keeps Twa reset. Have the
 leg run every check to the end instead of returning at the first failure. Test the kiosk end key on its own,
-outside the timed window."* After step 3 the leg runs, in this order:
+outside the timed window."* After step 3 the leg checks the live alerts (4) before releasing traffic (3t).
+The reply check, both MAIN reads and the called station’s BOOK share 15 seconds from the caller’s BOOK result.
+If that budget expires the proof fails and the runner gets the relays. This reserves time for MSG-COMPOSE
+within the typical 30-second Twa (MIL-STD-188-141B Appendix A, Table A-XV, A.5.5.2.4 and A.5.5.3.4).
+The controller still terminates an idle link under A.5.5.3.5.2.
 
 3t. The message on the link. Har's kiosk sends one message to Gangleri from MSG-COMPOSE (Ctrl+Enter, y), Gangleri's
     MSG-INBOX shows it, Gangleri opens it and sends its receipt (K, y), and Har's MSG-OUTBOX shows the receipt. It is
@@ -297,8 +339,7 @@ outside the timed window."* After step 3 the leg runs, in this order:
     recover from it next.
     Keys: an exchange takes about 25 to 30 s, so about 5 or 6 messages: Har keys about 9 (the call, the
     acknowledgment, the messages, the TWAS) and Gangleri about 7 (the answer and the receipts). With 3t and the
-    end-key call, the leg keys about 16 from Har and 10 from Gangleri, inside 120 an hour with T3 and a second run in
-    the same hour.
+    end-key call, the leg keys about 16 from Har and 10 from Gangleri.
 6c. A message by STANAG 5066 ARQ on the link. Alex, 2026-12-01: ARQ goes through MIL-STD-188-110D Appendix A in
     both directions, and the resend is proven deterministically: the receiver drops the 3rd data frame of the first
     message after demodulation and before 5066. Set `T6_ARQ_MODE=600L` for choice 6, or pass `--arq-mode 600L`
@@ -364,7 +405,7 @@ outside the timed window."* After step 3 the leg runs, in this order:
     each a `PASS` or `FAIL` line, as at 6c's start. Har's kiosk places a fifth call the same way, on the same
     channel. The moment BOOK
     shows it linked, Har's BOOK `r`, y ends it, with no read in between, so the end never waits on a screen read.
-    That costs Har about three more keys (the call and the TWAS) against its keys_per_hour. A link
+    That costs Har about three more keys (the call and the TWAS). A link
     that is not up to end fails.
 
 After that, every check runs, whatever came before:
@@ -594,10 +635,10 @@ The rule is one module, `tools/link_quality.py`, and a step uses it only after i
 by the standard inside the core; 5066 ARQ retransmits). A miss is link quality only with both of these, read from the
 stations and never from the step's own failure:
 
-1. **The sender keyed.** gale-key's rolling hourly count (`status.key_cap.used`) rose on the sender, or the sender's
+1. **The sender keyed.** gale-key's last key timestamp (`status.last_key_ns`) rose on the sender, or the sender's
    857Draws unit logged a PTT on for a send of the window (`status.last[].unit_times.ptt_on`). For a payload mode,
    a new `status.last` send marked `keyed` whose SHA-256 prefix uniquely matches the awaited DEC id also proves
-   keying. An older key can expire from the count during the wait.
+   keying.
 2. **The receiver had nothing decodable for it.** Its live 110A decoder (`local/live-110a/*/events.jsonl`, with the
    modem's `modem.log` gate line for a rejected burst) delivered fewer bursts than the step sent in the window: a
    quality-gate rejection, a sync with no delivery, or no burst at all. For an ALE call that never linked: the
@@ -684,16 +725,24 @@ Har:
 2. The kiosk grants each mode with its own y: machine mode and auto-QSL
    in BBS-SETUP, routing in BBS-ROUTES (o), and ALE answers in SETTINGS >
    STEPS > ALE ANSWER. Each must be held in the core's `status.keying`,
-   at the station controller (the core's `key_status` `station.grants`)
+   at the station controller (the core's `status.keying.grants`)
    and, where fitted, at gale-key's own status.
-3. SETTINGS e, then y to "Turn radio silence (EMCON) ON?". Within 30 s,
+3. Press F11 once on the station's own kiosk from the current screen
+   (#170). Within 30 s, `status.emcon` must read true and
    no grant may be left in the core, at the station controller or at
    gale-key. SETTINGS must read radio silence ON and ALE answers off, and
    BBS-SETUP's standing grants line must read none. The time it took is a
    MEASURED line.
-4. SETTINGS e, then y to "Turn radio silence (EMCON) OFF?". EMCON must
-   read off, and still no grant may be held anywhere: EMCON off grants
-   nothing back.
+   While EMCON is on, prepare one ALE call to the other station in the
+   run's service. Never confirm it. The core must refuse the prepare
+   because EMCON is on. Where fitted, gale-key must read unkeyed before
+   and after, with the same last key timestamp.
+4. Press F11 again. The off question (`act.emcon.off.ask`) must appear
+   and `status.emcon` must still read true before answering y. After y,
+   `status.emcon` must read false and every grant must still be off in
+   the core, at the controller, at gale-key where fitted and on screen.
+   Then use SETTINGS e, y once to turn EMCON on and once to turn it off,
+   checking the SETTINGS line and `status.emcon` each time.
 5. Whatever happened, EMCON goes off, every mode goes off, and machine
    mode, Acknowledge and routing go back as step 1 read them, each read
    back. Anything not back fails the step.
@@ -776,6 +825,11 @@ again before the next station is run.
 
 ## Choice 6: LQA polling
 
+Set `GALE_LQA_REUSE_S` to a positive number of seconds no greater than either station’s `ale-lqa-max-age-s` to let
+this step and the payload walk reuse the stored ranking when both stations have younger two-way measurements on every
+automatic-control channel in the called station’s plan. Otherwise the enabled option runs a full sweep, and leaving it
+unset preserves the usual polling behavior.
+
 Choice 6 runs `tools/ale_leg.py --lqa` before the LQA-by-service step: the walk T1's LQA case makes on its stand
 (`tools/agent_walk.py` `run_lqa_case`), on the stations, into the dummy loads (#147; MIL-STD-188-141B A.5.6.3.4, the
 individual LQA poll, and A.5.4.5, the channel chosen by LQA). The caller is `GALE_ALE_CALLER` (Har), the called station
@@ -847,7 +901,7 @@ command only the pairs whose front-end bits differ, with the neighbour byte exac
 again. A radio that is right is never written. What it sets, the same on both radios (`tools/frontend_set.py`
 `FRONT_END`): IPO, ATT and NB as the doc's "Setting the front end" gives them, and AGC on. BE is refused in every form,
 BC at any address outside the front end's (0000-0003 among them), and any write while a frame is ordered or keyed or the
-radio is in memory mode. It keys and tunes nothing, so it asks neither for Har's DUMMY LOAD nor for key room. The report
+radio is in memory mode. It keys and tunes nothing, so it asks for no DUMMY LOAD confirmation. The report
 names addresses and counts, never a dial.
 
 Exit 0 pass, 1 fail (a pair still differs after its write: the radio did not take it), 2 refused (a read failed, the
@@ -911,15 +965,28 @@ Choice 6 still defaults to `600S,75S,75L,1200S`. T8 provides receive interop
 evidence for 3200L and 3200VL. The local 31-mode transmit and receive check is
 a loopback with our own modems.
 
-Run `scripts/test-menu.sh mode-matrix` on saga to exercise all listed 110A,
-110B Appendix C and 110D Appendix D payload modes and all 5066 transmit modes. The menu takes the station lock and uses choice 6's preflight, station setup through T3,
-and end steps. It runs each payload mode separately and runs step 6c in both call directions for each
-5066 mode. It prints one verdict per mode and direction, including `LINK QUALITY (#190)` when the existing
-link-quality rule applies. A mode failure leaves later modes available to run. Gate on the command's exit
-code, which preserves the first failing step's code and fails if the end steps fail.
+On saga, preview the queue with `python3 -I tools/mode_table.py pick`.
+Run `scripts/test-menu.sh mode-matrix` for the selected payload and 5066 directions,
+and `scripts/test-menu.sh mode-steps` for the remaining runnable steps.
+Untried Gate rows come first, followed by failures with a relevant build change.
+Later rows wait for an empty Gate queue. The preview identifies missing runners.
+The [harness guide](harness.md) explains the path checks and deferrals.
 
-Only `mode-matrix` reads `T6_MATRIX_PAYLOAD` and `T6_MATRIX_ARQ`. Leave either unset or empty to run
-all modes in that group, set it to `none` to skip that group, or give a comma-separated list in run order.
+The matrix takes the station lock and uses choice 6's preflight, setup through T3
+and end steps. Each payload mode runs separately. Step 6c runs the selected 5066
+directions. The matrix prints a verdict per direction, including `LINK QUALITY (#190)`
+when applicable. A mode failure leaves later modes available. The exit code
+preserves the first failure and includes end-step failures.
+
+When there is no eligible work, passed directions repeat as `soak`. Check
+`changed` in the run summary for differences. Soak leaves the ledger intact.
+The menu pushes the generated results and a summary naming the local log to
+`results/<run-id>` on saga. Publication failure returns exit 5.
+
+Setting either `T6_MATRIX_PAYLOAD` or `T6_MATRIX_ARQ` to a nonempty value
+overrides the picker for both groups and runs both directions. An unset or empty
+companion list means all modes in that group. Use `none` to skip a group or
+give a comma-separated list in run order.
 Payload modes must appear in the Step 0 service table and 5066 modes in `tools/appa_tx.py`'s `MODES`.
 An invalid entry in either list refuses the run with exit 2 before setup.
 
@@ -927,7 +994,7 @@ For example, set `T6_MATRIX_ARQ=none` for payload only or `T6_MATRIX_PAYLOAD=non
 To run a subset of both groups together, use
 `T6_MATRIX_PAYLOAD=D7S,600S T6_MATRIX_ARQ=600L,75S scripts/test-menu.sh mode-matrix`.
 
-There is no key-room wait (Alex, 2026-12-07: *"during dev there is no key limit on dummy loads"*). Exit 0 pass,
+Exit 0 pass,
 1 fail, 2 refused before anything keyed, 3 driver error.
 
 ## Local modem interop recordings
@@ -974,11 +1041,11 @@ never the controller's unit:
 1. gale-key's status, read only. A station with no gale-key socket is not run, and the step says so: a radio
    head keys itself through its station controller. gale-key must read ok and not keyed, with its PTT lines low.
    The controller's control group must be resolved: with none, gale-key refuses every order whoever sends it, so
-   a refusal would prove nothing. Its `key_room` count of keys this hour is read.
+   a refusal would prove nothing. Read its last key timestamp.
 2. A key order and a prepare, each sent once. Neither names a WAV, a channel or a token, so no gate behind the
    controller check could key either, even with that check gone. Each must be refused, keyed false, with
    gale-key's own reason for an order that is not the controller's, not a later gate's.
-3. gale-key's status again: not keyed, the PTT lines low, and the count of keys this hour unchanged.
+3. gale-key's status again: not keyed, the PTT lines low, and the last key timestamp unchanged.
 
 No station with gale-key fails the step. Exit 0 pass, 1 fail, 3 a station that cannot be read.
 
@@ -998,11 +1065,11 @@ the core's `step_prepare` and `step_confirm`, the station controller and gale-ke
 3. The first on-air step. It is made once on a station: once gale-key's `ON_AIR_ENABLED` marker is written,
    gale-key refuses it again, and a station that keys on air holds that marker.
    - Recorded: its prepare must be refused as recorded already, in gale-key's own words. Nothing may key:
-     gale-key not keyed, its lines low, and its keys this hour as before. The row must still read done. The
+     gale-key not keyed, its lines low, and its last key timestamp as before. The row must still read done. The
      marker is never cleared.
    - Not recorded: the step is walked. The preconditions are checked again, then its prepare in the service, with
      the typed answer ON AIR, then the answer. The key must end with PTT off sent, and the row must read done.
 
-Each key goes into the dummy load the station's own DUMMY LOAD step confirmed, and lasts 5 s. There is no key-room
-wait: the preconditions read the room once, as e12 does. No station where the steps apply fails the step. Exit 0
+Each key goes into the dummy load the station's own DUMMY LOAD step confirmed, and lasts 5 s.
+No station where the steps apply fails the step. Exit 0
 pass, 1 fail, 2 refused before anything keyed, 3 driver error.

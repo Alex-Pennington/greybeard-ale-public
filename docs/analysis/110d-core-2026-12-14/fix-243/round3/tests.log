@@ -1,0 +1,118 @@
+[ 50%] Building CXX object CMakeFiles/m110d_rx.dir/m110d_rx/main.cpp.o
+[100%] Linking CXX executable bin/m110d_rx
+[100%] Built target m110d_rx
+[ 50%] Building CXX object CMakeFiles/test_appd_preamble.dir/test/110d/test_appd_preamble.cpp.o
+[100%] Linking CXX executable test_appd_preamble
+[100%] Built target test_appd_preamble
+[ 16%] Building CXX object CMakeFiles/m110a_modem.dir/api/modem_tx.cpp.o
+[ 33%] Building CXX object CMakeFiles/m110a_modem.dir/api/modem_rx.cpp.o
+[ 50%] Linking CXX static library libm110a_modem.a
+[ 50%] Built target m110a_modem
+[ 66%] Building CXX object CMakeFiles/m110a_server.dir/server/main.cpp.o
+[ 83%] Building CXX object CMakeFiles/m110a_server.dir/server/tcp_server_base.cpp.o
+[100%] Linking CXX executable bin/m110a_server
+[100%] Built target m110a_server
+selftest_mismatches=0
+E.7.2 SNR dB, set 10, tone 1800 Hz              10.0135  [9.75, 10.25]  PASS
+E.7.2 SNR dB, set 10, tone 1050 Hz              10.0135  [9.75, 10.25]  PASS
+E.7.2 SNR dB, set 10, tone 2550 Hz              10.0135  [9.75, 10.25]  PASS
+analytic: max |Re(xa) - x|                       0.0000  [0, 1e-09]  PASS
+shift +30 Hz: image rejection dB                63.8869  [60, 400]  PASS
+fading d=1 Hz: mean power dB                     0.0212  [-0.5, 0.5]  PASS
+fading d=1 Hz: 2*sigma of spectrum, Hz           1.0138  [0.9, 1.1]  PASS
+fading d=10 Hz: mean power dB                    0.0212  [-0.5, 0.5]  PASS
+fading d=10 Hz: 2*sigma of spectrum, Hz         10.1375  [9, 11]  PASS
+ppm +100: length ratio - 1, ppm                 99.6590  [99, 101]  PASS
+ppm +100: tone frequency offset, ppm           -99.9900  [-101, -99]  PASS
+bandpass 300-2700: gain at 1500 Hz, dB          -0.0003  [-0.05, 0.05]  PASS
+bandpass 300-2700: gain at 300 Hz, dB           -3.0103  [-3.2, -2.8]  PASS
+bandpass 300-2700: gain at 2700 Hz, dB          -3.0103  [-3.2, -2.8]  PASS
+bandpass 300-2700: gain at 150 Hz, dB          -48.1716  [-400, -46]  PASS
+bandpass 300-2700: gain at 5400 Hz, dB         -50.4169  [-400, -46]  PASS
+bandpass: tone 1500 Hz, chain minus design, dB    -0.0000  [-0.05, 0.05]  PASS
+bandpass: tone 3000 Hz, chain minus design, dB    -0.0000  [-0.05, 0.05]  PASS
+selftest: PASS
+m110d_tx: WID 3 (600 bit/s) long, 45000 message bytes, 607.62 s of audio at 9600 Hz
+in=/tmp/tmpk4ul4170/source.wav
+out=/tmp/tmpk4ul4170/poor.wav
+fs=9600
+seed=102
+samples_in=5833152
+samples_out=5833152
+active_s=1.000-606.620
+signal_power_dbfs=-12.47
+snr_db=7.00
+noise_bw_hz=3000
+noise_power_dbfs_fullband=-17.43
+preset=poor
+paths=2
+path0=delay_ms:0.000 delay_samples:0 gain_db:0.00 doppler_hz:1.000 shift_hz:0.000
+path1=delay_ms:2.000 delay_samples:19 gain_db:0.00 doppler_hz:1.000 shift_hz:0.000
+foff_hz=0.000
+fdrift_hz_per_s=0.0000
+sweep=0.00:0.000:0.00
+freq_range_hz=0.00..0.00
+ppm=0.000
+ppm_per_s=0.0000
+out_gain_db=-4.31
+clipped=0
+Received bytes and EOM [(12800, b'0')]
+Long payload, record count or EOM mismatch
+
+real	0m28.054s
+user	3m14.259s
+sys	0m0.648s
+Internal ctest changing into directory: /scratch/final/build
+Test project /scratch/final/build
+    Start  1: test_appd_preamble
+1/5 Test  #1: test_appd_preamble ...............   Passed    0.00 sec
+    Start 52: appd_interop_quick
+2/5 Test #52: appd_interop_quick ...............   Passed    4.76 sec
+    Start 53: appd_long_poor
+3/5 Test #53: appd_long_poor ...................   Passed   28.72 sec
+    Start 54: appd_long_stream
+4/5 Test #54: appd_long_stream .................   Passed   27.17 sec
+    Start 60: appa_lan_110d
+5/5 Test #60: appa_lan_110d ....................***Failed    0.15 sec
+
+80% tests passed, 1 tests failed out of 5
+
+Label Time Summary:
+110d    =  60.79 sec*proc (5 tests)
+fast    =   4.76 sec*proc (2 tests)
+lan     =   0.15 sec*proc (1 test)
+rx      =  60.64 sec*proc (3 tests)
+tx      =   4.76 sec*proc (1 test)
+unit    =   0.00 sec*proc (1 test)
+
+Total Test time (real) =  60.80 sec
+
+The following tests FAILED:
+	 60 - appa_lan_110d (Failed)
+Errors while running CTest
+Output from these tests are in: /scratch/final/build/Testing/Temporary/LastTest.log
+Use "--rerun-failed --output-on-failure" to re-run the failed cases verbosely.
+Internal ctest changing into directory: /scratch/final/build
+Test project /scratch/final/build
+    Start  1: test_appd_preamble
+1/5 Test  #1: test_appd_preamble ...............   Passed    0.00 sec
+    Start 52: appd_interop_quick
+2/5 Test #52: appd_interop_quick ...............   Passed    4.80 sec
+    Start 53: appd_long_poor
+3/5 Test #53: appd_long_poor ...................   Passed   28.67 sec
+    Start 54: appd_long_stream
+4/5 Test #54: appd_long_stream .................   Passed   27.22 sec
+    Start 60: appa_lan_110d
+5/5 Test #60: appa_lan_110d ....................   Passed   25.33 sec
+
+100% tests passed, 0 tests failed out of 5
+
+Label Time Summary:
+110d    =  86.02 sec*proc (5 tests)
+fast    =   4.81 sec*proc (2 tests)
+lan     =  25.33 sec*proc (1 test)
+rx      =  60.69 sec*proc (3 tests)
+tx      =   4.80 sec*proc (1 test)
+unit    =   0.00 sec*proc (1 test)
+
+Total Test time (real) =  86.03 sec

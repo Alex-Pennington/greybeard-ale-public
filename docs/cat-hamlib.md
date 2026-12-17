@@ -12,6 +12,88 @@ sets no DIG either. `HamlibCatPort` is removed from `tools/gale_rx.py`, and `ins
 no longer installs `gale_cat.py` (docs/rx-scheduler.md section 2, "Modes"). The rest of this page
 records what was built and measured.
 
+**Route (b) test path: a second CAT writer (issue #172).** On this route `ale-scan --source
+cat-audio` tunes a receive-only IC-PCR2500 by CAT itself, through `tools/radio_cat.py serve`, while it
+decodes the radio's audio. That makes ale-scan a second CAT writer, a departure from "only the station
+controller writes CAT" above. Alex chose to test both routes of #172 ("we will test both",
+2026-12-07, on the issue); route (a) keeps the one writer, with the PCR as gale-rx's receive-only row.
+The departure is limited to that test: the helper drives the radio only through
+`tools/radio_drivers.py` (the family's guard and allow-list on every frame, the data file parsed as a
+receive-only row's), the PCR family is set-only and allowed on receive-only rows only, and nothing on
+the path keys. No other radio or station changes. `src/cat_audio_source.h` and `tools/radio_cat.py`
+say the same in their headers.
+
+On this route a visit lasts Td, the switch included: the CAT answer, then Td less the CAT time and the
+settle of audio, read to the sample (issue #176). A visit is held past that only by ALE activity.
+MIL-STD-188-141B A.5.5.3.2 has a scanning station that detects ALE signaling within its dwell attempt to
+achieve word sync. A detection without word sync (the stage-1 tone detector, or a candidate that failed
+FEC) holds the visit at most 2 Trw past the detection. The 2 Trw bound is our own reading of what that
+attempt needs: the most time a whole word takes to arrive from any phase. Word sync or a decoded word holds
+the visit by `--hold-secs`, as on every source; the SDR sources keep `--hold-secs` for any activity.
+ale-scan logs one line a minute on this source, with its UTC time: the visits, the visit interval (tune to
+tune) p50 and max, the visits held past their listen, and the words.
+
+**Scan squelch** (`--scan-squelch DB|off`, default off). Source: openALE's stage-1 operator
+squelch, `third_party/openALE` `Demodulator::set_scan_squelch_enabled` / `set_scan_detect_margin_db`, off in
+openALE; ale-scan offers it on cat-audio only, the SDR sources are untouched. How it works:
+the stage-1 detector takes an 8-tone Goertzel every 2 ms over 4 ms of audio. A block is tonal when its strongest
+tone (plus its neighbour bin) carries at least half of the block's energy, and a block that is not tonal trains a
+noise floor (the tracked power of its strongest tone, a fast fall and a slow rise). With the squelch on, a tonal
+block counts toward the detector only when its tone power is at least DB above that floor; the detector fires when
+three distinct tones each held for three blocks inside 100 ms. The squelch gates this detection, which holds the
+visit (rule A above), and nothing else: the word decoder never sees it, and a call that holds the visit through word
+sync or a decoded word is held as before. ale-scan builds its decoders fresh each visit, so the floor is learned
+from that visit's own non-tonal blocks, not carried across channels as openALE's design has it. DB is 0 to 30;
+`off` is openALE's default.
+
+Why the default is off, measured on alpha-01's own audio (issue #172; five minutes off the IC-PCR2500 over the
+plan's 15 channels, three of them in the scanner's own pattern at 2 ch/s, replayed through ale-scan's Channel and
+AleReceiver). Every hold on that audio was a stage-1 detection on noise: no word sync, no failed-FEC candidate, no
+word. The cause was not the noise's level. openALE's `Demodulator` constructor left `last_triple_pos_` unset; only
+`reset()` set it, and ale-scan never calls `reset()` on the decoders it builds each visit. A new demodulator read
+its per-tone triple times from stale memory (in a scanner, often the last visit's freed demodulator), so tones
+counted as recently seen, and one chance triple of one tone met the three-distinct-tones rule. A chance triple
+falls in 153 of the 360 visits of that audio; with the times set, 2 of them reach three distinct tones. The
+constructor now sets them as `reset()` does. Held visits on that audio, of 360: before the fix 134 with the
+squelch off and 56 at 3 dB; after it 1 with the squelch off and 0 at 3 dB.
+
+With the detector fixed, the squelch only costs calls. A real sounding (wave-owl `sound_twas_long`) was mixed into
+each channel's own captured noise and one visit landed on it under rule A. When the sounding is already on the
+air as the visit starts, word sync mostly holds the visit: 3 dB loses none from -3 dB SNR up (2 of 15 at
+-6 dB), 6 dB 3 of 15 at -3 dB. When it starts 200 to 350 ms into the visit, too
+late for word sync inside the listen, only the detection holds it. Then, against the squelch off, 3 dB loses 5
+to 8 of the 15 channels at -3 and -1 dB SNR in 3 kHz, and 6 dB loses 10 to 13 at -1 to +1 dB. Inference, not
+measured: a signal near 0 dB SNR stands only a few dB above the floor in the margin's units, because the floor
+tracks the strongest of eight noise bins and the channel's AGC pulls the level down when the signal arrives.
+
+The 3 dB default below, chosen 2026-12-08 on synthetic noise, is superseded the same day by the measurement
+above: the noise holds it cut were the unset triple times, and on real audio it loses calls.
+
+How 3 dB was chosen (tests/test_cat_audio.py `Squelch`; real-time harness: a fake arecord at the capture's pace, a
+fake CAT helper, 15 channels at 2 ch/s, Td 500 ms). The receiver's own audio could not be had here, so three noise
+models: Gaussian noise band-limited 300-2800 Hz and 600-2500 Hz, and white. On the 600-2500 Hz noise the detector
+fires on about half of the 484 ms visits, as on alpha-01 (40 of 82 visits a minute held); on 300-2800 Hz on about 3
+in 100. The ALE vectors (wave-owl, under `sources/`) were mixed into the noise at +10 to -9 dB SNR in 3 kHz:
+
+| margin | visits held a minute (600-2500 Hz noise) | words decoded at -6 dB SNR (9 runs) |
+|---|---|---|
+| off | 43 of 75 | 394 |
+| 3 dB | 22 of 97 | 383 (no loss at 0 and -3 dB: 513 against 508, 512 against 510) |
+| 4 dB | 6 of 113 | 357 |
+| 5 dB | 5 of 115 | 266 |
+
+3 dB is the largest margin whose word count is not measurably below the squelch off (the spread between runs at
+-6 dB, the edge of decoding, is larger than its 3 % difference). 4 dB and up lose calls at -6 dB. Nothing decodes
+at -9 dB with or without it. A strong steady or fading carrier in the passband is far above any noise floor and
+the squelch cannot cut its detections; what it cuts is the noise's own peaks. If live holds stay high, the audio
+has such carriers.
+
+The audio ending ends the scan (issue #177). On 2026-12-08 arecord failed at once on a busy sound card and
+ale-scan went on tuning for 7 hours with nothing to hear. Now arecord exiting, its pipe reaching EOF, or no
+audio for 3 s (longer than arecord's whole 2 s buffer) makes ale-scan log one line, `ERROR <UTC>
+ale-scan: cat-audio: the audio stopped: <cause>; exiting 1 to be started again`, and exit 1. A tune
+that got no audio is never counted as a visit. Alex, 2026-12-08: "it should have failed loudly".
+
 Before that retirement, gale-rx (receive) could drive the radio through Hamlib, loaded in-process
 from Ubuntu's `python3-hamlib`, instead of its own FT-897D frames.
 
@@ -197,7 +279,7 @@ in the code now: the unkey steps (`hamlib_unkey`) went with design v1.9's review
 native gap remains, in `native_unkey_tries`.
 
 Everything in [docs/m8-dummy-load.md](m8-dummy-load.md) stands: the interlock, the port checks, the
-channel list, the -6 dBFS level cap, the maximum key time, the signal handling and the one
+channel list, the -6 dBFS level cap, the signal handling and the one
 thread. With `cat-backend = hamlib`:
 
 - **Transmit allow-list.** It adds `set_ptt(VFO_CURR, RIG_PTT_ON or RIG_PTT_OFF)`. It refuses
@@ -210,7 +292,7 @@ thread. With `cat-backend = hamlib`:
   acknowledgement, and a write that blocks in the kernel blocks the process. So before it calls
   `set_ptt(OFF)`, gale-key writes "unkeying" to the watchdog's pipe. The watchdog then starts a
   `HAMLIB_STALL_S` = 1.5 s timer. If "unkeyed" has not come by then, it runs its unkey steps at
-  once, without waiting for the maximum key time. If PTT off fails, gale-key exits 5 and the
+  once, without waiting for the playback deadline. If PTT off fails, gale-key exits 5 and the
   watchdog unkeys when the pipe closes. `test_stalled_ptt_off_watchdog_unkeys` uses a test hook
   in which `set_ptt(OFF)` never returns: the watchdog unkeys about 1.5 s later, while gale-key
   is still stuck.

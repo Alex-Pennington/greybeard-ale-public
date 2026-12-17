@@ -1,0 +1,499 @@
+acq nine-fixed pn=restart metric=0.994 t=10144 bin=+0 Hz
+acq nine-fixed pn=continuous metric=0.331 t=28576 bin=+0 Hz
+fixed symbol 0: best fixedPN offset 0 (32/32 chips)
+fixed symbol 1: best fixedPN offset 0 (32/32 chips)
+fixed symbol 2: best fixedPN offset 0 (32/32 chips)
+fixed symbol 3: best fixedPN offset 0 (32/32 chips)
+fixed symbol 4: best fixedPN offset 0 (32/32 chips)
+fixed symbol 5: best fixedPN offset 0 (32/32 chips)
+fixed symbol 6: best fixedPN offset 0 (32/32 chips)
+fixed symbol 7: best fixedPN offset 0 (32/32 chips)
+fixed symbol 8: best fixedPN offset 0 (32/32 chips)
+fixed symbol 0: best fixedPN offset 0 (32/32 chips)
+fixed symbol 1: best fixedPN offset 0 (32/32 chips)
+fixed symbol 2: best fixedPN offset 0 (32/32 chips)
+fixed symbol 3: best fixedPN offset 0 (32/32 chips)
+fixed symbol 4: best fixedPN offset 0 (32/32 chips)
+fixed symbol 5: best fixedPN offset 0 (32/32 chips)
+fixed symbol 6: best fixedPN offset 0 (32/32 chips)
+fixed symbol 7: best fixedPN offset 0 (32/32 chips)
+fixed symbol 8: best fixedPN offset 0 (32/32 chips)
+fixed symbol 0: best fixedPN offset 0 (32/32 chips)
+fixed symbol 1: best fixedPN offset 0 (32/32 chips)
+fixed symbol 2: best fixedPN offset 0 (32/32 chips)
+fixed symbol 3: best fixedPN offset 0 (32/32 chips)
+fixed symbol 4: best fixedPN offset 0 (32/32 chips)
+fixed symbol 5: best fixedPN offset 0 (32/32 chips)
+fixed symbol 6: best fixedPN offset 0 (32/32 chips)
+fixed symbol 7: best fixedPN offset 0 (32/32 chips)
+fixed symbol 8: best fixedPN offset 0 (32/32 chips)
+base -1 0 {b'acquired': b'1', b'wid_checksum': b'bad', b'wid': b'12'}
+acq nine-fixed pn=restart metric=0.994 t=10144 bin=+0 Hz
+acq nine-fixed pn=continuous metric=0.331 t=28576 bin=+0 Hz
+fixed symbol 0: best fixedPN offset 0 (20/32 chips)
+fixed symbol 1: best fixedPN offset 19 (10/32 chips)
+fixed symbol 2: best fixedPN offset 14 (10/32 chips)
+fixed symbol 3: best fixedPN offset 137 (11/32 chips)
+fixed symbol 4: best fixedPN offset 227 (12/32 chips)
+fixed symbol 5: best fixedPN offset 0 (18/32 chips)
+fixed symbol 6: best fixedPN offset 19 (11/32 chips)
+fixed symbol 7: best fixedPN offset 8 (9/32 chips)
+fixed symbol 8: best fixedPN offset 30 (9/32 chips)
+probes tracked: 190, one-tap quality: 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.11 0.36 0.07 0.09 0.03 0.11 0.05 0.19 0.20 0.13 0.18 0.48 0.18 0.28 0.18 0.16 0.27 0.15 0.29 0.22 0.20 0.12 0.14 0.03 0.37 0.07 0.04 0.19 0.19 0.22 0.13 0.09 0.18 0.11 0.08 0.11 0.25 0.13 0.02 0.12 0.15 0.38 0.15 0.02 0.16 0.17 0.15 0.13 0.15 0.04 0.25 0.05 0.30 0.11 0.16 0.06 0.09 0.07 0.15 0.18 0.27 0.21 0.20 0.09 0.04 0.15 0.34 0.18 0.29 0.19 0.20 0.23 0.19 0.22 0.15 0.06 0.06 0.26 0.11 0.23 0.21 0.15 0.30 0.04 0.27 0.12 0.18 0.23 0.17 0.03 0.17 0.05 0.15 0.14 0.27 0.19 0.22 0.11 0.24 0.24 0.05 0.16 0.07 0.14 0.29 0.30 0.26 0.03 0.23 0.11 0.02 0.04 0.21 0.25 0.32 0.18 0.12 0.18 0.13 0.18 0.11 0.27 0.10 0.17 0.18
+eq hypothesis [0..0] 1 taps: residual 1.087e-03
+eq fit quality: 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 -0.01 0.06 0.05 -0.12 0.08 -0.12 -0.03 -0.10 0.08 0.04 0.22 -0.01 0.04 0.03 -0.01 -0.15 -0.08 0.50 -0.05 0.03 -0.08 0.22 -0.18 0.33 -0.09 0.01 -0.09 0.13 0.02 0.03 0.04 -0.10 0.11 -0.05 0.13 -0.19 0.04 -0.20 0.10 0.04 0.00 -0.02 0.04 0.11 -0.00 0.29 -0.19 -0.02 0.04 -0.06 -0.18 0.25 0.00 -0.08 -0.06 0.46 -0.24 0.24 0.03 0.07 0.09 -0.06 -0.19 -0.23 -0.02 -0.03 0.06 0.11 0.04 0.02 -0.04 -0.15 0.49 -0.04 -0.10 -0.09 0.02 -0.10 0.03 -0.10 -0.16 -0.08 -0.03 0.08 -0.13 -0.05 -0.24 -0.12 0.00 -0.07 -0.15 0.05 -0.06 0.24 0.12 -0.11 -0.11 0.05 0.11 0.06 0.08 -0.13 -0.15 -0.03 0.08 0.23 -0.13 -0.04 0.23 -0.14 -0.11 0.06 0.21 0.16 -0.06 0.05 0.24 0.22 -0.13 0.03 0.08 -0.13 -0.14 0.09  -> 65 probes (cutoff 0.176)
+eq support: -2 -1 0 1 2  sigma2 1.087e-03  channel power 4.658e-01  (26.3 dB)
+eq frame 0: decision error -23.7 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.73e-01, rotation 0.95 rad (one-tap 0.95)
+eq frame 1: decision error -24.2 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.64e-01, rotation 1.50 rad (one-tap 1.50)
+eq frame 2: decision error -24.2 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.84e-01, rotation 2.08 rad (one-tap 2.07)
+eq frame 3: decision error -23.8 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.58e-01, rotation 2.64 rad (one-tap 2.64)
+eq frame 4: decision error -23.8 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.69e-01, rotation 3.19 rad (one-tap 3.20)
+eq frame 5: decision error -24.0 dB, predicted -23.4 dB (of symbol energy), probe CIR power 4.63e-01, rotation 3.75 rad (one-tap 3.76)
+eq frame 6: decision error -24.2 dB, predicted -23.4 dB (of symbol energy), probe CIR power 4.49e-01, rotation 4.34 rad (one-tap 4.34)
+eq frame 7: decision error -24.0 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.64e-01, rotation 4.88 rad (one-tap 4.88)
+eq frame 8: decision error -24.1 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.69e-01, rotation 5.46 rad (one-tap 5.45)
+eq frame 9: decision error -24.0 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.69e-01, rotation 6.00 rad (one-tap 6.00)
+eq frame 10: decision error -24.3 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.75e-01, rotation 6.59 rad (one-tap 6.58)
+eq frame 11: decision error -23.8 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.66e-01, rotation 7.13 rad (one-tap 7.13)
+eq frame 12: decision error -24.0 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.63e-01, rotation 7.71 rad (one-tap 7.71)
+eq frame 13: decision error -23.8 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.57e-01, rotation 8.27 rad (one-tap 8.27)
+eq frame 14: decision error -24.0 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.71e-01, rotation 8.82 rad (one-tap 8.82)
+eq frame 15: decision error -24.5 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.65e-01, rotation 9.39 rad (one-tap 9.39)
+eq frame 16: decision error -24.2 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.59e-01, rotation 9.96 rad (one-tap 9.96)
+eq frame 17: decision error -24.1 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.66e-01, rotation 10.51 rad (one-tap 10.51)
+eq frame 18: decision error -24.4 dB, predicted -23.4 dB (of symbol energy), probe CIR power 4.63e-01, rotation 11.08 rad (one-tap 11.08)
+eq frame 19: decision error -24.1 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.62e-01, rotation 11.65 rad (one-tap 11.65)
+eq frame 20: decision error -23.9 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.67e-01, rotation 12.20 rad (one-tap 12.20)
+eq frame 21: decision error -24.3 dB, predicted -23.4 dB (of symbol energy), probe CIR power 4.63e-01, rotation 12.77 rad (one-tap 12.77)
+eq frame 22: decision error -24.2 dB, predicted -23.4 dB (of symbol energy), probe CIR power 4.65e-01, rotation 13.33 rad (one-tap 13.33)
+eq frame 23: decision error -23.8 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.64e-01, rotation 13.91 rad (one-tap 13.90)
+eq frame 24: decision error -23.8 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.68e-01, rotation 14.45 rad (one-tap 14.46)
+eq frame 25: decision error -24.2 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.68e-01, rotation 15.01 rad (one-tap 15.00)
+eq frame 26: decision error -24.0 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.67e-01, rotation 15.59 rad (one-tap 15.59)
+eq frame 27: decision error -24.2 dB, predicted -23.4 dB (of symbol energy), probe CIR power 4.64e-01, rotation 16.14 rad (one-tap 16.14)
+eq frame 28: decision error -24.1 dB, predicted -23.4 dB (of symbol energy), probe CIR power 4.57e-01, rotation 16.72 rad (one-tap 16.73)
+eq frame 29: decision error -24.0 dB, predicted -23.4 dB (of symbol energy), probe CIR power 4.55e-01, rotation 17.27 rad (one-tap 17.27)
+eq frame 30: decision error -23.9 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.71e-01, rotation 17.85 rad (one-tap 17.84)
+eq frame 31: decision error -24.4 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.69e-01, rotation 18.38 rad (one-tap 18.38)
+eq frame 32: decision error -24.0 dB, predicted -23.4 dB (of symbol energy), probe CIR power 4.58e-01, rotation 18.97 rad (one-tap 18.97)
+eq frame 33: decision error -24.4 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.62e-01, rotation 19.52 rad (one-tap 19.52)
+eq frame 34: decision error -24.0 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.70e-01, rotation 20.10 rad (one-tap 20.10)
+eq frame 35: decision error -24.0 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.72e-01, rotation 20.65 rad (one-tap 20.65)
+eq frame 36: decision error -24.1 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.76e-01, rotation 21.21 rad (one-tap 21.20)
+eq frame 37: decision error -23.9 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.72e-01, rotation 21.77 rad (one-tap 21.78)
+eq frame 38: decision error -24.1 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.73e-01, rotation 22.35 rad (one-tap 22.34)
+eq frame 39: decision error -24.0 dB, predicted -23.4 dB (of symbol energy), probe CIR power 4.71e-01, rotation 22.90 rad (one-tap 22.90)
+eq frame 40: decision error -23.6 dB, predicted -23.4 dB (of symbol energy), probe CIR power 4.52e-01, rotation 23.46 rad (one-tap 23.46)
+eq frame 41: decision error -24.1 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.69e-01, rotation 24.02 rad (one-tap 24.03)
+eq frame 42: decision error -24.2 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.67e-01, rotation 24.61 rad (one-tap 24.61)
+eq frame 43: decision error -23.9 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.72e-01, rotation 25.15 rad (one-tap 25.15)
+eq frame 44: decision error -24.4 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.72e-01, rotation 25.72 rad (one-tap 25.72)
+eq frame 45: decision error -24.1 dB, predicted -23.4 dB (of symbol energy), probe CIR power 4.57e-01, rotation 26.27 rad (one-tap 26.28)
+eq frame 46: decision error -24.1 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.67e-01, rotation 26.86 rad (one-tap 26.86)
+eq frame 47: decision error -23.7 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.76e-01, rotation 27.40 rad (one-tap 27.40)
+eq frame 48: decision error -24.3 dB, predicted -23.4 dB (of symbol energy), probe CIR power 4.54e-01, rotation 27.94 rad (one-tap 27.95)
+eq frame 49: decision error -24.4 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.67e-01, rotation 28.56 rad (one-tap 28.56)
+eq frame 50: decision error -24.1 dB, predicted -23.4 dB (of symbol energy), probe CIR power 4.70e-01, rotation 29.08 rad (one-tap 29.08)
+eq frame 51: decision error -23.9 dB, predicted -23.4 dB (of symbol energy), probe CIR power 4.59e-01, rotation 29.67 rad (one-tap 29.67)
+eq frame 52: decision error -24.0 dB, predicted -23.4 dB (of symbol energy), probe CIR power 4.63e-01, rotation 30.22 rad (one-tap 30.22)
+eq frame 53: decision error -24.3 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.61e-01, rotation 30.78 rad (one-tap 30.78)
+eq frame 54: decision error -24.2 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.71e-01, rotation 31.36 rad (one-tap 31.36)
+eq frame 55: decision error -23.7 dB, predicted -23.4 dB (of symbol energy), probe CIR power 4.67e-01, rotation 31.91 rad (one-tap 31.90)
+eq frame 56: decision error -23.8 dB, predicted -23.4 dB (of symbol energy), probe CIR power 4.47e-01, rotation 32.46 rad (one-tap 32.47)
+eq frame 57: decision error -24.2 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.64e-01, rotation 33.05 rad (one-tap 33.05)
+eq frame 58: decision error -23.7 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.65e-01, rotation 33.58 rad (one-tap 33.58)
+eq frame 59: decision error -24.5 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.66e-01, rotation 34.17 rad (one-tap 34.17)
+eq frame 60: decision error -24.0 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.77e-01, rotation 34.72 rad (one-tap 34.72)
+eq frame 61: decision error -24.1 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.63e-01, rotation 35.30 rad (one-tap 35.30)
+eq frame 62: decision error -23.9 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.68e-01, rotation 35.85 rad (one-tap 35.85)
+eq frame 63: decision error -24.1 dB, predicted -23.5 dB (of symbol energy), probe CIR power 4.76e-01, rotation 36.39 rad (one-tap 36.40)
+fix -1 0 {b'acquired': b'1', b'wid_checksum': b'ok', b'wid': b'12', b'blocks': b'1', b'reencode_agree': b'0.9649', b'probe_quality': b'0.999', b'eom': b'1'}
+acq nine-fixed pn=restart metric=0.279 t=1932 bin=+25 Hz
+acq nine-fixed pn=continuous metric=0.278 t=8315 bin=-75 Hz
+acq single-fixed pn=restart metric=0.533 t=4186 bin=+0 Hz
+acq single-fixed pn=continuous metric=0.533 t=4186 bin=+0 Hz
+stream: search 0.00-1.00 s metric 0.533 status 0
+acq nine-fixed pn=restart metric=0.994 t=5344 bin=+0 Hz
+acq nine-fixed pn=continuous metric=0.327 t=9952 bin=+0 Hz
+fixed symbol 0: best fixedPN offset 0 (32/32 chips)
+fixed symbol 1: best fixedPN offset 0 (32/32 chips)
+fixed symbol 2: best fixedPN offset 0 (32/32 chips)
+fixed symbol 3: best fixedPN offset 0 (32/32 chips)
+fixed symbol 4: best fixedPN offset 0 (32/32 chips)
+fixed symbol 5: best fixedPN offset 0 (32/32 chips)
+fixed symbol 6: best fixedPN offset 0 (32/32 chips)
+fixed symbol 7: best fixedPN offset 0 (32/32 chips)
+fixed symbol 8: best fixedPN offset 0 (32/32 chips)
+stream: search 0.50-2.00 s metric 0.994 status 1
+stream: decode 0.00-2.00 s ok 1 wid 12 blocks 0 eom 0 end 5.87 s by_input 1
+stream: decode 0.00-2.50 s ok 1 wid 12 blocks 0 eom 0 end 5.87 s by_input 1
+stream: decode 0.00-3.00 s ok 1 wid 12 blocks 0 eom 0 end 5.87 s by_input 1
+stream: decode 0.00-3.50 s ok 0 wid 12 blocks 0 eom 0 end 8.74 s by_input 0
+stream: decode 0.00-4.00 s ok 0 wid 12 blocks 0 eom 0 end 8.74 s by_input 0
+stream: decode 0.00-4.50 s ok 0 wid 12 blocks 0 eom 0 end 8.74 s by_input 0
+stream: decode 0.00-5.00 s ok 0 wid 12 blocks 0 eom 0 end 8.74 s by_input 0
+stream: decode 0.00-5.50 s ok 0 wid 12 blocks 0 eom 0 end 8.74 s by_input 0
+stream: decode 0.00-6.00 s ok 0 wid 12 blocks 0 eom 0 end 8.74 s by_input 0
+stream: decode 0.00-6.50 s ok 0 wid 12 blocks 0 eom 0 end 8.74 s by_input 0
+stream: decode 0.00-7.00 s ok 0 wid 12 blocks 0 eom 0 end 8.74 s by_input 0
+stream: decode 0.00-7.50 s ok 0 wid 12 blocks 0 eom 0 end 8.74 s by_input 0
+stream: decode 0.00-8.00 s ok 0 wid 12 blocks 0 eom 0 end 8.74 s by_input 0
+stream: decode 0.00-8.50 s ok 0 wid 12 blocks 0 eom 0 end 8.74 s by_input 0
+stream: decode 0.00-9.00 s ok 0 wid 12 blocks 0 eom 0 end 8.74 s by_input 0
+stream: decode 0.00-9.50 s ok 0 wid 12 blocks 0 eom 0 end 8.74 s by_input 0
+stream: decode 0.00-10.00 s ok 0 wid 12 blocks 0 eom 0 end 8.74 s by_input 0
+stream: decode 0.00-10.50 s ok 0 wid 12 blocks 0 eom 0 end 8.74 s by_input 0
+stream: detection at 1.06 s dropped
+acq nine-fixed pn=restart metric=0.286 t=1803 bin=+25 Hz
+acq nine-fixed pn=continuous metric=0.296 t=2329 bin=+0 Hz
+acq single-fixed pn=restart metric=0.490 t=1536 bin=-75 Hz
+acq single-fixed pn=continuous metric=0.490 t=1536 bin=-75 Hz
+stream: search 10.50-11.50 s metric 0.490 status 0
+acq nine-fixed pn=restart metric=0.292 t=10827 bin=+25 Hz
+acq nine-fixed pn=continuous metric=0.302 t=3673 bin=+0 Hz
+acq single-fixed pn=restart metric=0.488 t=1344 bin=-75 Hz
+acq single-fixed pn=continuous metric=0.488 t=1344 bin=-75 Hz
+stream: search 11.00-12.50 s metric 0.488 status 0
+acq nine-fixed pn=restart metric=0.292 t=11979 bin=+25 Hz
+acq nine-fixed pn=continuous metric=0.294 t=217 bin=+0 Hz
+acq single-fixed pn=restart metric=0.494 t=8641 bin=-50 Hz
+acq single-fixed pn=continuous metric=0.494 t=8641 bin=-50 Hz
+stream: search 12.00-13.50 s metric 0.494 status 0
+acq nine-fixed pn=restart metric=0.292 t=2379 bin=+25 Hz
+acq nine-fixed pn=continuous metric=0.295 t=9049 bin=+25 Hz
+acq single-fixed pn=restart metric=0.503 t=9793 bin=-50 Hz
+acq single-fixed pn=continuous metric=0.503 t=9793 bin=-50 Hz
+stream: search 13.00-14.50 s metric 0.503 status 0
+acq nine-fixed pn=restart metric=0.283 t=3531 bin=+25 Hz
+acq nine-fixed pn=continuous metric=0.298 t=10201 bin=+25 Hz
+acq single-fixed pn=restart metric=0.503 t=193 bin=-50 Hz
+acq single-fixed pn=continuous metric=0.503 t=193 bin=-50 Hz
+stream: search 14.00-15.50 s metric 0.503 status 0
+acq nine-fixed pn=restart metric=0.280 t=1611 bin=+25 Hz
+acq nine-fixed pn=continuous metric=0.298 t=601 bin=+25 Hz
+acq single-fixed pn=restart metric=0.546 t=12553 bin=+100 Hz
+acq single-fixed pn=continuous metric=0.546 t=12553 bin=+100 Hz
+stream: search 15.00-16.50 s metric 0.546 status 0
+acq nine-fixed pn=restart metric=0.976 t=7360 bin=+50 Hz
+acq nine-fixed pn=continuous metric=0.326 t=7360 bin=+50 Hz
+fixed symbol 0: best fixedPN offset 0 (32/32 chips)
+fixed symbol 1: best fixedPN offset 0 (32/32 chips)
+fixed symbol 2: best fixedPN offset 0 (32/32 chips)
+fixed symbol 3: best fixedPN offset 0 (32/32 chips)
+fixed symbol 4: best fixedPN offset 0 (32/32 chips)
+fixed symbol 5: best fixedPN offset 0 (32/32 chips)
+fixed symbol 6: best fixedPN offset 0 (32/32 chips)
+fixed symbol 7: best fixedPN offset 0 (32/32 chips)
+fixed symbol 8: best fixedPN offset 0 (32/32 chips)
+stream: search 16.00-17.50 s metric 0.976 status 1
+stream: decode 15.27-17.50 s ok 1 wid 12 blocks 0 eom 0 end 21.58 s by_input 1
+stream: decode 15.27-18.00 s ok 1 wid 12 blocks 0 eom 0 end 21.58 s by_input 1
+stream: decode 15.27-18.50 s ok 1 wid 12 blocks 0 eom 0 end 21.58 s by_input 1
+stream: decode 15.27-19.00 s ok 1 wid 12 blocks 0 eom 0 end 21.58 s by_input 1
+stream: decode 15.27-19.50 s ok 1 wid 12 blocks 0 eom 0 end 21.58 s by_input 1
+stream: decode 15.27-20.00 s ok 1 wid 12 blocks 0 eom 0 end 21.58 s by_input 1
+stream: decode 15.27-20.50 s ok 1 wid 12 blocks 0 eom 0 end 21.58 s by_input 1
+stream: decode 15.27-21.00 s ok 1 wid 12 blocks 0 eom 0 end 21.58 s by_input 1
+stream: decode 15.27-21.50 s ok 0 wid 12 blocks 0 eom 0 end 21.57 s by_input 0
+stream: decode 15.27-22.00 s ok 0 wid 12 blocks 0 eom 0 end 21.57 s by_input 0
+stream: decode 15.27-22.50 s ok 0 wid 12 blocks 0 eom 0 end 21.57 s by_input 0
+stream: decode 15.27-23.00 s ok 0 wid 12 blocks 0 eom 0 end 21.57 s by_input 0
+stream: decode 15.27-23.50 s ok 0 wid 12 blocks 0 eom 0 end 21.57 s by_input 0
+stream: decode 15.27-24.00 s ok 0 wid 12 blocks 0 eom 0 end 21.57 s by_input 0
+stream: decode 15.27-24.50 s ok 0 wid 12 blocks 0 eom 0 end 21.57 s by_input 0
+stream: decode 15.27-25.00 s ok 0 wid 12 blocks 0 eom 0 end 21.57 s by_input 0
+stream: decode 15.27-25.50 s ok 0 wid 12 blocks 0 eom 0 end 21.57 s by_input 0
+stream: decode 15.27-26.00 s ok 0 wid 12 blocks 0 eom 0 end 21.57 s by_input 0
+stream: detection at 16.77 s dropped
+acq nine-fixed pn=restart metric=0.278 t=2283 bin=+50 Hz
+acq nine-fixed pn=continuous metric=0.299 t=4345 bin=+25 Hz
+acq single-fixed pn=restart metric=0.498 t=5088 bin=-50 Hz
+acq single-fixed pn=continuous metric=0.498 t=5088 bin=-50 Hz
+stream: search 26.00-27.00 s metric 0.498 status 0
+acq nine-fixed pn=restart metric=0.277 t=12843 bin=+25 Hz
+acq nine-fixed pn=continuous metric=0.303 t=10297 bin=+25 Hz
+acq single-fixed pn=restart metric=0.498 t=288 bin=-50 Hz
+acq single-fixed pn=continuous metric=0.498 t=288 bin=-50 Hz
+stream: search 26.50-28.00 s metric 0.498 status 0
+acq nine-fixed pn=restart metric=0.286 t=10923 bin=+25 Hz
+acq nine-fixed pn=continuous metric=0.303 t=697 bin=+25 Hz
+acq single-fixed pn=restart metric=0.497 t=7585 bin=-50 Hz
+acq single-fixed pn=continuous metric=0.497 t=7585 bin=-50 Hz
+stream: search 27.50-29.00 s metric 0.497 status 0
+acq nine-fixed pn=restart metric=0.286 t=1323 bin=+25 Hz
+acq nine-fixed pn=continuous metric=0.292 t=3385 bin=+25 Hz
+acq single-fixed pn=restart metric=0.499 t=10273 bin=-50 Hz
+acq single-fixed pn=continuous metric=0.499 t=10273 bin=-50 Hz
+stream: search 28.50-30.00 s metric 0.499 status 0
+acq nine-fixed pn=restart metric=0.286 t=5547 bin=+25 Hz
+acq nine-fixed pn=continuous metric=0.294 t=12217 bin=+0 Hz
+acq single-fixed pn=restart metric=0.499 t=673 bin=-50 Hz
+acq single-fixed pn=continuous metric=0.499 t=673 bin=-50 Hz
+stream: search 29.50-31.00 s metric 0.499 status 0
+acq nine-fixed pn=restart metric=0.285 t=555 bin=+25 Hz
+acq nine-fixed pn=continuous metric=0.299 t=4153 bin=+0 Hz
+acq single-fixed pn=restart metric=0.521 t=11071 bin=+100 Hz
+acq single-fixed pn=continuous metric=0.521 t=11071 bin=+100 Hz
+stream: search 30.50-32.00 s metric 0.521 status 0
+acq nine-fixed pn=restart metric=0.283 t=1707 bin=+25 Hz
+acq nine-fixed pn=continuous metric=0.295 t=4570 bin=+100 Hz
+acq single-fixed pn=restart metric=0.568 t=7246 bin=-75 Hz
+acq single-fixed pn=continuous metric=0.568 t=7246 bin=-75 Hz
+stream: search 31.50-33.00 s metric 0.568 status 0
+acq nine-fixed pn=restart metric=0.276 t=10983 bin=-75 Hz
+acq nine-fixed pn=continuous metric=0.290 t=5481 bin=+50 Hz
+acq single-fixed pn=restart metric=0.558 t=2084 bin=+25 Hz
+acq single-fixed pn=continuous metric=0.558 t=2084 bin=+25 Hz
+stream: search 32.50-34.00 s metric 0.558 status 0
+acq nine-fixed pn=restart metric=0.283 t=5438 bin=-25 Hz
+acq nine-fixed pn=continuous metric=0.278 t=8161 bin=+0 Hz
+acq single-fixed pn=restart metric=0.527 t=6473 bin=+25 Hz
+acq single-fixed pn=continuous metric=0.527 t=6473 bin=+25 Hz
+stream: search 33.50-35.00 s metric 0.527 status 0
+acq nine-fixed pn=restart metric=0.289 t=8622 bin=+0 Hz
+acq nine-fixed pn=continuous metric=0.281 t=10883 bin=-100 Hz
+acq single-fixed pn=restart metric=0.553 t=5822 bin=+0 Hz
+acq single-fixed pn=continuous metric=0.553 t=5822 bin=+0 Hz
+stream: search 34.50-36.00 s metric 0.553 status 0
+acq nine-fixed pn=restart metric=0.294 t=5380 bin=-25 Hz
+acq nine-fixed pn=continuous metric=0.286 t=11196 bin=-75 Hz
+acq single-fixed pn=restart metric=0.552 t=2113 bin=-50 Hz
+acq single-fixed pn=continuous metric=0.552 t=2113 bin=-50 Hz
+stream: search 35.50-37.00 s metric 0.552 status 0
+acq nine-fixed pn=restart metric=0.290 t=161 bin=+25 Hz
+acq nine-fixed pn=continuous metric=0.307 t=12670 bin=+100 Hz
+acq single-fixed pn=restart metric=0.559 t=11013 bin=+0 Hz
+acq single-fixed pn=continuous metric=0.559 t=11013 bin=+0 Hz
+stream: search 36.50-38.00 s metric 0.559 status 0
+acq nine-fixed pn=restart metric=0.282 t=10741 bin=-100 Hz
+acq nine-fixed pn=continuous metric=0.307 t=3070 bin=+100 Hz
+acq single-fixed pn=restart metric=0.559 t=1413 bin=+0 Hz
+acq single-fixed pn=continuous metric=0.559 t=1413 bin=+0 Hz
+stream: search 37.50-39.00 s metric 0.559 status 0
+acq nine-fixed pn=restart metric=0.282 t=1141 bin=-100 Hz
+acq nine-fixed pn=continuous metric=0.286 t=9048 bin=-100 Hz
+acq single-fixed pn=restart metric=0.532 t=725 bin=+50 Hz
+acq single-fixed pn=continuous metric=0.532 t=725 bin=+50 Hz
+stream: search 38.50-40.00 s metric 0.532 status 0
+acq nine-fixed pn=restart metric=0.280 t=10930 bin=+25 Hz
+acq nine-fixed pn=continuous metric=0.284 t=4887 bin=+25 Hz
+acq single-fixed pn=restart metric=0.529 t=2131 bin=-50 Hz
+acq single-fixed pn=continuous metric=0.529 t=2131 bin=-50 Hz
+stream: search 39.50-41.00 s metric 0.529 status 0
+acq nine-fixed pn=restart metric=0.280 t=1330 bin=+25 Hz
+acq nine-fixed pn=continuous metric=0.272 t=3304 bin=-100 Hz
+acq single-fixed pn=restart metric=0.565 t=10012 bin=-100 Hz
+acq single-fixed pn=continuous metric=0.565 t=10012 bin=-100 Hz
+stream: search 40.50-42.00 s metric 0.565 status 0
+acq nine-fixed pn=restart metric=0.286 t=7043 bin=+0 Hz
+acq nine-fixed pn=continuous metric=0.287 t=5707 bin=-50 Hz
+acq single-fixed pn=restart metric=0.618 t=6731 bin=-50 Hz
+acq single-fixed pn=continuous metric=0.618 t=6731 bin=-50 Hz
+stream: search 41.50-43.00 s metric 0.618 status 0
+acq nine-fixed pn=restart metric=0.282 t=3939 bin=-25 Hz
+acq nine-fixed pn=continuous metric=0.276 t=5237 bin=-50 Hz
+acq single-fixed pn=restart metric=0.545 t=4666 bin=+25 Hz
+acq single-fixed pn=continuous metric=0.545 t=4666 bin=+25 Hz
+stream: search 42.50-44.00 s metric 0.545 status 0
+acq nine-fixed pn=restart metric=0.284 t=10391 bin=-100 Hz
+acq nine-fixed pn=continuous metric=0.298 t=7288 bin=+100 Hz
+acq single-fixed pn=restart metric=0.605 t=5035 bin=-75 Hz
+acq single-fixed pn=continuous metric=0.605 t=5035 bin=-75 Hz
+stream: search 43.50-45.00 s metric 0.605 status 0
+acq nine-fixed pn=restart metric=0.286 t=11500 bin=+75 Hz
+acq nine-fixed pn=continuous metric=0.288 t=13184 bin=+0 Hz
+acq single-fixed pn=restart metric=0.593 t=10462 bin=+0 Hz
+acq single-fixed pn=continuous metric=0.593 t=10462 bin=+0 Hz
+stream: search 44.50-46.00 s metric 0.593 status 0
+acq nine-fixed pn=restart metric=0.286 t=1900 bin=+75 Hz
+acq nine-fixed pn=continuous metric=0.302 t=10901 bin=-75 Hz
+acq single-fixed pn=restart metric=0.593 t=862 bin=+0 Hz
+acq single-fixed pn=continuous metric=0.593 t=862 bin=+0 Hz
+stream: search 45.50-47.00 s metric 0.593 status 0
+acq nine-fixed pn=restart metric=0.299 t=9981 bin=-100 Hz
+acq nine-fixed pn=continuous metric=0.302 t=1301 bin=-75 Hz
+acq single-fixed pn=restart metric=0.567 t=8735 bin=-100 Hz
+acq single-fixed pn=continuous metric=0.567 t=8735 bin=-100 Hz
+stream: search 46.50-48.00 s metric 0.567 status 0
+acq nine-fixed pn=restart metric=0.299 t=381 bin=-100 Hz
+acq nine-fixed pn=continuous metric=0.274 t=9722 bin=+25 Hz
+acq single-fixed pn=restart metric=0.572 t=5875 bin=-50 Hz
+acq single-fixed pn=continuous metric=0.572 t=5875 bin=-50 Hz
+stream: search 47.50-49.00 s metric 0.572 status 0
+acq nine-fixed pn=restart metric=0.293 t=6334 bin=+75 Hz
+acq nine-fixed pn=continuous metric=0.278 t=9214 bin=-75 Hz
+acq single-fixed pn=restart metric=0.543 t=225 bin=+50 Hz
+acq single-fixed pn=continuous metric=0.543 t=225 bin=+50 Hz
+stream: search 48.50-50.00 s metric 0.543 status 0
+acq nine-fixed pn=restart metric=0.292 t=3184 bin=-25 Hz
+acq nine-fixed pn=continuous metric=0.285 t=13005 bin=+50 Hz
+acq single-fixed pn=restart metric=0.606 t=13925 bin=+25 Hz
+acq single-fixed pn=continuous metric=0.606 t=13925 bin=+25 Hz
+stream: search 49.50-51.00 s metric 0.606 status 0
+acq nine-fixed pn=restart metric=0.283 t=11181 bin=-25 Hz
+acq nine-fixed pn=continuous metric=0.285 t=3405 bin=+50 Hz
+acq single-fixed pn=restart metric=0.606 t=4325 bin=+25 Hz
+acq single-fixed pn=continuous metric=0.606 t=4325 bin=+25 Hz
+stream: search 50.50-51.82 s metric 0.606 status 0
+base 0.6 0 {}
+base 0.6 1 {}
+acq nine-fixed pn=restart metric=0.279 t=1932 bin=+25 Hz
+acq nine-fixed pn=continuous metric=0.278 t=8315 bin=-75 Hz
+acq single-fixed pn=restart metric=0.533 t=4186 bin=+0 Hz
+acq single-fixed pn=continuous metric=0.533 t=4186 bin=+0 Hz
+stream: search 0.00-1.00 s metric 0.533 status 0
+acq nine-fixed pn=restart metric=0.994 t=5344 bin=+0 Hz
+acq nine-fixed pn=continuous metric=0.327 t=9952 bin=+0 Hz
+fixed symbol 0: best fixedPN offset 0 (32/32 chips)
+fixed symbol 1: best fixedPN offset 0 (32/32 chips)
+fixed symbol 2: best fixedPN offset 0 (32/32 chips)
+fixed symbol 3: best fixedPN offset 0 (32/32 chips)
+fixed symbol 4: best fixedPN offset 0 (32/32 chips)
+fixed symbol 5: best fixedPN offset 0 (32/32 chips)
+fixed symbol 6: best fixedPN offset 0 (32/32 chips)
+fixed symbol 7: best fixedPN offset 0 (32/32 chips)
+fixed symbol 8: best fixedPN offset 0 (32/32 chips)
+stream: search 0.50-2.00 s metric 0.994 status 1
+stream: decode 0.00-2.00 s ok 1 wid 12 blocks 0 eom 0 end 5.87 s by_input 1
+stream: decode 0.00-2.50 s ok 1 wid 12 blocks 0 eom 0 end 5.87 s by_input 1
+stream: decode 0.00-3.00 s ok 1 wid 12 blocks 0 eom 0 end 5.87 s by_input 1
+stream: decode 0.00-3.50 s ok 1 wid 12 blocks 0 eom 0 end 5.87 s by_input 1
+stream: decode 0.00-4.00 s ok 1 wid 12 blocks 0 eom 0 end 5.87 s by_input 1
+stream: decode 0.00-4.50 s ok 1 wid 12 blocks 0 eom 0 end 5.87 s by_input 1
+stream: decode 0.00-5.00 s ok 1 wid 12 blocks 0 eom 0 end 5.87 s by_input 1
+stream: decode 0.00-5.50 s ok 1 wid 12 blocks 0 eom 0 end 5.87 s by_input 1
+stream: decode 0.00-6.00 s ok 1 wid 12 blocks 0 eom 0 end 5.87 s by_input 1
+stream: decode 0.00-7.20 s ok 1 wid 12 blocks 0 eom 0 end 7.15 s by_input 1
+stream: decode 0.00-8.70 s ok 1 wid 12 blocks 0 eom 0 end 8.59 s by_input 1
+stream: decode 0.00-10.50 s ok 1 wid 12 blocks 0 eom 0 end 10.35 s by_input 1
+stream: decode 0.00-12.60 s ok 1 wid 12 blocks 0 eom 0 end 12.59 s by_input 1
+stream: decode 0.00-15.20 s ok 1 wid 12 blocks 0 eom 0 end 15.15 s by_input 1
+stream: decode 0.00-18.30 s ok 1 wid 12 blocks 1 eom 1 end 16.11 s by_input 0
+acq nine-fixed pn=restart metric=0.976 t=6336 bin=+50 Hz
+acq nine-fixed pn=continuous metric=0.326 t=6336 bin=+50 Hz
+fixed symbol 0: best fixedPN offset 0 (32/32 chips)
+fixed symbol 1: best fixedPN offset 0 (32/32 chips)
+fixed symbol 2: best fixedPN offset 0 (32/32 chips)
+fixed symbol 3: best fixedPN offset 0 (32/32 chips)
+fixed symbol 4: best fixedPN offset 0 (32/32 chips)
+fixed symbol 5: best fixedPN offset 0 (32/32 chips)
+fixed symbol 6: best fixedPN offset 0 (32/32 chips)
+fixed symbol 7: best fixedPN offset 0 (32/32 chips)
+fixed symbol 8: best fixedPN offset 0 (32/32 chips)
+stream: search 16.11-18.30 s metric 0.976 status 1
+stream: decode 16.11-18.30 s ok 1 wid 12 blocks 0 eom 0 end 21.58 s by_input 1
+stream: decode 16.11-18.80 s ok 1 wid 12 blocks 0 eom 0 end 21.58 s by_input 1
+stream: decode 16.11-19.30 s ok 1 wid 12 blocks 0 eom 0 end 21.58 s by_input 1
+stream: decode 16.11-19.80 s ok 1 wid 12 blocks 0 eom 0 end 21.58 s by_input 1
+stream: decode 16.11-20.30 s ok 1 wid 12 blocks 0 eom 0 end 21.58 s by_input 1
+stream: decode 16.11-20.80 s ok 1 wid 12 blocks 0 eom 0 end 21.58 s by_input 1
+stream: decode 16.11-21.30 s ok 1 wid 12 blocks 0 eom 0 end 21.58 s by_input 1
+stream: decode 16.11-21.80 s ok 1 wid 12 blocks 0 eom 0 end 21.74 s by_input 1
+stream: decode 16.11-23.00 s ok 1 wid 12 blocks 0 eom 0 end 22.86 s by_input 1
+stream: decode 16.11-24.40 s ok 1 wid 12 blocks 0 eom 0 end 24.30 s by_input 1
+stream: decode 16.11-26.10 s ok 1 wid 12 blocks 0 eom 0 end 26.06 s by_input 1
+stream: decode 16.11-28.10 s ok 1 wid 12 blocks 0 eom 0 end 27.98 s by_input 1
+stream: decode 16.11-30.50 s ok 1 wid 12 blocks 0 eom 0 end 30.38 s by_input 1
+stream: decode 16.11-33.40 s ok 1 wid 12 blocks 1 eom 0 end 31.82 s by_input 0
+acq nine-fixed pn=restart metric=0.280 t=3345 bin=-25 Hz
+acq nine-fixed pn=continuous metric=0.295 t=1530 bin=+100 Hz
+acq single-fixed pn=restart metric=0.568 t=4206 bin=-75 Hz
+acq single-fixed pn=continuous metric=0.568 t=4206 bin=-75 Hz
+stream: search 31.82-33.40 s metric 0.568 status 0
+acq nine-fixed pn=restart metric=0.283 t=11198 bin=-25 Hz
+acq nine-fixed pn=continuous metric=0.290 t=1641 bin=+50 Hz
+acq single-fixed pn=restart metric=0.527 t=12233 bin=+25 Hz
+acq single-fixed pn=continuous metric=0.527 t=12233 bin=+25 Hz
+stream: search 32.90-34.40 s metric 0.527 status 0
+acq nine-fixed pn=restart metric=0.283 t=1598 bin=-25 Hz
+acq nine-fixed pn=continuous metric=0.278 t=4321 bin=+0 Hz
+acq single-fixed pn=restart metric=0.553 t=11582 bin=+0 Hz
+acq single-fixed pn=continuous metric=0.553 t=11582 bin=+0 Hz
+stream: search 33.90-35.40 s metric 0.553 status 0
+acq nine-fixed pn=restart metric=0.294 t=11140 bin=-25 Hz
+acq nine-fixed pn=continuous metric=0.281 t=7043 bin=-100 Hz
+acq single-fixed pn=restart metric=0.553 t=1982 bin=+0 Hz
+acq single-fixed pn=continuous metric=0.553 t=1982 bin=+0 Hz
+stream: search 34.90-36.40 s metric 0.553 status 0
+acq nine-fixed pn=restart metric=0.294 t=1540 bin=-25 Hz
+acq nine-fixed pn=continuous metric=0.286 t=7356 bin=-75 Hz
+acq single-fixed pn=restart metric=0.539 t=4653 bin=+100 Hz
+acq single-fixed pn=continuous metric=0.539 t=4653 bin=+100 Hz
+stream: search 35.90-37.40 s metric 0.539 status 0
+acq nine-fixed pn=restart metric=0.270 t=8448 bin=+75 Hz
+acq nine-fixed pn=continuous metric=0.307 t=8830 bin=+100 Hz
+acq single-fixed pn=restart metric=0.559 t=7173 bin=+0 Hz
+acq single-fixed pn=continuous metric=0.559 t=7173 bin=+0 Hz
+stream: search 36.90-38.40 s metric 0.559 status 0
+acq nine-fixed pn=restart metric=0.282 t=6901 bin=-100 Hz
+acq nine-fixed pn=continuous metric=0.276 t=5721 bin=-25 Hz
+acq single-fixed pn=restart metric=0.536 t=170 bin=-50 Hz
+acq single-fixed pn=continuous metric=0.536 t=170 bin=-50 Hz
+stream: search 37.90-39.40 s metric 0.536 status 0
+acq nine-fixed pn=restart metric=0.272 t=7856 bin=+75 Hz
+acq nine-fixed pn=continuous metric=0.286 t=5208 bin=-100 Hz
+acq single-fixed pn=restart metric=0.529 t=7891 bin=-50 Hz
+acq single-fixed pn=continuous metric=0.529 t=7891 bin=-50 Hz
+stream: search 38.90-40.40 s metric 0.529 status 0
+acq nine-fixed pn=restart metric=0.280 t=7090 bin=+25 Hz
+acq nine-fixed pn=continuous metric=0.284 t=1047 bin=+25 Hz
+acq single-fixed pn=restart metric=0.516 t=13725 bin=-100 Hz
+acq single-fixed pn=continuous metric=0.516 t=13725 bin=-100 Hz
+stream: search 39.90-41.40 s metric 0.516 status 0
+acq nine-fixed pn=restart metric=0.286 t=12803 bin=+0 Hz
+acq nine-fixed pn=continuous metric=0.287 t=11467 bin=-50 Hz
+acq single-fixed pn=restart metric=0.618 t=12491 bin=-50 Hz
+acq single-fixed pn=continuous metric=0.618 t=12491 bin=-50 Hz
+stream: search 40.90-42.40 s metric 0.618 status 0
+acq nine-fixed pn=restart metric=0.286 t=3203 bin=+0 Hz
+acq nine-fixed pn=continuous metric=0.287 t=1867 bin=-50 Hz
+acq single-fixed pn=restart metric=0.618 t=2891 bin=-50 Hz
+acq single-fixed pn=continuous metric=0.618 t=2891 bin=-50 Hz
+stream: search 41.90-43.40 s metric 0.618 status 0
+acq nine-fixed pn=restart metric=0.282 t=99 bin=-25 Hz
+acq nine-fixed pn=continuous metric=0.298 t=13048 bin=+100 Hz
+acq single-fixed pn=restart metric=0.605 t=10795 bin=-75 Hz
+acq single-fixed pn=continuous metric=0.605 t=10795 bin=-75 Hz
+stream: search 42.90-44.40 s metric 0.605 status 0
+acq nine-fixed pn=restart metric=0.284 t=6551 bin=-100 Hz
+acq nine-fixed pn=continuous metric=0.298 t=3448 bin=+100 Hz
+acq single-fixed pn=restart metric=0.605 t=1195 bin=-75 Hz
+acq single-fixed pn=continuous metric=0.605 t=1195 bin=-75 Hz
+stream: search 43.90-45.40 s metric 0.605 status 0
+acq nine-fixed pn=restart metric=0.286 t=7660 bin=+75 Hz
+acq nine-fixed pn=continuous metric=0.288 t=9344 bin=+0 Hz
+acq single-fixed pn=restart metric=0.593 t=6622 bin=+0 Hz
+acq single-fixed pn=continuous metric=0.593 t=6622 bin=+0 Hz
+stream: search 44.90-46.40 s metric 0.593 status 0
+acq nine-fixed pn=restart metric=0.283 t=9150 bin=+100 Hz
+acq nine-fixed pn=continuous metric=0.302 t=7061 bin=-75 Hz
+acq single-fixed pn=restart metric=0.544 t=4616 bin=+25 Hz
+acq single-fixed pn=continuous metric=0.544 t=4616 bin=+25 Hz
+stream: search 45.90-47.40 s metric 0.544 status 0
+acq nine-fixed pn=restart metric=0.299 t=6141 bin=-100 Hz
+acq nine-fixed pn=continuous metric=0.280 t=4091 bin=-75 Hz
+acq single-fixed pn=restart metric=0.572 t=11635 bin=-50 Hz
+acq single-fixed pn=continuous metric=0.572 t=11635 bin=-50 Hz
+stream: search 46.90-48.40 s metric 0.572 status 0
+acq nine-fixed pn=restart metric=0.293 t=12094 bin=+75 Hz
+acq nine-fixed pn=continuous metric=0.274 t=5882 bin=+25 Hz
+acq single-fixed pn=restart metric=0.572 t=2035 bin=-50 Hz
+acq single-fixed pn=continuous metric=0.572 t=2035 bin=-50 Hz
+stream: search 47.90-49.40 s metric 0.572 status 0
+acq nine-fixed pn=restart metric=0.293 t=2494 bin=+75 Hz
+acq nine-fixed pn=continuous metric=0.278 t=5374 bin=-75 Hz
+acq single-fixed pn=restart metric=0.542 t=12441 bin=-50 Hz
+acq single-fixed pn=continuous metric=0.542 t=12441 bin=-50 Hz
+stream: search 48.90-50.40 s metric 0.542 status 0
+acq nine-fixed pn=restart metric=0.279 t=11576 bin=+25 Hz
+acq nine-fixed pn=continuous metric=0.285 t=9165 bin=+50 Hz
+acq single-fixed pn=restart metric=0.606 t=10085 bin=+25 Hz
+acq single-fixed pn=continuous metric=0.606 t=10085 bin=+25 Hz
+stream: search 49.90-51.40 s metric 0.606 status 0
+acq nine-fixed pn=restart metric=0.283 t=7341 bin=-25 Hz
+acq nine-fixed pn=continuous metric=0.270 t=6737 bin=+50 Hz
+acq single-fixed pn=restart metric=0.606 t=485 bin=+25 Hz
+acq single-fixed pn=continuous metric=0.606 t=485 bin=+25 Hz
+stream: search 50.90-51.82 s metric 0.606 status 0
+fix 0.6 0 {b'acquired': b'1', b'wid_checksum': b'ok', b'wid': b'12', b'blocks': b'1', b'reencode_agree': b'0.9651', b'probe_quality': b'0.999', b'eom': b'1'}
+fix 0.6 1 {b'acquired': b'1', b'wid_checksum': b'ok', b'wid': b'12', b'blocks': b'1', b'reencode_agree': b'0.9660', b'probe_quality': b'0.998', b'eom': b'0'}

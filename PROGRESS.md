@@ -3350,3 +3350,16 @@ Nothing keyed; tx_world, world and keying.json unchanged. No code changed. Repor
   a pull request. Built with Alex in chat; he approved it.
 - Remove `docs/user-hardware-walks.md`, `tools/walk_collect.py` and `tests/test_walk_collect.py` (PRs #95, #96).
   Alex chose "Branches and old page" for his "wipe all the failed work".
+
+## 2026-12-17 — tyr (hardware-walk brief, wrap)
+- Drop the call sign, serial and frequency keep-out lines from `docs/briefs/add-your-radio.md` (PR #109), on Alex's
+  choice "Drop the line"; his 2026-12-17 ruling lets a submission carry them under GPL-3.0.
+- Delete the groups.io draft `~/claude/groupsio-hardware-walks.txt` on munin (Alex: "Branches and old page").
+- Verified: `gh pr view 107`, `108` and `109` each report MERGED; no code changed, so no test ran (Alex: no tests).
+- Sessions started: none.
+- Tokens: not recorded; the session start time is not at hand to run `weekly-tokens.py`.
+- Left: the local worktrees and branches `walk-local` (`feat/walk-local-radio`), `walk-agent-design`
+  (`docs/walk-agent-design`) and `radio-bringup` (`feat/radio-bringup`), and the scratch under
+  `~/.claude/jobs/6c30d91a/tmp/`. They are unpushed. Alex chose "Leave them local". The worktree-removal guard
+  refuses their removal.
+- Next: whether Intake marks a contributed radio tested on a passed walk is Alex's ruling, with no issue yet.

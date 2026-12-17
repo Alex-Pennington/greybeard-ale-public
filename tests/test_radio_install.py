@@ -29,10 +29,10 @@ import radio_drivers  # noqa: E402
 import radio_install as ri  # noqa: E402
 
 SCRATCH = os.path.join(REPO, ".t", "tmp")
-CAT = "usb-Test_Dual_UART_TESTSER1-if00-port0"
-PTT = "usb-Test_Dual_UART_TESTSER1-if01-port0"
-PROPS = {CAT: {"ID_VENDOR_ID": "aaaa", "ID_MODEL_ID": "bbbb", "ID_SERIAL_SHORT": "TESTSER1", "ID_USB_INTERFACE_NUM": "00"},
-         PTT: {"ID_VENDOR_ID": "aaaa", "ID_MODEL_ID": "bbbb", "ID_SERIAL_SHORT": "TESTSER1", "ID_USB_INTERFACE_NUM": "01"}}
+CAT = "usb-Test_Dual_UART_TEST0000-if00-port0"
+PTT = "usb-Test_Dual_UART_TEST0000-if01-port0"
+PROPS = {CAT: {"ID_VENDOR_ID": "aaaa", "ID_MODEL_ID": "bbbb", "ID_SERIAL_SHORT": "TEST0000", "ID_USB_INTERFACE_NUM": "00"},
+         PTT: {"ID_VENDOR_ID": "aaaa", "ID_MODEL_ID": "bbbb", "ID_SERIAL_SHORT": "TEST0000", "ID_USB_INTERFACE_NUM": "01"}}
 
 
 def put(path, text=""):
@@ -259,7 +259,7 @@ class Install(Base):
         rules = read(self.path("/etc/udev/rules.d/99-greybeard-radio-ports.rules")).decode()
         self.assertIn("setfacl -m u:member:rw", rules)
         self.assertIn('GROUP:="gale-ptt"', rules)
-        self.assertIn('ENV{ID_SERIAL_SHORT}!="TESTSER1"', rules)
+        self.assertIn('ENV{ID_SERIAL_SHORT}!="TEST0000"', rules)
         unit = read(self.path("/etc/systemd/system/gale-rx.service")).decode()
         self.assertIn("Environment=GALE_RX_AUDIO_CARD=CODEC", unit)
         self.assertIn("User=member", unit)

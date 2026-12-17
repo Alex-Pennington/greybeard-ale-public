@@ -2270,6 +2270,9 @@ class Migration(Base):
 
     @classmethod
     def setUpClass(cls):
+        if subprocess.run(["git", "-C", REPO, "cat-file", "-e", GANGLERI_INSTALLER + "^{commit}"],
+                          capture_output=True).returncode:
+            raise unittest.SkipTest(f"Historical installer commit {GANGLERI_INSTALLER} is absent from this checkout")
         super().setUpClass()
         # GANGLERI_INSTALLER's scripts and tools as a repo of their own (its installer sends
         # tools/ from its repo's HEAD).

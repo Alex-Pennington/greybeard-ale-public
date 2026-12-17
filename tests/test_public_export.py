@@ -42,6 +42,9 @@ def entries(path):
 
 class PublicExportBaseline(unittest.TestCase):
     def test_allow_list_matches_legacy_snapshot_at_base(self):
+        if subprocess.run(["git", "cat-file", "-e", BASE + "^{commit}"], cwd=REPO, env=ENV,
+                          capture_output=True).returncode:
+            self.skipTest(f"Legacy export commit {BASE} is absent from this checkout")
         legacy = git(REPO, "show", BASE + ":tools/public_export.exclude")
         excluded = [line.strip() for line in legacy.splitlines() if line.strip() and not line.startswith("#")]
         excluded.append(".gitmodules")  # The old exporter stripped this after archiving.

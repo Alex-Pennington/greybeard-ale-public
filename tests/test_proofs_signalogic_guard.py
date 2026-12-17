@@ -84,6 +84,9 @@ class Guard(unittest.TestCase):
 
     def test_page(self):
         """The whole page build, with the two sets it decodes itself (T1, T2) stubbed out."""
+        vectors = ROOT / "sources" / "external" / "wave-owl__ale-core" / "vectors"
+        if not vectors.is_dir():
+            self.skipTest("Wave-owl vectors are absent from sources/ in this checkout")
         out = self.tmp / "out"
         saved = (pr.set_ale_vectors, pr.set_join, sys.argv)
         stub = {"items": [{"name": "v", "mode": "m", "status": "pass", "decoded": "d"}]}

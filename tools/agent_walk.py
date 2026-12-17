@@ -4807,6 +4807,38 @@ def run_follow_on_case(summary, rundir, stand, env, caller, called, calling, tra
     follow_on_direction(case, x, y, calling, traffic, head, prepare, configure=configure)
 
 
+def follow_on_reply_miss(window, caller, called, claim, moving, end):
+    """Only a caller timeout can establish a missing reply. Exclude earlier handshake keys and late replies."""
+    rows = [e for e in caller.get('last', []) if e.get('claim') == claim and e.get('role') == 'caller']
+    failed = next((e for e in rows if e.get('result') == 'failed'), {})
+    deadline = utc_seconds(failed.get('at'))
+    if deadline is None or not window.t0 <= deadline <= end:
+        return None
+    why = failed.get('why') or ''
+    if moving and why == 'follow-on channel offer failed: no reply':
+        # A later verification offer on the traffic channel cannot use the first offer's reply.
+        start = next((utc_seconds(e.get('at')) for e in rows if e.get('result') == 'moving'
+                      and e.get('channel') == failed.get('channel')), None)
+        if start is None or start < window.t0:
+            return None
+        frame = 'channel-reply'
+    elif not moving and re.fullmatch(r'no response \([1-9]\d* calls?\)', why):
+        start, frame = window.t0, 'responding'
+    else:
+        return None
+    for e in called.get('last', []):
+        if (e.get('role') == 'called' and e.get('result') in ('failed', 'refused')
+                and start <= (utc_seconds(e.get('at')) or 0) <= end
+                and e.get('why') not in ('no acknowledgment', 'follow-on channel exchange timed out')):
+            return None
+    keys = [e for e in called.get('key_leads', []) if e.get('what') == frame
+            and type(e.get('ptt_on')) in (int, float) and start <= e['ptt_on'] < deadline]
+    if not keys:
+        return None
+    return window.judge(f'follow-on: {len(keys)} keyed ALE {frame} burst(s) without a reply at the caller',
+                        expected=len(keys), kind='ale', t1=deadline)
+
+
 def follow_on_direction(case, x, y, calling, traffic, head, prepare, watch=None, configure=None):
     """Appendix A §A.5.8.3.2.2. The stand and station leg supply their own sender and burst evidence."""
     X, Y = x.k.upper(), y.k.upper()
@@ -4831,6 +4863,7 @@ def follow_on_direction(case, x, y, calling, traffic, head, prepare, watch=None,
         t0 = time.time()
         role = case.rt.FOLLOW_ON_ROLE
         window = watch(x.k, y.k).begin() if watch else None
+        reply = watch(y.k, x.k).begin() if watch else None
         label = f"{X} calls {Y} with follow_on {role}: both links move to {traffic}"
         start = len(case.steps)
         claim, said = case.call(x, case.addr(y), follow_on=role)
@@ -4850,10 +4883,15 @@ def follow_on_direction(case, x, y, calling, traffic, head, prepare, watch=None,
                     and isinstance(lx[0].get('aqc_resource'), int) and lx[0]['aqc_resource'] == ly[0].get('aqc_resource')
                     and all(e.get('channel') == traffic and e.get('service') == case.service for e in lx + ly))
         up = case.wait_for(moved, FOLLOW_ON_S)
+        end = time.time()
         lx, ly = case.links(x, case.addr(y)), case.links(y, case.addr(x))
         last = lambda z: [(e.get('role'), e.get('result'), e.get('why')) for e in (case.status(z).get('ale') or {}).get('last', [])[:4]]
-        if window and not (seen_link or lx or ly or seen_moving):
-            miss = window.judge('the follow-on call did not link', kind='ale')
+        if window and not (seen_link or lx or ly):
+            if not seen_moving:
+                miss = window.judge('the follow-on call did not link', kind='ale')
+            if not miss:
+                miss = follow_on_reply_miss(reply, case.status(x).get('ale') or {}, case.status(y).get('ale') or {},
+                                            claim, seen_moving, end)
             if miss:
                 case.out(miss)
                 back = case.wait_for(lambda: all(case.at_rest(z, calling) for z in (x, y)), AQC_END_S)

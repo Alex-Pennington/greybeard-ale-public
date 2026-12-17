@@ -3307,3 +3307,39 @@ Nothing keyed; tx_world, world and keying.json unchanged. No code changed. Repor
 - Next: alpha-02 unreachable over ssh in every run today, so the tester path is proven on alpha-01 only; a dev
   station's local fallback word log is not read; `station_logs_compare.py` exits 1 both on a crash and on "no station
   could be read"; `run_choice` names the `e16 --since` log `<UTC>-e16---since.log`. Not filed (burn-down rule).
+
+## 2026-12-17 — tyr-ale-public-orchestrator-1217-1455 (wrap)
+- Add `docs/user-hardware-walks.md` (PR #95): how a participant with hardware the project does not own runs a
+  scripted walk on it, driven by their own agent, and submits the machine-generated result as a pull request adding
+  `results/hardware-walks/<hardware-slug>/<run>/`. Six levels; nobody types a figure; typed inputs are classed as
+  allowed choices or hand-set facts, and the facts are listed as gaps. Alex ruled in the question dialog: brief and
+  submissions live on this repository only, this repository takes submissions now, anyone may run any level (the
+  participant answers for licence, dummy load and presence at the radio), and a submission may carry call signs,
+  serials and frequencies under GPL-3.0. Whether a merged walk can mark a radio data file tested is not decided.
+- Add `tools/walk_collect.py` and `tests/test_walk_collect.py` (PR #96): collects a participant's tool outputs
+  unedited into a run directory, with a generated `manifest.json` and `SHA256SUMS` and a hardware slug read from the
+  machine; refuses audio, I/Q, the private instance files and an existing run; `--check DIR` runs the page's intake
+  checks. Sections 6 and 8 of the page name the collector.
+- Draft the groups.io announcement and move it to `~/claude/groupsio-hardware-walks.txt` on munin (checksum
+  matched; the local copy is deleted). Not posted anywhere.
+- Verified: `TMPDIR=$CLAUDE_JOB_DIR/tmp/audit python3 -I tests/test_walk_collect.py` ran 8 tests, OK. End to end in
+  job scratch on a real `station_char.py export --public`: `walk_collect.py --export <file> --out-root <dir>` exit 0,
+  `sha256sum -c SHA256SUMS` OK on both files, `walk_collect.py --check <run dir>` 17 checks ok, exit 0, and a second
+  collect into the same minute exit 2.
+- Sessions started: seven in-process workers (draft, review, revision, rulings, post draft, collector, post
+  revision), all finished; nothing to stop. Their worktrees `hw-walk-brief` and `walk-collector` are removed.
+- Tokens: `weekly-tokens.py` wrote its JSON, then exited 1 at its offload step with
+  `AttributeError: module 'offload_usage' has no attribute 'month_spend'` (`weekly-tokens.py:247`). This session:
+  53 reqs, input 130, cache creation 191398, cache read 3949162, output 32013, peak 110519, 0 compactions. Its seven
+  workers, in start order, by reqs / output tokens / peak: 35/40982/117490, 18/37419/112208, 8/8459/36519,
+  10/16627/46065, 21/42600/110478, 9/22618/86737, 5/8108/43208; none compacted.
+- Next:
+  - Whether a merged walk marks a data file `tested` is open; it needs Alex's ruling before any submission lands.
+  - The remaining items of the page's "Not built yet" list stay open: a brief for the participant's agent, a local
+    route for the radio and receive steps, a CAT-only radio walk, a public source for the level 1 core and test set
+    T5, a contribution guide and pull request template, machine capture of the hand-set facts, and the coverage
+    items. The page is their tracker; none is filed (burn-down rule).
+  - The groups.io post is drafted and waits on Alex to post it.
+  - Radio identity is in no collector output today, so the hardware slug carries the computer, not the radio.
+- Left: the `tyr-ale-public-lead-installer-1217-1123` session's worktrees `plan-93` and `radio-installer`; not this
+  session's.

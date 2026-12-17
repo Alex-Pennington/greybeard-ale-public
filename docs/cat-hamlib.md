@@ -22,6 +22,24 @@ receive-only row's), the PCR family is set-only and allowed on receive-only rows
 the path keys. No other radio or station changes. `src/cat_audio_source.h` and `tools/radio_cat.py`
 say the same in their headers.
 
+**PCR AF volume by dial.** With `--source cat-audio`, repeat `--cat-arg ARG` once per helper
+argument. ale-scan appends them in order after `serve --data-file F --port P`. To lower the volume
+on selected channels, add `--cat-arg --volume-map --cat-arg volumes.txt` to the scan command.
+For a single fixed level, use `--cat-arg --volume --cat-arg 120` instead. The helper refuses both together.
+
+Each map line gives a whole-Hz dial and an AF volume from 0 to 255. For example, with a simulated dial
+
+```text
+default 120
+7123000 80  # lower the level on this channel
+```
+
+The icom-pcr helper reads the file once and applies the optional default before reporting ready.
+An unreadable file, malformed or duplicate entry, or rejected startup volume stops startup.
+Before each tune the helper uses the dial's entry or falls back to the default. Without a default,
+unlisted dials retain the previous level, including any reduction on the last channel. Only a change
+requires a J40 command. The helper waits for G000 before tuning and fails that request if refused.
+
 On this route a visit lasts Td, the switch included: the CAT answer, then Td less the CAT time and the
 settle of audio, read to the sample (issue #176). A visit is held past that only by ALE activity.
 MIL-STD-188-141B A.5.5.3.2 has a scanning station that detects ALE signaling within its dwell attempt to

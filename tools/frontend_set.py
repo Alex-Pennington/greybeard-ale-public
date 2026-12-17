@@ -517,6 +517,8 @@ def _main(argv=None):
         if a.cat:
             import eng_direct
             conf, _radios, _name, row = eng_direct.station_cat()
+            if row.get("driver") == "radioberry":
+                raise RuntimeError("RadioBerry has no Yaesu EEPROM")
             if eng_direct.is_unit(row):
                 rw = Unit(os.path.expanduser(conf["draws-upstream-env"]))
             else:

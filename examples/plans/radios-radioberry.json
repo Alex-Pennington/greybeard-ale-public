@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "radios": [
+    {
+      "radio": "radioberry",
+      "hfPortDescr": "RadioBerry on a Raspberry Pi with piHPSDR and native MOX",
+      "hfChannelType": "simplex",
+      "transmit": true,
+      "receive": true,
+      "freq_range_hz": [1800000, 29999990],
+      "modes": ["DIG"],
+      "driver": "radioberry",
+      "ptt": "radioberry-ptt",
+      "driver_file": null,
+      "recordings_dir": "rxradioberry",
+      "radioActiveAntenna": 1,
+      "radioScanSet": null
+    },
+    {
+      "radio": "rsp2",
+      "hfPortDescr": "SDRplay RSP2, the ALE scanner",
+      "hfChannelType": "listen",
+      "transmit": false,
+      "receive": true,
+      "freq_range_hz": [1000, 2000000000],
+      "modes": ["USB"],
+      "driver": "ale-scan",
+      "ptt": null,
+      "driver_file": null,
+      "sdrInput": "H",
+      "radioActiveAntenna": 2,
+      "radioScanSet": "each worked service's receive.scan_plan"
+    }
+  ],
+  "antennaTable": [
+    {"antennaIndex": 1, "antennaModel": "RadioBerry antenna jack (a dummy load for every test)", "antennaMode": "RxTx"},
+    {"antennaIndex": 2, "antennaModel": "the RSP2's receive antenna, on its Hi-Z input", "antennaMode": "RxOnly"}
+  ],
+  "patchConnectionsTable": [
+    {"patchPortA": "radioberry:ptt", "patchPortB": "pi:pihpsdr-mox", "patchConnectionStatus": "seized"},
+    {"patchPortA": "radioberry:cat", "patchPortB": "pi:pihpsdr", "patchConnectionStatus": "seized"},
+    {"patchPortA": "radioberry:rx-audio", "patchPortB": "bravo:rtp", "patchConnectionStatus": "seized"},
+    {"patchPortA": "radioberry:tx-audio", "patchPortB": "pi:Loopback-1", "patchConnectionStatus": "seized"},
+    {"patchPortA": "rsp2:usb", "patchPortB": "ale-scan", "patchConnectionStatus": "seized"}
+  ]
+}

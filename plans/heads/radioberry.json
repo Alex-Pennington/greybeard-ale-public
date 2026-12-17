@@ -1,0 +1,46 @@
+{
+ "version": 1,
+ "model": "RadioBerry (piHPSDR)",
+ "family": "kenwood-ascii",
+ "tested": false,
+ "tested_on": null,
+ "address": null,
+ "baud": 9600,
+ "stop_bits": 1,
+ "modes": {
+  "DIG": {
+   "code": "9",
+   "data": []
+  }
+ },
+ "read_modes": {
+  "1": "LSB",
+  "2": "USB",
+  "3": "CW",
+  "4": "FM",
+  "5": "AM",
+  "6": "DIGL",
+  "7": "CW-R",
+  "9": "DIGU"
+ },
+ "tune_order": [
+  "freq",
+  "mode",
+  "freq"
+ ],
+ "settle_s": {
+  "resync_idle": 0.0,
+  "ack": 0.3,
+  "reply_quiet": 0.001,
+  "reply": 0.5,
+  "write": 0.5,
+  "after_set": 0.05
+ },
+ "quirks": {
+  "freq_digits": 11
+ },
+ "sources": [
+  "piHPSDR CAT: FA, MD, IF, FR, ZZFL, ZZFH and ts2000_mode in https://github.com/dl1ycf/pihpsdr/blob/master/src/rigctl.c",
+  "Untested on hardware. MD9 selects DIGU. Serial settings are unused over TCP."
+ ]
+}

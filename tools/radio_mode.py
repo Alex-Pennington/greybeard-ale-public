@@ -226,8 +226,8 @@ def antenna_setup(table, radio=None, ptt=None, ports=None):
     patches = sorted((p for p in table.get("patchConnectionsTable") or [] if isinstance(p, dict) and (
         str(p.get("patchPortA", "")).startswith(mine) or str(p.get("patchPortB", "")).startswith(mine))),
         key=lambda p: json.dumps(p, sort_keys=True))
-    return {"radio": {k: r.get(k) for k in ANTENNA_ROW_FIELDS}, "antenna": antennas, "patches": patches,
-            "tx_ports": ports}
+    identity = {k: r.get(k) for k in ANTENNA_ROW_FIELDS}
+    return {"radio": identity, "antenna": antennas, "patches": patches, "tx_ports": ports}
 
 
 def antenna_hash(setup):

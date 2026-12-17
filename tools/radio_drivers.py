@@ -880,10 +880,10 @@ class Ascii(Driver):
             self._flush_input()
             raise CatError("the radio refused a command" if extra.startswith(b"?") else "set answered: misaligned")
 
-    def _ask(self, frame, what):
+    def _ask(self, frame, what, limit=32):
         self._flush_input()
         self._write_frame(frame)
-        r = self._read_until(ord(";"), 32, what)
+        r = self._read_until(ord(";"), limit, what)
         if r == b"?;":
             raise CatError(f"the radio refused {what}")
         if not r.startswith(frame[:-1]) and not r.startswith(frame[:2]):
@@ -916,6 +916,59 @@ class Ascii(Driver):
 class KenwoodASCII(Ascii):
     family = "kenwood-ascii"
     mode_set = mode_read = "MD"
+
+
+class PiHPSDR(KenwoodASCII):
+    """RadioBerry RX1. Check the configured filter against rx_passband.MODEM_BAND_HZ.
+    These are filter settings only. Measure the actual audio response separately."""
+
+    def __init__(self, spec, port):
+        super().__init__(spec, port=port)
+        self.exact.update((b"FR;", b"IF;", b"ZZFL;", b"ZZFH;"))
+        self.cat_tune_ms = None
+
+    @staticmethod
+    def parse_status(reply):
+        # piHPSDR rigctl.c IF response. The step can exceed its four-character minimum.
+        m = re.fullmatch(r"IF([0-9]{11})[0-9]{4,7}[+-][0-9]{5}([01])([01])000([01])([0-9])00([01])[02][0-9]{2}0", reply)
+        if not m:
+            raise CatError("piHPSDR status reply misshapen")
+        return m.groups()
+
+    def status(self):
+        reply = self._ask(b"IF;", "read VFO status", limit=48)
+        hz, rit, xit, tx, mode, split = self.parse_status(reply)
+        if tx != "0":
+            raise CatError("piHPSDR is transmitting")
+        if "1" in (rit, xit, split) or self._ask(b"FR;", "read active receiver") != "FR0":
+            raise CatError("piHPSDR requires RX1 with split, RIT and XIT off")
+        return int(hz), self.mode_name(mode)
+
+    def tune(self, hz, mode):
+        start = time.monotonic()
+        self.cat_tune_ms = None
+        self.status()  # refuse before changing either the dial or mode
+        result = super().tune(hz, mode)
+        self.cat_tune_ms = round((time.monotonic() - start) * 1000, 1)
+        return result
+
+    def diag(self):
+        return dict(super().diag(), cat_tune_ms=self.cat_tune_ms)
+
+    def filter_edge(self, command):
+        reply = self._ask(command, "read RX1 filter")
+        if not re.fullmatch(command[:4].decode() + r"(?:[0-9]{5}|-[0-9]{4})", reply):
+            raise CatError("RX1 filter reply misshapen")
+        return int(reply[4:])
+
+    def read(self):
+        hz, mode = self.status()
+        if mode == "DIG":
+            low = self.filter_edge(b"ZZFL;")
+            high = self.filter_edge(b"ZZFH;")
+            if low > 600 or high < 3000:
+                raise CatError("piHPSDR RX1 filter cuts the 600-3000 Hz modem band")
+        return hz, mode
 
 
 class YaesuASCII(Ascii):

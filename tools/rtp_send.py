@@ -244,6 +244,7 @@ def open_socks(iface, ttl):
 def main():
     ap = argparse.ArgumentParser(prog="rtp-send")
     ap.add_argument("--card", default="", help="the ALSA card by name: hw:CARD=NAME,DEV=0 is captured")
+    ap.add_argument("--subdevice", type=int, choices=range(8), help="pin the ALSA capture subdevice")
     ap.add_argument("--group", required=True)
     ap.add_argument("--port", type=int, required=True, help="RTP port; RTCP on port + 1")
     ap.add_argument("--iface", default="", help="the interface multicast leaves by")
@@ -264,7 +265,7 @@ def send(a):
     rtp, rtcp = open_socks(a.iface, a.ttl)
     try:
         cap = (FileCapture(a.input, a.test_xrun_at, a.test_xrun_frames, a.test_fail_reads) if a.input
-               else Alsa(f"hw:CARD={a.card},DEV=0"))
+               else Alsa(f"hw:CARD={a.card},DEV=0" + ("" if a.subdevice is None else f",SUBDEV={a.subdevice}")))
     except OSError as e:
         log({"event": "rtp-send-start", "ok": False, "error": str(e)})
         return 1

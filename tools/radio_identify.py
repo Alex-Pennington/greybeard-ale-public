@@ -74,11 +74,16 @@ def station_conf(env=None):
 
 
 def check_unit(name, row, upstream_env, unit=None):
-    u = unit or radio_head.DrawsUnit(upstream_env)
+    u = unit or radio_head.make_unit(row, {"draws-upstream-env": upstream_env})
     try:
         got = u.identify()
     except (radio_drivers.CatError, radio_drivers.Refused) as e:
         raise Fail(str(e))
+    if row.get("driver") == "radioberry":
+        lo, hi = row["freq_range_hz"]
+        if not lo <= got["hz"] <= hi or got["mode"] != radio_mode.DIG:
+            raise Fail("RadioBerry needs a dial in the radio row's range and mode DIGU")
+        return f"PASS {name}: RadioBerry piHPSDR answers CAT in DIGU"
     if got["env_model"] is None:
         raise Fail("the unit's station.env names no RIG_MODEL")
     if got["caps_model"] != got["env_model"]:
@@ -121,7 +126,9 @@ def run(a, env=None):
     if name is None:
         raise Fail("the radio table names no radio driven by CAT (driver gale-rx or draws-unit)")
     row = radios[name]
-    if row["driver"] == gale_rx.UNIT_DRIVER:
+    if row["driver"] in gale_rx.HEAD_PTT:
+        if row["driver"] == "radioberry":
+            return check_unit(name, row, None, radio_head.make_unit(row, conf))
         return check_unit(name, row, os.path.expanduser(a.draws_unit or conf["draws-upstream-env"]))
     if not a.cat:
         raise Fail("the radio driven by CAT is read only in the engineering take-over: --cat (test-menu e2)")

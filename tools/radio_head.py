@@ -48,7 +48,11 @@ cannot be used, the orders go over plain ssh, and hold_view() says why.
 
 Pure on import: no environment change, no thread, no file.
 """
+import hashlib
+import io
 import json
+import socket
+import threading
 import os
 import re
 import shlex
@@ -830,7 +834,7 @@ class DrawsUnit:
         """One program on the Pi over the unit's ssh (TX meter alone runs during TX): its stdout, or CatError
         (the lock held, ssh failed, a timeout) or Refused (the Pi's own check refused: nothing was sent)."""
         if not os.access(self.upstream_env, os.R_OK):
-            raise CatError("the 857Draws unit's settings file (upstream.env) cannot be read")
+            raise CatError("the radio head's settings file (upstream.env) cannot be read")
         remote = "exec /usr/bin/python3 -I -c " + shlex.quote(prog)
         try:
             p = subprocess.run(["bash", "-c", SSH_SCRIPT, "draws-unit", self.upstream_env, remote], input=stdin,
@@ -840,7 +844,11 @@ class DrawsUnit:
         except OSError as e:
             raise CatError(f"the unit's {what} could not be run ({type(e).__name__})")
         if p.returncode == 2:
-            raise Refused(f"the 857Draws unit refused the {what}: nothing was sent")
+            raise Refused(f"the radio head refused the {what}: nothing was sent")
+        if p.returncode == 8:
+            raise Refused("the channel is not on the radio head's authorised list")
+        if p.returncode == 7:
+            raise CatError("the radio head could not verify receive state, dial and passband")
         if p.returncode == 6:
             raise CatError("a transmission is running on the unit (its transmit lock is held): nothing was sent")
         if p.returncode == 255:
@@ -1019,6 +1027,223 @@ class DrawsUnit:
         if p.returncode in SEND_NOT_KEYED_WHY:
             return Outcome(False, p.returncode, SEND_NOT_KEYED_WHY[p.returncode], **when)
         return Outcome(None, p.returncode, MAY_HAVE_GONE.format(code=p.returncode), tx=tx, **when)
+
+
+def make_unit(row, conf, **kwargs):
+    if row.get("driver") == "radioberry":
+        return RadioBerryUnit(row, conf, **kwargs)
+    return DrawsUnit(conf["draws-upstream-env"], setfreq=conf.get("draws-setfreq", DEFAULT_SETFREQ),
+                     send_bin=conf.get("draws-send", DEFAULT_SEND), **kwargs)
+
+
+class RadioBerryUnit:
+    """Native Pi link. One SSH session per operation over a shared OpenSSH master."""
+    PROGRAM = "/usr/local/lib/greybeard-ale/radioberry.py"
+    offers_rx_status = offers_tx_meter = False
+    cat_tune_ms = head_tune_ms = None
+
+    def __init__(self, row, conf, hold=None, ssh="ssh", owner_uid=0):
+        self.host = conf.get("radioberry-host", "")
+        if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.@-]{0,200}", self.host):
+            raise Refused("radioberry-host must name an SSH host or alias")
+        self.row, self.conf, self.owner_uid = row, conf, owner_uid
+        self.ssh, self.hold, self.master = ssh, hold, None
+        self.last, self.orders = None, 0
+
+    def close(self):
+        self.last = None
+
+    def hold_refusal(self):
+        return self.hold.refusal() if self.hold else "no RadioBerry SSH control socket"
+
+    def hold_view(self):
+        return {"configured": bool(self.hold), "held": self.master,
+                "why": self.hold_refusal() or ("" if self.master else "SSH master not verified")}
+
+    def hold_check(self):
+        if self.hold_refusal():
+            return None
+        try:
+            self.master = subprocess.run([self.ssh, "-S", self.hold.control, "-O", "check", self.host],
+                                         capture_output=True, timeout=3).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            self.master = False
+        return self.master
+
+    def power_down(self):
+        subprocess.run([*self.command()[:-1], "sudo -n /usr/bin/systemctl poweroff"],
+                       stdin=subprocess.DEVNULL, capture_output=True, timeout=9, check=True)
+
+    def command(self, op=""):
+        argv = [self.ssh, "-T", "-oBatchMode=yes", "-oConnectTimeout=5"]
+        if self.hold:
+            if self.hold_refusal():
+                raise OSError("unsafe SSH control path")
+            argv += ["-oControlMaster=auto", f"-oControlPersist={self.hold.persist}", "-S", self.hold.control]
+        sudo = "sudo -n " if op in ("gate-write", "gate-remove", "channels") else ""
+        return argv + [self.host, f"{sudo}/usr/bin/python3 -I {self.PROGRAM} {op}".rstrip()]
+
+    def gate(self, op, text=None):
+        if op not in ("read", "write", "remove") or (op == "write") != (text is not None):
+            raise ValueError("invalid gate order")
+        try:
+            p = subprocess.run(self.command("gate-" + op), input=text or "", text=True,
+                               capture_output=True, timeout=GATE_TIMEOUT_S, check=True)
+            return parse_gate(p.stdout)
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            raise GateError("RadioBerry interlock could not be verified") from None
+
+    def antenna(self):
+        return radio_mode.current_antenna_hash(
+            self.conf.get("radio-table") or radio_mode.RADIO_TABLE,
+            self.conf.get("channels-dir") or radio_mode.CHANNELS_DIR, self.owner_uid, radio=self.row["radio"])
+
+    def _pi_run(self, request):
+        try:
+            p = subprocess.run(self.command(), input=request + "\n", capture_output=True,
+                               text=True, timeout=SETFREQ_TIMEOUT_S)
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            raise CatError("RadioBerry CAT link failed") from None
+        if p.returncode in (2, 8):
+            raise Refused(f"RadioBerry refused the dial or authorized list (exit {p.returncode})")
+        if p.returncode:
+            raise CatError(f"RadioBerry CAT or RF state could not be verified (exit {p.returncode})")
+        return p.stdout
+
+    def send(self, wav, timeout_s, dry=False, ale_answer=False, go=None, go_wait=False,
+             expected_sha=None, latest_go=None):
+        """Only a positive, timely release after remote verification can key the Pi."""
+        started = time.time()
+        released = False
+        try:
+            with open(wav, "rb") as f:
+                data = f.read(64 * 1024 * 1024 + 1)
+            digest = hashlib.sha256(data).hexdigest()
+            if expected_sha is not None and expected_sha != digest:
+                return Outcome(False, 10, "RadioBerry burst changed before transfer")
+            if dry or self.conf.get("radioberry-dry-run", "yes") != "no":
+                return Outcome(False, 0, "RadioBerry dry run", dry=True, dry_sha=digest)
+            if not self.last or self.last[1] != "DIG" or len(data) > 64 * 1024 * 1024:
+                return Outcome(False, 2, "no verified RadioBerry tune or burst")
+            antenna, why = self.antenna()
+            if why:
+                return Outcome(False, 3, "RadioBerry antenna setup unknown")
+            with wave.open(io.BytesIO(data)) as audio:
+                duration = audio.getnframes() / audio.getframerate()
+            header = dict(hz=self.last[0], radio=self.row["radio"], antenna=antenna,
+                          host=socket.gethostname().split(".", 1)[0].strip().lower(),
+                          bytes=len(data), sha256=digest)
+            with subprocess.Popen(self.command("send"), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL) as p:
+                timer = threading.Timer(timeout_s or duration + 20, p.kill)
+                timer.start()
+                try:
+                    p.stdin.write(json.dumps(header).encode() + b"\n")
+                    p.stdin.write(data)
+                    p.stdin.flush()
+                    if p.stdout.readline(32) != b"ready\n":
+                        return Outcome(False, p.wait(), "RadioBerry refused before release")
+                    copied = time.time()
+                    if not self._release(go, go_wait) or (latest_go is not None and time.time() >= latest_go):
+                        p.stdin.write(b"stop\n")
+                        p.stdin.flush()
+                        return Outcome(False, 4, "RadioBerry release cancelled")
+                    released = True
+                    p.stdin.write(b"go\n")
+                    p.stdin.flush()
+                    result = p.stdout.read(4096)
+                    code = p.wait()
+                finally:
+                    timer.cancel()
+                    if p.poll() is None:
+                        p.kill()
+            tx = parse_tx(result.decode())
+            if code == 3:
+                return Outcome(False, code, "RadioBerry interlock changed before PTT")
+            if code == 0 and tx and tx["ptt_on"] and tx["play_start"] and tx["ptt_off"]:
+                return Outcome(True, 0, "", tx=tx, started=started, copy_end=copied, ended=time.time())
+        except (OSError, ValueError, subprocess.SubprocessError, EOFError, wave.Error, ZeroDivisionError):
+            pass
+        if released:
+            return Outcome(None, None, "RadioBerry key outcome unknown: check the Pi before restart",
+                           started=started, ended=time.time())
+        return Outcome(False, 10, "RadioBerry transfer failed before release")
+
+    @staticmethod
+    def _release(go, wait):
+        if go is None:
+            return not wait
+        end = time.monotonic() + 1.5
+        while time.monotonic() < end:
+            try:
+                with open(go, "rb") as f:
+                    line = f.readline(128).strip()
+            except OSError:
+                return False
+            if not wait:
+                return bool(line)
+            if line == b"go":
+                return True
+            if line not in (b"wait", b""):
+                return False
+            time.sleep(0.005)
+        return False
+
+    def _order(self, request):
+        reply = self._pi_run(request)
+        try:
+            rec = json.loads(reply)
+            if not isinstance(rec, dict) or type(rec.get("hz")) is not int or not isinstance(rec.get("mode"), str):
+                raise ValueError
+            radio_drivers.check_hz(rec["hz"])
+        except (ValueError, Refused):
+            raise CatError("invalid RadioBerry readback") from None
+        return rec
+
+    def read(self):
+        """Recheck the live VFO after tuner follow, before a claim can send."""
+        try:
+            rec = self._order("read")
+        except Refused as e:
+            raise CatError("RadioBerry refused a fresh readback") from e
+        return rec["hz"], rec["mode"]
+
+    def identify(self):
+        hz, mode = self.read()
+        return {"caps_name": "RadioBerry (piHPSDR)", "hz": hz, "mode": mode}
+
+    def tune(self, hz, mode):
+        radio_drivers.check_hz(hz, STEP_HZ)
+        if mode != radio_mode.DIG:
+            raise Refused("RadioBerry requires DIGU")
+        self.last = self.cat_tune_ms = self.head_tune_ms = None
+        self.orders += 1
+        start = time.monotonic()
+        rec = self._order(str(hz))
+        self.head_tune_ms = round(1000 * (time.monotonic() - start), 1)
+        ms = rec.get("cat_tune_ms")
+        if type(ms) not in (int, float) or not 0 <= ms <= 9000:
+            raise CatError("invalid RadioBerry tune timing")
+        self.cat_tune_ms = ms
+        got = rec["hz"], rec["mode"]
+        if got == (hz, mode):
+            self.last = got
+        return got
+
+    def diag(self):
+        return dict(orders=self.orders, cat_tune_ms=self.cat_tune_ms, head_tune_ms=self.head_tune_ms)
+
+    def check_tx_meter(self):
+        return "RadioBerry has no Yaesu TX meter"
+
+    def read_eeprom(self, addrs):
+        raise Refused("RadioBerry has no Yaesu EEPROM")
+
+    def write_eeprom(self, addr, d1, d2):
+        raise Refused("RadioBerry has no Yaesu EEPROM")
+
+    def read_smeter(self):
+        raise Refused("RadioBerry has no Yaesu S-meter")
 
 
 def _dry_sha(stdout):

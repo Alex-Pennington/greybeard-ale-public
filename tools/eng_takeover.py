@@ -1146,11 +1146,11 @@ def dial_main(op):
     """_dial read | set | set-via-controller, as the station user. read prints {"hz", "mode", "label", "service"};
     set and set-via-controller take that on stdin. Exit 2: refused (nothing was sent); 1: failed."""
     gale_rx, conf, row = _rx()
-    unit = row["driver"] == gale_rx.UNIT_DRIVER
+    unit = row["driver"] in gale_rx.HEAD_PTT
     if op == "read":
         if unit:
             import radio_head
-            got = radio_head.DrawsUnit(conf["draws-upstream-env"], setfreq=conf["draws-setfreq"]).identify()
+            got = radio_head.make_unit(row, conf).identify()
             hz, mode = got["hz"], got["mode"]
         else:
             port = conf["cat-port"] or gale_rx.find_cat_port(gale_rx.check_serial(conf["scu17-serial"]))
@@ -1188,8 +1188,7 @@ def dial_main(op):
     if unit:
         import radio_head
         try:
-            got = radio_head.DrawsUnit(conf["draws-upstream-env"], setfreq=conf["draws-setfreq"]) \
-                .tune(dial_hz, radio_mode.DIG)
+            got = radio_head.make_unit(row, conf).tune(dial_hz, radio_mode.DIG)
         except radio_head.Refused as e:
             print(str(e), file=sys.stderr)
             return EXIT_REFUSED

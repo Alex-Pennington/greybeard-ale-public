@@ -347,6 +347,7 @@ DEFAULTS = {
     # draws-setfreq on the Pi, and draws-dry-run = yes to run draws-send with DRAWS_DRY_RUN=1 (it
     # contacts nothing and keys nothing; the send is answered as not keyed). Read only when the
     # radio table's transmitter has driver draws-unit.
+    "radioberry-host": "", "radioberry-dry-run": "yes",
     "draws-upstream-env": "~/.config/draws-station/upstream.env", "draws-send": "~/.local/bin/draws-send",
     "draws-setfreq": "/usr/local/bin/draws-setfreq", "draws-dry-run": "no",
     # Held-open ssh (Alex, 2026-12-01): yes, and every order to the unit rides one master connection
@@ -1962,7 +1963,8 @@ UNIT_GO_LEAD_SET_MS = 100
 UNIT_GO_POLL_S = 0.005
 DEFAULT_CORE_API = "127.0.0.1:4100"  # the core's local API, for EMCON, as gale-key's core-api
 CORE_STATUS_TIMEOUT_S = 0.5  # gale-key's CORE_TIMEOUT_S
-DRIVEN = (RADIO_DRIVER, UNIT_DRIVER)  # the rows this program drives
+HEAD_PTT = {UNIT_DRIVER: UNIT_PTT, "radioberry": "radioberry-ptt"}
+DRIVEN = (RADIO_DRIVER, *HEAD_PTT)  # the rows this program drives
 RADIO_FILES = "radios"  # the radios' data files: this directory, beside the radio table
 
 
@@ -2080,14 +2082,16 @@ def load_radio_table(path, owner_uid=0):
             raise Refused(f"radio {r['radio']}: ptt_port is for a radio keyed by gale-key, and is not its cat_port")
         if "sdrInput" in r and (r["driver"] != "ale-scan" or r["transmit"] or not r["receive"]):
             raise Refused(f"radio {r['radio']}: sdrInput is for the receive-only ale-scan row only")
-        if r["driver"] == UNIT_DRIVER:
+        if r["driver"] in HEAD_PTT:
+            driver = r["driver"]
+            ptt = HEAD_PTT[driver]
             if radio_head is None:
-                raise Refused(f"radio {r['radio']}: driver {UNIT_DRIVER} needs tools/radio_head.py, which is not installed")
-            if r["ptt"] != UNIT_PTT or r["hfChannelType"] != "simplex" or not r["transmit"] or not r["receive"]:
-                raise Refused(f"radio {r['radio']}: a radio with driver {UNIT_DRIVER} is simplex, transmits and "
-                              f"receives, and names ptt {UNIT_PTT}: the unit keys itself")
+                raise Refused(f"radio {r['radio']}: driver {driver} needs tools/radio_head.py, which is not installed")
+            if r["ptt"] != ptt or r["hfChannelType"] != "simplex" or not r["transmit"] or not r["receive"]:
+                raise Refused(f"radio {r['radio']}: a radio with driver {driver} is simplex, transmits and "
+                              f"receives, and names ptt {ptt}: the unit keys itself")
             if not set(r["modes"]) <= set(radio_drivers.STATION_MODES):
-                raise Refused(f"radio {r['radio']}: a radio with driver {UNIT_DRIVER} works in DIG only")
+                raise Refused(f"radio {r['radio']}: a radio with driver {driver} works in DIG only")
         if r["driver_file"] is not None:
             fpath = os.path.join(os.path.dirname(path), RADIO_FILES, r["driver_file"])
             try:
@@ -2217,9 +2221,9 @@ def unit_interlock_why(g, radio, host, antenna):
     (hash, None) for the antenna setup the station's tables give now, or (None, why): the file must
     name that hash. No age limit and no day limit."""
     if g is None:
-        return "the 857Draws unit's tx-enabled file has not been read yet"
+        return "the radio head's tx-enabled file has not been read yet"
     if g.kind == "absent":
-        return "no tx-enabled file on the 857Draws unit: the dummy load has not been confirmed"
+        return "no tx-enabled file on the radio head: the dummy load has not been confirmed"
     if g.kind == "link":
         return "the unit's tx-enabled file is a link: not believed"
     if g.kind == "notfile":
@@ -3540,13 +3544,13 @@ class Runner:
         if self.unit():
             # Check the model off the loop, before the first upload if possible.
             self.cat = self.unit_driver()
-            if self.conf.get("draws-dry-run") != "yes":
+            if not isinstance(self.cat, radio_head.RadioBerryUnit) and not self.unit_dry():
                 def probe(drv):
                     why = drv.check_tx_meter()
                     if why:
                         self.log("alc-skipped", why=why)
                 threading.Thread(target=probe, args=(self.cat,), daemon=True).start()
-            self.log("cat-open", ok=True, radio=self.cat_radio(), driver=UNIT_DRIVER)
+            self.log("cat-open", ok=True, radio=self.cat_radio(), driver=self.radios[self.cat_radio()]["driver"])
             return True
         spec = self.cat_spec()
         if spec is None:
@@ -4425,7 +4429,18 @@ class Runner:
     def unit(self):
         """True when the radio the controller drives and keys is a radio head (driver draws-unit)."""
         name = self.cat_radio()
-        return bool(name) and self.radios[name]["driver"] == UNIT_DRIVER
+        return bool(name) and self.radios[name]["driver"] in HEAD_PTT
+
+    def berry(self):
+        return any(row.get("driver") == "radioberry" for row in getattr(self, "radios", {}).values())
+
+    def unit_dry(self):
+        if self.berry():
+            return self.conf.get("radioberry-dry-run", "yes") != "no"
+        return self.conf.get("draws-dry-run") == "yes"
+
+    def unit_ptt(self):
+        return HEAD_PTT["radioberry"] if self.berry() else UNIT_PTT
 
     def unit_spool(self):
         """A radio head's bursts: the controller's own spool (0700), since no gale-key reads an outbox for it:
@@ -4816,6 +4831,8 @@ class Runner:
             want = [radio_drivers.check_eeprom_addr(int(a, 16)) for a in addrs]
         except Refused as e:
             return no(str(e))
+        if self.berry():
+            return no("RadioBerry has no Yaesu EEPROM")
         if self.unit():
             return no("the radio is the 857Draws unit: its EEPROM is read through rigctld on the unit "
                       "(tools/radio_frontend.py --draws-unit)")
@@ -4843,7 +4860,7 @@ class Runner:
             return no("read", "CAT is not open" + (" (stopped after CAT-DESYNC)" if self.cat_stopped else ""))
         if self.frame_busy():
             return no("refused", "a frame is ordered or keyed: the front end is not touched")
-        if self.unit():
+        if self.unit() and not isinstance(self.cat, radio_head.RadioBerryUnit):
             rw = frontend_set.Unit(self.cat)
         elif getattr(self.cat, "offers_frontend_set", False):
             rw = frontend_set.Cat(self.cat)
@@ -5365,6 +5382,10 @@ class Runner:
 
     def unit_hold(self):
         """The held-open connection's settings (radio_head.Hold) when draws-ssh-hold is yes, else None."""
+        if self.berry():
+            key = hashlib.sha256(self.conf["radioberry-host"].encode()).hexdigest()[:12]
+            return radio_head.Hold(radio_head.hold_path(os.environ.get("XDG_RUNTIME_DIR"), self.pdir,
+                                                        f"gale-rx-rb-{key}.ssh"))
         if self.conf.get("draws-ssh-hold") != "yes":
             return None
         return radio_head.Hold(radio_head.hold_path(os.environ.get("XDG_RUNTIME_DIR"), self.pdir),
@@ -5372,12 +5393,15 @@ class Runner:
 
     def unit_driver(self):
         """A driver for the unit's orders. The tune's and the gate's drivers share the one master."""
-        return radio_head.DrawsUnit(self.conf["draws-upstream-env"], setfreq=self.conf["draws-setfreq"],
-                                    send_bin=self.conf["draws-send"], env=unit_test_env(), hold=self.unit_hold())
+        row = self.radios[self.cat_radio()]
+        if self.berry():
+            ssh = os.environ.get("GALE_RX_RB_SSH", "ssh") if FAKES else "ssh"
+            return radio_head.make_unit(row, self.conf, ssh=ssh, owner_uid=self.owner_uid(), hold=self.unit_hold())
+        return radio_head.make_unit(row, self.conf, env=unit_test_env(), hold=self.unit_hold())
 
     def unit_ssh_view(self):
         """status.unit_ssh on a radio head: the held-open connection as the send driver last saw it."""
-        drv = self.cat if isinstance(self.cat, radio_head.DrawsUnit) else self.gate_drv
+        drv = self.cat if isinstance(self.cat, (radio_head.DrawsUnit, radio_head.RadioBerryUnit)) else self.gate_drv
         return (drv or self.unit_driver()).hold_view()
 
     def gate_order(self, op, text=None):
@@ -5474,6 +5498,8 @@ class Runner:
         """A radio head's receive stream as rtp:GROUP:PORT[:IFACE], from the unit's rtp.env on this host
         (draws-rtp recv's file: RTP_DEST, RTP_PORT, RTP_IFACE); "" when it cannot be read or names no
         multicast group. The group stays on this host: nothing in the repo names it."""
+        if self.berry():
+            return self.conf.get("audio-source", "")
         return rtp_env_source(os.path.expanduser(self.conf.get("draws-rtp-env") or ""))
 
     def unit_ale_refusal(self):
@@ -5501,7 +5527,7 @@ class Runner:
             why = self.unit_key_refusal(table, seconds)
         if why is None:
             why = self.emcon_refusal()
-        if why is None and attest and self.conf.get("draws-dry-run") != "yes":
+        if why is None and attest and not self.unit_dry():
             gwhy = self.gate_why(*self.gate_sync("read")) if read else self.gate_why()
             if gwhy:
                 why = f"{UNIT_ATTESTATION} does not hold ({gwhy})"
@@ -5622,7 +5648,7 @@ class Runner:
             has_grants = bool(self.grants)
         if not has_grants:
             return
-        if self.conf.get("draws-dry-run") != "yes":
+        if not self.unit_dry():
             why = self.gate_why()
             if why:
                 self.unit_revoke(f"{UNIT_ATTESTATION} does not hold ({why})")
@@ -5725,10 +5751,10 @@ class Runner:
                     why = "the frame is not the one built: not sent"
             except OSError as e:
                 why = f"the frame could not be read ({type(e).__name__}): not sent"
-        drv = self.cat if isinstance(self.cat, radio_head.DrawsUnit) else None
+        drv = self.cat if isinstance(self.cat, (radio_head.DrawsUnit, radio_head.RadioBerryUnit)) else None
         if why is None and drv is None:
             why = "the 857Draws unit's driver is not open"
-        dry = self.conf.get("draws-dry-run") == "yes"
+        dry = self.unit_dry()
         sched = order.get("rlsu_reply") if not call else None
         go = None
         if why is None and sched is not None and not dry:
@@ -5741,7 +5767,7 @@ class Runner:
         self.unit_ale_call[n] = call
         if isinstance(self.ale, ale_ctl.Manager):
             self.ale.radio_tx(c["radio"], True)
-        self.log("send-ordered", kind=c["kind"], radio=c["radio"], to=UNIT_PTT, dry=dry,
+        self.log("send-ordered", kind=c["kind"], radio=c["radio"], to=self.unit_ptt(), dry=dry,
                  ale=state if call else mode)
 
         def run():
@@ -5750,13 +5776,16 @@ class Runner:
             if go:
                 # A prepared RLSU reply: draws-send holds draws-txwav's go? until the release says go or stop.
                 threading.Thread(target=self.unit_rlsu_release, args=(sched, c["claim"], go), daemon=True).start()
-                out = drv.send(path, None, dry=dry, ale_answer=True, go=go, go_wait=True)
+                checks = (dict(expected_sha=order["wav_sha256"], latest_go=sched["latest"] - self.unit_go_lead_s())
+                          if self.berry() else {})
+                out = drv.send(path, None, dry=dry, ale_answer=True, go=go, go_wait=True, **checks)
                 try:
                     os.unlink(go)
                 except OSError:
                     pass
             else:
-                out = drv.send(path, None, dry=dry, ale_answer=True)
+                checks = dict(expected_sha=order["wav_sha256"]) if self.berry() else {}
+                out = drv.send(path, None, dry=dry, ale_answer=True, **checks)
             out.held = drv.hold_refusal() is None
             if not dry:
                 drv.hold_check()
@@ -5771,7 +5800,7 @@ class Runner:
             with open(go, "w", encoding="utf-8") as f:
                 f.write("wait\n")
         except OSError as e:
-            return None, f"the go file for draws-send could not be written ({type(e).__name__}): not sent"
+            return None, f"the radio head release file could not be written ({type(e).__name__}): not sent"
         return go, None
 
     def unit_go_lead_s(self):
@@ -5864,7 +5893,7 @@ class Runner:
                 with open(go, "w", encoding="utf-8") as f:
                     f.write(f"{c['claim']}\n")
             except OSError as e:
-                return f"the go file for draws-send could not be written ({type(e).__name__}): not sent"
+                return f"the radio head release file could not be written ({type(e).__name__}): not sent"
             if getattr(self, "arq_go", None) is None:
                 self.arq_go = {}
             self.arq_go[n] = go
@@ -5877,15 +5906,16 @@ class Runner:
         # its answer, an ALE frame on the link withdraws it and goes first (ale_ctl on_tx, arq_withdraw).
         c["arq_held"] = n
         self.log("arq-frame-ordered", kind=c["kind"], control=control, channel=c["ale_channel"],
-                 to=UNIT_PTT if self.unit() else "gale-key")
+                 to=self.unit_ptt() if self.unit() else "gale-key")
         if self.unit():
-            dry = self.conf.get("draws-dry-run") == "yes"
+            dry = self.unit_dry()
             drv = self.cat
             t_order = time.time()
 
             def run():
                 meter = None if dry else self.alc.unit_start(n, "110a", drv, order["channel"])
-                out = drv.send(wav, None, dry=dry, ale_answer=True, go=go)
+                checks = dict(expected_sha=digest) if self.berry() else {}
+                out = drv.send(wav, None, dry=dry, ale_answer=True, go=go, **checks)
                 if meter:
                     meter.set_result(out)
                 out.held = drv.hold_refusal() is None
@@ -5924,7 +5954,7 @@ class Runner:
             why = why or self.unit_ale_gate(svc, seconds, attest=False)
         else:
             why = "on the 857Draws unit the 5066 node keys only under the operator's link or the link's ale grant"
-        if why is None and not isinstance(self.cat, radio_head.DrawsUnit):
+        if why is None and not isinstance(self.cat, (radio_head.DrawsUnit, radio_head.RadioBerryUnit)):
             why = "the 857Draws unit's driver is not open"
         if why is None:
             try:
@@ -5940,7 +5970,7 @@ class Runner:
         file goes, so draws-send answers the Pi's go? with stop and nothing is keyed. gale-key asks the controller
         before PTT on, and req_radio names no claim for a withdrawn frame (Manager.held_cancelled)."""
         self.arq_cancel_go(n)
-        self.log("arq-frame-withdrawn", to=UNIT_PTT if self.unit() else "gale-key")
+        self.log("arq-frame-withdrawn", to=self.unit_ptt() if self.unit() else "gale-key")
 
     def arq_withdraw(self, c):
         """From ale_ctl on_tx: an ALE frame on the link while the ARQ frame the PTT owner holds under claim c is not
@@ -6046,15 +6076,16 @@ class Runner:
                  "attested": (kv.get("attested") or "root") if w else None}
 
         def no(step, **kw):
-            return dict({"ok": False, "why": UNIT_STEP_WHY[step], "applies": False}, **kw)
+            reason = "RadioBerry uses the Pi dummy-load interlock and piHPSDR MOX" if self.berry() else UNIT_STEP_WHY[step]
+            return dict({"ok": False, "why": reason, "applies": False}, **kw)
         rep = {"ok": True, "ptt": None, "dummy_load": dummy,
                "bench": no("bench", at=None, age_s=None, ptt=None, service=None, channel=None, result=None,
                            keyed_s=None, unkey=None),
                "ptt_line": no("ptt_line", written=None, ptt=None, attested=None),
                "first_on_air": no("first_on_air", written=None, attested=None),
                "next": None if why is None else "dummy_load", "held": None}
-        if self.conf.get("draws-dry-run") == "yes":
-            rep["note"] = UNIT_DRY_NOTE
+        if self.unit_dry():
+            rep["note"] = "RadioBerry dry run: keying disabled" if self.berry() else UNIT_DRY_NOTE
         return rep
 
     def unit_step_prepare(self, step):
@@ -7431,7 +7462,7 @@ class Runner:
         if why is None:
             # EMCON, checked again at the moment of the send: no gale-key checks it for this radio.
             why = self.emcon_refusal()
-        dry = self.conf.get("draws-dry-run") == "yes"
+        dry = self.unit_dry()
         if why is None and not dry:
             # The dummy-load interlock, read back from the Pi just before the order: every key on the
             # unit needs it (docs/station-controller.md, "The dummy-load interlock"). A dry run
@@ -7464,14 +7495,15 @@ class Runner:
         if getattr(self, "metadata", None):
             self.metadata.start(("data", s["send"]), s["payload_mode"], s["c"]["service"], s["wav"],
                                 channel=s["c"]["channel"])
-        self.log("send-ordered", kind=s["c"]["kind"], radio=c["radio"], to=UNIT_PTT, dry=dry)
+        self.log("send-ordered", kind=s["c"]["kind"], radio=c["radio"], to=self.unit_ptt(), dry=dry)
         drv = self.cat
         threading.Thread(target=self.unit_thread, args=(s["send"], drv, s["wav"], dry, s["payload_mode"],
-                                                        s["c"]["channel"]), daemon=True).start()
+                                                        s["c"]["channel"], s["wav_sha256"]), daemon=True).start()
 
-    def unit_thread(self, sid, drv, wav, dry, mode, channel):
+    def unit_thread(self, sid, drv, wav, dry, mode, channel, digest=None):
         meter = None if dry else self.alc.unit_start(sid, payload_waveform(mode), drv, channel)
-        out = drv.send(wav, None, dry=dry)
+        checks = dict(expected_sha=digest) if isinstance(drv, radio_head.RadioBerryUnit) else {}
+        out = drv.send(wav, None, dry=dry, **checks)
         if meter:
             meter.set_result(out)
         out.held = drv.hold_refusal() is None
@@ -9859,7 +9891,15 @@ def unit_row(conf):
     except Refused:
         return None
     name = cat_radio_of(radios)
-    return radios[name] if name and radios[name]["driver"] == UNIT_DRIVER else None
+    return radios[name] if name and radios[name]["driver"] in HEAD_PTT else None
+
+
+def berry_audio(conf):
+    source = conf.get("audio-source", "")
+    if not audio_source(source) or conf.get("channels", "1") != "1":
+        raise Refused("RadioBerry needs a mono RTP audio-source")
+    recorder_argv("", 1, source)
+    return "rtp: RadioBerry L16 mono 48 kHz"
 
 
 def unit_preflight(conf):
@@ -9881,6 +9921,18 @@ def unit_preflight(conf):
         ok, res["groups"] = False, f"REFUSED: this process holds the {PTT_GROUP} group; gale-rx's unit must not"
     else:
         res["groups"] = f"ok: no {PTT_GROUP} group"
+    head = unit_row(conf)
+    if head and head["driver"] == "radioberry":
+        try:
+            radio_head.make_unit(head, conf)
+            res["audio"] = berry_audio(conf)
+            if not shutil.which("ssh") or conf.get("radioberry-dry-run", "yes") not in ("yes", "no"):
+                raise Refused("RadioBerry needs ssh and radioberry-dry-run yes or no")
+            res["unit"] = "ok: RadioBerry over OpenSSH"
+            res["dry_run"] = conf.get("radioberry-dry-run", "yes")
+            return ok, res
+        except Refused as e:
+            return False, dict(res, unit=f"REFUSED: {e}")
     res["audio"] = capture_node_check(conf.get("audio-card", ""))
     ok = ok and res["audio"].startswith("ok")
     env = os.path.expanduser(conf.get("draws-upstream-env") or "")
@@ -9997,7 +10049,7 @@ def cmd_check(pdir, conf):
     head = unit_row(conf)
     if head is not None:
         ok_u, res_u = unit_preflight(conf)
-        out["cat_port"] = (f"none: radio {head['radio']} is a radio head (driver {UNIT_DRIVER}); the Pi writes CAT"
+        out["cat_port"] = (f"none: radio {head['radio']} is a radio head (driver {head['driver']}); the Pi writes CAT"
                            if ok_u or not res_u["unit"].startswith("REFUSED") else res_u["unit"])
         out["unit"] = res_u["unit"]
     else:
@@ -10014,7 +10066,7 @@ def cmd_check(pdir, conf):
     except Refused as e:
         out["cat_backend"] = f"REFUSED: {e}"
     try:
-        out["audio"] = check_card(conf["audio-card"])
+        out["audio"] = berry_audio(conf) if head and head["driver"] == "radioberry" else check_card(conf["audio-card"])
     except Refused as e:
         out["audio"] = f"REFUSED: {e}"
     try:
@@ -10062,7 +10114,7 @@ def cmd_check(pdir, conf):
                               "drivers": {n: {"file": r["driver_file"], "family": r["spec"]["family"],
                                               "tested": r["spec"]["tested"]}
                                           for n, r in sorted(radios.items()) if r["driver_file"]}}
-        heads = sorted(n for n, r in radios.items() if r["driver"] == UNIT_DRIVER)
+        heads = sorted(n for n, r in radios.items() if r["driver"] in HEAD_PTT)
         if heads:
             out["radio_table"]["radio_heads"] = heads
     except Refused as e:
@@ -10089,7 +10141,7 @@ def cmd_check(pdir, conf):
         pass
     print(json.dumps(out))
     ok = (out["cat_port"].startswith("SCU-17") or (head is not None and out["unit"].startswith("ok"))) \
-        and str(out["audio"]).startswith("hw:") and out["cat_backend"] in BACKENDS
+        and str(out["audio"]).startswith(("hw:", "rtp:")) and out["cat_backend"] in BACKENDS
     return EXIT_OK if ok else EXIT_REFUSED
 
 
@@ -10303,10 +10355,16 @@ def main(argv=None):
             check_serial(conf["scu17-serial"])
         if head is None and conf["cat-port"]:
             check_cat_port(conf["cat-port"], conf["scu17-serial"])
-        if conf["draws-dry-run"] not in ("yes", "no"):
-            raise Refused("draws-dry-run must be yes or no")
-        check_ssh_hold(conf)
-        check_card(conf["audio-card"])
+        if head and head["driver"] == "radioberry":
+            radio_head.make_unit(head, conf)
+            berry_audio(conf)
+            if conf["radioberry-dry-run"] not in ("yes", "no"):
+                raise Refused("radioberry-dry-run must be yes or no")
+        else:
+            if conf["draws-dry-run"] not in ("yes", "no"):
+                raise Refused("draws-dry-run must be yes or no")
+            check_ssh_hold(conf)
+            check_card(conf["audio-card"])
         if conf["channels"] not in ("1", "2"):
             raise Refused("channels must be 1 or 2")
         if conf["decode-unit"] != "none" and not UNIT_RE.match(conf["decode-unit"]):

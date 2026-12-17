@@ -1981,6 +1981,7 @@ RADIO_ROW = {
     "transmit": lambda v: isinstance(v, bool), "receive": lambda v: isinstance(v, bool),
     "freq_range_hz": lambda v: isinstance(v, list) and len(v) == 2 and all(_whole(x) for x in v) and 0 < v[0] <= v[1],
     "modes": lambda v: isinstance(v, list) and bool(v) and all(_text(x) for x in v),
+    "head_model": lambda v: v == "radioberry",
     "driver": _text, "ptt": lambda v: v is None or _text(v),
     "driver_file": lambda v: v is None or (isinstance(v, str) and bool(radio_drivers.FILE_NAME_RE.match(v))),
     "radioActiveAntenna": _whole, "radioScanSet": lambda v: v is None or _text(v),
@@ -1991,7 +1992,7 @@ RADIO_ROW = {
     # service's check_by_id_ptt_port). Absent: the SCU-17's, as before.
     "cat_port": lambda v: _by_id(v), "ptt_port": lambda v: _by_id(v),
 }
-RADIO_ROW_OPTIONAL = ("recordings_dir", "sdrInput", "cat_port", "ptt_port")
+RADIO_ROW_OPTIONAL = ("head_model", "recordings_dir", "sdrInput", "cat_port", "ptt_port")
 
 
 def _by_id(v):
@@ -2080,6 +2081,8 @@ def load_radio_table(path, owner_uid=0):
             raise Refused(f"radio {r['radio']}: ptt_port is for a radio keyed by gale-key, and is not its cat_port")
         if "sdrInput" in r and (r["driver"] != "ale-scan" or r["transmit"] or not r["receive"]):
             raise Refused(f"radio {r['radio']}: sdrInput is for the receive-only ale-scan row only")
+        if "head_model" in r and r["driver"] != UNIT_DRIVER:
+            raise Refused(f"radio {r['radio']}: head_model requires driver {UNIT_DRIVER}")
         if r["driver"] == UNIT_DRIVER:
             if radio_head is None:
                 raise Refused(f"radio {r['radio']}: driver {UNIT_DRIVER} needs tools/radio_head.py, which is not installed")
@@ -3540,7 +3543,7 @@ class Runner:
         if self.unit():
             # Check the model off the loop, before the first upload if possible.
             self.cat = self.unit_driver()
-            if self.conf.get("draws-dry-run") != "yes":
+            if not isinstance(self.cat, radio_head.RadioBerryUnit) and self.conf.get("draws-dry-run") != "yes":
                 def probe(drv):
                     why = drv.check_tx_meter()
                     if why:
@@ -4843,7 +4846,7 @@ class Runner:
             return no("read", "CAT is not open" + (" (stopped after CAT-DESYNC)" if self.cat_stopped else ""))
         if self.frame_busy():
             return no("refused", "a frame is ordered or keyed: the front end is not touched")
-        if self.unit():
+        if self.unit() and not isinstance(self.cat, radio_head.RadioBerryUnit):
             rw = frontend_set.Unit(self.cat)
         elif getattr(self.cat, "offers_frontend_set", False):
             rw = frontend_set.Cat(self.cat)
@@ -5372,8 +5375,7 @@ class Runner:
 
     def unit_driver(self):
         """A driver for the unit's orders. The tune's and the gate's drivers share the one master."""
-        return radio_head.DrawsUnit(self.conf["draws-upstream-env"], setfreq=self.conf["draws-setfreq"],
-                                    send_bin=self.conf["draws-send"], env=unit_test_env(), hold=self.unit_hold())
+        return radio_head.make_unit(self.radios[self.cat_radio()], self.conf, env=unit_test_env(), hold=self.unit_hold())
 
     def unit_ssh_view(self):
         """status.unit_ssh on a radio head: the held-open connection as the send driver last saw it."""

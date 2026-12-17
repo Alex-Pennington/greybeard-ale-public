@@ -266,9 +266,9 @@ def open_cat(conf, row):
         raise Driver(f"the CAT port did not open ({type(e).__name__})")
 
 
-def draws_unit(conf):
+def draws_unit(conf, row=None):
     import radio_head
-    return radio_head.DrawsUnit(os.path.expanduser(conf["draws-upstream-env"]), setfreq=conf["draws-setfreq"])
+    return radio_head.make_unit(row or {}, conf)
 
 
 def read_dial(conf, row):
@@ -276,7 +276,7 @@ def read_dial(conf, row):
     import radio_drivers
     try:
         if is_unit(row):
-            return int(draws_unit(conf).identify()["hz"])
+            return int(draws_unit(conf, row).identify()["hz"])
         drv = open_cat(conf, row)
         try:
             return int(drv.read()[0])
@@ -694,7 +694,7 @@ def make_station(session, conf=None):
               "owner_uid": gale_rx.table_owner_uid()}
     if session.station == "gangleri":
         return eng_gates.Gangleri(session, **tables)
-    unit = draws_unit(conf)
+    unit = draws_unit(conf, gale_rx.unit_row(conf))
     return eng_gates.Har(session, unit, **tables)
 
 

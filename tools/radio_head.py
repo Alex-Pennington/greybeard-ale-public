@@ -826,12 +826,12 @@ class DrawsUnit:
         self._dig_pair = got.get(radio_drivers.DIG_PAIR)
         return got
 
-    def _pi_run(self, prog, stdin, what):
+    def _pi_run(self, prog, stdin, what, *, script=False):
         """One program on the Pi over the unit's ssh (TX meter alone runs during TX): its stdout, or CatError
         (the lock held, ssh failed, a timeout) or Refused (the Pi's own check refused: nothing was sent)."""
         if not os.access(self.upstream_env, os.R_OK):
-            raise CatError("the 857Draws unit's settings file (upstream.env) cannot be read")
-        remote = "exec /usr/bin/python3 -I -c " + shlex.quote(prog)
+            raise CatError("the radio head's settings file (upstream.env) cannot be read")
+        remote = "exec /usr/bin/python3 -I " + ("" if script else "-c ") + shlex.quote(prog)
         try:
             p = subprocess.run(["bash", "-c", SSH_SCRIPT, "draws-unit", self.upstream_env, remote], input=stdin,
                                capture_output=True, text=True, timeout=EEPROM_TIMEOUT_S, env=self.child_env())
@@ -840,7 +840,11 @@ class DrawsUnit:
         except OSError as e:
             raise CatError(f"the unit's {what} could not be run ({type(e).__name__})")
         if p.returncode == 2:
-            raise Refused(f"the 857Draws unit refused the {what}: nothing was sent")
+            raise Refused(f"the radio head refused the {what}: nothing was sent")
+        if p.returncode == 8:
+            raise Refused("the channel is not on the radio head's authorised list")
+        if p.returncode == 7:
+            raise CatError("the radio head could not verify receive state, dial and passband")
         if p.returncode == 6:
             raise CatError("a transmission is running on the unit (its transmit lock is held): nothing was sent")
         if p.returncode == 255:
@@ -1019,6 +1023,68 @@ class DrawsUnit:
         if p.returncode in SEND_NOT_KEYED_WHY:
             return Outcome(False, p.returncode, SEND_NOT_KEYED_WHY[p.returncode], **when)
         return Outcome(None, p.returncode, MAY_HAVE_GONE.format(code=p.returncode), tx=tx, **when)
+
+
+def make_unit(row, conf, **kwargs):
+    """Both heads use the station's held SSH, gate, verified WAV transfer and PTT helper."""
+    common = dict(send_bin=conf.get("draws-send", DEFAULT_SEND), **kwargs)
+    if row.get("head_model") == "radioberry":
+        return RadioBerryUnit(conf["draws-upstream-env"], **common)
+    return DrawsUnit(conf["draws-upstream-env"], setfreq=conf.get("draws-setfreq", DEFAULT_SETFREQ), **common)
+
+
+class RadioBerryUnit(DrawsUnit):
+    """RadioBerry on a Pi. Keep the dial on stdin. Never probe Yaesu registers."""
+    PROGRAM = "/usr/local/lib/greybeard-ale/radioberry.py"
+    cat_tune_ms = head_tune_ms = None
+
+    def _order(self, request):
+        reply = self._pi_run(self.PROGRAM, request + "\n", "RadioBerry CAT order", script=True)
+        try:
+            rec = json.loads(reply)
+            if not isinstance(rec, dict) or type(rec.get("hz")) is not int or not isinstance(rec.get("mode"), str):
+                raise ValueError
+            radio_drivers.check_hz(rec["hz"])
+        except (ValueError, Refused):
+            raise CatError("invalid RadioBerry readback") from None
+        return rec
+
+    def identify(self):
+        rec = self._order("read")
+        return {"caps_name": "RadioBerry (piHPSDR)", "hz": rec["hz"], "mode": rec["mode"]}
+
+    def tune(self, hz, mode):
+        radio_drivers.check_hz(hz, STEP_HZ)
+        if mode != radio_mode.DIG:
+            raise Refused("RadioBerry requires DIGU")
+        self.last = self.cat_tune_ms = self.head_tune_ms = None
+        self.orders += 1
+        start = time.monotonic()
+        rec = self._order(str(hz))
+        self.head_tune_ms = round(1000 * (time.monotonic() - start), 1)
+        ms = rec.get("cat_tune_ms")
+        if type(ms) not in (int, float) or not 0 <= ms <= 9000:
+            raise CatError("invalid RadioBerry tune timing")
+        self.cat_tune_ms = ms
+        got = rec["hz"], rec["mode"]
+        if got == (hz, mode):
+            self.last = got
+        return got
+
+    def diag(self):
+        return dict(super().diag(), cat_tune_ms=self.cat_tune_ms, head_tune_ms=self.head_tune_ms)
+
+    def check_tx_meter(self):
+        return "RadioBerry has no Yaesu TX meter"
+
+    def read_eeprom(self, addrs):
+        raise Refused("RadioBerry has no Yaesu EEPROM")
+
+    def write_eeprom(self, addr, d1, d2):
+        raise Refused("RadioBerry has no Yaesu EEPROM")
+
+    def read_smeter(self):
+        raise Refused("RadioBerry has no Yaesu S-meter")
 
 
 def _dry_sha(stdout):

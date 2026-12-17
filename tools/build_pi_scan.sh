@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# build_pi_scan.sh — ale-scan for a Raspberry Pi OS trixie (arm64) station with an RTL-SDR, cross-built here.
+# build_pi_scan.sh — ale-scan, ale-engine and ale-rx for Raspberry Pi OS trixie (arm64), cross-built here.
 #
 #   tools/build_pi_scan.sh [--check-only]
 #
@@ -13,12 +13,12 @@
 # the C++ runtime, librtlsdr, and what they depend on, each file checked against the signed archive).
 #
 # Then the recipe's checks: readelf -h says AArch64, and the target's loader, run under QEMU user emulation
-# (qemu-aarch64 -L SYSROOT, no VM), resolves every shared library ale-scan needs inside the sysroot (ld.so --list:
-# no "not found", no missing symbol version), librtlsdr among them. --check-only runs the checks on the last build.
+# (qemu-aarch64 -L SYSROOT, no VM), resolves every library each binary needs inside the sysroot (ld.so --list:
+# no "not found", no missing symbol version), librtlsdr for ale-scan. --check-only runs the checks on the last build.
 #
 # Everything is under OUT (default .t/pi-scan in this checkout; TMPDIR there too), never /tmp: OUT/sysroot,
 # OUT/debs (downloads, kept), OUT/build, and OUT/ale-scan, the binary station_char's record scan copies to a
-# station, and OUT/ale-rx beside it, the decoder station_char's receive-only walk copies (issue #172).
+# station, OUT/ale-engine for PC-ALE, and OUT/ale-rx, the decoder station_char's receive-only walk copies (issue #172).
 # Nothing here is committed. Needs: g++-aarch64-linux-gnu, qemu-user, cmake, gpgv, dpkg-deb,
 # debian-archive-keyring.
 #
@@ -88,9 +88,10 @@ check_one() {
     echo "build_pi_scan: ok: $bin is AArch64 and its libraries resolve in the trixie sysroot"
 }
 
-# ale-scan, and ale-rx when it was built beside it (the receive-only walk copies both, issue #172).
+# Check both PC-ALE binaries and, when present, the receive-only walk decoder.
 check() {
     check_one "$BIN"
+    check_one "$OUT/ale-engine"
     if [ -f "$OUT/ale-rx" ]; then
         check_one "$OUT/ale-rx"
     fi
@@ -116,7 +117,8 @@ cmake -S "$REPO" -B "$BUILD" \
     -DCMAKE_TOOLCHAIN_FILE="$OUT/linux-aarch64.cmake" -DCMAKE_SYSROOT="$SYSROOT" \
     -DCMAKE_BUILD_TYPE=Release -DGALE_SDRPLAY=OFF -DGALE_REQUIRE_RTLSDR=ON -DBUILD_TESTING=OFF \
     || fail "configure failed"
-cmake --build "$BUILD" --parallel "$(nproc)" --target ale-scan ale-rx || fail "the build failed"
+cmake --build "$BUILD" --parallel "$(nproc)" --target ale-scan ale-engine ale-rx || fail "the build failed"
 /bin/cp -f "$BUILD/ale-scan" "$BIN"
+/bin/cp -f "$BUILD/ale-engine" "$OUT/ale-engine"
 /bin/cp -f "$BUILD/ale-rx" "$OUT/ale-rx"  # the receive-only walk's decoder (issue #172)
 check

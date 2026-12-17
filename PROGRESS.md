@@ -3343,3 +3343,10 @@ Nothing keyed; tx_world, world and keying.json unchanged. No code changed. Repor
   - Radio identity is in no collector output today, so the hardware slug carries the computer, not the radio.
 - Left: the `tyr-ale-public-lead-installer-1217-1123` session's worktrees `plan-93` and `radio-installer`; not this
   session's.
+
+## 2026-12-17 — tyr (hardware-walk brief)
+- Add `docs/briefs/add-your-radio.md` (PR #107): the brief a member gives their own agent so it gathers the context,
+  writes the radio's data file in `plans/radios/` (or a new family with tests), runs the radio driver tests and opens
+  a pull request. Built with Alex in chat; he approved it.
+- Remove `docs/user-hardware-walks.md`, `tools/walk_collect.py` and `tests/test_walk_collect.py` (PRs #95, #96).
+  Alex chose "Branches and old page" for his "wipe all the failed work".

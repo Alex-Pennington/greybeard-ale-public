@@ -11,7 +11,7 @@ It does not replace `scripts/install_gale_key.sh` or `scripts/install_rx_sched.s
 
 ```
 tools/radio_install.py --list
-tools/radio_install.py --radio ft897d --ptt-line rts --dry-run
+tools/radio_install.py --radio ft897d --ptt-line rts --dry-run --no-radio-check --cat-port /dev/serial/by-id/LINK
 tools/radio_install.py --radio ft897d --ptt-line rts [--json]
 ```
 
@@ -22,7 +22,7 @@ Run it as the station user, not as root. It uses `sudo -n` for the root steps on
 | --- | --- |
 | `--radio MODEL` | The data file's name from `--list`. Required: see below |
 | `--list` | Print the models offered, and whether each is set up to transmit |
-| `--dry-run` | Print every change and make none |
+| `--dry-run` | Print every change and make none. It still reads the radio (opens the CAT port) unless `--no-radio-check` is given |
 | `--json` | One JSON object on stdout: the result, the changes, the warnings |
 | `--ptt-line rts\|dtr` | The PTT line. Required for a transmitting radio. No default |
 | `--cat-port`, `--ptt-port` | `/dev/serial/by-id/` links. Found when there is one device, or an interface 00 with an interface 01 beside it |
@@ -41,7 +41,9 @@ changed. With `--json` an error is `{"ok": false, "exit": N, "error": "..."}`.
 
 1. Reads the system: the serial ports, the sound card and the SDRplay (its USB device and its API).
 2. Asks the radio for its frequency and mode on the CAT port, at the data file's settings. It sends one read
-   frame. It keys nothing.
+   frame. It keys nothing. It refuses any CAT port that is not USB interface 00 (or a device with no interface
+   number): the kernel raises RTS and DTR for a moment when a serial port opens, and on the PTT interface that
+   could key the radio. The same applies to a dry run.
 3. Writes the radio table `/etc/greybeard-ale/radios.json` with one row for the radio, the data file beside it
    in `/etc/greybeard-ale/radios/`, and a receiver row when an SDRplay and its API are both there. It checks the
    table with the controller's own loader before it writes anything.
@@ -61,8 +63,13 @@ changes nothing.
   5-byte Yaesu has none at all). The installer has a place for one: when a family gets one, the radio's answer
   must match the data file's model, or the install stops with exit 3.
 - **Transmit follows the family.** A radio gets a transmitting row only when some data file of its family has
-  been tested for transmit and the family can read back. Other radios get a receive-only row, and gale-key is not
+  been tested for transmit and the family can read back. So an untested file in a walked family gets a
+  transmitting row too (Recommendation 5 is by family). Other radios get a receive-only row, and gale-key is not
   installed. `--list` shows which.
+- **It refuses what it will not change silently.** A directory that exists with another mode or owner, a
+  `/usr/local/bin/gale-key` that is not a link, a member of the `gale-ptt` group, and a rerun that would turn a
+  transmitting radio into a receive-only one (it would leave gale-key enabled) all stop the install with exit 2.
+  A home path with spaces is refused.
 - **One transceiver and one SDR.** A second radio is not supported yet.
 - **The SDRplay API is a hand install.** The installer reports it missing and downloads nothing. Without the
   SDRplay and its API the table has no receiver row; rerun the installer when they are there.

@@ -90,6 +90,7 @@ USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 CARD_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,31}$")
 TERMINAL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 BYID_NAME_RE = re.compile(r"^[A-Za-z0-9_.:+-]{1,200}$")
+HOME_RE = re.compile(r"^/[A-Za-z0-9_./@+-]+$")
 PROP_RE = re.compile(r"^[A-Za-z0-9_.:+/=-]{1,200}$")
 
 # family -> function(driver) -> the model text the radio reports. A family goes in here only when the drivers'
@@ -204,6 +205,11 @@ class System:
         return any(glob.glob(self.p(p)) for p in pats)
 
 
+def iface(path):
+    m = re.search(r"-if([0-9a-fA-F]{2})-", path)
+    return m.group(1) if m else None
+
+
 def choose_ports(system, cat, ptt, need_ptt):
     """(cat_port, ptt_port or None, notes). Given ports are checked, others found. Never guesses between devices."""
     ports = system.by_id_ports()
@@ -213,6 +219,11 @@ def choose_ports(system, cat, ptt, need_ptt):
                 raise Refused(f"{name} is a {BY_ID} link, not {v!r}")
             if v not in ports:
                 raise NotFound(f"{name} {v} is not on this system")
+    if cat is not None and iface(cat) not in (None, "00"):
+        raise Refused(f"--cat-port {cat} is not interface 00: only a CAT port (interface 00, or a device with no "
+                      "interface number) is opened; opening the PTT interface can raise the keying line")
+    if ptt is not None and iface(ptt) == "00":
+        raise Refused(f"--ptt-port {ptt} is interface 00, the CAT interface: the ports look swapped")
     if cat is None:
         if not ports:
             raise NotFound("no USB serial port found (nothing in /dev/serial/by-id): is the radio's cable plugged in?")
@@ -316,7 +327,10 @@ def build_table(model, name, cat_port, ptt_port, transmit, sdr, sdr_input, card)
 
 def validate_table(table, model, work):
     """The table as the controller reads it (gale_rx.load_radio_table), from a staged copy owned by this user."""
-    import gale_rx
+    try:
+        import gale_rx
+    except ImportError as e:
+        raise Failed(f"installer fault: gale_rx cannot be imported ({e})")
     d = os.path.join(work, "table-check")
     os.makedirs(os.path.join(d, gale_rx.RADIO_FILES), exist_ok=True)
     with open(os.path.join(d, "radios.json"), "wb") as f:
@@ -329,7 +343,7 @@ def validate_table(table, model, work):
     try:
         gale_rx.load_radio_table(os.path.join(d, "radios.json"), os.getuid())
     except gale_rx.Refused as e:
-        raise Refused(f"the radio table it would write is refused by the controller: {e}")
+        raise Failed(f"installer fault: the radio table it would write is refused by the controller: {e}")
 
 
 def udev_block(label, props, user, role):
@@ -340,6 +354,7 @@ def udev_block(label, props, user, role):
     if not PROP_RE.match(props.get(ident, "")):
         raise NotFound(f"the {role} port has neither a USB serial number nor a path to match its rule on")
     ln = [f'# the {role} port', f'ACTION=="remove", GOTO="{label}"', f'SUBSYSTEM!="tty", GOTO="{label}"',
+          f'KERNEL!="ttyUSB[0-9]*|ttyACM[0-9]*", GOTO="{label}"',
           f'ENV{{ID_VENDOR_ID}}!="{props["ID_VENDOR_ID"]}", GOTO="{label}"',
           f'ENV{{ID_MODEL_ID}}!="{props["ID_MODEL_ID"]}", GOTO="{label}"',
           f'ENV{{{ident}}}!="{props[ident]}", GOTO="{label}"']
@@ -356,14 +371,23 @@ def udev_block(label, props, user, role):
     return "\n".join(ln) + "\n"
 
 
+def match_key(props):
+    ident = props.get("ID_SERIAL_SHORT") or props.get("ID_PATH")
+    ifn = props.get("ID_USB_INTERFACE_NUM", "")
+    return (props.get("ID_VENDOR_ID"), props.get("ID_MODEL_ID"), ident,
+            ifn.lower() if re.fullmatch(r"[0-9a-fA-F]{2}", ifn) else None)
+
+
 def render_rules(cat_props, ptt_props, user):
     head = ("# SPDX-License-Identifier: GPL-3.0-or-later\n# The radio's own ports (tools/radio_install.py): ModemManager\n"
             "# off both, the CAT port open to the station user by ACL, the PTT port root:gale-ptt 0660 and held by\n"
             "# gale-key alone. Takes effect at the next plug-in of the cable or the next boot (never udevadm trigger).\n")
     out = head + udev_block("greybeard_radio_cat_end", cat_props, user, "CAT")
     if ptt_props is not None:
-        if ptt_props == cat_props:
-            raise Refused("the CAT and PTT ports have one USB identity and no interface number: cannot tell them apart")
+        a, b = match_key(cat_props), match_key(ptt_props)
+        if a == b or (a[:3] == b[:3] and (a[3] is None or b[3] is None)):
+            raise Refused("the CAT and PTT ports cannot be told apart by their USB identity and interface number: a "
+                          "rule for one would match the other")
         out += udev_block("greybeard_radio_ptt_end", ptt_props, user, "PTT")
     return out.encode()
 
@@ -464,17 +488,32 @@ WantedBy=multi-user.target
 """.encode()
 
 
+def default_runner(argv):
+    r = subprocess.run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=600)
+    return r.returncode, r.stdout, r.stderr
+
+
+def default_owner_of(path):
+    st = os.stat(path)
+    return pwd.getpwuid(st.st_uid).pw_name, grp.getgrgid(st.st_gid).gr_name
+
+
 class Plan:
     """The changes, in order. describe() reads and changes nothing; apply() makes them. A file is one change: its
-    state is create, replace (the old copy is backed up first when root's) or unchanged."""
+    state is create, replace (the old copy is backed up first) or unchanged. root is a test root (direct writes,
+    no sudo); rp is the prefix reads go through; runner runs every command, sudo -n in front for a root step."""
 
-    def __init__(self, root, user, home, system):
-        self.root, self.user, self.home, self.sys = root, user, home, system
+    def __init__(self, root, user, home, rp=None, runner=None, owner_of=None):
+        self.root, self.user, self.home = root, user, home
+        self.rp = root if rp is None else rp
+        self.runner = runner or default_runner
+        self.owner_of = owner_of or default_owner_of
         self.ops = []
         self.stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + f"-{os.getpid()}"
 
     def file(self, dest, content, mode, root_owned=True):
-        self.ops.append({"kind": "file", "dest": dest, "content": content, "mode": mode, "sudo": root_owned and not self.root})
+        self.ops.append({"kind": "file", "dest": dest, "content": content, "mode": mode, "owned": root_owned,
+                         "sudo": root_owned and not self.root})
 
     def dir(self, dest, mode, owner=None, group=None, root_owned=True):
         self.ops.append({"kind": "dir", "dest": dest, "mode": mode, "owner": owner, "group": group,
@@ -483,24 +522,43 @@ class Plan:
     def link(self, dest, target):
         self.ops.append({"kind": "link", "dest": dest, "target": target, "sudo": not self.root})
 
-    def cmd(self, argv, sudo=True):
-        self.ops.append({"kind": "cmd", "argv": argv, "sudo": sudo and not self.root})
+    def cmd(self, argv, unless=None):
+        self.ops.append({"kind": "cmd", "argv": argv, "unless": unless, "sudo": not self.root})
 
     def state(self, op):
         if op["kind"] == "cmd":
+            if op["unless"] and not self.root and self.runner(op["unless"])[0] == 0:
+                return "unchanged"
             return "run"
-        path = self.root + op["dest"]
+        path = self.rp + op["dest"]
         if op["kind"] == "file":
             if not os.path.lexists(path):
                 return "create"
             with open(path, "rb") as f:
                 return "unchanged" if f.read() == op["content"] else "replace"
         if op["kind"] == "dir":
-            return "unchanged" if os.path.isdir(path) and (os.stat(path).st_mode & 0o7777) == op["mode"] else \
-                ("create" if not os.path.exists(path) else "replace")
-        if op["kind"] == "link":
-            return "unchanged" if os.path.islink(path) and os.readlink(path) == op["target"] else "create"
-        return "run"
+            if not os.path.exists(path):
+                return "create"
+            if (os.stat(path).st_mode & 0o7777) != op["mode"]:
+                return "mismatch"
+            if not self.root and (op["owner"] or op["group"]):
+                o, g = self.owner_of(path)
+                if (op["owner"] and o != op["owner"]) or (op["group"] and g != op["group"]):
+                    return "mismatch"
+            return "unchanged"
+        return "unchanged" if os.path.islink(path) and os.readlink(path) == op["target"] else "create"
+
+    def check(self):
+        """Refuse what it would not silently change: a directory that exists with another mode or owner, and a
+        /usr/local/bin entry that is not a link."""
+        for op in self.ops:
+            if op["kind"] == "dir" and self.state(op) == "mismatch":
+                raise Refused(f"{op['dest']} exists with another mode or owner than {op['mode']:04o} "
+                              f"{op['owner'] or ''}:{op['group'] or ''}: fix it by hand, nothing was changed")
+            if op["kind"] == "link":
+                path = self.rp + op["dest"]
+                if os.path.lexists(path) and not os.path.islink(path):
+                    raise Refused(f"{op['dest']} is not a link: refused to replace it")
 
     def describe(self):
         out = []
@@ -514,9 +572,14 @@ class Plan:
 
     def _sudo(self, op, argv):
         full = (["sudo", "-n"] if op["sudo"] else []) + argv
-        r = subprocess.run(full, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
-        if r.returncode != 0:
-            raise Failed(f"{' '.join(full)}: exit {r.returncode}: {r.stderr.strip()[:300]}")
+        rc, _out, err = self.runner(full)
+        if rc != 0:
+            raise Failed(f"{' '.join(full)}: exit {rc}: {err.strip()[:300]}")
+
+    def backup_dir(self, op):
+        if op.get("owned", True):
+            return f"{BACKUPS}/{self.stamp}"
+        return f"{self.home}/.local/share/greybeard-ale/radio-install-backups/{self.stamp}"
 
     def apply(self, work):
         done = []
@@ -524,16 +587,16 @@ class Plan:
             st = self.state(op)
             dest = self.root + op.get("dest", "")
             if st == "unchanged":
-                done.append({"action": st, "path": op["dest"]})
+                done.append({"action": st, "path": op["dest"] if op["kind"] != "cmd" else " ".join(op["argv"])})
                 continue
             if op["kind"] == "file":
                 stage = os.path.join(work, hashlib.sha1(op["dest"].encode()).hexdigest())
                 with open(stage, "wb") as f:
                     f.write(op["content"])
-                if st == "replace" and (op["sudo"] or self.root):
-                    bdir = f"{BACKUPS}/{self.stamp}"
-                    self._sudo(op, ["mkdir", "-p", self.root + bdir])
-                    self._sudo(op, ["cp", "-p", dest, f"{self.root}{bdir}/{os.path.basename(dest)}"])
+                if st == "replace":
+                    bdir = self.root + self.backup_dir(op)
+                    self._sudo(op, ["mkdir", "-p", bdir])
+                    self._sudo(op, ["cp", "-p", dest, f"{bdir}/{os.path.basename(dest)}"])
                 self._sudo(op, ["install", "-D", "-m", f"{op['mode']:o}", stage, dest])
             elif op["kind"] == "dir":
                 argv = ["install", "-d", "-m", f"{op['mode']:o}"]
@@ -547,11 +610,15 @@ class Plan:
             elif op["kind"] == "link":
                 self._sudo(op, ["mkdir", "-p", os.path.dirname(dest)])
                 self._sudo(op, ["ln", "-sfn", op["target"], dest])
-            else:
-                if not self.root:
-                    self._sudo(op, op["argv"])
+            elif not self.root:
+                self._sudo(op, op["argv"])
             done.append({"action": st, "path": op["dest"] if op["kind"] != "cmd" else " ".join(op["argv"])})
         return done
+
+
+def getpw(user):
+    pw = pwd.getpwnam(user)
+    return pw.pw_dir, pw.pw_uid, grp.getgrgid(pw.pw_gid).gr_name
 
 
 def missing_packages():
@@ -614,35 +681,53 @@ def run(args, hooks, work):
         raise Refused("--ptt-line rts or dtr is required for a transmitting radio (there is no default)")
     if args.no_radio_check and not args.cat_port:
         raise Refused("--no-radio-check needs --cat-port: with no check there is nothing to find the port by")
-    if not root and os.geteuid() == 0:
+    if not root and hooks.get("geteuid", os.geteuid)() == 0:
         raise Refused("run as the station user, not as root: sudo -n is used for the root steps")
     missing = hooks.get("missing_packages", missing_packages)()
     if missing:
         raise Refused("python3 packages not installed: " + ", ".join(missing) + ". A root step, for whoever routes it: "
                       "sudo apt-get install --no-upgrade python3-serial python3-numpy python3-scipy")
-    system = System(root, hooks.get("udev_props"), hooks.get("run"))
+    rp = root or hooks.get("fs_root", "")  # reads go here; writes go to root (a test root) or the real path
+    runner = hooks.get("runner") or default_runner
+    system = System(rp, hooks.get("udev_props"), hooks.get("run"))
     if root:
         home = args.home or f"/home/{user}"
         uid, group = 1000, user
     else:
         try:
-            pw = pwd.getpwnam(user)
+            home, uid, group = (hooks.get("getpw") or getpw)(user)
         except KeyError:
             raise Refused(f"no user {user}")
-        home, uid = pw.pw_dir, pw.pw_uid
-        group = grp.getgrgid(pw.pw_gid).gr_name
-        if not args.dry_run and subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode != 0:
+        if not args.dry_run and runner(["sudo", "-n", "true"])[0] != 0:
             raise Refused("sudo -n does not work for this user: the root steps need it")
         if transmit:
-            members = subprocess.run(["getent", "group", "gale-ptt"], capture_output=True, text=True).stdout
-            if user in members.strip().split(":")[-1].split(","):
-                raise Refused(f"{user} is in the group gale-ptt: remove it first; only the service opens the PTT port")
-        if subprocess.run(["getent", "group", args.audio_group], capture_output=True).returncode != 0:
+            rc, out, _ = runner(["getent", "group", "gale-ptt"])
+            if rc == 0 and out.strip():
+                f = out.strip().split(":")
+                if len(f) > 3 and f[3].strip():
+                    raise Refused(f"the group gale-ptt has members ({f[3].strip()}): no user may be in it; only the "
+                                  "service opens the PTT port")
+                prim = [ln.split(":")[0] for ln in runner(["getent", "passwd"])[1].splitlines()
+                        if len(ln.split(":")) > 3 and ln.split(":")[3] == f[2]]
+                if prim:
+                    raise Refused(f"gale-ptt is the primary group of: {' '.join(prim)} (no user may be in it)")
+        if runner(["getent", "group", args.audio_group])[0] != 0:
             raise Refused(f"no group {args.audio_group} (--audio-group)")
+    if not HOME_RE.match(home):
+        raise Refused("the station user's home has characters that break a unit file: use a plain path")
 
     result = {"ok": False, "exit": 0, "dry_run": bool(args.dry_run), "warnings": []}
     cat, ptt = choose_ports(system, args.cat_port, args.ptt_port, transmit)
+    cat_props = system.udev_props(cat)
+    ptt_props = system.udev_props(ptt) if ptt else None
+    ifn = cat_props.get("ID_USB_INTERFACE_NUM")
+    if ifn is not None and ifn not in ("", "00"):
+        raise Refused(f"the CAT port {cat} is USB interface {ifn}, not 00: only the CAT interface is opened")
     card = choose_card(system, args.audio_card)
+    gk_there = [d for d in (f"{UNITS}/gale-key.service", f"{ETC}/gale-key.conf") if os.path.lexists(rp + d)]
+    if not transmit and gk_there:
+        raise Refused("gale-key is installed here and this radio is receive-only: it would leave the keying service "
+                      f"enabled ({gk_there[0]}). Nothing was changed; remove it first by hand")
     if args.no_radio_check:
         radio = {"checked": False, "why": "--no-radio-check"}
     else:
@@ -673,13 +758,11 @@ def run(args, hooks, work):
          "core_port": args.core_port}
     if not TERMINAL_RE.match(a["terminal"]):
         raise Refused("this host's name is not a store folder name: give --terminal")
-    cat_props = system.udev_props(cat)
-    ptt_props = system.udev_props(ptt) if ptt else None
     rules = render_rules(cat_props, ptt_props, user)
 
-    plan = Plan(root, user, home, system)
+    plan = Plan(root, user, home, rp, runner, hooks.get("owner_of"))
     if transmit:
-        plan.cmd(["groupadd", "--system", "gale-ptt"])
+        plan.cmd(["groupadd", "--system", "gale-ptt"], unless=["getent", "group", "gale-ptt"])
         for m in KEY_MODULES:
             with open(os.path.join(HERE, m), "rb") as f:
                 plan.file(f"{KEY_LIB}/{m}", f.read(), 0o755 if m == "gale_key.py" else 0o644)
@@ -705,6 +788,7 @@ def run(args, hooks, work):
     for unit in (["gale-key.service", "gale-key-approver.service"] if transmit else []) + ["gale-rx.service"]:
         plan.cmd(["systemctl", "enable", unit])
 
+    plan.check()
     result["changes"] = plan.describe()
     if args.build:
         script = hooks.get("rx_sched") or os.path.join(REPO, "scripts", "install_rx_sched.sh")
@@ -713,13 +797,13 @@ def run(args, hooks, work):
         try:
             result["changes"] = plan.apply(work)
             if args.build:
-                r = subprocess.run(result["build"]["command"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
-                result["build"]["exit"] = r.returncode
-                if r.returncode != 0:
-                    raise Failed(f"--build: {script} exit {r.returncode}: {r.stderr.strip()[-300:]}")
+                rc, _o, err = runner(result["build"]["command"])
+                result["build"]["exit"] = rc
+                if rc != 0:
+                    raise Failed(f"--build: {script} exit {rc}: {err.strip()[-300:]}")
         except (OSError, subprocess.SubprocessError) as e:
             raise Failed(str(e))
-        have = os.path.exists(f"{root}{home}/{RX_LIB}/bin/m110a_rx")
+        have = os.path.exists(f"{rp}{home}/{RX_LIB}/bin/m110a_rx")
         if not have:
             result["warnings"].append("the decoders are not built (no bin/ in the rx-sched lib): rerun with --build, or "
                                       "run scripts/install_rx_sched.sh --system-unit " + args.audio_group)
@@ -751,6 +835,11 @@ def main(argv=None, hooks=None):
     try:
         try:
             res = run(args, hooks, work)
+        except (OSError, ImportError) as e:
+            code = EXIT_FAILED
+            res = {"ok": False, "exit": code, "error": f"{type(e).__name__}: {e}"}
+            print(json.dumps(res) if args.json else f"radio_install: {res['error']}", file=sys.stdout if args.json else sys.stderr)
+            return code
         except (Refused, NotFound, Failed) as e:
             code = {Refused: EXIT_REFUSED, NotFound: EXIT_NOTFOUND, Failed: EXIT_FAILED}[type(e)]
             res = {"ok": False, "exit": code, "error": str(e)}

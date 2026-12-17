@@ -12,7 +12,9 @@ is a table. Serials, ports and frequencies are made-up test values.
 import contextlib
 import io
 import json
+import fnmatch
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -341,6 +343,233 @@ class Sdr(Base):
         rows = {r["radio"]: r for r in self.table()["radios"]}
         self.assertEqual(set(rows), {"ft897d", "sdr"})
         self.assertEqual((rows["sdr"]["driver"], rows["sdr"]["transmit"], rows["sdr"]["sdrInput"]), ("ale-scan", False, "B"))
+
+
+class Runner:
+    """Stands in for every command the installer runs (sudo, getent, install, cp, systemctl): records argv."""
+
+    def __init__(self, ptt_group=False, members="", passwd="", sudo_ok=True):
+        self.calls, self.ptt_group, self.members, self.passwd, self.sudo_ok = [], ptt_group, members, passwd, sudo_ok
+
+    def __call__(self, argv):
+        self.calls.append(list(argv))
+        if argv[:3] == ["sudo", "-n", "true"]:
+            return (0 if self.sudo_ok else 1), "", ""
+        if argv[:3] == ["getent", "group", "gale-ptt"]:
+            return (0, f"gale-ptt:x:998:{self.members}\n", "") if self.ptt_group else (2, "", "")
+        if argv[:2] == ["getent", "group"]:
+            return 0, f"{argv[2]}:x:29:\n", ""
+        if argv[:2] == ["getent", "passwd"]:
+            return 0, self.passwd, ""
+        return 0, "", ""
+
+
+class RealPath(Base):
+    """The non-root path: no --root, so every change is a real command line (sudo -n in front of a root step).
+    The commands go to a Runner, and reads go to the fake root."""
+
+    def run_real(self, *argv, runner=None, **hk):
+        self.runner = runner or Runner()
+        base = dict(runner=self.runner, fs_root=self.root, geteuid=lambda: 1000,
+                    getpw=lambda u: ("/home/member", 1000, "member"), owner_of=lambda p: ("root", "gale-ptt"))
+        h = self.hooks(**{**base, **hk})
+        return self.goj(*argv, "--user", "member", "--terminal", "term1", hooks=h, root=False)
+
+    def calls(self, *prefix):
+        return [c for c in self.runner.calls if c[:len(prefix)] == list(prefix)]
+
+    def test_every_root_step_is_sudo_n_with_its_argv(self):
+        code, res, err = self.run_real("--radio", "ft897d", "--ptt-line", "rts")
+        self.assertEqual(code, 0, err)
+        S = ["sudo", "-n"]
+        self.assertEqual(self.calls("sudo", "-n", "groupadd"), [S + ["groupadd", "--system", "gale-ptt"]])
+        self.assertEqual([c[:-2] for c in self.calls("sudo", "-n", "install", "-D") if c[-1] == "/etc/greybeard-ale/radios.json"],
+                         [S + ["install", "-D", "-m", "644"]])
+        self.assertIn(S + ["install", "-d", "-m", "3770", "-o", "root", "-g", "gale-ptt", "/var/lib/gale-key"], self.runner.calls)
+        self.assertIn(S + ["install", "-d", "-m", "700", "-o", "member", "-g", "member", "/var/lib/gale-rx/outbox"], self.runner.calls)
+        self.assertIn(S + ["ln", "-sfn", "/usr/local/lib/greybeard-ale/gale_key.py", "/usr/local/bin/gale-key"], self.runner.calls)
+        for unit in ("gale-key.service", "gale-key-approver.service", "gale-rx.service"):
+            self.assertIn(S + ["systemctl", "enable", unit], self.runner.calls)
+        self.assertIn(S + ["udevadm", "control", "--reload"], self.runner.calls)
+        # A file in the user's own home is installed without sudo, and nothing is started or triggered.
+        mine = [c for c in self.runner.calls if c[:3] == ["install", "-D", "-m"] and c[-1].startswith("/home/member/")]
+        self.assertTrue(mine)
+        self.assertFalse([c for c in self.runner.calls if "start" in c or "trigger" in c])
+        # Nothing was written to the fake root: only the runner's commands would have.
+        self.assertEqual(self.tree(), [])
+
+    def test_groupadd_is_guarded_when_the_group_exists(self):
+        code, _, err = self.run_real("--radio", "ft897d", "--ptt-line", "rts", runner=Runner(ptt_group=True))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.calls("sudo", "-n", "groupadd"), [])
+
+    def test_a_replaced_root_file_and_a_replaced_user_file_are_backed_up(self):
+        os.makedirs(self.path("/etc/greybeard-ale"))
+        put(self.path("/etc/greybeard-ale/gale-key.conf"), "old\n")
+        rx = self.path("/home/member/.local/lib/greybeard-ale/rx-sched")
+        os.makedirs(rx)
+        put(os.path.join(rx, "gale_rx.py"), "old\n")
+        code, res, err = self.run_real("--radio", "ft897d", "--ptt-line", "rts")
+        self.assertEqual(code, 0, err)
+        cps = self.calls("sudo", "-n", "cp", "-p")
+        self.assertEqual(len(cps), 1)
+        self.assertEqual(cps[0][4], "/etc/greybeard-ale/gale-key.conf")
+        self.assertTrue(cps[0][5].startswith("/var/backups/greybeard-radio-install/"))
+        mine = self.calls("cp", "-p")
+        self.assertEqual(len(mine), 1)
+        self.assertIn("/radio-install-backups/", mine[0][3])
+        self.assertEqual(mine[0][2], "/home/member/.local/lib/greybeard-ale/rx-sched/gale_rx.py")
+
+    def test_members_of_gale_ptt_are_refused(self):
+        code, res, _ = self.run_real("--radio", "ft897d", "--ptt-line", "rts", runner=Runner(ptt_group=True, members="someone"))
+        self.assertEqual(code, 2)
+        self.assertIn("has members", res["error"])
+        self.assertEqual(self.calls("sudo", "-n", "install"), [])
+
+    def test_a_user_whose_primary_group_is_gale_ptt_is_refused(self):
+        code, res, _ = self.run_real("--radio", "ft897d", "--ptt-line", "rts",
+                                     runner=Runner(ptt_group=True, passwd="svc:x:900:998::/home/svc:/bin/sh\n"))
+        self.assertEqual(code, 2)
+        self.assertIn("primary group", res["error"])
+
+    def test_running_as_root_is_refused(self):
+        code, res, _ = self.run_real("--radio", "ft897d", "--ptt-line", "rts", geteuid=lambda: 0)
+        self.assertEqual(code, 2)
+
+    def test_no_sudo_is_refused_before_a_change(self):
+        code, res, _ = self.run_real("--radio", "ft897d", "--ptt-line", "rts", runner=Runner(sudo_ok=False))
+        self.assertEqual(code, 2)
+        self.assertEqual(self.calls("sudo", "-n", "install"), [])
+
+    def test_a_dir_with_another_mode_is_refused_not_chmodded(self):
+        os.makedirs(self.path("/var/lib/gale-key"))
+        os.chmod(self.path("/var/lib/gale-key"), 0o755)
+        code, res, _ = self.run_real("--radio", "ft897d", "--ptt-line", "rts")
+        self.assertEqual(code, 2)
+        self.assertIn("/var/lib/gale-key", res["error"])
+        self.assertEqual(self.calls("sudo", "-n", "install"), [])
+
+    def test_a_dir_with_another_owner_is_refused(self):
+        os.makedirs(self.path("/var/lib/gale-key"))
+        os.chmod(self.path("/var/lib/gale-key"), 0o3770)
+        code, res, _ = self.run_real("--radio", "ft897d", "--ptt-line", "rts", owner_of=lambda p: ("someone", "gale-ptt"))
+        self.assertEqual(code, 2)
+
+    def test_a_dir_with_the_right_mode_and_owner_is_left_alone(self):
+        for d, m in (("/var/lib/gale-key", 0o3770), ("/var/lib/gale-rx", 0o755), ("/var/lib/gale-rx/outbox", 0o700)):
+            os.makedirs(self.path(d), exist_ok=True)
+            os.chmod(self.path(d), m)
+        code, res, err = self.run_real("--radio", "ft897d", "--ptt-line", "rts",
+                                       owner_of=lambda p: ("member", "member") if p.endswith("outbox") else
+                                       (("root", "gale-ptt") if p.endswith("gale-key") else ("root", "root")))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.calls("sudo", "-n", "install", "-d"), [])
+
+
+class Safety(Base):
+    def test_the_ptt_interface_is_never_the_cat_port(self):
+        code, res, _ = self.goj("--radio", "ft897d", "--ptt-line", "rts", "--cat-port", "/dev/serial/by-id/" + PTT)
+        self.assertEqual(code, 2)
+        self.assertIn("not interface 00", res["error"])
+
+    def test_a_cat_port_whose_udev_interface_is_not_00_is_refused(self):
+        props = {CAT: dict(PROPS[CAT], ID_USB_INTERFACE_NUM="01"), PTT: PROPS[PTT]}
+        h = self.hooks(udev_props=lambda p: dict(props[os.path.basename(p)]))
+        code, res, _ = self.goj("--radio", "ft897d", "--ptt-line", "rts", hooks=h)
+        self.assertEqual(code, 2)
+        self.assertEqual(self.tree(), [])
+
+    def test_a_ptt_port_that_is_interface_00_is_refused(self):
+        code, res, _ = self.goj("--radio", "ft897d", "--ptt-line", "rts", "--ptt-port", "/dev/serial/by-id/" + CAT)
+        self.assertEqual(code, 2)
+
+    def test_a_refused_port_never_opens(self):
+        opened = []
+        h = self.hooks(opener=lambda s, p: opened.append(p) or FakeDrv())
+        self.goj("--radio", "ft897d", "--ptt-line", "rts", "--cat-port", "/dev/serial/by-id/" + PTT, hooks=h)
+        self.assertEqual(opened, [])
+
+    def test_two_ports_with_one_identity_and_no_interface_number_are_refused(self):
+        same = {"ID_VENDOR_ID": "aaaa", "ID_MODEL_ID": "bbbb", "ID_SERIAL_SHORT": "S1"}
+        h = self.hooks(udev_props=lambda p: dict(same))
+        code, res, _ = self.goj("--radio", "ft897d", "--ptt-line", "rts", hooks=h)
+        self.assertEqual(code, 2)
+        self.assertIn("told apart", res["error"])
+
+    def test_one_port_with_an_interface_number_and_one_without_are_refused(self):
+        h = self.hooks(udev_props=lambda p: dict(PROPS[os.path.basename(p)]) if p.endswith(CAT) else
+                       {k: v for k, v in PROPS[PTT].items() if k != "ID_USB_INTERFACE_NUM"})
+        code, _, _ = self.goj("--radio", "ft897d", "--ptt-line", "rts", hooks=h)
+        self.assertEqual(code, 2)
+
+    def test_the_rule_selects_its_device_and_not_the_sibling(self):
+        self.goj("--radio", "ft897d", "--ptt-line", "rts")
+        rules = read(self.path("/etc/udev/rules.d/99-greybeard-radio-ports.rules")).decode()
+
+        def acts(props, kernel="ttyUSB0"):
+            dev = {"ACTION": "add", "SUBSYSTEM": "tty", "KERNEL": kernel, **props}
+            out, skip = [], None
+            for ln in rules.splitlines():
+                ln = ln.strip()
+                if not ln or ln.startswith("#"):
+                    continue
+                if skip:
+                    skip = None if ln == f'LABEL="{skip}"' else skip
+                    continue
+                m = re.match(r'^(ENV\{(\w+)\}|ACTION|SUBSYSTEM|KERNEL)(!=|==)"([^"]*)", GOTO="(\w+)"$', ln)
+                if m:
+                    key = m.group(2) or m.group(1)
+                    hit = any(fnmatch.fnmatchcase(dev.get(key, ""), g) for g in m.group(4).split("|"))
+                    if hit == (m.group(3) == "=="):
+                        skip = m.group(5)
+                    continue
+                if not ln.startswith("LABEL"):
+                    out.append(ln)
+            return " ".join(out)
+        cat, ptt = acts(PROPS[CAT]), acts(PROPS[PTT])
+        self.assertIn("setfacl", cat)
+        self.assertNotIn("gale-ptt", cat)
+        self.assertIn('GROUP:="gale-ptt"', ptt)
+        self.assertNotIn("setfacl", ptt)
+        self.assertEqual(acts(dict(PROPS[CAT], ID_SERIAL_SHORT="OTHER")), "")
+        self.assertEqual(acts(dict(PROPS[CAT], ID_VENDOR_ID="cccc")), "")
+        self.assertEqual(acts(PROPS[CAT], kernel="ttyS0"), "")
+
+    def test_a_non_link_in_usr_local_bin_is_not_replaced(self):
+        os.makedirs(self.path("/usr/local/bin"))
+        put(self.path("/usr/local/bin/gale-key"), "mine\n")
+        code, res, _ = self.goj("--radio", "ft897d", "--ptt-line", "rts")
+        self.assertEqual(code, 2)
+        self.assertEqual(read(self.path("/usr/local/bin/gale-key")), b"mine\n")
+
+    def test_going_from_transmit_to_receive_only_is_refused(self):
+        self.goj("--radio", "ft897d", "--ptt-line", "rts")
+        h = self.hooks(opener=lambda s, p: FakeDrv("USB"))
+        code, res, _ = self.goj("--radio", "ic7300", hooks=h)
+        self.assertEqual(code, 2)
+        self.assertIn("gale-key is installed", res["error"])
+
+    def test_a_home_with_a_space_is_refused(self):
+        code, res, _ = self.goj("--radio", "ft897d", "--ptt-line", "rts", "--root", self.root, "--home", "/home/a b",
+                                "--user", "member", "--terminal", "t1", root=False)
+        self.assertEqual(code, 2)
+
+    def test_an_oserror_is_exit_1_with_json(self):
+        def boom(spec, path):
+            raise OSError("disk fault")
+        code, res, _ = self.goj("--radio", "ft897d", "--ptt-line", "rts", hooks=self.hooks(opener=boom))
+        self.assertEqual(code, 1)
+        self.assertFalse(res["ok"])
+        self.assertIn("OSError", res["error"])
+
+    def test_a_table_the_controller_refuses_is_an_installer_fault_exit_1(self):
+        real = ri.build_table
+        ri.build_table = lambda *a, **k: dict(real(*a, **k), version=2)
+        self.addCleanup(setattr, ri, "build_table", real)
+        code, res, _ = self.goj("--radio", "ft897d", "--ptt-line", "rts")
+        self.assertEqual(code, 1)
+        self.assertIn("installer fault", res["error"])
+        self.assertEqual(self.tree(), [])
 
 
 class Cli(unittest.TestCase):

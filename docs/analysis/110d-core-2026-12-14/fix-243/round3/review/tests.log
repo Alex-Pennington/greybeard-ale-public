@@ -1,0 +1,90 @@
+[ 50%] Building CXX object CMakeFiles/m110d_rx.dir/m110d_rx/main.cpp.o
+[100%] Linking CXX executable bin/m110d_rx
+[100%] Built target m110d_rx
+[ 50%] Building CXX object CMakeFiles/test_appd_preamble.dir/test/110d/test_appd_preamble.cpp.o
+[100%] Linking CXX executable test_appd_preamble
+[100%] Built target test_appd_preamble
+[ 40%] Building CXX object CMakeFiles/m110a_modem.dir/api/modem_rx.cpp.o
+[ 40%] Building CXX object CMakeFiles/m110a_modem.dir/api/modem_tx.cpp.o
+[ 60%] Linking CXX static library libm110a_modem.a
+[ 60%] Built target m110a_modem
+[ 80%] Building CXX object CMakeFiles/m110_lan.dir/m110_lan/main.cpp.o
+[100%] Linking CXX executable bin/m110_lan
+[100%] Built target m110_lan
+m110d_tx: WID 3 (600 bit/s) long, 45000 message bytes, 607.62 s of audio at 9600 Hz
+in=/tmp/tmpc6zu6_tg/source.wav
+out=/tmp/tmpc6zu6_tg/poor.wav
+fs=9600
+seed=102
+samples_in=5833152
+samples_out=5833152
+active_s=1.000-606.620
+signal_power_dbfs=-12.47
+snr_db=7.00
+noise_bw_hz=3000
+noise_power_dbfs_fullband=-17.43
+preset=poor
+paths=2
+path0=delay_ms:0.000 delay_samples:0 gain_db:0.00 doppler_hz:1.000 shift_hz:0.000
+path1=delay_ms:2.000 delay_samples:19 gain_db:0.00 doppler_hz:1.000 shift_hz:0.000
+foff_hz=0.000
+fdrift_hz_per_s=0.0000
+sweep=0.00:0.000:0.00
+freq_range_hz=0.00..0.00
+ppm=0.000
+ppm_per_s=0.0000
+out_gain_db=-4.31
+clipped=0
+Received bytes and EOM [(12800, b'0')]
+Long payload, record count or EOM mismatch
+base poor failed
+m110d_tx: WID 2 (300 bit/s) long, 200 message bytes, 15.12 s of audio at 9600 Hz
+m110d_tx: WID 2 (300 bit/s) long, 200 message bytes, 15.12 s of audio at 9600 Hz
+in=/tmp/tmpwxzh5hlu/source.wav
+out=/tmp/tmpwxzh5hlu/poor.wav
+fs=9600
+seed=6140
+samples_in=493824
+samples_out=493824
+active_s=1.000-31.440
+signal_power_dbfs=-12.48
+snr_db=5.00
+noise_bw_hz=3000
+noise_power_dbfs_fullband=-15.43
+preset=poor
+paths=2
+path0=delay_ms:0.000 delay_samples:0 gain_db:0.00 doppler_hz:1.000 shift_hz:0.000
+path1=delay_ms:2.000 delay_samples:19 gain_db:0.00 doppler_hz:1.000 shift_hz:0.000
+foff_hz=0.000
+fdrift_hz_per_s=0.0000
+sweep=0.00:0.000:0.00
+freq_range_hz=0.00..0.00
+ppm=0.000
+ppm_per_s=0.0000
+out_gain_db=-3.49
+clipped=0
+Received bytes and EOM [(384, b'0'), (384, b'0')]
+Internal ctest changing into directory: /scratch/final/build
+Test project /scratch/final/build
+    Start  1: test_appd_preamble
+1/5 Test  #1: test_appd_preamble ...............   Passed    0.00 sec
+    Start 52: appd_interop_quick
+2/5 Test #52: appd_interop_quick ...............   Passed    4.84 sec
+    Start 53: appd_long_poor
+3/5 Test #53: appd_long_poor ...................   Passed   27.37 sec
+    Start 54: appd_long_stream
+4/5 Test #54: appd_long_stream .................   Passed   24.94 sec
+    Start 60: appa_lan_110d
+5/5 Test #60: appa_lan_110d ....................   Passed   23.61 sec
+
+100% tests passed, 0 tests failed out of 5
+
+Label Time Summary:
+110d    =  80.76 sec*proc (5 tests)
+fast    =   4.84 sec*proc (2 tests)
+lan     =  23.61 sec*proc (1 test)
+rx      =  57.14 sec*proc (3 tests)
+tx      =   4.84 sec*proc (1 test)
+unit    =   0.00 sec*proc (1 test)
+
+Total Test time (real) =  80.76 sec

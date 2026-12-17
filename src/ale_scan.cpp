@@ -24,6 +24,7 @@
 // Output: one JSON line per decoded word on stdout.
 
 #include "Codec/ale_decoder.h"
+#include "cat_audio_source.h"
 #include "channelizer.h"
 #include "control_socket.h"
 #include "scan_cue.h"
@@ -60,6 +61,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <sys/stat.h>
 #include <unistd.h>
 
 using gale::ClockFix;
@@ -71,7 +73,7 @@ void usage() {
     std::fprintf(stderr,
         "usage: ale-scan --plan FILE [options]\n"
         "  --lag-file PATH      publish scanner decode backlog for gale-rx\n"
-        "  --source rsp2|rtlsdr the radio (default rsp2); --replay overrides it with test files\n"
+        "  --source rsp2|rtlsdr|cat-audio  the radio (default rsp2); --replay overrides rsp2 and rtlsdr with test files\n"
         "rsp2 (the default source: an SDRplay RSP2, RSPdx or RSPdxR2; defaults RSP2 / RSPdx):\n"
         "  --serial SN          the receiver's serial (default: the first found)\n"
         "  --lna N              LNA state 9-18 MHz (default 2 / 4)\n"
@@ -86,6 +88,33 @@ void usage() {
         "  --rtl-direct auto|0|1|2  direct sampling: 0 off (the V4's own HF path), 2 Q branch (a V3),\n"
         "                       1 I branch; auto by the tuner: R828D 0, R820T 2 (default auto)\n"
         "  --rtl-ppm N          crystal correction, ppm (default 0)\n"
+        "cat-audio (--source cat-audio; issue #172 route (b), a test path: ale-scan becomes a second CAT writer,\n"
+        "  docs/cat-hamlib.md): a receiver's 48 kHz audio from an ALSA card, tuned by CAT through a helper. The\n"
+        "  plan must say \"receiver audio\" (tools/qrg_plan.py --audio-receiver): one channel a window, centre = dial.\n"
+        "  Each visit hears Td - (CAT + settle) of audio, Td = 1 / the plan's scan_rate (else its dwell); a visit\n"
+        "  under one word (Trw 392 ms) is heard to its end and counted short. Refused at start (exit 2) when the\n"
+        "  data file's CAT p95 and settle leave under one word in Td, or are not measured.\n"
+        "  A visit is held past its listen only by ALE activity: MIL-STD-188-141B A.5.5.3.2 has a scanner that\n"
+        "  detects ALE signaling attempt to achieve word sync. A detection without word sync (the tone detector,\n"
+        "  or a candidate that failed FEC) holds it at most 2 Trw past the detection, our own reading of what\n"
+        "  that attempt needs (the most time a whole word takes to arrive from any phase); word sync or a\n"
+        "  decoded word holds it by --hold-secs. One line a minute, with its UTC time: visits, the visit\n"
+        "  interval p50 and max, the visits held, and the words.\n"
+        "  The audio ending ends the scan (issue #177): arecord exiting, its pipe at EOF, or no audio for 3 s.\n"
+        "  One line starting ERROR, its UTC time and the cause, then exit 1; a tune without audio is no visit.\n"
+        "  --audio-device DEV   the ALSA capture device (arecord -D)\n"
+        "  --cat-port PATH      the radio's CAT port\n"
+        "  --data-file FILE     the radio's data file (plans/radios/*.json)\n"
+        "  --cat-helper PATH    tools/radio_cat.py (default: radio_cat.py beside ale-scan)\n"
+        "  --scan-squelch DB|off  openALE's stage-1 scan squelch (default off, openALE's default: every tonal block\n"
+        "                       counts). DB: a tonal block counts toward the 8-FSK detection only when its tone\n"
+        "                       is DB above the noise floor learned from the decoder's own non-tonal blocks.\n"
+        "                       Gates the detection (and so the hold) only, never the word decoder; on real\n"
+        "                       receiver audio any margin loses calls that start late in a visit\n"
+        "  --cat-p95-ms N       the CAT time's p95, ms, over the data file's settle_s.cat (the walk's measure)\n"
+        "  --settle-ms N        the settle, ms, over the data file's settle_s.after_set (the walk's measure)\n"
+        "  --audio-file HZ=FILE test: raw S16LE 48 kHz mono for the dial HZ, at the radio's pace, in place of\n"
+        "                       arecord (repeat per dial; a dial with no file is silence)\n"
         "  --replay HZ=FILE     test: CS16 file for the window at tuner HZ (repeat per window)\n"
         "  --t0 UNIX            test: UTC of replay sample 0 (default 1700000000)\n"
         "  --replay-realtime    test: deliver replay samples at the radio's pace\n"
@@ -180,6 +209,7 @@ struct Plan {
     std::set<std::string> local_only;         // "local-only S": never the overflow engine or the spool
     std::set<std::string> trimmable;          // "trimmable S": "trim on" keeps only S's auto channels
     std::map<long long, ChanMeta> chan;       // dial Hz -> its chan line
+    bool audio_receiver = false;              // "receiver audio": one channel's audio, not wideband I/Q (cat-audio)
 };
 
 // A full pass over a plan's windows longer than this is reported in status (cycle_long),
@@ -239,6 +269,13 @@ bool load_plan(const char* path, Plan& p, std::string& err) {
         else if (key == "bw_khz") s >> p.bw_khz;
         else if (key == "dwell") s >> p.dwell;
         else if (key == "scan_rate") s >> p.scan_rate;  // channels per second: the dwell above was made from it
+        else if (key == "receiver") {
+            // "receiver audio": the plan of a receiver of one channel's audio (tools/qrg_plan.py --audio-receiver)
+            std::string kind;
+            s >> kind;
+            if (kind != "audio") { err = "line " + std::to_string(n) + ": receiver audio"; return false; }
+            p.audio_receiver = true;
+        }
         else if (key == "voice") {
             // voice HZ[:LABEL] ...: capture voice traffic on these channels (and hold)
             std::string tok;
@@ -1069,6 +1106,7 @@ void save_clock(const std::string& path, const ClockFix& f) {
 }
 
 std::mutex out_mtx;  // stdout
+std::atomic<unsigned long long> words_printed{0};  // word lines printed on stdout (cat-audio's minute line)
 gale::route::WordLedger ledger;  // every word printed: printed once, whichever engine or decoder had it first
 
 // A stop signal arrived: the loop ends the visit in hand at its next block.
@@ -1675,6 +1713,7 @@ private:
                 std::fwrite(line.data(), 1, line.size(), stdout);
                 std::fputc('\n', stdout);
                 std::fflush(stdout);
+                ++words_printed;
             } else if (type == gale::proto::FILE) {
                 std::vector<uint8_t> ack;
                 if (sink_) sink_(payload, ack);
@@ -1753,6 +1792,10 @@ void pace_local(size_t n) {
 // they start (a takeover from the engine starts inside the visit). With a takeover
 // (eng set), a word the engine already sent, or one well inside the audio it had
 // acknowledged (acked), is not printed again. note: told of every word printed.
+// The stage-1 scan squelch's margin, dB above the learned noise floor; negative: off, the default
+// (--scan-squelch; docs/cat-hamlib.md, "Scan squelch": measured on the receiver's own audio).
+double g_scan_squelch_db = -1;
+
 std::vector<std::unique_ptr<gale::AleReceiver>> local_rx(const std::vector<double>& offsets, unsigned max_fec,
                                                         std::vector<gale::WordPlace>& places, const ClockFix& clk,
                                                         uint64_t base, const Engine* eng, uint64_t acked,
@@ -1788,7 +1831,9 @@ std::vector<std::unique_ptr<gale::AleReceiver>> local_rx(const std::vector<doubl
                 std::lock_guard<std::mutex> lk(out_mtx);
                 std::printf("%s\n", line.c_str());
                 std::fflush(stdout);
+                ++words_printed;
             }));
+        rx.back()->set_scan_squelch(g_scan_squelch_db);
     }
     return rx;
 }
@@ -1809,6 +1854,7 @@ struct LocalSet {
     std::vector<std::unique_ptr<gale::AleReceiver>> rx;
     uint64_t base = 0;                  // audio sample of the visit the decoders start at
     std::atomic<int64_t> last_act{-1};  // audio sample of the visit of the last ALE activity (-1: none)
+    std::atomic<int64_t> last_sync{-1};  // of the last word sync: a valid word, or a branch locked (-1: none)
     std::atomic<uint64_t> decoded{0};   // audio sample of the visit the decoders have got to
     std::function<void(double, double)> tell;  // told of each word printed (a spooled visit: its job)
 };
@@ -1918,6 +1964,12 @@ private:
             if (r->last_activity(s8)) last = std::max<int64_t>(last, static_cast<int64_t>(set.base + s8));
         }
         set.last_act.store(last);
+        int64_t sync = set.last_sync.load();
+        for (auto& r : set.rx) {
+            uint64_t s8;
+            if (r->last_sync(s8)) sync = std::max<int64_t>(sync, static_cast<int64_t>(set.base + s8));
+        }
+        set.last_sync.store(sync);
         if (!a.empty()) set.decoded.store(std::max(set.decoded.load(), set.base) + a[0].size());
     }
     void post(std::function<void(gale::Pool&)> f, size_t samples) {
@@ -2076,8 +2128,9 @@ int main(int argc, char** argv) {
 #endif
     // --source: the radio. A radio's own options are refused with the other one.
     std::string source = "rsp2";
-    std::string rsp2_opt, rtl_opt;  // the first option given for each radio, for the refusal
+    std::string rsp2_opt, rtl_opt, cat_opt;  // the first option given for each radio, for the refusal
     gale::rtl::RtlsdrOptions rto;
+    gale::cat::Options cao;  // --source cat-audio (issue #172, route (b))
     for (int i = 1; i < argc; ++i) {
         auto need = [&](const char* o) -> const char* {
             if (i + 1 >= argc) { std::fprintf(stderr, "ale-scan: %s needs a value\n", o); std::exit(2); }
@@ -2160,9 +2213,47 @@ int main(int argc, char** argv) {
         }
         else if (!std::strcmp(a, "--source")) {
             source = need(a);
-            if (source != "rsp2" && source != "rtlsdr") {
-                std::fprintf(stderr, "ale-scan: --source is rsp2 or rtlsdr\n");
+            if (source != "rsp2" && source != "rtlsdr" && source != "cat-audio") {
+                std::fprintf(stderr, "ale-scan: --source is rsp2, rtlsdr or cat-audio\n");
                 return 2;
+            }
+        }
+        else if (!std::strcmp(a, "--scan-squelch")) {
+            const std::string v = need(a);
+            if (cat_opt.empty()) cat_opt = a;
+            if (v == "off") g_scan_squelch_db = -1;
+            else {
+                char* end = nullptr;
+                const double db = std::strtod(v.c_str(), &end);
+                if (v.empty() || *end || !(db >= 0) || db > 30) {
+                    std::fprintf(stderr, "ale-scan: --scan-squelch takes 0..30 dB, or off\n");
+                    return 2;
+                }
+                g_scan_squelch_db = db;
+            }
+        }
+        else if (!std::strcmp(a, "--audio-device") || !std::strcmp(a, "--cat-port") || !std::strcmp(a, "--data-file")
+                 || !std::strcmp(a, "--cat-helper") || !std::strcmp(a, "--audio-file")
+                 || !std::strcmp(a, "--cat-p95-ms") || !std::strcmp(a, "--settle-ms")) {
+            const std::string v = need(a);
+            if (cat_opt.empty()) cat_opt = a;
+            if (!std::strcmp(a, "--audio-device")) cao.device = v;
+            else if (!std::strcmp(a, "--cat-port")) cao.cat_port = v;
+            else if (!std::strcmp(a, "--data-file")) cao.data_file = v;
+            else if (!std::strcmp(a, "--cat-helper")) cao.helper = v;
+            else if (!std::strcmp(a, "--cat-p95-ms") || !std::strcmp(a, "--settle-ms")) {
+                char* end = nullptr;
+                const long ms = std::strtol(v.c_str(), &end, 10);
+                if (v.empty() || *end || ms < 0 || ms > 5000) {
+                    std::fprintf(stderr, "ale-scan: %s takes 0..5000 ms\n", a);
+                    return 2;
+                }
+                (!std::strcmp(a, "--cat-p95-ms") ? cao.cat_p95_ms : cao.settle_ms) = ms;
+            }
+            else {
+                auto eq = v.find('=');
+                if (eq == std::string::npos) { std::fprintf(stderr, "ale-scan: --audio-file HZ=FILE\n"); return 2; }
+                cao.files[std::atoll(v.substr(0, eq).c_str())] = v.substr(eq + 1);
             }
         }
         else if (!std::strcmp(a, "--rtl-index") || !std::strcmp(a, "--rtl-gain") || !std::strcmp(a, "--rtl-direct")
@@ -2211,6 +2302,28 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "ale-scan: %s is an RTL-SDR option: give --source rtlsdr\n", rtl_opt.c_str());
         return 2;
     }
+    if (source != "cat-audio" && !cat_opt.empty()) {
+        std::fprintf(stderr, "ale-scan: %s is a cat-audio option: give --source cat-audio\n", cat_opt.c_str());
+        return 2;
+    }
+    if (source == "cat-audio") {
+        const std::string other = !rsp2_opt.empty() ? rsp2_opt : !rtl_opt.empty() ? rtl_opt : !replay.empty() ? "--replay" : "";
+        if (!other.empty()) {
+            std::fprintf(stderr, "ale-scan: %s is not a cat-audio option\n", other.c_str());
+            return 2;
+        }
+        if (cao.data_file.empty() || cao.cat_port.empty() || (cao.device.empty() && cao.files.empty())) {
+            std::fprintf(stderr, "ale-scan: --source cat-audio needs --data-file, --cat-port and --audio-device\n");
+            return 2;
+        }
+        if (cao.helper.empty()) {
+            char self[4096];
+            const ssize_t k = ::readlink("/proc/self/exe", self, sizeof self - 1);
+            std::string dir = k > 0 ? std::string(self, static_cast<size_t>(k)) : std::string(argv[0]);
+            dir = dir.find('/') == std::string::npos ? "." : dir.substr(0, dir.find_last_of('/'));
+            cao.helper = dir + "/radio_cat.py";
+        }
+    }
     if (engine_addr.empty() && (!overflow_addr.empty() || !spool_dir.empty())) {
         std::fprintf(stderr, "ale-scan: --overflow-engine and --spool need --engine (the station's own)\n");
         return 2;
@@ -2246,6 +2359,24 @@ int main(int argc, char** argv) {
     if (!wwv_rate_fits && plan.wwv_hz != 0 && !wwv_live.empty() && !no_wwv) {
         std::fprintf(stderr, "ale-scan: %s\n", wwv_rate_err.c_str());
         return 2;
+    }
+    // An audio receiver's plan (one channel a window, centre = dial, 48 kHz) and cat-audio go together.
+    if ((source == "cat-audio") != plan.audio_receiver) {
+        std::fprintf(stderr, "ale-scan: %s\n", plan.audio_receiver
+                     ? "the plan says \"receiver audio\": it is for --source cat-audio"
+                     : "--source cat-audio needs an audio receiver's plan (tools/qrg_plan.py --audio-receiver)");
+        return 2;
+    }
+    if (plan.audio_receiver) {
+        for (auto& w : plan.windows)
+            if (w.dials_hz.size() != 1 || std::llround(w.dials_hz[0]) != std::llround(w.center_hz)) {
+                std::fprintf(stderr, "ale-scan: an audio receiver's plan has one channel a window, centred on its dial\n");
+                return 2;
+            }
+        if (plan.rate != gale::cat::RATE) {
+            std::fprintf(stderr, "ale-scan: an audio receiver's plan is at rate 48000\n");
+            return 2;
+        }
     }
     if (source == "rtlsdr") {  // with --replay too: the files stand in for the RTL-SDR
         std::vector<gale::rtl::PlanWindow> pw;
@@ -2292,7 +2423,8 @@ int main(int argc, char** argv) {
     }
 
     std::unique_ptr<gale::IqSource> src;
-    if (!replay.empty() && replay_live) src = std::make_unique<gale::LiveReplaySource>(replay, t0);
+    if (source == "cat-audio") src = std::make_unique<gale::cat::CatAudioSource>(cao);
+    else if (!replay.empty() && replay_live) src = std::make_unique<gale::LiveReplaySource>(replay, t0);
     else if (!replay.empty()) src = std::make_unique<gale::ReplaySource>(replay, t0, replay_realtime);
     else if (source == "rtlsdr") {
 #ifdef GALE_HAVE_RTLSDR
@@ -2345,8 +2477,59 @@ int main(int argc, char** argv) {
                      control_peer_unit.empty() ? "" : "; served only to ", control_peer_unit.c_str());
     }
 
-    if (!src->open(plan.rate, plan.bw_khz, err)) { std::fprintf(stderr, "ale-scan: %s\n", err.c_str()); return 1; }
+    auto* cat_src = dynamic_cast<gale::cat::CatAudioSource*>(src.get());
+    if (!src->open(plan.rate, plan.bw_khz, err)) {
+        std::fprintf(stderr, "ale-scan: %s\n", err.c_str());
+        return cat_src ? 2 : 1;  // cat-audio: the helper refused, before any audio
+    }
     std::fprintf(stderr, "ale-scan: source %s\n", src->name().c_str());
+    // 141B at start (Td = 1 / scan_rate, else the dwell): the data file's CAT p95 and settle must leave one word.
+    const double cat_td = plan.scan_rate > 0 ? 1.0 / plan.scan_rate : plan.dwell;
+    if (cat_src) {
+        const std::string why = gale::cat::dwell_refusal(cat_src->ready(), cat_td);
+        if (!why.empty()) {
+            std::fprintf(stderr, "ale-scan: cat-audio: refused: %s\n", why.c_str());
+            src->close();
+            return 2;
+        }
+        std::fprintf(stderr, "ale-scan: cat-audio: Td %.0f ms, CAT p95 %.0f ms, settle %.0f ms: %.0f ms of audio a visit "
+                     "(ROUTE (b) TEST PATH: ale-scan is a second CAT writer, docs/cat-hamlib.md)\n", cat_td * 1e3,
+                     cat_src->ready().cat_p95_s * 1e3, cat_src->ready().after_set_s * 1e3,
+                     (cat_td - cat_src->ready().cat_p95_s - cat_src->ready().after_set_s) * 1e3);
+    }
+    unsigned long long cat_visits = 0, cat_short = 0;
+    // cat-audio (issue #177): why the audio ended, when it did ("" while it runs). The scan stops on it and ale-scan
+    // exits 1, so tester-scan's run.sh starts it again; a tune without audio is never counted as a visit. Alex,
+    // 2026-12-08: "it should have failed loudly": a scanner that cannot hear says so in one line that starts with
+    // ERROR, its UTC time and the cause, every time (deploy/tester-scan/view.py puts it in a banner).
+    std::string cat_audio_lost;
+    auto cat_error = [](const std::string& why) {
+        std::fprintf(stderr, "ERROR %s ale-scan: cat-audio: %s; exiting 1 to be started again\n",
+                     gale::utc_string(gale::now_unix()).c_str(), why.c_str());
+    };
+    auto cat_lost = [&] {
+        if (!cat_src || stop_signal.load()) return;
+        cat_audio_lost = cat_src->failure();
+        if (cat_audio_lost.empty()) cat_audio_lost = "the audio ended";
+        cat_error("the audio stopped: " + cat_audio_lost);
+    };
+    // cat-audio, rule A (issue #176): MIL-STD-188-141B A.5.5.3.2 has a scanning station that detects ALE
+    // signaling within its dwell attempt to achieve word sync. A detection without word sync (the stage-1 tone
+    // detector, or a candidate that failed FEC) holds the visit at most 2 Trw past it: our own reading of what
+    // that attempt needs, the most time a whole word takes to arrive from any phase. Word sync or a decoded word
+    // holds it by --hold-secs, as on every source. The SDR sources keep --hold-secs for any activity.
+    const double cat_detect_hold = std::min(hold_s, 2 * gale::cat::TRW_S);
+    // cat-audio's line a minute (issue #176): visits, the visit interval (tune to tune) p50 and max, the visits
+    // held past their listen by ALE activity, and the words printed. The log shows the scan moving.
+    using SteadyClock = std::chrono::steady_clock;
+    SteadyClock::time_point cat_last_tune{}, cat_minute_from = SteadyClock::now();
+    bool cat_tuned = false;
+    std::vector<double> cat_iv;
+    // cat-audio's visit clock (issue #180): visits on a fixed Td cadence, the tune and setup inside the slot.
+    gale::cat::VisitClock cat_clock(cat_td, cat_src ? std::max(cat_src->ready().cat_p95_s, 0.0) + cat_src->ready().after_set_s : 0);
+    double cat_slot_end = 0;
+    bool cat_prev_held = false;  // the visit before was held past its listen: the clock starts again
+    unsigned long long cat_min_visits = 0, cat_min_held = 0, cat_words_from = words_printed.load();
     auto* rtl_src = dynamic_cast<gale::rtl::RtlsdrSource*>(src.get());
     if (rtl_src) {
         std::vector<gale::rtl::PlanWindow> pw;
@@ -2438,6 +2621,7 @@ int main(int argc, char** argv) {
             std::fwrite(line.data(), 1, line.size(), stdout);
             std::fputc('\n', stdout);
             std::fflush(stdout);
+            ++words_printed;
             return true;
         };
         dc.file = link_sink;
@@ -2689,7 +2873,13 @@ int main(int argc, char** argv) {
                      wwv_defer_mins);
     }
     auto need_count_now = [&] { return !clock_fix.count_valid && now_unix() >= count_retry_at; };
+    // A leg can defer a running scanner without disturbing its clock fix, normal
+    // interval or retry deadlines. A later deadline stays later. Only the scan
+    // cycle consumes the marker, never the dwell loop's frequent due checks.
+    const std::string leg_defer = plan_dir.empty() ? "" : plan_dir + "/wwv-defer-leg";
+    double leg_defer_until = 0;
     auto wwv_due = [&] {
+        if (now_unix() < leg_defer_until) return false;
         if (plan.wwv_hz != 0 && !wwv_live.empty() && !no_wwv && !wwv_rate_fits) {
             static bool said = false;  // a plan switched in has a wwv line the first one had not
             if (!said) std::fprintf(stderr, "ale-scan: no WWV block this run: %s\n", wwv_rate_err.c_str());
@@ -2709,6 +2899,12 @@ int main(int argc, char** argv) {
 
         // ---- clock-sync block on WWV --------------------------------------------
         if ((stop_at > 0 && stream_now >= stop_at) || stop_signal.load()) break;
+        struct stat request{};
+        if (!leg_defer.empty() && ::stat(leg_defer.c_str(), &request) == 0 && ::unlink(leg_defer.c_str()) == 0) {
+            leg_defer_until = request.st_mtime + 30 * 60;
+            if (leg_defer_until > now_unix())
+                std::fprintf(stderr, "ale-scan: leg WWV deferral (30 min from request)\n");
+        }
         // Also when this stream has no counter fix yet (after a start or a stream break):
         // until then words are timed on the host clock. Tried at most every 15 min.
         if (wwv_due()) {
@@ -3010,13 +3206,77 @@ int main(int argc, char** argv) {
             }
             const Window& win = plan.windows[w];
             auto& wch = chans[w];
-            if (!tune_riding(*src, win.center_hz, err, lna_extra[w])) {
+            if (cat_src) {
+                const auto now = SteadyClock::now();
+                if (cat_tuned) cat_iv.push_back(std::chrono::duration<double>(now - cat_last_tune).count());
+                cat_last_tune = now;
+                cat_tuned = true;
+                cat_slot_end = cat_clock.begin(std::chrono::duration<double>(now.time_since_epoch()).count(), cat_prev_held);
+                if (now - cat_minute_from >= std::chrono::seconds(60)) {
+                    std::vector<double> iv = cat_iv;
+                    std::sort(iv.begin(), iv.end());
+                    const unsigned long long wn = words_printed.load();
+                    std::fprintf(stderr, "ale-scan: cat-audio: last %.0f s to %s: %llu visits, interval p50 %.0f ms max "
+                                 "%.0f ms (Td %.0f ms), %llu held past their listen by ALE activity, %llu words\n",
+                                 std::chrono::duration<double>(now - cat_minute_from).count(),
+                                 gale::utc_string(gale::now_unix()).c_str(), cat_min_visits,
+                                 iv.empty() ? 0.0 : iv[iv.size() / 2] * 1e3, iv.empty() ? 0.0 : iv.back() * 1e3,
+                                 cat_td * 1e3, cat_min_held, wn - cat_words_from);
+                    cat_iv.clear();
+                    cat_min_visits = cat_min_held = 0;
+                    cat_words_from = wn;
+                    cat_minute_from = now;
+                }
+            }
+            // A refused retune is ridden through on the SDR sources (main's tune_riding). The cat-audio tune is a CAT
+            // command on the visit clock: it is not retried, and its failure ends the scan as before.
+            if (cat_src) {
+                if (!src->tune(win.center_hz, err, lna_extra[w])) {
+                    cat_error(err.rfind("cat-audio: ", 0) == 0 ? err.substr(11) : err);
+                    return 1;
+                }
+            } else if (!tune_riding(*src, win.center_hz, err, lna_extra[w])) {
                 if (stop_signal.load()) break;
                 std::fprintf(stderr, "ale-scan: %s\n", err.c_str());
                 return 1;
             }
+            // The audio this visit hears: the plan's dwell, or on cat-audio its slot of the visit clock less what came
+            // before the audio it keeps: the late start, this tune's CAT and the settle (141B: a visit, the switch
+            // included, lasts Td). Under one word it is still heard, and counted short.
+            double dwell_v = plan.dwell;
+            if (cat_src) dwell_v = std::max(cat_slot_end - cat_src->ready_at(), 0.0);
+            // On cat-audio the listen is read to the sample (whole audio samples of the channel), not rounded up to
+            // a whole block: a visit holds Td. 0: no listen limit (other sources read whole blocks).
+            uint64_t listen_n = 0;
+            bool cat_held = false;  // ALE activity held this visit past its listen
+            if (cat_src) {
+                const uint64_t dec = wch.empty() ? 1 : std::max(1u, wch[0]->decimation());
+                listen_n = static_cast<uint64_t>(std::ceil(dwell_v * plan.rate));
+                listen_n = (listen_n + dec - 1) / dec * dec;
+            }
+            auto block_for = [&](uint64_t read_n) -> size_t {
+                return listen_n && read_n < listen_n ? static_cast<size_t>(std::min<uint64_t>(BLOCK, listen_n - read_n)) : BLOCK;
+            };
             const unsigned ovl0 = src->overloads();
-            if (!src->read(blk, BLOCK)) break;
+            if (!src->read(blk, block_for(0))) {
+                if (cat_src) {  // no audio after the tune: not a visit, and the end of the scan
+                    cat_lost();
+                    running = false;
+                }
+                break;
+            }
+            if (cat_src) {  // a visit: the tune and audio after it
+                ++cat_visits;
+                ++cat_min_visits;
+                const double cat_s = cat_src->last_cat_s(), settle = cat_src->ready().after_set_s;
+                if (dwell_v < gale::cat::TRW_S) {
+                    ++cat_short;
+                    std::fprintf(stderr, "ale-scan: cat-audio: visit %llu short: %.0f ms of audio, under one word (Trw "
+                                 "%.0f ms): CAT %.0f ms + settle %.0f ms in Td %.0f ms, the tune %.0f ms into its slot\n", cat_visits,
+                                 dwell_v * 1e3, gale::cat::TRW_S * 1e3, cat_s * 1e3, settle * 1e3, cat_td * 1e3,
+                                 (cat_src->ready_at() - settle - cat_s - cat_clock.slot_start()) * 1e3);
+                }
+            }
             // Carried to this visit and fixed for it: by the sample counter when it has a fix.
             const ClockFix clk = clock_fix.for_block(blk.unix_first, blk.num, plan.rate);
             gale::WordPlace place0{0, w + 1, blk.unix_first, plan.rate, 0, 0, false};
@@ -3140,7 +3400,11 @@ int main(int argc, char** argv) {
             uint64_t decide_from = 0;  // after a return to the engine: its ACKs must pass this first
             uint64_t shed_from = UINT64_MAX;  // local decoding shed from this audio sample (UINT64_MAX: not)
             for (bool first = true;; first = false) {
-                if (!first && !src->read(blk, BLOCK)) { running = false; break; }
+                if (!first && !src->read(blk, block_for(visit_samples))) {
+                    cat_lost();
+                    running = false;
+                    break;
+                }
                 stream_now = blk.unix_first;
                 // Samples the radio queue skipped (a reader that fell behind): the visit's
                 // audio timeline moves on by them, as zeros recorded as lost, so audio
@@ -3468,7 +3732,7 @@ int main(int argc, char** argv) {
                     double engine_s = (eng_base + acked) / static_cast<double>(gale::AUDIO_RATE);
                     // Back from a loss: the engine has said nothing of this visit until its
                     // ACKs pass where it came back (decide_from); quiet before that is not.
-                    if (!op_here && vis_s >= plan.dwell && engine_s >= plan.dwell && eng_base + acked >= decide_from
+                    if (!op_here && vis_s >= dwell_v && engine_s >= dwell_v && eng_base + acked >= decide_from
                         && engine_s - last_act_s >= hold_s) break;
                     // An engine behind real time (its host loaded) must not stretch the scan
                     // of a radio: past dwell + engine_lag_cap the visit ends on the radio's
@@ -3478,7 +3742,7 @@ int main(int argc, char** argv) {
                     // hold up), and not after a return to the engine until its ACKs pass the
                     // return point plus the lead-in (it is catching up there by design).
                     const double act_s = std::max(last_act_s, known_act >= 0 ? known_act / static_cast<double>(gale::AUDIO_RATE) : -1e9);
-                    if (!op_here && src_live && eng_base + acked >= cap_from && vis_s >= plan.dwell + engine_lag_cap
+                    if (!op_here && src_live && eng_base + acked >= cap_from && vis_s >= dwell_v + engine_lag_cap
                         && vis_s - act_s >= hold_s)
                         break;
                 } else {
@@ -3492,15 +3756,30 @@ int main(int argc, char** argv) {
                     // own timeline, as the engine path decides on its ACKs: they trail, so a
                     // visit runs that much longer, and never ends on activity they have not
                     // seen yet (a word is worth more than scan time).
+                    // Quiet at t: no activity within --hold-secs; on cat-audio (rule A, above) no word sync within
+                    // --hold-secs and no detection within cat_detect_hold. The engine's activity (known_act)
+                    // counts as word sync there: it does not say which it was.
+                    auto secs = [](int64_t a) { return a >= 0 ? a / static_cast<double>(gale::AUDIO_RATE) : -1e9; };
+                    auto quiet_at = [&](double t, double act_s, double sync_s) {
+                        if (!cat_src) return t - act_s >= hold_s;
+                        return t - sync_s >= hold_s && t - act_s >= cat_detect_hold;
+                    };
+                    auto sync_s_now = [&] { return secs(std::max<int64_t>(lset ? lset->last_sync.load() : -1, known_act)); };
                     auto decided = [&] {
                         const int64_t la = std::max<int64_t>(lset ? lset->last_act.load() : -1, known_act);
-                        const double act_s = la >= 0 ? la / static_cast<double>(gale::AUDIO_RATE) : -1e9;
+                        const double act_s = secs(la);
                         const double dec_s = lset ? lset->decoded.load() / static_cast<double>(gale::AUDIO_RATE) : vis_s;
-                        return dec_s >= plan.dwell && dec_s - act_s >= hold_s;
+                        return dec_s >= dwell_v && quiet_at(dec_s, act_s, sync_s_now());
                     };
+                    // cat-audio at the end of its listen: wait for the decoders to finish the audio read (bounded:
+                    // one block), rather than read one more block for them. Audio arriving meanwhile is the next
+                    // tune's to discard, so the wait costs no audio that would be heard.
+                    if (cat_src && lset && !op_here && vis_s >= dwell_v)
+                        local_dec->wait_for([&] { return local_dec->idle_locked(); }, static_cast<double>(BLOCK) / plan.rate);
                     const int64_t la0 = std::max<int64_t>(lset ? lset->last_act.load() : -1, known_act);
                     if (la0 >= 0) last_act_s = la0 / static_cast<double>(gale::AUDIO_RATE);
-                    const bool radio_quiet = vis_s >= plan.dwell && vis_s - last_act_s >= hold_s;
+                    const bool radio_quiet = vis_s >= dwell_v && quiet_at(vis_s, last_act_s, sync_s_now());
+                    if (cat_src && vis_s >= dwell_v && !radio_quiet) cat_held = true;
                     // A WWV block due ends the visit on the radio's time (the schedule comes
                     // before scan time); the decoders finish its audio before the retune
                     // (bounded, at the block's start) and after the block, so no word in
@@ -3535,6 +3814,8 @@ int main(int argc, char** argv) {
             }
             visit_eng = nullptr;
             ++visits_done;
+            if (cat_held) ++cat_min_held;
+            cat_prev_held = cat_held;
             if (!remote && sjob.empty()) ++local_visits;
             {
                 double peak_db = 20 * std::log10(std::max(peak, 1) / 32768.0);
@@ -3555,7 +3836,7 @@ int main(int argc, char** argv) {
                                      "dBFS, rms %.1f dBFS): gain %.1f dB\n", w + 1, step > 0 ? "overload" : "headroom",
                                      visit_samples ? 1e6 * static_cast<double>(rail) / visit_samples : 0.0, peak_db,
                                      rms_db, rtl_src->gain_for(lna_extra[w]) / 10.0);
-                } else {
+                } else if (!cat_src) {  // an audio receiver has no LNA here: its own AGC sets the level
                     if ((over || peak_db > -6) && lna_extra[w] < 6) {
                         ++lna_extra[w];
                         quiet_visits[w] = 0;
@@ -3603,11 +3884,14 @@ int main(int argc, char** argv) {
             if (verbose)
                 std::fprintf(stderr, "ale-scan: window %zu (%.3f MHz) %.2f s%s, %s, peak %.1f dBFS\n", w + 1,
                              win.center_hz / 1e6, visit_samples / plan.rate,
-                             op.on && op.w == w ? " (operator hold)" : visit_samples / plan.rate > plan.dwell + 0.05 ? " (held)" : "", remote || !sjob.empty() ? "engine" : "local",
+                             op.on && op.w == w ? " (operator hold)" : visit_samples / plan.rate > dwell_v + 0.05 ? " (held)" : "", remote || !sjob.empty() ? "engine" : "local",
                              20 * std::log10(std::max(peak, 1) / 32768.0));
             if (ctl && op.on) break;  // a held visit is a cycle: a due WWV block, the reconnect, --cycles
         }
     }
+    if (cat_src)
+        std::fprintf(stderr, "ale-scan: cat-audio: %llu short visits of %llu (under one word of audio after CAT and "
+                     "settle)\n", cat_short, cat_visits);
     if (ctl) {
         // Scanning is over, so this publish may wait, at most 2 s: status must not keep the
         // last visit's state for good.
@@ -3735,5 +4019,5 @@ int main(int argc, char** argv) {
     src->close();
     local_dec->drain();  // every word decoded here is out before the exit
     local_dec->stop();
-    return 0;
+    return cat_audio_lost.empty() ? 0 : 1;  // cat-audio: the audio stopped (issue #177)
 }

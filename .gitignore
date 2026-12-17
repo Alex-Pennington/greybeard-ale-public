@@ -22,6 +22,9 @@ notes.txt
 *.swo
 .DS_Store
 
+# Station deployment marker written by tools/deploy_station.py
+/DEPLOYED_COMMIT
+
 # Build output
 /build/
 /build-s5066*/

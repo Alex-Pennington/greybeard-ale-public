@@ -112,7 +112,7 @@ class GitPair(unittest.TestCase):
         self.b = git(self.saga, "rev-parse", "HEAD")
 
     def commit(self):
-        sha, bundle = fs.deploy_commit(self.saga, self.a, "deploy/stations/fake.map")
+        sha, bundle, _ = fs.deploy_commit(self.saga, self.a, "deploy/stations/fake.map")
         return {"repo": fs.DEPLOY_REPO, "sha": sha, "from": self.a, "bundle": base64.b64encode(bundle).decode()}
 
 
@@ -173,7 +173,7 @@ class DeployCommit(GitPair):
             self.assertEqual(git(self.st, "rev-parse", "HEAD"), self.a)
 
     def test_a_station_already_at_the_commit_gets_no_bundle(self):
-        self.assertEqual(fs.deploy_commit(self.saga, self.b, "deploy/stations/fake.map"), (self.b, None))
+        self.assertEqual(fs.deploy_commit(self.saga, self.b, "deploy/stations/fake.map"), (self.b, None, False))
 
     def test_a_changed_map_or_tool_here_refuses(self):
         put(os.path.join(self.saga, "tools", "fresh_station.py"), "a", "# edit\n")
@@ -538,14 +538,14 @@ class Comparison(GitPair):
             self.assertEqual(sr.deploy_pin(tip, self.saga), tip)
             self.assertIsNone(fs.saga_main_refusal(self.saga, saga=self.saga, comparison=True))
             path = "deploy/stations/fake.map"
-            sha, bundle = fs.deploy_commit(self.saga, self.b, path, pin=tip, dev_head=tip)
+            sha, bundle, _ = fs.deploy_commit(self.saga, self.b, path, pin=tip, dev_head=tip)
             self.assertEqual(sha, tip)
             self.assertTrue(bundle)
             git(self.saga, "checkout", "-q", "main")
             self.assertEqual(sr.deploy_pin(self.b, self.saga), self.b)
             with self.assertRaises(fs.Refused):
                 fs.deploy_commit(self.saga, tip, path, pin=self.b)
-            self.assertEqual(fs.deploy_commit(self.saga, tip, path, pin=self.b, dev_head=tip), (self.b, None))
+            self.assertEqual(fs.deploy_commit(self.saga, tip, path, pin=self.b, dev_head=tip), (self.b, None, False))
             self.put_tracked({"tools/migrate_store.py": "# migration"})
             git(self.saga, "add", "tools/migrate_store.py")
             git(self.saga, "commit", "-qm", "migration")
@@ -555,6 +555,129 @@ class Comparison(GitPair):
             git(self.saga, "update-ref", remote, "HEAD")
             with self.assertRaisesRegex(ValueError, "unreviewed"):
                 sr.deploy_pin(tip, self.saga)
+
+
+class PublicSwitch(StationFixture):
+    B_FILES = {".gitignore": "/DEPLOYED_COMMIT\n"}
+
+    def setUp(self):
+        super().setUp()
+        self.private = os.path.join(self.tmp, "greybeard-ale.git")
+        self.st = os.path.join(self.tmp, "private-station")
+        git(self.tmp, "init", "-q", "-b", "main", self.st)
+        os.makedirs(os.path.join(self.st, "tools"))
+        put(os.path.join(self.st, "tools", "gale_rx.py"), "w", "# old controller")
+        self.src = os.path.join(self.st, fs.MELPE)
+        os.makedirs(self.src)
+        put(os.path.join(self.src, "codec.c"), "w", "private source")
+        git(self.st, "add", "-A")
+        git(self.st, "commit", "-qm", "private root")
+        git(self.tmp, "clone", "--bare", self.st, self.private)
+        self.old = git(self.st, "rev-parse", "HEAD")
+        sha, bundle, switch = fs.deploy_commit(self.saga, self.old, "deploy/stations/fake.map",
+                                               private_saga=self.private)
+        self.assertTrue(switch)
+        self.c = {"repo": fs.DEPLOY_REPO, "sha": sha, "from": self.old, "public_switch": switch,
+                  "bundle": base64.b64encode(bundle).decode()}
+
+    def test_preview_switch_and_next_fast_forward(self):
+        p = self.payload("20261214T000000Z")
+        p.update(commit=self.c, dry=True)
+        host = self.host(p)
+        put(os.path.join(self.src, "local.c"), "w", "local side-load")
+        before = fs.tree_sums(self.src)
+        rc, out = self.run_station(p, host)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("PLAN switch greybeard-ale", out)
+        self.assertEqual(git(self.st, "rev-parse", "HEAD"), self.old)
+        self.assertEqual(git(self.st, "branch", "--list", fs.PRIVATE_BRANCH), "")
+        p["dry"] = False
+        rc, out = self.run_station(p, host)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("SWITCHED", out)
+        self.assertEqual(git(self.st, "rev-parse", fs.PRIVATE_BRANCH), self.old)
+        self.assertEqual(git(self.st, "branch", "--show-current"), "main")
+        self.assertEqual(git(self.st, "rev-parse", "main"), self.b)
+        self.assertEqual(git(self.st, "status", "--porcelain", "-uall").splitlines(),
+                         ["?? third_party/melpe/codec.c", "?? third_party/melpe/local.c"])
+        gd = git(self.st, "rev-parse", "--absolute-git-dir")
+        backup, = [name for name in os.listdir(gd) if name.startswith("private-")]
+        self.assertEqual(fs.tree_sums(os.path.join(gd, backup, "melpe")), before)
+        self.assertEqual(fs.tree_sums(self.src), before)
+        git(self.saga, "commit", "--allow-empty", "-qm", "next")
+        sha, bundle, switch = fs.deploy_commit(self.saga, self.b, "deploy/stations/fake.map",
+                                               private_saga=self.private)
+        self.assertFalse(switch)
+        fs.take_commit(self.st, {"repo": fs.DEPLOY_REPO, "from": self.b, "sha": sha,
+                                 "bundle": base64.b64encode(bundle).decode()}, "next.bundle")
+        fs.move_checkout(self.st, sha)
+        self.assertEqual(fs.tree_sums(self.src), before)
+
+    def test_switch_keeps_unrelated_untracked_and_ignored_files(self):
+        files = ["DEPLOYED_COMMIT.bak-old", "apps/gale-web/dist.bak-old/index.html",
+                 "apps/gale-web/rollback-dist-old.sh", "deploy/local.log"]
+        put(os.path.join(self.st, ".git/info/exclude"), "a", "\n*.log\n")
+        for name in files:
+            local = os.path.join(self.st, name)
+            os.makedirs(os.path.dirname(local), exist_ok=True)
+            put(local, "w", name)
+        p = self.payload("20261214T000000Z")
+        p.update(commit=self.c, dry=False)
+        rc, out = self.run_station(p, self.host(p))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("PLAN kept untracked: 4 paths", out)
+        self.assertEqual(git(self.st, "rev-parse", "HEAD"), self.b)
+        for name in files:
+            with open(os.path.join(self.st, name)) as saved:
+                self.assertEqual(saved.read(), name)
+
+    def test_switch_refuses_untracked_file(self):
+        local = os.path.join(self.st, "tools/new_in_b.py")
+        put(local, "w", "local")
+        with self.assertRaisesRegex(fs.Refused, "untracked"):
+            fs.take_commit(self.st, self.c, "test.bundle")
+        self.assertEqual(git(self.st, "rev-parse", "HEAD"), self.old)
+        with open(local) as saved:
+            self.assertEqual(saved.read(), "local")
+
+    def test_switch_refuses_ignored_file_blocking_directory(self):
+        put(os.path.join(self.st, ".git/info/exclude"), "a", "\n/deploy\n")
+        put(os.path.join(self.st, "deploy"), "w", "local")
+        with self.assertRaisesRegex(fs.Refused, "ignored"):
+            fs.take_commit(self.st, self.c, "test.bundle")
+
+    def test_switch_refuses_directory_blocking_file(self):
+        os.mkdir(os.path.join(self.st, "tools/new_in_b.py"))
+        with self.assertRaisesRegex(fs.Refused, "local directory"):
+            fs.take_commit(self.st, self.c, "test.bundle")
+
+    def test_shared_history_cannot_use_switch(self):
+        git(self.st, "fetch", self.saga, "HEAD")
+        with self.assertRaisesRegex(fs.Refused, "unrelated"):
+            fs.check_public_switch(self.st, dict(self.c, **{"from": self.a}))
+
+    def test_backup_mismatch_stops_before_checkout(self):
+        fs.take_commit(self.st, self.c, "test.bundle")
+        with mock.patch.object(fs, "tree_sums", side_effect=[{"file": "expected"}, {}]):
+            with self.assertRaisesRegex(fs.Failed, "SHA256"):
+                fs.switch_public(self.st, self.c, lambda line: None)
+        self.assertEqual(git(self.st, "rev-parse", "HEAD"), self.old)
+
+    def test_refuse_unknown_dirty_or_already_saved(self):
+        git(self.st, "commit", "--allow-empty", "-qm", "local")
+        with self.assertRaisesRegex(fs.Refused, "not behind"):
+            fs.deploy_commit(self.saga, git(self.st, "rev-parse", "HEAD"), "deploy/stations/fake.map",
+                             private_saga=self.private)
+        git(self.st, "checkout", "--detach", self.old)
+        with self.assertRaisesRegex(fs.Refused, "different local main"):
+            fs.take_commit(self.st, self.c, "test.bundle")
+        git(self.st, "branch", "-f", "main", self.old)
+        git(self.st, "branch", fs.PRIVATE_BRANCH)
+        with self.assertRaisesRegex(fs.Refused, "switch twice"):
+            fs.take_commit(self.st, self.c)
+        put(os.path.join(self.src, "codec.c"), "a", "edit")
+        with self.assertRaisesRegex(fs.Refused, "tracked files"):
+            fs.take_commit(self.st, self.c)
 
 
 class PinnedRun(StationFixture):
@@ -569,7 +692,7 @@ class PinnedRun(StationFixture):
         git(self.st, "commit", "--allow-empty", "-m", "newer")
         newer = git(self.st, "rev-parse", "HEAD")
         git(self.saga, "fetch", self.st, "HEAD:refs/remotes/saga/main")
-        sha, bundle = fs.deploy_commit(self.saga, newer, "deploy/stations/fake.map", pin=self.b)
+        sha, bundle, _ = fs.deploy_commit(self.saga, newer, "deploy/stations/fake.map", pin=self.b)
         self.assertIsNone(bundle)
         p.update(pin=sha, commit={"repo": fs.DEPLOY_REPO, "sha": sha, "from": newer})
         rc, out = self.run_station(p, host)
@@ -2422,7 +2545,7 @@ class FakeSaga:
             return "1" * 40
         fs.checkout_head = checkout_head
         fs.saga_main_refusal = lambda repo, ref="HEAD", *, comparison=False: None
-        fs.deploy_commit = lambda repo, head, map_name, *, pin=None, dev_head=None: ("2" * 40, b"bundle")
+        fs.deploy_commit = lambda repo, head, map_name, **kwargs: ("2" * 40, b"bundle", False)
 
         def branch_commit(saga_git, head, branch=fs.CORE_BRANCH, repo=fs.CORE_REPO):
             digit = {fs.CORE_REPO: "3", fs.DRAWS_REPO: "4", fs.GUIDE_REPO: "5", fs.SUITE_REPO: "6"}[repo]

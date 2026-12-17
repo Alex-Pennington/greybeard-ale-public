@@ -845,14 +845,14 @@ test('keepLink reads every row every time: a failed receipt row is noted, and ev
 
 interface ArqCore { name: string; out: Map<string, Row & { events: string[] }>; in: Map<string, Row> }
 
-function arqPair(o: { plainReceipt?: boolean; staleReceipt?: boolean; inboxAfterMs?: number; deliverAfterMs?: number | null; outState?: string; garble?: (t: string) => string } = {}): [Station, Station, Record<string, string>] {
+function arqPair(o: { plainReceipt?: boolean; staleReceipt?: boolean; inboxAfterMs?: number; deliverAfterMs?: number | null; receiptAfterMs?: number; outState?: string; garble?: (t: string) => string } = {}): [Station, Station, Record<string, string>] {
   const cores: Record<string, ArqCore> = {};
   const typedText: Record<string, string> = {};
   for (const n of ['QQ9AAA', 'QQ9BBB']) cores[n] = { name: n, out: new Map(), in: new Map() };
   let seq = 0;
-  const deliver = (c: ArqCore, id: string) => {
+  const deliver = (c: ArqCore, id: string, delay = o.deliverAfterMs) => {
     c.out.get(id)!.events.push(ARQ_GOES);
-    if (o.deliverAfterMs !== null) setTimeout(() => { const m = c.out.get(id)!; m.events.push(ARQ_CONFIRMED); m.core_state = 'sent'; }, o.deliverAfterMs ?? 300);
+    if (delay !== null) setTimeout(() => { const m = c.out.get(id)!; m.events.push(ARQ_CONFIRMED); m.core_state = 'sent'; }, delay ?? 300);
   };
   const station = (me: string, peer: string): Station => {
     const c = cores[me];
@@ -933,7 +933,7 @@ function arqPair(o: { plainReceipt?: boolean; staleReceipt?: boolean; inboxAfter
             if (o.plainReceipt) c.out.get(out)!.core_state = 'sent';
             else if (o.staleReceipt) {
               c.out.get(out)!.core_state = 'delivered';
-            } else deliver(c, out);
+            } else deliver(c, out, o.receiptAfterMs);
             Object.assign(p.out.get(id)!, { receipted: true });
           } };
         }
@@ -979,6 +979,12 @@ test('6c: a message and its receipt by ARQ, each read from MSG-VIEW\'s EVENTS, o
   expect(typed[r.id!]).toBe(ARQ_REMARKS);
   expect(r.steps.find((s) => s.name === "A's MSG-VIEW: ARQ confirmed the link transfer")!.note).toBe(`EVENTS: "${ARQ_CONFIRMED}"`);
   expect(r.steps.find((s) => s.name === "B's MSG-VIEW: ARQ confirmed the receipt's link transfer")!.note).toBe(`EVENTS: "${ARQ_CONFIRMED}", after "${ARQ_GOES}"`);
+});
+
+test('6c: both confirmations can arrive after the ordinary wait within the retry budget', async () => {
+  const [a, b] = arqPair({ deliverAfterMs: 2_000, receiptAfterMs: 5_000 });
+  const r = await arqTrip(a, b, opts({ send: 'ui', receipt: 'ui', waitMs: 500, arqMessageMs: 5_000, arqReceiptMs: 5_000 }));
+  expect(r.steps.filter((s) => !s.ok)).toEqual([]);
 });
 
 test('6c: a delivered row with stale EVENTS still needs the visible confirmation', async () => {

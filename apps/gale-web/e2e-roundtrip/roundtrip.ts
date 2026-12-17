@@ -30,6 +30,8 @@ export interface RoundTripOptions {
   arqDataOnly?: boolean;
   /** Fixed-mode ARQ airtime relative to 600S, supplied by ale_leg. */
   arqAirFactor?: number;
+  arqMessageMs?: number;
+  arqReceiptMs?: number;
   /** CAS-1 precedes the first data transfer on a new physical link. */
   arqSetupMs?: number;
   arqLinkGone?: boolean;
@@ -644,6 +646,10 @@ export async function arqTrip(a: Station, b: Station, o: RoundTripOptions): Prom
   const factor = o.arqAirFactor ?? 1;
   if (!Number.isSafeInteger(factor) || factor < 1) throw new Error("invalid ARQ airtime factor");
   const air = W * factor;
+  const confirmWait = (budget = 0) => {
+    if (!Number.isSafeInteger(budget) || budget < 0) throw new Error("invalid ARQ confirm wait");
+    return Math.min(480_000, Math.max(air, budget));
+  };
   const setup = o.arqSetupMs ?? 0;
   if (!Number.isSafeInteger(setup) || setup < 0 || setup > CAP_MS) throw new Error("invalid ARQ setup wait");
   const inboxWait = setup + air;
@@ -685,7 +691,7 @@ export async function arqTrip(a: Station, b: Station, o: RoundTripOptions): Prom
       return `TEXT holds the ${sent.length} characters sent (but spaces), in order`;
     },
     "A's MSG-VIEW: ARQ confirmed the link transfer": async () => {
-      await waitEvents(a, 'MSG-OUTBOX', id!, ARQ_CONFIRMED, air, final(a));
+      await waitEvents(a, 'MSG-OUTBOX', id!, ARQ_CONFIRMED, confirmWait(o.arqMessageMs), final(a));
       return `EVENTS: "${ARQ_CONFIRMED}"`;
     },
     'B sends the receipt': async () => {
@@ -693,7 +699,7 @@ export async function arqTrip(a: Station, b: Station, o: RoundTripOptions): Prom
       return `queued from MSG-VIEW (K, y) as ${receiptId}`;
     },
     "B's MSG-VIEW: ARQ confirmed the receipt's link transfer": async () => {
-      const ev = await waitEvents(b, 'MSG-OUTBOX', receiptId!, ARQ_CONFIRMED, air, final(b));
+      const ev = await waitEvents(b, 'MSG-OUTBOX', receiptId!, ARQ_CONFIRMED, confirmWait(o.arqReceiptMs), final(b));
       return `EVENTS: "${ARQ_CONFIRMED}"${ev.includes(ARQ_GOES) ? `, after "${ARQ_GOES}"` : ''}`;
     },
     "A's outbox shows the receipt": async () => {

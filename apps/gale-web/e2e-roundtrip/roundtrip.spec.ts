@@ -511,6 +511,8 @@ test('ALE leg: a message by ARQ on the link', async ({ launchOptions }) => {
     const r = await arqTrip(a, b, options('leg-arq', {
       send: 'ui', receipt: 'ui', book: false,
       arqSetupMs: Number(env('GALE_RT_ARQ_SETUP_MS', '0')),
+      arqMessageMs: Number(env('GALE_RT_ARQ_MESSAGE_MS', '0')),
+      arqReceiptMs: Number(env('GALE_RT_ARQ_RECEIPT_MS', '0')),
       arqAirFactor: Number(env('GALE_RT_ARQ_AIR_FACTOR', '1')),
       arqDataOnly: process.env.GALE_RT_ARQ_DATA_ONLY === '1',
       arqLinkGone: process.env.GALE_RT_ARQ_LINK_GONE === '1',

@@ -147,7 +147,10 @@ class AudioSetup:
         for name, r in sorted(self.radios().items()):
             row = {"radio": name, "kind": "none", "where": None, "card": None, "source": None, "stream": None,
                    "ok": False, "why": "", "differs": False}
-            if r.get("driver") != "gale-rx" and r.get("driver") != "draws-unit":
+            if r.get("driver") == "radioberry":
+                row.update(kind="head", where="head", source="RadioBerry ALSA loopback",
+                           stream="RTP L16 mono 48 kHz", ok=bool(self.conf.get("audio-source")))
+            elif r.get("driver") != "gale-rx" and r.get("driver") != "draws-unit":
                 row["why"] = f"driven by {r.get('driver')}: it hands its samples to its own driver, not to a sound card"
                 row["ok"] = True
             elif name != self.cat_radio():

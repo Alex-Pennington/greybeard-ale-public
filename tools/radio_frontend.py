@@ -403,6 +403,8 @@ def cat_reader():
     """The take-over's reader: Cat on the CAT port, or Unit for a radio head, from the station's files."""
     import eng_direct
     conf, _radios, _name, row = eng_direct.station_cat()
+    if row.get("driver") == "radioberry":
+        raise RuntimeError("RadioBerry has no Yaesu EEPROM")
     if eng_direct.is_unit(row):
         return Unit(os.path.expanduser(conf["draws-upstream-env"])), "draws-unit"
     return Cat(eng_direct.open_cat(conf, row)), "cat"

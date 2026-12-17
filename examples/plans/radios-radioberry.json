@@ -3,15 +3,14 @@
   "radios": [
     {
       "radio": "radioberry",
-      "hfPortDescr": "RadioBerry on a Raspberry Pi with piHPSDR and external PTT",
+      "hfPortDescr": "RadioBerry on a Raspberry Pi with piHPSDR and native MOX",
       "hfChannelType": "simplex",
       "transmit": true,
       "receive": true,
       "freq_range_hz": [1800000, 29999990],
       "modes": ["DIG"],
-      "driver": "draws-unit",
-      "head_model": "radioberry",
-      "ptt": "draws-send",
+      "driver": "radioberry",
+      "ptt": "radioberry-ptt",
       "driver_file": null,
       "recordings_dir": "rxradioberry",
       "radioActiveAntenna": 1,
@@ -38,9 +37,10 @@
     {"antennaIndex": 2, "antennaModel": "the RSP2's receive antenna, on its Hi-Z input", "antennaMode": "RxOnly"}
   ],
   "patchConnectionsTable": [
-    {"patchPortA": "radioberry:ptt", "patchPortB": "pi:isolated-ptt", "patchConnectionStatus": "seized"},
+    {"patchPortA": "radioberry:ptt", "patchPortB": "pi:pihpsdr-mox", "patchConnectionStatus": "seized"},
     {"patchPortA": "radioberry:cat", "patchPortB": "pi:pihpsdr", "patchConnectionStatus": "seized"},
-    {"patchPortA": "radioberry:rx-audio", "patchPortB": "bravo:RadioBerry", "patchConnectionStatus": "seized"},
+    {"patchPortA": "radioberry:rx-audio", "patchPortB": "bravo:rtp", "patchConnectionStatus": "seized"},
+    {"patchPortA": "radioberry:tx-audio", "patchPortB": "pi:Loopback-1", "patchConnectionStatus": "seized"},
     {"patchPortA": "rsp2:usb", "patchPortB": "ale-scan", "patchConnectionStatus": "seized"}
   ]
 }

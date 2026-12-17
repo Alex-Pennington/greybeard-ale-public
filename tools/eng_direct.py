@@ -248,7 +248,7 @@ def station_cat():
 
 def is_unit(row):
     import gale_rx
-    return row["driver"] == gale_rx.UNIT_DRIVER
+    return row["driver"] in gale_rx.HEAD_PTT
 
 
 def open_cat(conf, row):
@@ -257,7 +257,7 @@ def open_cat(conf, row):
     import gale_rx
     import radio_drivers
     if is_unit(row):
-        raise Refused("the radio is the 857Draws unit: its CAT is rigctld on the unit")
+        raise Refused("the radio head manages its own CAT connection")
     try:
         return gale_rx.open_row_cat(conf, row, conf["scu17-serial"])  # the row's cat_port, else the SCU-17's
     except (gale_rx.Refused, radio_drivers.Refused) as e:
@@ -266,7 +266,7 @@ def open_cat(conf, row):
         raise Driver(f"the CAT port did not open ({type(e).__name__})")
 
 
-def draws_unit(conf, row=None):
+def radio_unit(conf, row=None):
     import radio_head
     return radio_head.make_unit(row or {}, conf)
 
@@ -276,7 +276,7 @@ def read_dial(conf, row):
     import radio_drivers
     try:
         if is_unit(row):
-            return int(draws_unit(conf, row).identify()["hz"])
+            return int(radio_unit(conf, row).identify()["hz"])
         drv = open_cat(conf, row)
         try:
             return int(drv.read()[0])
@@ -694,7 +694,7 @@ def make_station(session, conf=None):
               "owner_uid": gale_rx.table_owner_uid()}
     if session.station == "gangleri":
         return eng_gates.Gangleri(session, **tables)
-    unit = draws_unit(conf, gale_rx.unit_row(conf))
+    unit = radio_unit(conf, gale_rx.unit_row(conf))
     return eng_gates.Har(session, unit, **tables)
 
 

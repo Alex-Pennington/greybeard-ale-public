@@ -3,10 +3,14 @@
 """Exercise the RadioBerry head with a TCP piHPSDR simulator and the draws857 station harness."""
 from contextlib import contextmanager
 import fcntl
+import os
+import time
+import wave
 import json
 from pathlib import Path
 import shutil
 import socketserver
+import subprocess
 import sys
 import tempfile
 import threading
@@ -36,7 +40,9 @@ class CAT(socketserver.StreamRequestHandler):
                 continue
             cmd, frame = frame.decode(), b""
             s.frames.append(cmd)
-            if cmd.startswith("FA"):
+            if cmd in ("TX;", "RX;"):
+                s.tx = int(cmd == "TX;")
+            elif cmd.startswith("FA"):
                 s.hz = int(cmd[2:-1]) + s.error
             elif cmd == "MD9;":
                 s.mode = 9
@@ -110,7 +116,7 @@ class RadioBerry(unittest.TestCase):
 
     def test_head_selection_and_no_yaesu_fallback(self):
         row = TABLE["radios"][0]
-        drv = radio_head.make_unit(row, {"draws-upstream-env": "unused"})
+        drv = radio_head.make_unit(row, {"radioberry-host": "test-pi"})
         self.assertIsInstance(drv, radio_head.RadioBerryUnit)
         with self.assertRaises(pi.rd.Refused):
             drv.read_eeprom([0])
@@ -124,12 +130,12 @@ class RadioBerry(unittest.TestCase):
 
     def test_identity_and_head_change_voids_confirmation(self):
         row = TABLE["radios"][0]
-        drv = radio_head.make_unit(row, {"draws-upstream-env": "unused"})
+        drv = radio_head.make_unit(row, {"radioberry-host": "test-pi"})
         self.s.mode = 9
         with patch.object(drv, "_pi_run", return_value=json.dumps(self.order("read")[1])):
             self.assertIn("DIGU", radio_identify.check_unit("radioberry", row, "", drv))
         old = json.loads(json.dumps(TABLE))
-        del old["radios"][0]["head_model"]
+        old["radios"][0].update(driver="draws-unit", ptt="draws-send")
         self.assertNotEqual(radio_mode.antenna_setup(old, radio="radioberry"),
                             radio_mode.antenna_setup(TABLE, radio="radioberry"))
 
@@ -154,40 +160,145 @@ class RadioBerry(unittest.TestCase):
                     shutil.copy(ROOT / "tools" / name, root)
                 shutil.copy(PROFILE, root)
                 helper = (ROOT / "tools/radioberry.py").read_text()
-                helper = helper.replace(str(pi.CHANNELS), str(self.channels)).replace(str(pi.LOCK), str(self.lock))
-                (root / "radioberry.py").write_text(helper.replace("port=19090", f"port={self.s.server_address[1]}"))
-                fake = head.FAKE_SSH.split('if mode == "hang":')[0] + f"""
-assert a[-1] == "exec /usr/bin/python3 -I {radio_head.RadioBerryUnit.PROGRAM}"
-import subprocess
-sys.exit(subprocess.run([sys.executable, "-I", {str(root / "radioberry.py")!r}],
-                        input=hz + "\\n", text=True).returncode)
+                helper = helper.replace(str(pi.CONFIG), str(root)).replace(str(pi.LOCK), str(self.lock))
+                helper = helper.replace("port=19090", f"port={self.s.server_address[1]}")
+                helper = helper.replace("{st.st_uid}", "0")  # test user stands in for root
+                self.marker = root / "tx-enabled"
+                shutil.copy(case.f.tx_file, self.marker)
+                (root / "channels").symlink_to(self.channels)
+                self.played = root / "played.wav"
+                player = root / "player"
+                head.write(str(player), f"""#!/usr/bin/env python3
+import sys
+from pathlib import Path
+Path({str(self.played)!r}).write_bytes(sys.stdin.buffer.read())
+""", 0o755)
+                (root / "radioberry.py").write_text(helper.replace('"aplay", "-q"', f'{str(player)!r}, "-q"'))
+                fake = f"""#!/usr/bin/env python3
+import os, sys
+if "-O" in sys.argv:
+    sys.exit(0)
+assert sys.argv[-2] == "test-pi"
+cmd = sys.argv[-1].split()
+i = cmd.index({radio_head.RadioBerryUnit.PROGRAM!r})
+assert "draws" not in sys.argv[-1]
+os.execv(sys.executable, [sys.executable, "-I", {str(root / "radioberry.py")!r}] + cmd[i+1:])
 """
                 head.write(case.f.ssh, fake, 0o755)
+                os.unlink(case.f.send)
+                os.unlink(case.f.envfile)
+                case.env.pop("GALE_RX_DRAWS_SSH")
+                case.env["GALE_RX_RB_SSH"] = case.f.ssh
+                self.conf = {"radioberry-host": "test-pi", "radioberry-dry-run": "no",
+                             "audio-source": "rtp:239.239.10.11:5554", "audio-card": "NoCard",
+                             "draws-send": "", "draws-upstream-env": "", "preflight": "yes"}
+                self.drv = radio_head.make_unit(TABLE["radios"][0], dict(self.conf, **{
+                    "radio-table": case.radio_table, "channels-dir": case.channels_dir}),
+                    ssh=case.f.ssh, owner_uid=os.getuid())
+                self.wav = str(root / "burst.wav")
+                with wave.open(self.wav, "wb") as w:
+                    w.setparams((1, 2, 48000, 0, "NONE", ""))
+                    w.writeframes(b"a\x10" * 4800)
                 yield case
             finally:
                 case.tearDown()
 
+    def start(self, case):
+        case.start(**self.conf)
+        case.wait(lambda: case.unit_row()["radioChannel"] == "N1", "RadioBerry tuned", timeout=12)
+
     def test_controller_orders_one_verified_burst(self):
         with self.station() as case:
-            case.test_operator_send_tunes_sends_and_is_confirmed_after_draws_send()
-            self.assertIn("read", [call["stdin_hz"] for call in case.tunes()])
-            self.assertIn("MD9;", self.s.frames)
+            self.start(case)
+            client = case.client(13)
+            client.send(b"1234", ttl=30)
+            result = client.read(timeout=20)
+            self.assertEqual(result, {"type": head.sis.S_MANAGEMENT_MSG_INDICATION, "data": b"1234"},
+                             case.status()["last"])
+            self.assertEqual(self.s.frames.count("TX;"), 1)
+            self.assertEqual(self.s.frames.count("RX;"), 1)
+            self.assertEqual(self.s.tx, 0)
+            self.assertIn(b"1234", self.played.read_bytes())
+            case.stop()
             log = Path(case.priv, "gale-rx.log").read_text()
-            self.assertIn("cat_tune_ms", log)
-            self.assertIn("head_tune_ms", log)
+            for field in ("cat_tune_ms", "head_tune_ms", "ptt_on", "ptt_off", "play_start"):
+                self.assertIn(field, log)
             case.assert_no_frequency([("gale-rx.log", log)])
 
     def test_dial_changed_after_tuning_blocks_send(self):
         with self.station() as case:
-            case.start(until=case.on_net)
-            # After the tune's final filter reply, move the dial before the claim's fresh IF read.
+            self.start(case)
             self.s.drift = 10
             client = case.client(13)
-            client.send(b"one frame", ttl=30)
-            self.assertEqual(client.read(timeout=30)["type"], head.sis.S_UNIDATA_REQUEST_REJECTED)
+            client.send(b"1234", ttl=30)
+            self.assertEqual(client.read(timeout=20)["type"], head.sis.S_UNIDATA_REQUEST_REJECTED)
             self.assertIn("read back differs", case.status()["last"][0]["why"])
-            self.assertEqual(case.sends(), [])
+            self.assertNotIn("TX;", self.s.frames)
             case.stop()
+
+    def test_gate_clear_dry_run_and_withdrawn_go_never_key(self):
+        with self.station():
+            self.drv.tune(HZ, "DIG")
+            self.assertTrue(self.drv.send(self.wav, 5, dry=True).dry)
+            self.assertFalse(self.drv.send(self.wav, 5, go=self.wav + ".missing").keyed)
+            gate = self.drv.gate("read")
+            self.assertEqual(self.drv.gate("remove").kind, "absent")
+            self.assertFalse(self.drv.send(self.wav, 5).keyed)
+            self.drv.gate("write", gate.text)
+            self.assertEqual(self.drv.gate("read").text, gate.text)
+            self.assertNotIn("TX;", self.s.frames)
+
+    def test_watchdog_releases_on_eof_and_timeout(self):
+        for eof in (True, False):
+            self.s.tx = 1
+            # Fork in a single-threaded helper, as on the Pi. The server runs a thread here.
+            code = f"""
+import os, radioberry
+pid, pipe = radioberry.watchdog({self.s.server_address[1]}, 0.1)
+if {eof}:
+    os.close(pipe)
+_, status = os.waitpid(pid, 0)
+assert status != 0
+"""
+            subprocess.run([sys.executable, "-B", "-c", code], cwd=ROOT / "tools", timeout=5, check=True)
+            self.assertEqual(self.s.tx, 0)
+
+    def test_no_key_for_late_changed_or_overscale_burst(self):
+        with self.station():
+            self.drv.tune(HZ, "DIG")
+            self.assertFalse(self.drv.send(self.wav, 5, latest_go=time.time() - 1).keyed)
+            self.assertFalse(self.drv.send(self.wav, 5, expected_sha="0" * 64).keyed)
+            with wave.open(self.wav, "wb") as w:
+                w.setparams((1, 2, 48000, 0, "NONE", ""))
+                w.writeframes(b"\xff\x7f" * 4800)
+            self.assertFalse(self.drv.send(self.wav, 5).keyed)
+            self.assertNotIn("TX;", self.s.frames)
+
+    def test_timed_go_and_verified_playback(self):
+        with self.station():
+            self.drv.tune(HZ, "DIG")
+            go = Path(self.wav + ".go")
+            go.write_text("wait\n")
+            timer = threading.Timer(0.5, go.write_text, args=("go\n",))
+            timer.start()
+            self.addCleanup(timer.cancel)
+            start = time.monotonic()
+            out = self.drv.send(self.wav, 5, ale_answer=True, go=go, go_wait=True)
+            self.assertTrue(out.keyed, out.why)
+            self.assertGreaterEqual(time.monotonic() - start, 0.69)
+            self.assertEqual(self.played.read_bytes(), Path(self.wav).read_bytes())
+            self.assertEqual(out.tx["lead_ms"], 100)
+            self.assertLess(out.tx["ptt_on"], out.tx["play_start"])
+            self.assertLess(out.tx["play_start"], out.tx["ptt_off"])
+
+    def test_player_failure_releases_and_reports_unknown(self):
+        with self.station():
+            self.drv.tune(HZ, "DIG")
+            self.played.with_name("player").write_text("#!/bin/sh\nexit 1\n")
+            self.assertIsNone(self.drv.send(self.wav, 5).keyed)
+            self.assertEqual(self.s.tx, 0)
+            self.assertEqual(self.s.frames.count("TX;"), 1)
+            self.assertIn("RX;", self.s.frames)
 
 
 if __name__ == "__main__":

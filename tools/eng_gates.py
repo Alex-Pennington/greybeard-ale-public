@@ -178,6 +178,16 @@ def _gates(station, wav, label):
     playback_s, peak). Raises Refused."""
     station.dummy_load()
     table, _row = bench_gate(label, station.services_dir, station.channels_dir, station.owner_uid)
+    if isinstance(station, Har):
+        import radio_head
+        if isinstance(station.unit, radio_head.RadioBerryUnit):
+            try:
+                observed = station.unit.read()
+            except radio_head.CatError as e:
+                raise Refused(str(e)) from e
+            if observed != (_row["dial_hz"], "DIG"):
+                raise Refused("RadioBerry is not on the authorized bench channel in DIGU")
+            station.unit.last = observed
     rate, x = read_audio(wav)
     rate, x = station.samples(rate, x)
     seconds = x.size / rate
@@ -355,6 +365,13 @@ class Gangleri(Station):
 def txwav_check(unit, txwav=DEFAULT_TXWAV, timeout_s=TXWAV_CHECK_TIMEOUT_S):
     """draws-txwav --check on the Pi, over the unit's ssh: (exit code, a fixed sentence). 0: it holds."""
     import radio_head
+    if isinstance(unit, radio_head.RadioBerryUnit):
+        import gale_rx
+        try:
+            why = gale_rx.unit_interlock_why(unit.gate("read"), unit.row["radio"], gale_rx.gate_host(), unit.antenna())
+        except radio_head.GateError as e:
+            return 3, str(e)
+        return (3, why) if why else (0, "RadioBerry interlock holds")
     try:
         p = subprocess.run(["bash", "-c", radio_head.SSH_SCRIPT, "draws-unit", unit.upstream_env,
                             f"exec {shlex.quote(txwav)} --check"], stdin=subprocess.DEVNULL, capture_output=True,

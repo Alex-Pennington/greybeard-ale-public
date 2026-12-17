@@ -2135,8 +2135,9 @@ done-when, `tests/test_radio_drivers.py`, `SecondReceiver`).
 
 ## A radio head: the 857Draws unit (Physical)
 
-For the [RadioBerry variant](radioberry.md), set `head_model` to `radioberry` on the
-`draws-unit` row. It shares this transport and interlock and uses piHPSDR for tuning.
+The [standalone RadioBerry head](radioberry.md) uses driver `radioberry` and PTT
+`radioberry-ptt`. It follows this controller sequence with native SSH, piHPSDR and RTP.
+The DRAWS installation details below apply only to the FT-857D.
 
 The 857Draws unit is the Pi 4, the DRAWS hat and the FT-857D. Alex, 2026-11-29: *"har will use
 the 857Draws unit as its radio"*. It is the radio head below the modem (roadmap, D17). Its side is

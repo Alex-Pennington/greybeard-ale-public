@@ -79,7 +79,7 @@ def check_unit(name, row, upstream_env, unit=None):
         got = u.identify()
     except (radio_drivers.CatError, radio_drivers.Refused) as e:
         raise Fail(str(e))
-    if row.get("head_model") == "radioberry":
+    if row.get("driver") == "radioberry":
         lo, hi = row["freq_range_hz"]
         if not lo <= got["hz"] <= hi or got["mode"] != radio_mode.DIG:
             raise Fail("RadioBerry needs a dial in the radio row's range and mode DIGU")
@@ -126,7 +126,9 @@ def run(a, env=None):
     if name is None:
         raise Fail("the radio table names no radio driven by CAT (driver gale-rx or draws-unit)")
     row = radios[name]
-    if row["driver"] == gale_rx.UNIT_DRIVER:
+    if row["driver"] in gale_rx.HEAD_PTT:
+        if row["driver"] == "radioberry":
+            return check_unit(name, row, None, radio_head.make_unit(row, conf))
         return check_unit(name, row, os.path.expanduser(a.draws_unit or conf["draws-upstream-env"]))
     if not a.cat:
         raise Fail("the radio driven by CAT is read only in the engineering take-over: --cat (test-menu e2)")

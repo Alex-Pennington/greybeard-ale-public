@@ -227,8 +227,6 @@ def antenna_setup(table, radio=None, ptt=None, ports=None):
         str(p.get("patchPortA", "")).startswith(mine) or str(p.get("patchPortB", "")).startswith(mine))),
         key=lambda p: json.dumps(p, sort_keys=True))
     identity = {k: r.get(k) for k in ANTENNA_ROW_FIELDS}
-    if "head_model" in r:  # switching heads voids confirmation without changing legacy hashes
-        identity["head_model"] = r["head_model"]
     return {"radio": identity, "antenna": antennas, "patches": patches, "tx_ports": ports}
 
 

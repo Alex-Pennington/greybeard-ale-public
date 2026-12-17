@@ -1146,7 +1146,7 @@ def dial_main(op):
     """_dial read | set | set-via-controller, as the station user. read prints {"hz", "mode", "label", "service"};
     set and set-via-controller take that on stdin. Exit 2: refused (nothing was sent); 1: failed."""
     gale_rx, conf, row = _rx()
-    unit = row["driver"] == gale_rx.UNIT_DRIVER
+    unit = row["driver"] in gale_rx.HEAD_PTT
     if op == "read":
         if unit:
             import radio_head

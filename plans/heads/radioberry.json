@@ -29,9 +29,9 @@
   "freq"
  ],
  "settle_s": {
-  "resync_idle": 0.1,
+  "resync_idle": 0.0,
   "ack": 0.3,
-  "reply_quiet": 0.01,
+  "reply_quiet": 0.001,
   "reply": 0.5,
   "write": 0.5,
   "after_set": 0.05

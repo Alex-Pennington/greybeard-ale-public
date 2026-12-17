@@ -927,13 +927,17 @@ class PiHPSDR(KenwoodASCII):
         self.exact.update((b"FR;", b"IF;", b"ZZFL;", b"ZZFH;"))
         self.cat_tune_ms = None
 
-    def status(self):
+    @staticmethod
+    def parse_status(reply):
         # piHPSDR rigctl.c IF response. The step can exceed its four-character minimum.
-        reply = self._ask(b"IF;", "read VFO status", limit=48)
         m = re.fullmatch(r"IF([0-9]{11})[0-9]{4,7}[+-][0-9]{5}([01])([01])000([01])([0-9])00([01])[02][0-9]{2}0", reply)
         if not m:
             raise CatError("piHPSDR status reply misshapen")
-        hz, rit, xit, tx, mode, split = m.groups()
+        return m.groups()
+
+    def status(self):
+        reply = self._ask(b"IF;", "read VFO status", limit=48)
+        hz, rit, xit, tx, mode, split = self.parse_status(reply)
         if tx != "0":
             raise CatError("piHPSDR is transmitting")
         if "1" in (rit, xit, split) or self._ask(b"FR;", "read active receiver") != "FR0":

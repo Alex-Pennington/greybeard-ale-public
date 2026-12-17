@@ -246,8 +246,8 @@ def names_plan(tables):
     return "\n".join(lines) + "\n", len(lines) - 1, left
 
 
-def draws_list(tables, service_tables):
-    """The 857Draws unit's authorised channel list: (text, rows written, rows left out)."""
+def head_list(tables, service_tables):
+    """Shared radio head policy. Return text, rows written and rows left out."""
     lines, left = ["# the 857Draws unit's authorised channels, from the channel table of record "
                    "(tools/channels.py draws-list); never edit it on the Pi"], 0
     for s in sorted(tables):
@@ -267,6 +267,9 @@ def draws_list(tables, service_tables):
                 continue
             lines.append("%d %s %s" % (r["dial_hz"], r["label"], s))
     return "\n".join(lines) + "\n", len(lines) - 1, left
+
+
+draws_list = head_list  # existing public API
 
 
 def write_private(path, text):
@@ -289,7 +292,7 @@ def write_private(path, text):
         raise
 
 
-def draws_install(owner_uid=0):
+def head_install(owner_uid=0, host=None):
     """Refresh the Pi only from complete, trusted station tables. Keep loader output private."""
     import subprocess
     tables = load_all(DEFAULT_DIR, owner_uid=owner_uid)
@@ -297,20 +300,35 @@ def draws_install(owner_uid=0):
     if refused() or services.refused() or tables.keys() - st.keys():
         print("refused: incomplete channel or service tables", file=sys.stderr)
         return 1
-    text, n, _ = draws_list(tables, st)
+    text, n, _ = head_list(tables, st)
     if not n:
         print("refused: no authorised channels", file=sys.stderr)
         return 1
+    if host is not None:
+        import radio_head
+        try:
+            cmd = radio_head.RadioBerryUnit({}, {"radioberry-host": host}).command("channels")
+        except radio_head.Refused as e:
+            print(f"refused: {e}", file=sys.stderr)
+            return 1
+        text = "\n".join(line for line in text.splitlines() if not line.startswith("#")) + "\n"
+    else:
+        cmd = [os.path.expanduser("~/.local/bin/draws-chanload"), "-"]
     try:
-        result = subprocess.run([os.path.expanduser("~/.local/bin/draws-chanload"), "-"],
+        result = subprocess.run(cmd,
                                 input=text.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 timeout=30)
         if result.returncode == 0:
             return 0
     except (OSError, subprocess.TimeoutExpired):
         pass
-    print("draws-chanload failed to install the authorised channel list", file=sys.stderr)
+    loader = "RadioBerry" if host is not None else "draws-chanload"
+    print(f"{loader} failed to install the authorised channel list", file=sys.stderr)
     return 1
+
+
+def draws_install(owner_uid=0):
+    return head_install(owner_uid)
 
 
 def main(argv=None, owner_uid=0, out=None):
@@ -332,7 +350,10 @@ def main(argv=None, owner_uid=0, out=None):
     p.add_argument("--services")
     p.add_argument("dir", nargs="?")
     sub.add_parser("draws-install")
+    sub.add_parser("radioberry-install").add_argument("host", help="Pi SSH alias from radioberry-host")
     a = ap.parse_args(argv)
+    if a.command == "radioberry-install":
+        return head_install(owner_uid, a.host)
     if a.command == "draws-install":
         return draws_install(owner_uid)
     if a.command == "draws-list":

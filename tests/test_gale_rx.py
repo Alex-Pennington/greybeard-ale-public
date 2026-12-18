@@ -7538,6 +7538,42 @@ class GrantsFollowGaleKey(unittest.TestCase):
         gale_rx.Runner.poll_grants(r, mono)
         time.sleep(0.1)  # the ask runs in a thread
 
+    def poll_reply(self, r, grants, before_reply=None):
+        # Run the real worker inline and control when its status snapshot returns.
+        def ask(sock, req, timeout):
+            if req["cmd"] == "grant":
+                return True, dict(ok=True, service=req["service"], mode=req["mode"]), None
+            self.assertEqual(req, {"cmd": "status"})
+            if before_reply:
+                before_reply()
+            return True, dict(ok=True, grants=grants), None
+
+        r.gk_socket = lambda: None
+        r.reply = unittest.mock.Mock()
+        r.step = r.sis_ask_at = None
+        r.sends = {}
+        for name in ("poll_later", "poll_gate", "release_deferred", "release_held_past", "poll_link_waits", "grant"):
+            setattr(r, name, unittest.mock.Mock())
+        with unittest.mock.patch.object(gale_rx, "ask_socket", ask), \
+                unittest.mock.patch.object(threading.Thread, "start", threading.Thread.run):
+            r.poll_grants(time.monotonic())
+            self.assertEqual(len(r.done), 1)
+            r.poll_controller(time.monotonic())
+
+    def test_stale_poll_preserves_ale_step_grant(self):
+        r = self.runner()
+        del r.ask_thread
+        r.grants.clear()
+        r.ale_tokens = {"prepared": "amateur"}
+
+        def confirm():
+            _, req, timeout, post = r.ale_step_act("prepared", gale_rx.ALE_STEP_PHRASE)
+            r.relay(None, req, timeout, post)
+            self.assertEqual(r.grants, {"amateur": {"ale"}})
+
+        self.poll_reply(r, [], confirm)
+        self.assertEqual(r.grants, {"amateur": {"ale"}})
+
     def test_a_revoked_grant_is_read_back_from_gale_key(self):
         r = self.runner()
         self.run_poll(r, 100.0)

@@ -4199,7 +4199,7 @@ class Runner:
                     "release": self.req_release, "tune": self.req_tune, "prepare": self.req_prepare,
                     "grant": self.req_keyer, "revoke": self.req_keyer,
                     "channels": self.req_channels, "channels_reload": self.req_channels_reload, "steps": self.req_steps,
-                    "ale_lqa_channel": self.req_ale_lqa_channel,
+                    "ale_lqa_channel": self.req_ale_lqa_channel, "ale_identity": self.req_ale_identity,
                     "step_prepare": self.req_step_prepare, "step": self.req_step, "step_cancel": self.req_step_cancel}
         if req.get("cmd") == "voice_audio":
             why = self.step_peer_refusal(conn, "voice audio requests")
@@ -5051,6 +5051,17 @@ class Runner:
         self.line.append(c)
         self.grant()
         return c
+
+    def req_ale_identity(self, req):
+        """Compare the core's send address with ALE --self without returning either address."""
+        svc = req.get("service")
+        table = self.tables.get(svc) if isinstance(svc, str) else None
+        if not table or ale_ctl is None:
+            raise Refused("ALE identity unavailable")
+        address, why = ale_ctl.address_of(table, self.local_dir())
+        if why:
+            raise Refused(why)
+        return {"ok": True, "matches": address == req.get("send"), "length": len(address)}
 
     def req_ale_lqa_channel(self, req):
         """Resolve an eligible label before the operator's ALE confirmation. Read only."""

@@ -1180,17 +1180,47 @@ def validate(station, m, sets, blob):
 
 
 def t2_env(sets):
-    """GALE_RT_* for T2, from the bare test/gale-roundtrip.env; each address must be its station's
-    identity address (else T2 would check the wrong address)."""
+    """Check the walk addresses against the controller's choice from the same bare files."""
+    import ale_ctl
     src = [s for s in sets if T2_ENV in sets[s]]
     if len(src) != 1:
         raise Refused(f"{T2_ENV} must be in exactly one station's bare files (found in {len(src)})")
     env = env_values(sets[src[0]][T2_ENV])
+    tables, ids = {}, {}
+    for st in STATIONS:
+        files = sets.get(st) or {}
+        ids[st], problems = identities(files)
+        if problems:
+            raise Refused(f"{st}: " + "; ".join(problems))
+        tables[st] = {svc: json.loads(files[f"services/{svc}.json"]) for svc in ids[st]}
+    svc = env.get("GALE_RT_SERVICE")
+    if not svc:
+        common = set.intersection(*({name for name, t in ts.items() if t.get("transmit") is True}
+                                    for ts in tables.values()))
+        if len(common) != 1:
+            raise Refused(f"{T2_ENV}: set GALE_RT_SERVICE to select one common sending service")
+        env["GALE_RT_SERVICE"] = svc = common.pop()
     for st in STATIONS:
         k = f"GALE_RT_{st.upper()}_ADDR"
-        addrs = {a for _, addresses in identities(sets.get(st) or {})[0].values() for a in addresses}
-        if env.get(k) not in addrs:
-            raise Refused(f"{T2_ENV}: {k} is not {st}'s identity address")
+        table = tables[st].get(svc)
+        if not table or not table["keying"].get("call_pattern"):
+            raise Refused(f"{T2_ENV}: cannot check {k} without a worked {svc} identity and call pattern")
+        rel, addresses = ids[st][svc]
+        if os.path.isabs(rel) or ".." in rel.split("/"):
+            raise Refused(f"{st}: invalid {svc} identity file path")
+        # Preserve the raw file, including comments and extra words the core may ignore.
+        with tempfile.TemporaryDirectory() as local:
+            path = os.path.join(local, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(sets[st].get(os.path.join("identity", rel), b""))
+            address, why = ale_ctl.address_of(table, local)
+        if why:
+            raise Refused(f"{T2_ENV}: cannot check {k}: {why}")
+        if env.get(k) != address:
+            raise Refused(f"{T2_ENV}: {k} differs from {st}'s ALE self address for {svc}")
+        if address not in addresses:
+            raise Refused(f"{T2_ENV}: {k} is not a core identity address for {svc}")
     return {k: v for k, v in env.items() if k.startswith("GALE_RT_")}
 
 

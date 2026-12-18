@@ -33,6 +33,29 @@ import deploy_station as ds  # noqa: E402
 import fresh_station as fs  # noqa: E402
 
 
+class WalkAddresses(unittest.TestCase):
+    def setUp(self):
+        table = json.dumps({"service": "alpha", "worked": True, "transmit": True,
+                            "keying": {"identity_file": "alpha/own.txt", "call_pattern": "[A-Z0-9]+",
+                                       "net_addresses": ["QQ9NET"]}}).encode()
+        self.files = {st: {"services/alpha.json": table, "identity/alpha/own.txt": b"QQ9NET\nQQ9SELF\nQQ9ALT\n"}
+                      for st in fs.STATIONS}
+        self.files["har"][fs.T2_ENV] = b"GALE_RT_HAR_ADDR=QQ9SELF\nGALE_RT_GANGLERI_ADDR=QQ9SELF\n"
+
+    def test_controller_choice_skips_net_address(self):
+        self.assertEqual(fs.t2_env(self.files)["GALE_RT_HAR_ADDR"], "QQ9SELF")
+
+    def test_ale_choice_still_has_to_be_a_core_identity(self):
+        self.files["har"]["identity/alpha/own.txt"] = b"QQ9NET QQ9SELF\n"
+        with self.assertRaisesRegex(fs.Refused, "GALE_RT_HAR_ADDR is not a core identity"):
+            fs.t2_env(self.files)
+
+    def test_another_identity_is_not_the_ale_address(self):
+        self.files["har"][fs.T2_ENV] = b"GALE_RT_SERVICE=alpha\nGALE_RT_HAR_ADDR=QQ9ALT\nGALE_RT_GANGLERI_ADDR=QQ9SELF"
+        with self.assertRaisesRegex(fs.Refused, "GALE_RT_HAR_ADDR differs from har's ALE self address"):
+            fs.t2_env(self.files)
+
+
 class Guard(unittest.TestCase):
     def test_scan_waits_for_first_controller_poll(self):
         sx = mock.Mock()

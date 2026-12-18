@@ -99,6 +99,8 @@ class FakeIO:
         return self._ctl
 
     def ctl_call(self, req):
+        if req["cmd"] == "ale_identity":
+            return {"ok": True, "matches": True}
         if req["cmd"] == "frontend":   # the radio's front end, as the station sets it unless a test says otherwise
             return getattr(self, "_ctl_calls", {}).get("frontend", {"ok": True, "vfo": "A", "checked": 13, "written": []})
         return self._ctl
@@ -1792,7 +1794,7 @@ class Checks(unittest.TestCase):
                          {"dummy", "ale", "timesync", "arqdrop", "store", "voice-decoders", "frontend", "recorded", "munin-decode"},
                          "T2 reads the DUMMY LOAD, ALE ANSWER, the station's time, the 5066 test drop, Gangleri's "
                          "store, the recorded-decode worker and the radio front end; T3 reads the dummy load in SETUP")
-        self.assertNotIn("identity", aw.HOST_SCRIPTS, "identity reads the core's API only: no step on the host")
+        self.assertNotIn("identity", aw.HOST_SCRIPTS, "identity reads the core and controller APIs, with no host script")
 
     def test_worker_uses_the_runner_checkout(self):
         io = aw.StationIO("fixture")
@@ -1824,7 +1826,7 @@ class Command(unittest.TestCase):
 
 class Identity(unittest.TestCase):
     """T2's "identity conforms to the core" (ROADMAP 4.1 rule 11; the core's service_address, core.cpp:305-327),
-    on made-up stations read through the core's API only."""
+    on made-up stations with isolated core and controller replies."""
 
     @staticmethod
     def ask(call, worked, files):
@@ -1833,54 +1835,84 @@ class Identity(unittest.TestCase):
                           "services_list": {"ok": True, "services": [{"service": s, "worked": True, "transmit": True} for s in worked]},
                           "identity_get": {"ok": True, "identities": files}}[r["cmd"]]
 
+    @staticmethod
+    def check_identity(ask, service, want):
+        return aw.identity_check(ask, service, want, lambda req: {"ok": True, "matches": True})
+
+    def test_controller_without_identity_query_cannot_confirm_agreement(self):
+        ask = self.ask("QQ0STA", ["alpha"], [{"service": "alpha", "addresses": ["QQ9SELF"]}])
+        result, evidence = aw.identity_check(ask, "alpha", "QQ9SELF", lambda req: {"ok": False})
+        self.assertEqual(result, "fail")
+        self.assertIn("cannot verify the ALE self address", evidence[0])
+
+    def test_controller_self_must_match_first_valid_core_address(self):
+        import gale_rx
+        with tempfile.TemporaryDirectory() as local:
+            controller = gale_rx.Runner.__new__(gale_rx.Runner)
+            controller.scan = None
+            controller.local_dir = lambda: local
+            controller.tables = {"alpha": {"service": "alpha", "keying": {
+                "identity_file": "own.txt", "call_pattern": "[A-Z0-9]+", "net_addresses": ["QQ9NET"]}}}
+            for addresses, expected in [(["QQ9SELF", "QQ9NET"], "pass"), (["QQ9NET", "QQ9SELF"], "fail")]:
+                with open(os.path.join(local, "own.txt"), "w") as f:
+                    f.write("\n".join(addresses))
+                ask = self.ask("QQ0STA", ["alpha"], [{"service": "alpha", "addresses": addresses}])
+                result, evidence = aw.identity_check(ask, "alpha", "QQ9SELF", controller.control_answer)
+                self.assertEqual(result, expected, evidence)
+                for address in addresses:
+                    self.assertNotIn(address, str(evidence))
+                if expected == "fail":
+                    self.assertIn("ALE self address", evidence[0])
+                    self.assertIn("core send address", evidence[0])
+
     def test_preflight_checks_membership_but_sends_from_the_first_address(self):
         for addresses, expected in [(["LOCAL", "L"], "pass"), (["L", "LOCAL"], "pass"), (["L"], "fail")]:
             ask = self.ask("LOCAL", ["alpha"], [{"service": "alpha", "addresses": addresses}])
-            self.assertEqual(aw.identity_check(ask, "alpha", "LOCAL")[0], expected)
+            self.assertEqual(self.check_identity(ask, "alpha", "LOCAL")[0], expected)
             self.assertTrue(aw.service_address(ask, "alpha")[0] == addresses[0])
 
     def test_a_conforming_station_both_services_with_files(self):
-        res, ev = aw.identity_check(self.ask("QQ0STA", ["alpha", "bravo"], [
+        res, ev = self.check_identity(self.ask("QQ0STA", ["alpha", "bravo"], [
             {"service": "alpha", "file_found": True, "addresses": ["QQ9ALFA"]},
             {"service": "bravo", "file_found": True, "addresses": ["QQ9BRAV@", "QQ9SPARE"]}]), "bravo", "QQ9BRAV")
         self.assertEqual(res, "pass", ev)
         self.assertIn(aw.mask("bravo: identity address lengths (send first): 7, 8"), ev)
 
     def test_a_named_file_that_is_missing_is_red(self):
-        res, ev = aw.identity_check(self.ask("QQ0STA", ["alpha", "bravo"], [
+        res, ev = self.check_identity(self.ask("QQ0STA", ["alpha", "bravo"], [
             {"service": "alpha", "file_found": True, "addresses": ["QQ9ALFA"]},
             {"service": "bravo", "file_found": False, "addresses": []}]), "alpha", "QQ9ALFA")
         self.assertEqual(res, "fail")
         self.assertIn(aw.mask("bravo: its table names an identity file, and it resolves no address (the core refuses to send)"), ev)
 
     def test_two_services_resolving_to_one_address_are_red(self):
-        res, ev = aw.identity_check(self.ask("QQ0STA", ["alpha", "bravo"], [
+        res, ev = self.check_identity(self.ask("QQ0STA", ["alpha", "bravo"], [
             {"service": "alpha", "file_found": True, "addresses": ["QQ9SAME"]},
             {"service": "bravo", "file_found": True, "addresses": ["QQ9SAME"]}]), "bravo", "QQ9SAME")
         self.assertEqual(res, "fail")
         self.assertIn(aw.mask("alpha and bravo resolve to one address (7 chars)"), ev)
         # Two services with no file both send from the call: one address, red the same way.
-        res, ev = aw.identity_check(self.ask("QQ0STA", ["alpha", "bravo"], []), "bravo", "QQ0STA")
+        res, ev = self.check_identity(self.ask("QQ0STA", ["alpha", "bravo"], []), "bravo", "QQ0STA")
         self.assertIn(aw.mask("alpha and bravo resolve to one address (6 chars)"), ev)
 
     def test_a_service_with_no_file_is_reported_not_red(self):
-        res, ev = aw.identity_check(self.ask("QQ0STA", ["alpha", "bravo"], [
+        res, ev = self.check_identity(self.ask("QQ0STA", ["alpha", "bravo"], [
             {"service": "alpha", "file_found": True, "addresses": ["QQ9ALFA"]}]), "alpha", "QQ9ALFA")
         self.assertEqual(res, "pass", ev)
         self.assertIn(aw.mask("bravo: sends from the station call (6 chars) (table names no identity file)"), ev)
 
     def test_a_file_whose_address_is_the_call_conforms(self):
         # Har's shape: one service, its file's address is also the station's call.
-        res, ev = aw.identity_check(self.ask("QQ9HARR", ["bravo"], [
+        res, ev = self.check_identity(self.ask("QQ9HARR", ["bravo"], [
             {"service": "bravo", "file_found": True, "addresses": ["QQ9HARR"]}]), "bravo", "QQ9HARR")
         self.assertEqual(res, "pass", ev)
 
     def test_the_run_s_address_is_its_service_s_resolved_one(self):
-        res, ev = aw.identity_check(self.ask("QQ0STA", ["bravo"], [
+        res, ev = self.check_identity(self.ask("QQ0STA", ["bravo"], [
             {"service": "bravo", "file_found": True, "addresses": ["QQ9BRAV"]}]), "bravo", "QQ0STA")
         self.assertEqual(res, "fail")
         self.assertIn(aw.mask("bravo does not hold the address the run uses (6 chars)"), ev)
-        res, ev = aw.identity_check(self.ask("QQ0STA", ["alpha"], []), "bravo", "QQ0STA")
+        res, ev = self.check_identity(self.ask("QQ0STA", ["alpha"], []), "bravo", "QQ0STA")
         self.assertIn(aw.mask("bravo, the run's service, is not worked here"), ev)
 
 

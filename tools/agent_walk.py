@@ -6626,10 +6626,10 @@ def run_preflight(ios, v, service, summary, out, t2=False, stations=RT_PAIR):
     for station, name, arg in preflight_checks(v, service, t2, stations):
         t0 = time.time()
         try:
-            if name == 'identity':                   # the core's API only: no step on the station's host
+            if name == 'identity':
                 want, svc = arg.split(' ', 1)
                 arg = f'{len(want)} chars {svc}'
-                res, ev = identity_check(ios[station].api, svc, want)
+                res, ev = identity_check(ios[station].api, svc, want, ios[station].ctl_call)
             else:
                 res, ev = run_check(ios[station], name, arg)
         except (OSError, ValueError, RuntimeError, TimeoutError) as e:
@@ -6843,9 +6843,9 @@ def service_address(ask, service):
     return addr, others, call
 
 
-def identity_check(ask, service, want):
-    """T2's "identity conforms to the core" (ROADMAP 4.1 rule 11), read through the core's API only (status, services_list,
-    identity_get): (a) every worked service resolves an address by the core's rule (core.cpp:305-327),
+def identity_check(ask, service, want, ctl_call):
+    """T2's "identity conforms to the core" (ROADMAP 4.1 rule 11), through the core and controller APIs.
+    (a) Every worked service resolves an address that agrees with ALE for file-backed identities,
     (b) no two worked services resolve to the same address, (c) the address the run uses for its
     service, `want`, is one of that service's addresses. A service whose table names no identity file
     sends from the station call; that is the core's rule, reported, not a failure. (result, evidence)."""
@@ -6864,6 +6864,15 @@ def identity_check(ask, service, want):
             if not addr:
                 bad.append(f'{sv}: its table names an identity file, and it resolves no address (the core refuses to send)')
                 continue
+            try:
+                ale = ctl_call({'cmd': 'ale_identity', 'service': sv, 'send': addr})
+            except (DriverError, OSError, ValueError, RuntimeError, TimeoutError):
+                ale = {}
+            if ale.get('ok') is not True:
+                bad.append(f'{sv}: cannot verify the ALE self address against the core send address')
+            elif ale.get('matches') is not True:
+                bad.append(f'{sv}: ALE self address ({ale.get("length")} chars) differs from '
+                           f'the core send address ({len(addr)} chars, first valid identity line)')
             lengths = ', '.join(str(len(a)) for a in [addr, *others])
             ev.append(f'{sv}: identity address lengths (send first): {lengths}')
         else:

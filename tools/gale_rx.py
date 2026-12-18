@@ -3297,6 +3297,7 @@ class Runner:
         self.dropped_builds = set()  # keep each send id until its builder returns
         self.last = []  # status.last: the last LAST_SENDS sends, newest first
         self.grants = {}  # service: the standing modes gale-key granted it, as the grant and revoke replies say
+        self.grants_changed = 0.0  # last local grant or revoke, on the monotonic clock
         self.grants_due = 0.0  # when gale-key's grants are next read (poll_grants)
         self.cue = None      # a call to this station heard on the scanner, while the transceiver is on its channel
         self.cue_last = []   # the last cues and what became of each, newest first (status.scan_cue.last)
@@ -4183,6 +4184,8 @@ class Runner:
 
     def ask_thread(self, tag, ident, req, timeout):
         """In a thread: one order to gale-key; the result is picked up by poll_controller."""
+        if tag == "grants":
+            ident = time.monotonic()  # when this status was requested, including the startup poll
         sent, rep, why = ask_socket(self.gk_socket(), req, timeout)
         with self.lock:
             self.done.append((tag, ident, sent, rep, why))
@@ -5306,20 +5309,25 @@ class Runner:
             return self.unit_keyer(fwd)
         return ("ask", fwd, None if fwd.get("cmd") == "key" else ORDER_TIMEOUT_S, self.note_grants if fwd.get("cmd") in ("grant", "revoke") else None)
 
-    def note_grants(self, rep):
+    def note_grants(self, rep, requested=None):
         """From a thread: a grant reply names the mode and service granted; a revoke reply (and
         gale-key's status) lists every grant left."""
         if not rep.get("ok"):
             return
         with self.lock:
+            if requested is not None and requested <= self.grants_changed:
+                return  # the snapshot may predate a local grant or revoke
             if isinstance(rep.get("grants"), list):
                 g = {}
                 for e in rep["grants"]:
                     if isinstance(e, dict) and isinstance(e.get("service"), str) and isinstance(e.get("mode"), str):
                         g.setdefault(e["service"], set()).add(e["mode"])
                 self.grants = g
+                if requested is None:  # local revoke reply
+                    self.grants_changed = time.monotonic()
             elif isinstance(rep.get("service"), str) and isinstance(rep.get("mode"), str):
                 self.grants.setdefault(rep["service"], set()).add(rep["mode"])
+                self.grants_changed = time.monotonic()
 
     # -- the station controller: the steps on the screen (docs/station-controller.md, "Local requests:
     # the steps"): from the core's unit only, carried down to gale-key
@@ -5545,6 +5553,7 @@ class Runner:
         svc = held[2]
         with self.lock:
             self.grants.setdefault(svc, set()).add(ANSWER_MODE)
+            self.grants_changed = time.monotonic()
         self.log("grant", ok=True, kind=ANSWER_MODE, service=svc, attested="agent")
         return {"ok": True, "exit": 0, "step": ALE_STEP, "mode": ANSWER_MODE, "service": svc}
 
@@ -5561,6 +5570,8 @@ class Runner:
                         gone.append((s, m))
                 if not self.grants[s]:
                     del self.grants[s]
+            if gone:
+                self.grants_changed = time.monotonic()
         for s, m in gone:
             self.log("grant-revoked", service=s, kind=m, why=why[:200])
         return gone
@@ -5604,6 +5615,7 @@ class Runner:
                         "confirm": {"kind": "standing", "mode": mode, "service": svc}}
             with self.lock:
                 self.grants.setdefault(svc, set()).add(mode)
+                self.grants_changed = time.monotonic()
             self.log("grant", ok=True, kind=mode, service=svc, attested="agent")
             return {"ok": True, "exit": 0, "mode": mode, "service": svc}
         mode, svc = req.get("mode"), req.get("service")
@@ -7228,7 +7240,7 @@ class Runner:
                 self.sis_peer(rep, why)
             elif tag == "grants":
                 if rep is not None:
-                    self.note_grants(rep)
+                    self.note_grants(rep, requested=ident)
             elif tag == "unit":
                 self.unit_done(ident, rep)
             elif tag == "step":

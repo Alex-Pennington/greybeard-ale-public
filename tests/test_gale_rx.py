@@ -7526,6 +7526,7 @@ class GrantsFollowGaleKey(unittest.TestCase):
     def runner(self, unit=False):
         r = object.__new__(gale_rx.Runner)
         r.grants = {"amateur": {"ale"}}
+        r.grants_changed = 0.0
         r.grants_due = 0.0
         r.lock = threading.Lock()
         r.done = []
@@ -7572,6 +7573,20 @@ class GrantsFollowGaleKey(unittest.TestCase):
             self.assertEqual(r.grants, {"amateur": {"ale"}})
 
         self.poll_reply(r, [], confirm)
+        self.assertEqual(r.grants, {"amateur": {"ale"}})
+
+    def test_newer_poll_reads_remote_revoke(self):
+        r = self.runner()
+        del r.ask_thread
+        r.note_grants(dict(ok=True, service="amateur", mode="ale"))
+        self.poll_reply(r, [])
+        self.assertEqual(r.grants, {})
+
+    def test_newer_poll_reads_remote_grant(self):
+        r = self.runner()
+        del r.ask_thread
+        r.note_grants(dict(ok=True, grants=[]))
+        self.poll_reply(r, [dict(service="amateur", mode="ale")])
         self.assertEqual(r.grants, {"amateur": {"ale"}})
 
     def test_a_revoked_grant_is_read_back_from_gale_key(self):

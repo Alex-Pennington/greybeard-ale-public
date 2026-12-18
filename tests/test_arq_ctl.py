@@ -391,6 +391,32 @@ class Gate(unittest.TestCase):
         view = self.m.view()
         self.assertEqual((view["link_timeout_ms"], view["max_segment"], view["ack_wait_ms"]), (75000, 120, 7000))
 
+    def test_view_reports_the_effective_confirm_timers(self):
+        view = self.m.view()
+        self.assertEqual((view["confirm_wait_ms"], view["ack_wait_tx_pct"]), (60000, 0), "the node's defaults")
+        self.r.conf.update({"s5066-confirm-wait-ms": "45000", "s5066-ack-wait-tx-pct": "25"})
+        view = self.m.view()
+        self.assertEqual((view["confirm_wait_ms"], view["ack_wait_tx_pct"]), (45000, 25))
+
+    def test_a_request_shows_its_phase_from_the_nodes_own_state_to_its_answer(self):
+        def pending(updu):
+            req = req_of(updu)
+            entry = {"sha256": req["sha256"], "kind": "operator", "state": "with the node", "phase": aq.PHASE_ACK,
+                     "reason": None, "answered_at": None, "seconds": None, "why": ""}
+            self.m.requests.append(entry)
+            self.m.pending.append({"cid": 1, "svc": SVC, "sap": 0, "req": req, "mono": time.monotonic(), "entry": entry})
+            return entry
+        sent, rejected = pending(b"first message"), pending(b"second message")
+        self.m.on_awaiting_confirm(b"first message"[:16])  # the node's R record: its D_PDUs are all acknowledged
+        self.assertEqual((sent["phase"], rejected["phase"]), (aq.PHASE_CONFIRM, aq.PHASE_ACK))
+        self.assertEqual(sent["state"], "with the node", "still unanswered")
+        self.m.answer(self.m.pending[0], True, 0, "")
+        self.assertEqual((sent["phase"], sent["state"], sent["reason"]), (aq.PHASE_CONFIRMED, "delivered", None))
+        self.m.answer(self.m.pending[1], False, 3, aq.REJECT_WHY[3])
+        self.assertEqual((rejected["phase"], rejected["reason"], rejected["why"]),
+                         (aq.PHASE_REJECTED, 3, "the far station's node did not respond"))
+        self.assertEqual(rejected["state"], "not delivered")
+
     def test_the_view_leaves_the_records_out_unless_asked(self):
         """status.arq for the core (history False): the node's state, none of its records, however many it keeps;
         the walk's read (history True, the default here) carries every record. Choice 6, 2026-12-03: whole, they made

@@ -1150,6 +1150,8 @@ class Manager:
                             self.on_transmission(transmission_dpdus(rec[1][3:]), mode=mode)
                         elif rec[0] == "S" and len(rec[1]) == 5:
                             self.on_link_state(struct.unpack(">I", rec[1][:4])[0], rec[1][4])
+                        elif rec[0] == "R":
+                            self.on_awaiting_confirm(rec[1])
                         elif rec[0] == "A":
                             self.ack_timeouts.append({"at": now_text(), "fsns": list(rec[1])})
                 except ValueError as e:
@@ -1831,7 +1833,8 @@ class Manager:
         x["conn"].send(sis.unidata_request(req["priority"], req["dest_sap"], paddr, st, req["ttl"], req["updu"]))
         p = {"cid": cid, "svc": svc, "sap": sap, "req": req, "mono": time.monotonic(),
              "entry": {"sha256": req["sha256"], "kind": kind, "bytes": len(req["updu"]), "submitted_at": now_text(),
-                       "state": "with the node", "answered_at": None, "seconds": None, "why": ""}}
+                       "state": "with the node", "phase": PHASE_ACK, "reason": None,
+                       "answered_at": None, "seconds": None, "why": ""}}
         self.pending.append(p)
         self.requests.append(p["entry"])
         self.r.note_last({"send": None, "sha256": req["sha256"], "service": svc,
@@ -1857,10 +1860,18 @@ class Manager:
         elif t == sis.S_UNIDATA_INDICATION:
             self.r.arq_indicate(self.proc_key[0] if self.proc_key else None, p)
 
+    def on_awaiting_confirm(self, prefix):
+        """The node's R record: every D_PDU of that request is acknowledged and its confirm_wait_ms runs (A.2.1.7)."""
+        for q in self.pending:
+            if q["entry"]["phase"] == PHASE_ACK and q["req"]["updu"][:len(prefix)] == prefix:
+                q["entry"]["phase"] = PHASE_CONFIRM
+                return
+
     def answer(self, q, ok, reason, why):
         """The node's answer, to the core: the confirm (state delivered: the next-hop transfer is done, A.2.1.7) or the reject."""
         e = q["entry"]
         e.update(state="delivered" if ok else "not delivered", answered_at=now_text(),
+                 phase=PHASE_CONFIRMED if ok else PHASE_REJECTED, reason=None if ok else reason,
                  seconds=round(time.monotonic() - q["mono"], 3), why=why)
         if ok:
             self.r.sis.answer(q["cid"], q["req"])
@@ -1891,6 +1902,8 @@ class Manager:
                "answer_idle_s": ANSWER_IDLE_S,
                "ack_wait_ms": config["ack_wait_ms"],
                "link_timeout_ms": config["link_timeout_ms"],
+               "confirm_wait_ms": config["confirm_wait_ms"],
+               "ack_wait_tx_pct": config["ack_wait_tx_pct"],
                "max_segment": config["max_segment"],
                "ack_timeouts": list(self.ack_timeouts),
                "data_rate": config["data_rate"],
@@ -1914,6 +1927,10 @@ class Manager:
         return out
 
 
+# A request's phase, as the node reports it: its D_PDUs not all acknowledged yet (sending, awaiting ACK, C.7.5.6),
+# all acknowledged and the far client's confirmation awaited (A.2.1.7), then the node's answer.
+PHASE_ACK, PHASE_CONFIRM = "awaiting ACK", "awaiting delivery confirmation"
+PHASE_CONFIRMED, PHASE_REJECTED = "confirmed", "rejected"
 REJECT_WHY = {0: "the 5066 node gave no reason", 1: "its time to live ran out before the far station had it",
               2: "the far station's client is not bound on its SAP", 3: "the far station's node did not respond",
               4: "the U_PDU is larger than the MTU", 5: "no transmission mode"}

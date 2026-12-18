@@ -981,9 +981,9 @@ test('6c: a message and its receipt by ARQ, each read from MSG-VIEW\'s EVENTS, o
   expect(r.steps.find((s) => s.name === "B's MSG-VIEW: ARQ confirmed the receipt's link transfer")!.note).toBe(`EVENTS: "${ARQ_CONFIRMED}", after "${ARQ_GOES}"`);
 });
 
-test('6c: both confirmations can arrive after the ordinary wait within the retry budget', async () => {
+test('6c: both confirmations can arrive after the ordinary wait, inside the observation timeout', async () => {
   const [a, b] = arqPair({ deliverAfterMs: 2_000, receiptAfterMs: 5_000 });
-  const r = await arqTrip(a, b, opts({ send: 'ui', receipt: 'ui', waitMs: 500, arqMessageMs: 5_000, arqReceiptMs: 5_000 }));
+  const r = await arqTrip(a, b, opts({ send: 'ui', receipt: 'ui', waitMs: 500, arqMessageObserveMs: 5_000, arqReceiptObserveMs: 5_000 }));
   expect(r.steps.filter((s) => !s.ok)).toEqual([]);
 });
 
@@ -1010,12 +1010,12 @@ test('6c: a text that reaches B out of order fails on B\'s TEXT, before A waits 
   expect(bad.error).toContain('does not hold the text as sent');
 });
 
-test('6c: no confirm from the node fails at the cap on its own step, and nothing after it runs', async () => {
+test('6c: no confirm from the node ends in an observation timeout on its own step with the request state, and nothing after it runs', async () => {
   const [a, b] = arqPair({ deliverAfterMs: null });
   const r = await arqTrip(a, b, opts({ send: 'ui', receipt: 'ui', waitMs: 2_000 }));
   const bad = r.steps.find((s) => !s.ok)!;
   expect(bad.name).toBe("A's MSG-VIEW: ARQ confirmed the link transfer");
-  expect(bad.error).toContain(`shows "${ARQ_CONFIRMED}"`);
+  expect(bad.error).toContain(`shows "${ARQ_CONFIRMED}": observation timeout after 2000 ms (runner policy, not protocol); last request state: `);
   expect(r.steps.length).toBe(ARQ_STEPS.indexOf("A's MSG-VIEW: ARQ confirmed the link transfer") + 1);
 });
 

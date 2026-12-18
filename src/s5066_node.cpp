@@ -841,7 +841,15 @@ private:
             // has the U_PDU too (MX A-0227).
             it->second.dts_done = true;
             if (it->second.confirmed) finish(d.handle, true, 0, "");
-            else it->second.confirm_deadline = now + std::chrono::milliseconds(cfg_.confirm_wait_ms);
+            else {
+                it->second.confirm_deadline = now + std::chrono::milliseconds(cfg_.confirm_wait_ms);
+                // R record (link_records): this request now awaits the far client's confirmation; its U_PDU's first bytes name it.
+                if (cfg_.link_records && cfd_ >= 0 && !connecting_) {
+                    const auto& u = it->second.updu;
+                    put_record(cout_, 'R', std::vector<uint8_t>(u.begin(), u.begin() + std::min<size_t>(u.size(), 16)));
+                    channel_writable();
+                }
+            }
         }
         for (auto it = pending_.begin(); it != pending_.end();) {
             const uint64_t h = it->first;

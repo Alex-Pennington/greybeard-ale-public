@@ -30,8 +30,12 @@ export interface RoundTripOptions {
   arqDataOnly?: boolean;
   /** Fixed-mode ARQ airtime relative to 600S, supplied by ale_leg. */
   arqAirFactor?: number;
-  arqMessageMs?: number;
-  arqReceiptMs?: number;
+  /**
+   * The runner's observation timeouts for A's message and B's receipt confirmations (runner policy, not protocol):
+   * ale_leg sets them from the node's own timers. The wait itself ends on the node's confirm or reject.
+   */
+  arqMessageObserveMs?: number;
+  arqReceiptObserveMs?: number;
   /** CAS-1 precedes the first data transfer on a new physical link. */
   arqSetupMs?: number;
   arqLinkGone?: boolean;
@@ -646,9 +650,22 @@ export async function arqTrip(a: Station, b: Station, o: RoundTripOptions): Prom
   const factor = o.arqAirFactor ?? 1;
   if (!Number.isSafeInteger(factor) || factor < 1) throw new Error("invalid ARQ airtime factor");
   const air = W * factor;
-  const confirmWait = (budget = 0) => {
-    if (!Number.isSafeInteger(budget) || budget < 0) throw new Error("invalid ARQ confirm wait");
-    return Math.min(480_000, Math.max(air, budget));
+  // The confirm waits end on the node's confirm (EVENTS) or reject (a final state). Only the runner's observation
+  // timeout bounds them, and it is never a protocol verdict.
+  const observeWait = (ms?: number) => {
+    if (ms !== undefined && (!Number.isSafeInteger(ms) || ms <= 0)) throw new Error("invalid ARQ observation timeout");
+    return ms ?? air;
+  };
+  const waitConfirm = async (s: Station, id: string, ms: number, failOn: (m: Msg | undefined) => void): Promise<string> => {
+    try {
+      return await waitEvents(s, 'MSG-OUTBOX', id, ARQ_CONFIRMED, ms, failOn);
+    } catch (e) {
+      const text = e instanceof Error ? e.message : String(e);
+      if (!text.includes(`shows "${ARQ_CONFIRMED}": not within`)) throw e;
+      const last = await listRow(s, 'out', id).catch(() => undefined);
+      throw new Error(`${s.name}: MSG-VIEW's EVENTS on ${id} shows "${ARQ_CONFIRMED}": observation timeout after ${ms} ms `
+        + `(runner policy, not protocol); last request state: ${last ? rowState(last) : 'unread'}`);
+    }
   };
   const setup = o.arqSetupMs ?? 0;
   if (!Number.isSafeInteger(setup) || setup < 0 || setup > CAP_MS) throw new Error("invalid ARQ setup wait");
@@ -691,7 +708,7 @@ export async function arqTrip(a: Station, b: Station, o: RoundTripOptions): Prom
       return `TEXT holds the ${sent.length} characters sent (but spaces), in order`;
     },
     "A's MSG-VIEW: ARQ confirmed the link transfer": async () => {
-      await waitEvents(a, 'MSG-OUTBOX', id!, ARQ_CONFIRMED, confirmWait(o.arqMessageMs), final(a));
+      await waitConfirm(a, id!, observeWait(o.arqMessageObserveMs), final(a));
       return `EVENTS: "${ARQ_CONFIRMED}"`;
     },
     'B sends the receipt': async () => {
@@ -699,7 +716,7 @@ export async function arqTrip(a: Station, b: Station, o: RoundTripOptions): Prom
       return `queued from MSG-VIEW (K, y) as ${receiptId}`;
     },
     "B's MSG-VIEW: ARQ confirmed the receipt's link transfer": async () => {
-      const ev = await waitEvents(b, 'MSG-OUTBOX', receiptId!, ARQ_CONFIRMED, confirmWait(o.arqReceiptMs), final(b));
+      const ev = await waitConfirm(b, receiptId!, observeWait(o.arqReceiptObserveMs), final(b));
       return `EVENTS: "${ARQ_CONFIRMED}"${ev.includes(ARQ_GOES) ? `, after "${ARQ_GOES}"` : ''}`;
     },
     "A's outbox shows the receipt": async () => {

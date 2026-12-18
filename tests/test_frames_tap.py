@@ -40,7 +40,7 @@ console.log(JSON.stringify(got.filter((m) => m.id < 1e8).map((m) => m.id)));   /
 class FramesTap(unittest.TestCase):
     def test_frames_ride_the_walks_connection(self):
         with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as d:
-            sock = os.path.join(d, 'w.sock')
+            sock = os.path.join(d, 'har-kiosk.sock')   # A is Har here: the name decides, not GALE_FRAMES_NAMES
             srv = socket.socket(socket.AF_UNIX)
             srv.bind(sock)
             srv.listen(1)
@@ -81,7 +81,7 @@ class FramesTap(unittest.TestCase):
             self.assertTrue(all(s[1] == 'S1' for s in shots))
             with open(os.path.join(out, 'frames.jsonl')) as f:
                 rows = [json.loads(x) for x in f]
-            self.assertTrue(rows and all(r['station'] == 'gangleri' and 'file' in r for r in rows), rows)
+            self.assertTrue(rows and all(r['station'] == 'har' and 'file' in r for r in rows), rows)
             self.assertTrue(os.path.exists(os.path.join(out, rows[0]['file'])))
             # no frame after the walk's detach
             n = len(shots)

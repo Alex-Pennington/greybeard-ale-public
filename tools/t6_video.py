@@ -3,9 +3,10 @@
 """T6 video: from one recorded run (tools/t6_record.sh) to subtitles and one side-by-side MP4.
 
     t6_video.py stamp                 stdin to stdout, each line stamped with this host's clock (the record script's)
-    t6_video.py audio RUN             RUN/audio-<station>.wav from the taps' RTP records, on the run's clock
-    t6_video.py subs RUN              RUN/<station>.vtt and RUN/video.ass from leg.log, the state taps and the key log
-    t6_video.py build RUN [OUT.mp4]   audio, subs, then the video: both kiosks side by side, audio of Gangleri on the left
+    t6_video.py audio RUN OUTDIR      OUTDIR/audio-<station>.wav from the taps' RTP records, on the run's clock
+    t6_video.py align RUN OUTDIR      the stations' clock error from the audio itself (offsets.json); run after audio
+    t6_video.py subs RUN OUTDIR       OUTDIR/<station>.vtt and video.ass from leg.log, the state taps and the key log
+    t6_video.py build RUN OUTDIR [LEG.log]   audio, subs, then the video: both kiosks side by side, audio of Gangleri on the left
                                       and Har on the right, subtitles burned in under each half, a t + mm:ss clock
 
 Every time is on the host that ran the recorder: a station's own clock minus the offset t6_record.sh measured over ssh
@@ -25,8 +26,10 @@ import time
 STATIONS = ('gangleri', 'har')
 RATE = 48000
 FPS = 2
-PANEL_W, PANEL_H, HEAD_H, BAND_H = 960, 720, 60, 180
+PANEL_W, PANEL_H, HEAD_H, BAND_H = 960, 720, 60, 240
 CANVAS_W, CANVAS_H = 2 * PANEL_W, HEAD_H + PANEL_H + BAND_H
+DISPLAY = {(1280, 1024): 'gangleri', (1920, 1080): 'har'}
+GAP_S = 10.0       # a kiosk with no new picture for this long is marked on its panel
 HOLD_S = 8.0       # how long a reported state stays on screen
 FONT = 'DejaVu Sans'
 
@@ -65,7 +68,7 @@ def read_rtp(path):
     return out
 
 
-def build_wav(run, st, meta, seconds):
+def build_wav(run, st, meta, seconds, out=None):
     """RUN/audio-<st>.wav: the receive audio on the run's clock, silence where the stream had none."""
     import numpy as np
     pk = read_rtp(os.path.join(run, f'audio-{st}.rtp'))
@@ -104,7 +107,7 @@ def build_wav(run, st, meta, seconds):
                 continue
             buf[p:p + len(a)] = a
             placed += len(a)
-    path = os.path.join(run, f'audio-{st}.wav')
+    path = os.path.join(out or run, f'audio-{st}.wav')
     with open(path, 'wb') as f:
         f.write(b'RIFF' + struct.pack('<I', 36 + buf.nbytes) + b'WAVEfmt ' + struct.pack('<IHHIIHH', 16, 1, 1, RATE, RATE * 2, 2, 16)
                 + b'data' + struct.pack('<I', buf.nbytes) + buf.tobytes())
@@ -145,6 +148,7 @@ ALE_WORDS = {
     'ended': 'ALE: link ended (termination, A.5.5.3.5)',
     'failed': 'ALE: call failed',
     'polled': 'ALE: LQA poll done',
+    'moving': 'ALE: moving to another channel',
     'refused': 'ALE: call refused (TWAS in the response, A.5.5.3.3)',
 }
 OUT_WORDS = {
@@ -156,10 +160,10 @@ OUT_WORDS = {
 IN_WORDS = {'received': 'message received', 'overheard': 'traffic for another station heard', 'garbled': 'garbled copy heard'}
 
 
-def parse_leg(run, meta):
+def parse_leg(run, meta, log=None):
     """[(rel_s, 'stage', station-or-None, text)] and the run's notes from leg.log's stamped lines."""
     ev = []
-    for line in open(os.path.join(run, 'leg.log'), errors='replace'):
+    for line in open(log or os.path.join(run, 'leg.log'), errors='replace'):
         m = re.match(r'(\d+\.\d+) (.*)', line.rstrip('\n'))
         if not m:
             continue
@@ -171,9 +175,13 @@ def parse_leg(run, meta):
             continue
         h = re.match(r'== (.*)', text)
         if h:
-            body = re.sub(r'\s*\(.*', '', h.group(1)).strip()
-            st = next((x for x in STATIONS if re.search(rf'\b{x}\b', text, re.I)), None)
-            ev.append((t, 'stage', st, body))
+            body = re.sub(r'\s*\([^)]*\)\s*$', '', h.group(1)).strip()
+            # "== gangleri: ..." is that station's own line; every other header is the run's, shown under both
+            who = re.match(r'(gangleri|har): (.*)', body)
+            if who:
+                ev.append((t, 'stage', who.group(1), who.group(2)))
+            elif not body.startswith(('link quality', 'harness faults', 'steps')):   # the end-of-run summary, not a stage
+                ev.append((t, 'stage', None, body))
     return ev
 
 
@@ -195,16 +203,23 @@ def parse_states(run, st, meta):
         if t < 0:
             continue        # the first poll: what was there before the run
         if src == 'ale_call':
-            w = ALE_WORDS.get(r.get('state'), f"ALE call: {r.get('state')}")
-            if r.get('state') in ('failed', 'refused') and r.get('why'):
-                w += f": {r['why']}"
-            out.append((t, w, HOLD_S))
+            why = r.get('why') or ''
+            if 'no longer holds it' in why:
+                continue    # the core closing a record whose controller restarted: bookkeeping, not a link ending
+            state = r.get('state')
+            if state == 'ended' and not (why == 'released' or why.startswith('operator released')):
+                w = f'ALE: call ended: {why}' if why else 'ALE: call ended'
+            else:
+                w = ALE_WORDS.get(state, f'ALE call: {state}')
+                if state in ('failed', 'refused') and why:
+                    w += f': {why}'
+            out.append((t, w, 'ale'))
         elif src == 'msg':
             if str(r.get('id', '')).startswith('DEC-'):
                 continue
             words = OUT_WORDS if r.get('dir') == 'out' else IN_WORDS
             if r.get('state') in words:
-                out.append((t, words[r['state']], HOLD_S))
+                out.append((t, ('Outgoing: ' if r.get('dir') == 'out' else 'Incoming: ') + words[r['state']], HOLD_S))
         elif src == 'keylog' and r.get('event') == 'key-up' and r.get('utc'):
             try:
                 u = datetime.strptime(r['utc'][:19], '%Y-%m-%dT%H:%M:%S').replace(tzinfo=timezone.utc).timestamp()
@@ -214,13 +229,31 @@ def parse_states(run, st, meta):
             secs = float(r.get('seconds') or 0)
             tk = u - off - start
             out.append((max(0.0, tk - secs), f'transmitting: key down {secs:.1f} s', secs + 1.0))
-    return sorted(out)
+    out.sort(key=lambda e: e[0])
+    # an ALE state stays until the next ALE state (an hour at most): a link is "linked" for as long as it is
+    ale_t = [e[0] for e in out if e[2] == 'ale']
+    res = []
+    for t, w, hold in out:
+        if hold == 'ale':
+            i = ale_t.index(t) if t in ale_t else 0
+            hold = min((ale_t[i + 1] - t) if i + 1 < len(ale_t) else 600.0, 3600.0)
+            hold = max(hold, 1.0)
+        res.append((t, w, hold))
+    return res
 
 
-def cues_for(st, run, meta, total):
+def cues_for(st, run, meta, total, log=None):
     """The station's cues: [(start, end, [lines])]. Line 1 the stage; then up to two live states, newest last."""
-    leg = [e for e in parse_leg(run, meta)]
-    stages = sorted((t, txt) for t, _, who, txt in leg if who in (None, st))
+    leg = [e for e in parse_leg(run, meta, log)]
+    raw = sorted(((t, txt) for t, _, who, txt in leg if who in (None, st)), key=lambda e: e[0])
+    # headers the menu printed at one instant (one flush of its output) are one stage with its parts
+    stages = []
+    for t, txt in raw:
+        if stages and t - stages[-1][2] < 0.05:
+            stages[-1] = (stages[-1][0], stages[-1][1] + ' | ' + txt, t)
+        else:
+            stages.append((t, txt, t))
+    stages = [(t, txt) for t, txt, _ in stages]
     # a header that names the other station shows here as what this station waits through
     other = [t for t, _, who, txt in leg if who not in (None, st)]
     states = parse_states(run, st, meta)
@@ -269,12 +302,12 @@ def clock(t):
     return f't + {s // 60:02d}:{s % 60:02d}'
 
 
-def write_ass(path, cues_by_station, total):
+def write_ass(path, cues_by_station, total, gaps=None):
     head = (f'[Script Info]\nScriptType: v4.00+\nPlayResX: {CANVAS_W}\nPlayResY: {CANVAS_H}\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n'
             '[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, '
             'Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n'
-            f'Style: L,{FONT},30,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,24,{PANEL_W + 24},{HEAD_H + PANEL_H + 14},1\n'
-            f'Style: R,{FONT},30,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,{PANEL_W + 24},24,{HEAD_H + PANEL_H + 14},1\n'
+            f'Style: L,{FONT},28,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,24,{PANEL_W + 24},{HEAD_H + PANEL_H + 14},1\n'
+            f'Style: R,{FONT},28,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,{PANEL_W + 24},24,{HEAD_H + PANEL_H + 14},1\n'
             f'Style: H,{FONT},34,&H0000FFFF,&H000000FF,&H00000000,&H00000000,1,0,0,0,100,100,0,0,1,0,0,9,0,24,12,1\n'
             f'Style: N,{FONT},34,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,1,0,0,0,100,100,0,0,1,0,0,7,24,{PANEL_W + 24},12,1\n'
             f'Style: N2,{FONT},34,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,1,0,0,0,100,100,0,0,1,0,0,7,{PANEL_W + 24},24,12,1\n\n'
@@ -286,84 +319,168 @@ def write_ass(path, cues_by_station, total):
         for a, b, lines in cues_by_station[st]:
             txt = '\\N'.join(l.replace('{', '(').replace('}', ')') for l in lines)
             ev.append(f'Dialogue: 1,{ass_time(a)},{ass_time(b)},{style},,0,0,0,,{txt}')
+    for st, cx in zip(STATIONS, (PANEL_W // 2, PANEL_W + PANEL_W // 2)):
+        for a, b in (gaps or {}).get(st, []):
+            ev.append(f'Dialogue: 3,{ass_time(a)},{ass_time(b)},H,,0,0,0,,{{\\an5\\pos({cx},{HEAD_H + PANEL_H // 2})\\c&H00FFFFFF&\\fs30}}'
+                      + ('The test walk is not attached to this kiosk yet' if a <= GAP_S + 0.01 else
+                         'The test walk is not attached to this kiosk now:\\Nthe picture is the last one taken'))
     open(path, 'w').write(head + '\n'.join(ev) + '\n')
 
 
-def subs(run, meta=None, total=None):
+def subs(run, meta=None, total=None, out=None, log=None, gaps=None):
+    out = out or run
     meta = meta or load_meta(run)
     total = total or (meta['end'] - meta['start'] + 3.0)
     by = {}
     for st in STATIONS:
-        by[st] = cues_for(st, run, meta, total)
-        write_vtt(os.path.join(run, f'{st}.vtt'), by[st], st.capitalize())
-    write_ass(os.path.join(run, 'video.ass'), by, total)
+        by[st] = cues_for(st, run, meta, total, log)
+        write_vtt(os.path.join(out, f'{st}.vtt'), by[st], st.capitalize())
+    write_ass(os.path.join(out, 'video.ass'), by, total, gaps)
     return by
 
 
 # ---- video ------------------------------------------------------------------------------------------------
 
-def frame_list(run, st, meta, total):
+def frame_list(run, st, meta, total, out=None):
+    out_dir = out or run
     """ffconcat text holding each frame until the next; black before the first."""
     from PIL import Image
     start = meta['start']
     rows = []
     for line in open(os.path.join(run, 'frames', 'frames.jsonl')):
         r = json.loads(line)
-        if r.get('station') == st and 'file' in r:
-            rows.append((r['at'] / 1000.0 - start, os.path.join(run, 'frames', r['file'])))
+        if 'file' not in r:
+            continue
+        path = os.path.join(run, 'frames', r['file'])
+        # The walk's A and B are not one station for the whole run (the sender is first), and the recorder named a frame
+        # after the relay it came from, so a frame's tag can be the other station's. Each kiosk has its own display:
+        # Gangleri's picture is 1280x1024, Har's 1920x1080 (tools/kiosk_screenshots.sh pictures). The size decides.
+        try:
+            who = DISPLAY.get(Image.open(path).size, r.get('station'))
+        except OSError:
+            continue
+        if who == st:
+            rows.append((r['at'] / 1000.0 - start, path))
     rows.sort()
-    black = os.path.join(run, f'black-{st}.jpg')
-    Image.new('RGB', (PANEL_W, PANEL_H)).save(black)
+    black = os.path.join(out_dir, f'black-{st}.jpg')
+    # the size of this kiosk's pictures: a change of size in the middle of a stream makes ffmpeg drop the black lead-in
+    Image.new('RGB', next(sz for sz, who in DISPLAY.items() if who == st)).save(black)
     seq = [(0.0, black)] + [(t if t > 0 else 0.0, p) for t, p in rows if t < total]
     out = ['ffconcat version 1.0']
     for (t, p), nxt in zip(seq, seq[1:] + [(total, None)]):
         d = max(nxt[0] - t, 0.001)
         out += [f"file '{p}'", f'duration {d:.3f}']
     out.append(f"file '{seq[-1][1]}'")
-    path = os.path.join(run, f'frames-{st}.ffconcat')
+    path = os.path.join(out_dir, f'frames-{st}.ffconcat')
     open(path, 'w').write('\n'.join(out) + '\n')
-    return path, len(rows)
+    # where the walk did not hold this kiosk, the picture is the last one taken (or black): say so on the panel
+    gaps = [(t + GAP_S, nxt[0]) for (t, _), nxt in zip(seq, seq[1:] + [(total, None)]) if nxt[0] - t > GAP_S + 2]
+    return path, len(rows), gaps
 
 
-def build(run, out=None):
+def build(run, outdir, log=None):
+    """Everything goes to outdir; RUN is only read. offsets.json in outdir (from `align`) refines the ssh-measured offsets."""
+    os.makedirs(outdir, exist_ok=True)
     meta = load_meta(run)
+    ofile = os.path.join(outdir, 'offsets.json')
+    if os.path.exists(ofile):
+        meta['offset'].update(json.load(open(ofile)))
     total = meta['end'] - meta['start'] + 3.0
-    out = out or os.path.join(run, 't6-gangleri-har.mp4')
+    out = os.path.join(outdir, 't6-gangleri-har.mp4')
     for st in STATIONS:
-        print('audio', st, build_wav(run, st, meta, total))
-    subs(run, meta, total)
-    lists = {}
+        if not os.path.exists(os.path.join(outdir, f'audio-{st}.wav')) or os.path.exists(ofile) and \
+                os.path.getmtime(ofile) > os.path.getmtime(os.path.join(outdir, f'audio-{st}.wav')):
+            print('audio', st, build_wav(run, st, meta, total, outdir), flush=True)
+    lists, gaps = {}, {}
     for st in STATIONS:
-        lists[st], n = frame_list(run, st, meta, total)
-        print('frames', st, n)
+        lists[st], n, gaps[st] = frame_list(run, st, meta, total, outdir)
+        print('frames', st, n, 'gaps over', GAP_S, 's:', len(gaps[st]), flush=True)
+    subs(run, meta, total, outdir, log, gaps)
     fit = (f'scale={PANEL_W}:{PANEL_H}:force_original_aspect_ratio=decrease,'
            f'pad={PANEL_W}:{PANEL_H}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps={FPS}')
-    ass = os.path.join(run, 'video.ass')
+    ass = os.path.join(outdir, 'video.ass')
     fc = (f'[0:v]{fit}[a];[1:v]{fit}[b];[a][b]hstack=inputs=2,pad={CANVAS_W}:{CANVAS_H}:0:{HEAD_H}:black,'
           f"subtitles=filename='{ass}',format=yuv420p[v];"
-          '[2:a][3:a]amerge=inputs=2,pan=stereo|c0=c0|c1=c1[a]')
+          '[2:a]aformat=channel_layouts=mono[l];[3:a]aformat=channel_layouts=mono[r];'
+          '[l][r]join=inputs=2:channel_layout=stereo:map=0.0-FL|1.0-FR[a]')
     cmd = ['nice', '-n', '19', 'ffmpeg', '-y', '-hide_banner', '-loglevel', 'warning', '-threads', '3',
            '-f', 'concat', '-safe', '0', '-i', lists['gangleri'], '-f', 'concat', '-safe', '0', '-i', lists['har'],
-           '-i', os.path.join(run, 'audio-gangleri.wav'), '-i', os.path.join(run, 'audio-har.wav'),
+           '-i', os.path.join(outdir, 'audio-gangleri.wav'), '-i', os.path.join(outdir, 'audio-har.wav'),
            '-filter_complex', fc, '-map', '[v]', '-map', '[a]', '-t', f'{total:.2f}',
            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out]
     subprocess.run(cmd, check=True)
     return out
 
 
+def align(run, outdir, write=False):
+    """Check the stations' clocks against each other from the run's own data. A station's `sent` row ends when its
+    transmission ends, and that transmission is a burst in the other station's receive audio, so
+    d_G = (Gangleri's sent time) - (end of the burst in Har's audio) = L + e_G - e_H, and d_H likewise = L + e_H - e_G,
+    with L the delay between the burst's end and the row, the same both ways, and e each station's clock error left
+    after the ssh offsets. So e_G - e_H = (d_G - d_H) / 2. Prints that and the counts. With write=True it is applied to
+    Har's offset in outdir/offsets.json; by default it is only reported, because its spread (IQR) is wider than the
+    ssh measurement's own error."""
+    import numpy as np
+    import wave
+    meta = load_meta(run)
+    ofile = os.path.join(outdir, 'offsets.json')
+    if os.path.exists(ofile):
+        meta['offset'].update(json.load(open(ofile)))
+    env = {}
+    for st in STATIONS:
+        w = wave.open(os.path.join(outdir, f'audio-{st}.wav'))
+        x = np.frombuffer(w.readframes(w.getnframes()), dtype='<i2').astype(float)
+        n = len(x) // 480 * 480
+        env[st] = np.sqrt((x[:n].reshape(-1, 480) ** 2).mean(axis=1))   # 10 ms blocks
+    d = {}
+    for tx, rx, thr in (('gangleri', 'har', 1000.0), ('har', 'gangleri', 2500.0)):
+        ds = []
+        for r in parse_raw(run, tx):
+            if r.get('src') != 'msg' or r.get('state') != 'sent' or r.get('dir') != 'out' or str(r.get('id', '')).startswith('DEC-'):
+                continue
+            T = r['t'] - meta['offset'][tx] - meta['start']
+            lo, hi = int((T - 4.0) * 100), int((T + 1.0) * 100)
+            idx = np.nonzero(env[rx][lo:hi] > thr)[0]
+            if len(idx) >= 30:
+                ds.append(T - (lo + idx[-1] + 1) / 100)
+        d[tx] = ds
+    res = {'n_gangleri': len(d['gangleri']), 'n_har': len(d['har'])}
+    if d['gangleri'] and d['har']:
+        dg, dh = float(np.median(d['gangleri'])), float(np.median(d['har']))
+        res.update(d_gangleri_s=dg, d_har_s=dh, e_gangleri_minus_e_har_s=(dg - dh) / 2,
+                   iqr_gangleri=[float(v) for v in np.percentile(d['gangleri'], [25, 75])],
+                   iqr_har=[float(v) for v in np.percentile(d['har'], [25, 75])])
+        if write:
+            json.dump({'har': meta['offset']['har'] + (dg - dh) / 2}, open(ofile, 'w'))
+    print(json.dumps(res))
+    return res
+
+
+def parse_raw(run, st):
+    p = os.path.join(run, f'state-{st}.jsonl')
+    for line in open(p, errors='replace'):
+        try:
+            yield json.loads(line)
+        except ValueError:
+            continue
+
+
 if __name__ == '__main__':
     a = sys.argv[1:]
     if a[:1] == ['stamp']:
         stamp()
-    elif a[:1] == ['audio']:
+    elif a[:1] == ['audio'] and len(a) == 3:
         m = load_meta(a[1])
-        for s in STATIONS:
-            print(build_wav(a[1], s, m, m['end'] - m['start'] + 3.0))
-    elif a[:1] == ['subs']:
-        for s, c in subs(a[1]).items():
-            print(s, len(c), 'cues')
-    elif a[:1] == ['build']:
-        print(build(a[1], a[2] if len(a) > 2 else None))
+        os.makedirs(a[2], exist_ok=True)
+        for s_ in STATIONS:
+            print(build_wav(a[1], s_, m, m['end'] - m['start'] + 3.0, a[2]))
+    elif a[:1] == ['align'] and len(a) == 3:
+        align(a[1], a[2])
+    elif a[:1] == ['subs'] and len(a) == 3:
+        for s_, c in subs(a[1], out=a[2]).items():
+            print(s_, len(c), 'cues')
+    elif a[:1] == ['build'] and len(a) >= 3:
+        print(build(a[1], a[2], a[3] if len(a) > 3 else None))
     else:
         print(__doc__)
         sys.exit(2)

@@ -10,7 +10,7 @@
 // relay's own range. The relay allows Page.captureScreenshot. Nothing else is sent.
 //
 //   GALE_FRAMES_DIR   where frames.jsonl and <station>/<ms>.jpg go (unset: this file does nothing)
-//   GALE_FRAMES_NAMES station names for A and B, "gangleri,har" by default
+//   GALE_FRAMES_NAMES station names for A and B when the socket's name has none, "gangleri,har" by default
 //   GALE_FRAMES_MS    the pace, 1000 ms by default
 import net from 'node:net';
 import { FrameRecorder } from './frames.mjs';
@@ -26,7 +26,9 @@ if (dir) {
   net.connect = function (...args) {
     const s = connect.apply(this, args);
     const p = typeof args[0] === 'string' ? args[0] : args[0]?.path;
-    const station = p && byPath.get(p);
+    // the walk names its sockets <station>-kiosk.sock (agent_walk.py), and A and B are not one station all run
+    // (the sender is first), so the file name decides; GALE_FRAMES_NAMES only names a socket that has no station in it
+    const station = p && (/(gangleri|har)-kiosk\.sock$/.exec(p)?.[1] ?? byPath.get(p));
     if (station) tap(s, station);
     return s;
   };

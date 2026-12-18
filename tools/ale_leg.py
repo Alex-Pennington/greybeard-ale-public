@@ -1145,7 +1145,7 @@ def arq_ready_line(caller, called, ios, out):
     return ok
 
 
-def arq_gate(caller, called, before, after, out, data_miss=None, receipt_skipped=False):
+def arq_gate(caller, called, before, after, out, data_miss=None, receipt_skipped=False, confirm_loss=None):
     """Alex's resend gate, from the two controllers' status.arq (read only): the called station dropped the 3rd data
     frame once, the caller's node resent it, the called station took it on the second try, every data frame of the
     message reached the called station's node, the caller's node confirmed it whole (the caller's request
@@ -1198,12 +1198,18 @@ def arq_gate(caller, called, before, after, out, data_miss=None, receipt_skipped
     out(f"{'PASS' if ok else 'FAIL'} {called}: the message by ARQ: every data frame reached its node "
         f"(sent {fsns}, taken in the order {taken})")
     rc = rc or (0 if ok else 1)
-    done = [r for r in arq_since(cb, 'requests', mb, 'submitted_at') if r.get('kind') == 'operator']
-    whole = [r for r in done if r.get('state') == 'delivered']
-    ok = bool(whole)
-    out(f"{'PASS' if ok else 'FAIL'} {caller}: the message by ARQ: its node confirmed the transfer to the next hop (the "
-        f"far station's receipt proves delivery): {', '.join(str(r.get('state')) for r in done) or 'no request'}")
-    rc = rc or (0 if ok else 1)
+    if confirm_loss == caller:
+        out(f"not run: {caller}: message confirmation lost to link quality")
+    else:
+        done = [r for r in arq_since(cb, 'requests', mb, 'submitted_at') if r.get('kind') == 'operator']
+        whole = [r for r in done if r.get('state') == 'delivered']
+        ok = bool(whole)
+        out(f"{'PASS' if ok else 'FAIL'} {caller}: the message by ARQ: its node confirmed the transfer to the next hop (the "
+            f"far station's receipt proves delivery): {', '.join(str(r.get('state')) for r in done) or 'no request'}")
+        rc = rc or (0 if ok else 1)
+    if confirm_loss == called:
+        out(f"not run: {called}: receipt confirmation lost to link quality")
+        return rc
     if receipt_skipped:
         out(f"not run: {called}: receipt confirmation: inbox timed out before the receipt step")
         return rc
@@ -1390,6 +1396,27 @@ def arq_turnaround_gate(caller, called, after, t_up, t_r, out, cas=None):
     return rc
 
 
+def arq_confirm_ms(status, payload_bytes, mode):
+    """MX C-1250 counts unanswered waits, excluding our transmissions (s5066_arq.h).
+    Budget a full burst per attempt, including framing, block rounding and ACK jitter.
+    Older controllers expose only the ACK wait and rate, so use node defaults there."""
+    from appa_tx import MODES
+    from arq_ctl import NODE_DEFAULTS
+
+    ack, timeout, segment = (status.get(k) or NODE_DEFAULTS[k]
+                             for k in ("ack_wait_ms", "link_timeout_ms", "max_segment"))
+    rate, block = MODES[mode or f"{status.get('data_rate') or NODE_DEFAULTS['data_rate']}S"]
+    frames = math.ceil(payload_bytes / segment)
+    # Allow 32 bytes per frame for headers and CRCs, plus a flush block.
+    blocks = math.ceil((payload_bytes + frames * 32) * 8 / block) + 1
+    preamble = 4.8 if mode and mode.endswith("L") else PREAMBLE_600S_S
+    burst = math.ceil(1000 * (TX_LEAD_S + preamble + blocks * block / rate + TX_TAIL_S))
+    attempts = math.ceil(timeout / ack)
+    # Reserve five seconds for the final EVENTS refresh. Cap each confirm at
+    # the existing slow-mode air wait, within the runner's overall time limit.
+    return min(480_000, attempts * (ack + ack // 8 + burst) + 5000)
+
+
 def failed_inbox_step(steps, code):
     """The walk failed only at the receiving core's inbox step."""
     return (code == 1 and bool(steps) and not steps[-1].get('ok')
@@ -1400,8 +1427,19 @@ def failed_inbox_step(steps, code):
 CORE_INBOX_TIMEOUT = re.compile(r"the core has .+ in: not within [0-9]+ ms")
 
 
-def arq_inbox_miss(caller, called, after, window, watch):
-    """Count operator data bursts including retries before the inbox deadline, excluding CAS setup."""
+def confirm_timeout(steps, code, caller, called):
+    """Only the final EVENTS poll expiring, never navigation or a final-state error."""
+    if code != 1 or not steps or steps[-1].get("ok") or not all(s.get("ok") for s in steps[:-1]):
+        return None
+    if not re.search(r"""MSG-VIEW's EVENTS on \S+ shows "5066 ARQ confirmed the link transfer": not within \d+ ms""",
+                     steps[-1].get("error") or ""):
+        return None
+    return {"A's MSG-VIEW: ARQ confirmed the link transfer": caller,
+            "B's MSG-VIEW: ARQ confirmed the receipt's link transfer": called}.get(steps[-1].get("name"))
+
+
+def arq_transfer_miss(caller, called, after, window, watch, what=None, ack_watch=None):
+    """Count operator bursts including retries. A confirm can also be lost on the ACK path."""
     if not watch:
         return None
     up, end = window
@@ -1415,10 +1453,40 @@ def arq_inbox_miss(caller, called, after, window, watch):
             keys.append((at, epoch(tx.get("key_at")), epoch(tx.get("done_at"))))
     if not keys:
         return None
-    data = copy.copy(watch)
-    data.t0 = min(at for at, _, _ in keys)
-    return data.judge(f"the message by ARQ: {called}'s inbox timed out waiting for data from {caller}",
-                      expected=len(keys), kind="arq-data", t1=end, arq_keys=keys)
+
+    def judge(direction, bursts):
+        scoped = copy.copy(direction)
+        scoped.t0 = min(at for at, _, _ in bursts)
+        return scoped.judge(what, expected=len(bursts), kind="arq-data", t1=end, arq_keys=bursts)
+
+    what = what or f"the message by ARQ: {called}'s inbox timed out waiting for data from {caller}"
+    miss = judge(watch, keys)
+    if miss or not ack_watch:
+        return miss
+    first = min(at for at, _, _ in keys)
+    replies = []
+    for tx in after[called].get("tx") or []:
+        at = epoch(tx.get("at"))
+        if tx.get("result") != "sent" or at is None or not first <= at <= end:
+            continue
+        if any(f.get("type") in ("ACK-ONLY", "DATA-ACK") for f in tx.get("frames") or []):
+            replies.append((at, epoch(tx.get("key_at")), epoch(tx.get("done_at"))))
+    return judge(ack_watch, replies) if replies else None
+
+
+def arq_confirm_miss(src, dst, before, after, window, watches):
+    """A delivered request with silent EVENTS is a UI failure even on a lossy link."""
+    requests = [r for r in arq_since(after[src], "requests", before[src], "submitted_at")
+                if r.get("kind") == "operator"]
+    if len(requests) != 1 or requests[0].get("state") == "delivered":
+        return None
+    start, end = window
+    submitted = epoch(requests[0].get("submitted_at"))
+    if submitted is None:
+        return None
+    start = max(start, submitted)
+    what = f"the message by ARQ: {src}'s MSG-VIEW timed out waiting for confirmation"
+    return arq_transfer_miss(src, dst, after, (start, end), watches.get((src, dst)), what, watches.get((dst, src)))
 
 
 def arq_data_miss(caller, called, after, window, watch, mode, error):
@@ -1684,9 +1752,13 @@ def arq_case(caller, called, ios, addrs, pick, on_kiosk, out, arq, reply_windows
     rc = refused_after_r(ios, "the message by ARQ", out)
     if arq_mode:
         arq.arq_mode = arq_mode
-    ready = traffic_ready(arq, caller, out, what="the message by ARQ")
     try:
-        before = {st: arq_mark(arq_status(ios[st])) for st in (caller, called)}
+        initial = {st: arq_status(ios[st]) for st in (caller, called)}
+        before = {st: arq_mark(status) for st, status in initial.items()}
+        # Allow four default segments for ARQ_REMARKS with its envelope, one for the receipt.
+        arq.confirm_ms = (arq_confirm_ms(initial[caller], 800, arq_mode),
+                          arq_confirm_ms(initial[called], 200, arq_mode))
+        ready = traffic_ready(arq, caller, out, what="the message by ARQ")
         if not arq_ready_line(caller, called, ios, out):
             rc = 1
         armed, said = arq_drop(ios[called], ARQ_DROP)
@@ -1738,12 +1810,13 @@ def arq_case(caller, called, ios, addrs, pick, on_kiosk, out, arq, reply_windows
         pass
     steps = (res or {}).get('steps') or []
     inbox_failed = ready and failed_inbox_step(steps, code)
+    confirm_src = confirm_timeout(steps, code, caller, called) if ready else None
     require = SIS_STEP_DELIVERED if getattr(arq, 'sis_delivery', False) else None
     pending = []
 
     def step_line(line):
-        # Only the failed inbox step and the consequent absent SIS step await the link quality verdict.
-        if inbox_failed and line.startswith("FAIL "):
+        # Only the failed inbox or confirm step and the consequent absent SIS step await the link quality verdict.
+        if (inbox_failed or confirm_src) and line.startswith("FAIL "):
             pending.append(line)
         else:
             out(line)
@@ -1773,11 +1846,20 @@ def arq_case(caller, called, ios, addrs, pick, on_kiosk, out, arq, reply_windows
             data_miss = arq_data_miss(caller, called, after, (t_up, delivery_end), arq_watches.get((caller, called)),
                                       arq_mode or "600S", error)
             if CORE_INBOX_TIMEOUT.search(error):
-                late = arq_inbox_miss(caller, called, after, (t_up, delivery_end), arq_watches.get((caller, called)))
+                late = arq_transfer_miss(caller, called, after, (t_up, delivery_end), arq_watches.get((caller, called)))
             if setup is None and not (data_miss or late):
                 cas, reason = cas_miss(caller, called, after, (t_up, t_r), arq_watches, arq_mode or "600S", error)
                 if reason:
                     out(f"FAIL {caller}: CAS-1 set-up: {reason}")
+        confirm_loss = None
+        if confirm_src:
+            dst = called if confirm_src == caller else caller
+            miss = arq_confirm_miss(confirm_src, dst, before, after, (t_up, delivery_end), arq_watches)
+            if miss:
+                confirm_loss = confirm_src
+                out(miss)
+                if require:
+                    out(f"not run: {caller}: {require}: confirmation timed out")
         if cas or data_miss:
             out(cas or data_miss)
             cause = "CAS-1 incomplete" if cas else "link lost after decode miss"
@@ -1796,18 +1878,21 @@ def arq_case(caller, called, ios, addrs, pick, on_kiosk, out, arq, reply_windows
                                       for r in arq_since(after[called], "requests", before[called], "submitted_at"))
             if require:
                 out(f"not run: {caller}: {require}: B's inbox timed out")
-        else:
+        elif not confirm_loss:
             for line in pending:
                 out(line)
             if pending:
                 rc = 1
         if not cas:
-            rc = arq_gate(caller, called, before, after, out, data_miss, receipt_skipped) or rc
+            rc = arq_gate(caller, called, before, after, out, data_miss, receipt_skipped, confirm_loss) or rc
         if reply_windows and not (cas or data_miss):
             # the message's data and its ACKs, then the receipt's data and its ACKs
             for src, dst in ((caller, called), (called, caller)):
                 mode_arg = {"mode": arq_mode} if arq_mode else {}
                 ok, evidence = arq_reply_windows(after[src], after[dst], window_since, **mode_arg)
+                if confirm_loss == src and evidence == ["unexpected data ACK timeout"]:
+                    out(f"{src} to {dst}: unexpected data ACK timeout during confirmation loss")
+                    continue
                 if late and src == caller and evidence == ["unexpected data ACK timeout"]:
                     out(f"{src} to {dst}: unexpected data ACK timeout after missed data")
                     continue
@@ -1954,6 +2039,7 @@ class LinkSend:
         self.go_var = 'GALE_RT_LEG_KEEP_GO' if keep else 'GALE_RT_LEG_ARQ_GO' if arq else 'GALE_RT_LEG_GO'
         self.keep = keep
         self.arq_mode = None
+        self.confirm_ms = None
         self.sis_delivery, self.non_arq = sis_delivery, non_arq
         self.go_path = os.path.join(rundir, 'leg-go')
         self.done_path = os.path.join(rundir, 'leg-done')  # 6b's test: the traffic is over, the kiosks let go
@@ -2006,6 +2092,8 @@ class LinkSend:
             rate, bits = MODES[self.arq_mode]
             base, block = MODES["600S"]
             env['GALE_RT_ARQ_AIR_FACTOR'] = str(max(1, base // rate, bits * base // (rate * block)))
+        if self.confirm_ms:
+            env['GALE_RT_ARQ_MESSAGE_MS'], env['GALE_RT_ARQ_RECEIPT_MS'] = map(str, self.confirm_ms)
         if self.sis_delivery:
             env['GALE_RT_SIS_DELIVERY'] = '1'
         if self.non_arq:

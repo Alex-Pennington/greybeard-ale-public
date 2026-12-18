@@ -1881,6 +1881,7 @@ class Manager:
         setup = None
         if "request" in cas and "reset_ack" in cas:
             setup = round((cas["reset_ack"] - cas["request"]) * 1000)
+        config = self.node_conf()
         out = {"running": self.proc is not None, "ready": self.ready(), "why": self.why,
                "service": self.proc_key[0] if self.proc_key else None,
                "link": {"to": self.peer_label(c["service"], peer) if peer else None,
@@ -1888,9 +1889,11 @@ class Manager:
                         "setup_ms": setup, "called_setup": cas.get("accepted") is not None and "request" not in cas},
                "air": None if self.air is None else {"kind": self.air.kind, "ready": self.air.ready()},
                "answer_idle_s": ANSWER_IDLE_S,
-               "ack_wait_ms": self.node_conf()["ack_wait_ms"],
+               "ack_wait_ms": config["ack_wait_ms"],
+               "link_timeout_ms": config["link_timeout_ms"],
+               "max_segment": config["max_segment"],
                "ack_timeouts": list(self.ack_timeouts),
-               "data_rate": self.node_conf()["data_rate"],
+               "data_rate": config["data_rate"],
                "tx_mode": self.tx_mode_view(),
                "test_drop": {"setting": self.drop_setting() or None,
                              "spec": f"{spec[0]}x{spec[1]}" if spec else None, "dropped": list(self.drops)},

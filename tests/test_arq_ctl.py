@@ -386,6 +386,11 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.m.set_test_drop(""), (True, ""))
         self.assertIsNone(self.m.view()["test_drop"]["setting"])
 
+    def test_view_reports_configured_data_retry_budget(self):
+        self.r.conf.update({"s5066-link-timeout-ms": "75000", "s5066-max-segment": "120", "s5066-ack-wait-ms": "7000"})
+        view = self.m.view()
+        self.assertEqual((view["link_timeout_ms"], view["max_segment"], view["ack_wait_ms"]), (75000, 120, 7000))
+
     def test_the_view_leaves_the_records_out_unless_asked(self):
         """status.arq for the core (history False): the node's state, none of its records, however many it keeps;
         the walk's read (history True, the default here) carries every record. Choice 6, 2026-12-03: whole, they made

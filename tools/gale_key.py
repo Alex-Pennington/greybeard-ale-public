@@ -1732,7 +1732,7 @@ class HostConf:
         self.channels_dir = expand(g("channels-dir", radio_mode.CHANNELS_DIR))
 
 
-def read_identity(path, pattern):
+def read_identity(path, pattern, service="amateur"):
     """(call or None, why). The ID call is the first address in the service's identity file (one
     address per line, or several on a line apart by spaces or commas, as identity_set takes them;
     '#' comments) that fully matches the service's call_pattern. None when there is no such
@@ -1753,7 +1753,7 @@ def read_identity(path, pattern):
         for word in ln.split("#", 1)[0].replace(",", " ").split():
             word = word.upper()
             seen += 1
-            if ADDRESS_RE.fullmatch(word) and call_re.fullmatch(word):
+            if ADDRESS_RE.fullmatch(word) and services.matches_station(service, call_re, word):
                 return word, "set"
     return None, ("the identity file has no address that matches the service's call pattern"
                   if seen else "the identity file is empty")
@@ -1775,7 +1775,7 @@ def service_call(hc, table):
     path = identity_path(hc, table)
     if path is None:
         return None, "the service names no identity file"
-    return read_identity(path, table["keying"]["call_pattern"])
+    return read_identity(path, table["keying"]["call_pattern"], table["service"])
 
 
 class Keying:

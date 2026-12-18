@@ -25,6 +25,15 @@ import re
 import stat
 import sys
 
+# Net names in plans/amateur/hflink-2019-hfn.txt also fit the individual address grammar.
+AMATEUR_NETS = frozenset(("HFN", "HFL"))
+
+
+def matches_station(service, call_re, address):
+    """Check an upper-case identity entry against the service's station address rules."""
+    return (service != "amateur" or address not in AMATEUR_NETS) and bool(call_re.fullmatch(address))
+
+
 DEFAULT_DIR = "/etc/greybeard-ale/services"
 DIR_ENV = "GREYBEARD_SERVICES_DIR"
 VERSION = 1

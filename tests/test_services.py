@@ -134,9 +134,7 @@ AUTO_SEGMENTS_HZ = (
     (21_090_000, 21_100_000), (24_925_000, 24_930_000), (28_120_000, 28_189_000),
 )
 AUDIO_HZ = 3000
-# A call sign with one optional trailing station digit. Alex, 2026-11-30 (ROADMAP, 2026-11-30 00:36Z):
-# "append a 1 and a 2 to th ecallsign and address", 1 for Gangleri and 2 for Har.
-CALLSIGN_RE = r"^(?:[A-Z]{1,2}|[A-Z][0-9]|[0-9][A-Z])[0-9][A-Z]{1,4}[0-9]?$"
+AMATEUR_ADDRESS_RE = r"^[A-Z0-9]{1,15}$"
 
 
 class VoiceModes(Base):
@@ -200,7 +198,7 @@ class AmateurMatchesTheRules(Base):
 
     def test_keying(self):
         k = self.t["keying"]
-        self.assertEqual(k["call_pattern"], CALLSIGN_RE)
+        self.assertEqual(k["call_pattern"], AMATEUR_ADDRESS_RE)
 
 
 class Refusals(Base):

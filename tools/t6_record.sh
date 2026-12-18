@@ -7,7 +7,7 @@
 #
 # Run it on saga. The menu refuses any checkout but saga's main (scripts/test-menu.sh, self_update), so the run is the
 # menu's own, from a detached checkout of saga/main (--menu-checkout, default RUN_DIR/../main-run, made when absent), and
-# only the capture side comes from this branch: frames-tap.mjs is loaded into the walk's node processes by NODE_OPTIONS.
+# only the capture side comes from this branch: frames-tap.mjs is loaded into the node walks by NODE_OPTIONS, and the Python walks (agent_walk.py KioskCDP) run tools/frames_tap.py of the menu checkout (so main must carry it) when GALE_FRAMES_DIR is set.
 # The stations get main's station code from the menu's own --fresh steps, never this branch's.
 # T6_NO_T0_T1=1 is set: the video is the station part, and T0 and T1 show nothing on a station (Alex, 2026-12-11).
 # The taps are read-only (tools/rtp_tap.py, tools/state_tap.py): they are piped to the station over ssh and write nothing there.

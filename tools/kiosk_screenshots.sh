@@ -15,7 +15,7 @@
 #   tools/kiosk_screenshots.sh --frames SECONDS STATION OUTDIR
 # takes the kiosk's picture every GALE_SHOT_MS (1000) for SECONDS as JPEGs named by epoch ms under OUTDIR/STATION/, with
 # frames.jsonl. It presses no key. It holds the relay, so use it only when no walk does: during T3 and the ALE leg the same
-# recorder rides inside the walk (e2e-roundtrip/frames-tap.mjs, started by tools/t6_record.sh).
+# recorder rides inside the walk (e2e-roundtrip/frames-tap.mjs in the node walks, tools/frames_tap.py in the Python walks, both started by tools/t6_record.sh).
 #
 # For the stub instead of a station (off the air):  GALE_SHOT_URL=http://127.0.0.1:PORT/?stub=1 tools/kiosk_screenshots.sh - OUTDIR
 set -euo pipefail

@@ -1425,13 +1425,22 @@ class ArqAckTimeoutIsLinkQuality(unittest.TestCase):
     def test_observation_timeout_reports_the_request_state_never_fail(self):
         for receipt in (False, True):
             rc, lines, probes = self.confirm_case(state="with the node", receipt=receipt)
-            self.assertEqual(rc, 0, lines)
+            self.assertEqual(rc, 1, "an observation timeout never ends green")
             seen = [line for line in lines if line.startswith("observation timeout ")]
             self.assertEqual(len(seen), 1, lines)
             self.assertIn("last request state: with the node", seen[0])
             self.assertFalse(any(line.startswith("FAIL ") for line in lines), lines)
             self.assertFalse(any(ale_leg.lq.is_line(line) or "link" in line and "lost" in line for line in lines))
             self.assertFalse(any(p.window.called for p in probes.values()))  # not link loss: no quality watch asked
+
+    def test_the_mode_table_never_records_an_observation_timeout_as_a_pass(self):
+        seen = []
+        verdict = ale_leg.mode_table.Verdict(seen.append)
+        verdict("observation timeout gangleri: the message by ARQ: last request state: awaiting ACK")
+        self.assertTrue(verdict.failure.startswith("observation timeout "))
+        with patch.object(ale_leg.mode_table, "record") as record:
+            verdict.save("ARQ 600S", "gangleri", 1)
+        self.assertFalse(record.call_args.args[2])
 
     def test_delivered_but_silent_events_fails_even_with_quality_loss(self):
         for receipt in (False, True):

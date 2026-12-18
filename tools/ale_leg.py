@@ -1868,6 +1868,7 @@ def arq_case(caller, called, ios, addrs, pick, on_kiosk, out, arq, reply_windows
             watching = arq_observation(confirm_src, before, after)
             if watching:
                 observed = confirm_src
+                rc = 1  # the step did not complete: never green, though not a FAIL line
                 out(watching)
                 if require:
                     out(f"not run: {caller}: {require}: observation timeout")

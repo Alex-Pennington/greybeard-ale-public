@@ -258,7 +258,7 @@ def address_of(table, local_dir):
     for ln in text.splitlines():
         for word in ln.split("#", 1)[0].replace(",", " ").split():
             w = word.upper()
-            if matches_station(svc, call_re, w) and ADDR_RE.fullmatch(w):
+            if matches_station(k, call_re, w) and ADDR_RE.fullmatch(w):
                 return w, None
     return None, f"service {svc}: no address in its identity file matches its call pattern"
 

@@ -64,6 +64,7 @@ The station ID and the identity are Data link (channel access).
 | `station_id` | `null` when the service needs no station ID. The amateur table carries none (Alex, 2026-11-29: the 2G ALE sounding identifies the station, MIL-STD-188-141B). Otherwise: `interval_s`, the longest gap allowed between IDs; `margin_s`, so that the ID goes out at the end of a key when this key plus the longest key that could follow would end later than `interval_s - margin_s` after the last ID; `form` (`cw`), `wpm`, `tone_hz`, `level_dbfs`, `gap_s` (the silence between burst and ID); and `counts`, the kinds of key whose ID counts toward the interval |
 | `identity_file` | the station's call file for this service, relative to the station's `local/` directory; `null` when the service keys without a call |
 | `call_pattern` | the regular expression for station addresses. The amateur service follows MIL-STD-188-141B Appendix A, A.5.2.4.4. Net addresses are excluded separately |
+| `net_addresses` | optional list of net addresses to exclude when selecting a station identity. Each address has 1–15 characters from A–Z, 0–9 and `@`. Omitting the list excludes none |
 | `listen_only_without_call` | `true`: with no valid call in `identity_file`, the service receives and never keys |
 | `step0_bench` | optional boolean. The station sets `keying.step0_bench: true` on exactly one transmitting service to enable keyed Step 0. Zero or multiple opt-ins refuse the run. The chosen channel must still pass the existing keying checks. |
 
@@ -190,8 +191,8 @@ Where each value comes from:
   A basic address has 1–3 characters and an extended address has 4–15. Both use A–Z and 0–9.
   The identity file omits the stuffing described in A.5.2.4.3. Alex, 2026-12-18:
   *"This mistake conform to the standards."* The pattern is `^[A-Z0-9]{1,15}$`.
-  `read_identity`, `identity_refusal` and `address_of` skip the amateur nets `HFN` and `HFL`
-  separately when choosing a station address.
+  `read_identity`, `identity_refusal` and `address_of` skip addresses listed in
+  `keying.net_addresses` when choosing a station address.
   **Superseded** on 2026-12-18: Alex's ruling allowing one trailing station digit on
   2026-11-30 (ROADMAP, 2026-11-30 00:36Z): *"append a 1 and a 2 to th ecallsign and address"*.
 - **`identity_file`**: `listen_only_without_call` comes from guard 5 of [3] and from

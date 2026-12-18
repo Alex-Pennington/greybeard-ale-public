@@ -842,35 +842,38 @@ class Identity(Fixture):
     """Identity is per service: the call is the first address in the service's own identity file
     that matches its own call_pattern (docs/services.md, Keying)."""
 
-    PATTERN = fixture_table("amateur")["keying"]["call_pattern"]
+    KEYING = fixture_table("amateur")["keying"]
 
     def test_rules(self):
         cases = [(None, None), ("", None), ("# only a comment", None), ("not_an_address", None),
                  ("n0call  anything after", CALL), ("bad!\nN0CALL", CALL)]
         for text, want in cases:
             self.set_call(text)
-            self.assertEqual(gale_key.read_identity(self.identity, self.PATTERN)[0], want, text)
+            self.assertEqual(gale_key.read_identity(self.identity, self.KEYING)[0], want, text)
 
     def test_the_id_is_the_first_address_the_pattern_matches(self):
         """The characters are identity_set's (1 to 15 of A-Z, 0-9 and @, appliance-core api.md); the
         ID is the first address that matches the service's call_pattern, never a net address."""
         for text, want in (("N0CALL@\nN0CALL", CALL), ("HFN\nN0CALL", CALL), ("N0CALL@", None), ("HFN", None),
                            ("AA4XX", "AA4XX"), ("2E0ABC", "2E0ABC"), ("K1A", "K1A"), ("W1AW", "W1AW"),
-                           ("n0call", CALL), ("N0CALL-1", None), ("N0@CALL", None), ("1234", None),
-                           ("N0CALLLONGER", None), ("A" * 16, None)):
+                           ("n0call", CALL), ("N0CALL-1", None), ("N0@CALL", None), ("1234", "1234"),
+                           ("N0CALLLONGER", "N0CALLLONGER"), ("A" * 16, None)):
             self.set_call(text)
-            self.assertEqual(gale_key.read_identity(self.identity, self.PATTERN)[0], want, text)
+            self.assertEqual(gale_key.read_identity(self.identity, self.KEYING)[0], want, text)
         self.set_call("N0CALL\nTEST1")
-        self.assertEqual(gale_key.read_identity(self.identity, "^TEST[0-9]$")[0], "TEST1")
+        self.assertEqual(gale_key.read_identity(self.identity, {"call_pattern": "^TEST[0-9]$"})[0], "TEST1")
 
-    def test_the_call_may_carry_one_station_digit(self):
-        """Alex, 2026-11-30 (ROADMAP, 2026-11-30 00:36Z): "append a 1 and a 2 to th ecallsign and
-        address". One trailing station digit is a call; two are not. The calls are made up."""
-        for text, want in (("K9ZZ1", "K9ZZ1"), ("K9ZZ2", "K9ZZ2"), ("W9ZZZ1", "W9ZZZ1"), ("KX9ZZZ2", "KX9ZZZ2"),
-                           ("K9ZZ", "K9ZZ"), ("K9ZZ12", None), ("K91", None), ("K9ZZ1@", None),
-                           ("K9ZZ12\nK9ZZ2", "K9ZZ2")):
-            self.set_call(text)
-            self.assertEqual(gale_key.read_identity(self.identity, self.PATTERN)[0], want, text)
+    def test_only_listed_nets_are_excluded(self):
+        self.set_call("NET1 HFN")
+        keying = {"call_pattern": "[A-Z0-9]+"}
+        self.assertEqual(gale_key.read_identity(self.identity, keying)[0], "NET1")
+        keying["net_addresses"] = ["NET1"]
+        self.assertEqual(gale_key.read_identity(self.identity, keying)[0], "HFN")
+
+    def test_amateur_individual_addresses(self):
+        for address in ("A", "BEACON", "K9ZZ1", "K9ZZ12", "K91", "A" * 15):
+            self.set_call("hfn, HFL " + address)
+            self.assertEqual(gale_key.read_identity(self.identity, self.KEYING)[0], address)
 
     def test_each_service_reads_its_own_file(self):
         hc = gale_key.HostConf(self.conf)

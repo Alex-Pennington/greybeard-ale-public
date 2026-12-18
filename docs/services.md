@@ -63,7 +63,8 @@ The station ID and the identity are Data link (channel access).
 |---|---|
 | `station_id` | `null` when the service needs no station ID. The amateur table carries none (Alex, 2026-11-29: the 2G ALE sounding identifies the station, MIL-STD-188-141B). Otherwise: `interval_s`, the longest gap allowed between IDs; `margin_s`, so that the ID goes out at the end of a key when this key plus the longest key that could follow would end later than `interval_s - margin_s` after the last ID; `form` (`cw`), `wpm`, `tone_hz`, `level_dbfs`, `gap_s` (the silence between burst and ID); and `counts`, the kinds of key whose ID counts toward the interval |
 | `identity_file` | the station's call file for this service, relative to the station's `local/` directory; `null` when the service keys without a call |
-| `call_pattern` | the regular expression an ID call must match; a net address never matches it |
+| `call_pattern` | the regular expression for station addresses. The amateur service follows MIL-STD-188-141B Appendix A, A.5.2.4.4. Net addresses are excluded separately |
+| `net_addresses` | optional list of net addresses to exclude when selecting a station identity. Each address has 1–15 characters from A–Z, 0–9 and `@`. Omitting the list excludes none |
 | `listen_only_without_call` | `true`: with no valid call in `identity_file`, the service receives and never keys |
 | `step0_bench` | optional boolean. The station sets `keying.step0_bench: true` on exactly one transmitting service to enable keyed Step 0. Zero or multiple opt-ins refuse the run. The chosen channel must still pass the existing keying checks. |
 
@@ -185,10 +186,15 @@ Where each value comes from:
   margin; the rest are `ID_WPM`, `ID_TONE_HZ`, `ID_DBFS`, `ID_GAP_S` and `ID_KINDS`
   (`:235-242`). The due rule is `id_due` (`:2364-2372`), which also sends the ID on every final
   key and on the first key with no ID yet.
-- **`call_pattern`**: a call sign with one optional trailing station digit, on Alex's ruling of
+- **`call_pattern`** follows the individual address grammar in
+  [MIL-STD-188-141B Appendix A, A.5.2.4.4.1–2](https://hflink.com/standards/ALE_standard_188_141B.pdf#page=91).
+  A basic address has 1–3 characters and an extended address has 4–15. Both use A–Z and 0–9.
+  The identity file omits the stuffing described in A.5.2.4.3. Alex, 2026-12-18:
+  *"This mistake conform to the standards."* The pattern is `^[A-Z0-9]{1,15}$`.
+  `read_identity`, `identity_refusal` and `address_of` skip addresses listed in
+  `keying.net_addresses` when choosing a station address.
+  **Superseded** on 2026-12-18: Alex's ruling allowing one trailing station digit on
   2026-11-30 (ROADMAP, 2026-11-30 00:36Z): *"append a 1 and a 2 to th ecallsign and address"*.
-  gale-key checks it in `read_identity` (`tools/gale_key.py:1375-1399`), and gale-rx in
-  `identity_refusal` (`tools/gale_rx.py:1910-1935`).
 - **`identity_file`**: `listen_only_without_call` comes from guard 5 of [3] and from
   `tools/gale_key.py:2122-2125`.
 - **`encryption`, `key_source`**: 47 CFR 97.113(a)(4) forbids messages encoded to obscure their
@@ -326,7 +332,7 @@ No column is renamed in code. The renames proposed are in the last list below.
 | `radio.waveforms` | "Modem Type" and the modem presets (App. F) | departure: the manual leaves data out ("this document does not cover the use of data in an ALE network", ch. III) |
 | `keying.station_id` | none | departure: a station ID, which the amateur table does not use (`null`, Alex, 2026-11-29: the 2G ALE sounding identifies the station, 141B). The manual's "Sound enable/disable" and "Sounding interval" are ALE soundings, not an ID |
 | `keying.identity_file` | "Address", the self address (ch. III 1(1); App. F "ALE Self Addresses", "Call Sign") | renamed: ours names the file that holds the self addresses, not the addresses |
-| `keying.call_pattern` | the address format, "three to fifteen alphanumeric characters" (ch. III 1(1)) | departure: the manual gives one format for all networks. Ours is the service's own rule (amateur: a call sign) |
+| `keying.call_pattern` | the address format, "three to fifteen alphanumeric characters" (ch. III 1(1)) | departure: the manual gives one format for all networks. The amateur service follows MIL-STD-188-141B A.5.2.4.4.1–2 (1–15 alphanumeric characters), per Alex, 2026-12-18, *"This mistake conform to the standards."* |
 | `keying.listen_only_without_call` | none ("RX Only" is per channel) | departure: a licence's rule, no key without a call |
 | `priority.*` | "Type/priority of traffic", in the network SOP (ch. V 1.c(3)) | departure: the manual leaves priority to the SOP. Ours is each service's claim on a radio (MIL-STD-188-141B D.5.2.5.1; STANAG 5066 rank) |
 | `messages.encryption` | "Communications Security" (ch. III 3; App. E "Comsec"; App. F "Crypto"; ch. V "Encryption standard") | renamed: ours says whether traffic may be enciphered, not which device or key |
@@ -364,7 +370,7 @@ address.
 
 | Our field | FTR 1047/3 | Verdict |
 |---|---|---|
-| a book entry's `service` | the UIA word in the address (9.4.5.2, 9.4.5.2.1, 9.4.5.2.2) | departure: the same job, naming the organisation an address belongs to, held beside the address rather than inside it. The FTR does not require the UIA in every address: "The UIA is not required to be used in all addresses", and an agency "may elect not to use a UIA" (9.4.5.2). Amateur addresses are call signs. Words that begin with A, K, N or W are reserved for official call signs (9.4.5.3.3.3), so amateur addresses carry no UIA. A flag on the entry works for every service, and a UIA can only check it where a service uses one |
+| a book entry's `service` | the UIA word in the address (9.4.5.2, 9.4.5.2.1, 9.4.5.2.2) | departure: the same job, naming the organisation an address belongs to, held beside the address rather than inside it. The FTR does not require the UIA in every address: "The UIA is not required to be used in all addresses", and an agency "may elect not to use a UIA" (9.4.5.2). Amateur addresses may be call signs. Words that begin with A, K, N or W are reserved for official call signs (9.4.5.3.3.3), so amateur addresses carry no UIA. A flag on the entry works for every service, and a UIA can only check it where a service uses one |
 | a service with a UIA | an agency's registered UIA (9.4.5.2, 9.5) | not built. Whether MARS addresses carry a registered UIA is NOT DETERMINABLE from the library. The station's MARS address plan would answer it |
 | a net address of a service (a book collective) | the UIA alone as a call (9.4.5.2, 9.4.5.2.1) | same use, where the service has a UIA |
 

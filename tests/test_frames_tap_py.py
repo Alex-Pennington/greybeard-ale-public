@@ -99,6 +99,35 @@ class PythonFramesTap(unittest.TestCase):
         self.assertEqual([m['id'] for m in seen], [1, 2, 3, 4, 5, 6, 7])
         self.assertIsNone(c.frames)
 
+    def test_concurrent_sends_arrive_whole(self):
+        # the walk and the tap send from two threads through KioskCDP._send: every message is whole at the relay
+        with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as d:
+            sock = os.path.join(d, 'har-kiosk.sock')
+            seen = []
+            srv = fake_relay(sock, seen)
+            c = aw.KioskCDP(sock)
+            c.open()
+            big = 'x' * 200_000   # larger than a socket buffer: sendall writes it in pieces
+            n = 300
+
+            def walk():
+                for i in range(n):
+                    c.call('Runtime.evaluate', {'expression': big if i % 3 == 0 else '1'}, timeout=30)
+
+            def tap():
+                for i in range(n):
+                    c._send(json.dumps({'id': frames_tap.FIRST_ID + 1 + i, 'method': 'Page.captureScreenshot', 'params': {},
+                                        'sessionId': c.session}).encode() + b'\0')
+
+            ts = [threading.Thread(target=walk), threading.Thread(target=tap)]
+            [t.start() for t in ts]
+            [t.join(60) for t in ts]
+            time.sleep(0.5)
+            c.close(let_go_s=0)
+            srv.close()
+            self.assertEqual(len([m for m in seen if m['method'] == 'Runtime.evaluate']), n)
+            self.assertEqual(len([m for m in seen if m['method'] == 'Page.captureScreenshot']), n)
+
     def test_station_of(self):
         self.assertEqual(frames_tap.station_of('/x/gangleri-kiosk.sock'), 'gangleri')
         self.assertIsNone(frames_tap.station_of('/run/gale-kiosk-walk/walk.sock', {'GALE_FRAMES_NAMES': 'nobody'}))

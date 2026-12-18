@@ -469,7 +469,10 @@ class KioskCDP(DevTools):
         threading.Thread(target=self._read, daemon=True).start()
 
     def _send(self, data):
-        self.sock.sendall(data)
+        # One send at a time: the walk's calls and the run recorder's frames tap (tools/frames_tap.py) both send here, and
+        # sendall may write in pieces. call() holds self.lock only to take an id, never across a send.
+        with self.lock:
+            self.sock.sendall(data)
 
     def _recv(self):
         return self.sock.recv(65536)

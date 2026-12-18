@@ -40,7 +40,7 @@ import sys
 import threading
 import time
 
-from services import matches_station, ale_slot_fits, ALE_FOLLOW_ON_MODE, ALE_WAVEFORM, AQC_ALE_WAVEFORM
+from services import ale_slot_fits, ALE_FOLLOW_ON_MODE, ALE_WAVEFORM, AQC_ALE_WAVEFORM
 
 try:
     import channels
@@ -258,7 +258,7 @@ def address_of(table, local_dir):
     for ln in text.splitlines():
         for word in ln.split("#", 1)[0].replace(",", " ").split():
             w = word.upper()
-            if matches_station(k, call_re, w) and ADDR_RE.fullmatch(w):
+            if call_re.fullmatch(w) and ADDR_RE.fullmatch(w):
                 return w, None
     return None, f"service {svc}: no address in its identity file matches its call pattern"
 

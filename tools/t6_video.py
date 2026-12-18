@@ -275,13 +275,13 @@ def write_ass(path, cues_by_station, total):
             'Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n'
             f'Style: L,{FONT},30,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,24,{PANEL_W + 24},{HEAD_H + PANEL_H + 14},1\n'
             f'Style: R,{FONT},30,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,{PANEL_W + 24},24,{HEAD_H + PANEL_H + 14},1\n'
-            f'Style: H,{FONT},34,&H0000FFFF,&H000000FF,&H00000000,&H00000000,1,0,0,0,100,100,0,0,1,0,0,8,0,0,12,1\n'
+            f'Style: H,{FONT},34,&H0000FFFF,&H000000FF,&H00000000,&H00000000,1,0,0,0,100,100,0,0,1,0,0,9,0,24,12,1\n'
             f'Style: N,{FONT},34,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,1,0,0,0,100,100,0,0,1,0,0,7,24,{PANEL_W + 24},12,1\n'
             f'Style: N2,{FONT},34,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,1,0,0,0,100,100,0,0,1,0,0,7,{PANEL_W + 24},24,12,1\n\n'
             '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n')
     ev = [f'Dialogue: 0,{ass_time(0)},{ass_time(total)},N,,0,0,0,,Gangleri', f'Dialogue: 0,{ass_time(0)},{ass_time(total)},N2,,0,0,0,,Har']
     for k in range(int(total) + 1):
-        ev.append(f'Dialogue: 0,{ass_time(k)},{ass_time(min(k + 1, total))},H,,0,0,0,,{clock(k)}')
+        ev.append(f'Dialogue: 2,{ass_time(k)},{ass_time(min(k + 1, total))},H,,0,0,0,,{clock(k)}')
     for st, style in zip(STATIONS, ('L', 'R')):
         for a, b, lines in cues_by_station[st]:
             txt = '\\N'.join(l.replace('{', '(').replace('}', ')') for l in lines)
@@ -312,7 +312,7 @@ def frame_list(run, st, meta, total):
         if r.get('station') == st and 'file' in r:
             rows.append((r['at'] / 1000.0 - start, os.path.join(run, 'frames', r['file'])))
     rows.sort()
-    black = os.path.join(run, f'black-{st}.png')
+    black = os.path.join(run, f'black-{st}.jpg')
     Image.new('RGB', (PANEL_W, PANEL_H)).save(black)
     seq = [(0.0, black)] + [(t if t > 0 else 0.0, p) for t, p in rows if t < total]
     out = ['ffconcat version 1.0']

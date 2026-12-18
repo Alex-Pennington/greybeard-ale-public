@@ -44,7 +44,8 @@ offsets() {   # station clock minus this host's, by the smallest round trip of f
 }
 off0=$(offsets)
 pids=()
-tap() { "${SSH[@]}" "$1" "python3 -I - $2" < "$here/tools/$3" > "$4" 2> "$4.err" & pids+=($!); }
+tapnames=()
+tap() { "${SSH[@]}" "$1" "python3 -I - $2" < "$here/tools/$3" > "$4" 2> "$4.err" & pids+=($!); tapnames+=("$(basename "$4")"); }
 tap gangleri "239.192.85.9 5008 lo" rtp_tap.py "$run/audio-gangleri.rtp"
 tap har "239.192.85.7 5004 eno1" rtp_tap.py "$run/audio-har.rtp"
 tap gangleri "" state_tap.py "$run/state-gangleri.jsonl"
@@ -59,15 +60,21 @@ env T6_NO_T0_T1=1 NODE_OPTIONS="--import $here/apps/gale-web/e2e-roundtrip/frame
 rc=${PIPESTATUS[0]}
 end=$(date +%s.%N)
 sleep 3
-kill "${pids[@]}" 2>/dev/null; wait "${pids[@]}" 2>/dev/null
+# each tap's ssh exit status: a tap that ended before this point (not killed by the kill below) is named in meta.json
+taps_done=()
+for i in "${!pids[@]}"; do kill -0 "${pids[$i]}" 2>/dev/null || taps_done+=("${tapnames[$i]}"); done
+kill "${pids[@]}" 2>/dev/null
+tapexit=()
+for i in "${!pids[@]}"; do wait "${pids[$i]}" 2>/dev/null; tapexit+=("${tapnames[$i]}=$?"); done
 off1=$(offsets)
-python3 -I - "$run/meta.json" "$start" "$end" "$rc" "$off0" "$off1" "$(git -C "$menu" rev-parse HEAD)" <<'PY'
+python3 -I - "$run/meta.json" "$start" "$end" "$rc" "$off0" "$off1" "$(git -C "$menu" rev-parse HEAD)" "${taps_done[*]:-}" "${tapexit[*]:-}" <<'PY'
 import json, sys
-p, start, end, rc, o0, o1, head = sys.argv[1:]
+p, start, end, rc, o0, o1, head, ended_early, tapexit = sys.argv[1:]
 def parse(t):
     return {l.split()[0]: {'offset_s': float(l.split()[1]), 'rtt_s': float(l.split()[2])} for l in t.splitlines() if l.strip()}
 json.dump({'start': float(start), 'end': float(end), 'exit': int(rc), 'clock_before': parse(o0), 'clock_after': parse(o1),
-           'menu_head': head}, open(p, 'w'), indent=1)
+           'menu_head': head, 'taps_ended_before_the_run_did': ended_early.split(),
+           'tap_exit': {k: int(v) for k, v in (x.split('=') for x in tapexit.split())}}, open(p, 'w'), indent=1)
 PY
 echo "exit $rc" >> "$run/leg.log"
 exit "$rc"

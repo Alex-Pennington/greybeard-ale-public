@@ -2804,6 +2804,50 @@ class OneStationT2(unittest.TestCase):
         self.assertNotIn("fetch", clone)
         self.assertTrue(clone["bundle"])
 
+    def sent_files(self, station, root=None):
+        sent = {}
+        fs.payload = lambda *a: sent.setdefault("p", {"station": a[0]})
+        with mock.patch.dict(os.environ, GALE_STATION_FILES=str(root or example_tree())):
+            rc, log = quiet(fs.run, station, "/nowhere", True, out_dir=self.tmp)
+        self.assertEqual(rc, 0, text(log))
+        return sent["p"]["station_files"]
+
+    def test_each_station_ships_the_peer_map(self):
+        FakeSaga(self)
+        for station, peer in (("gangleri", "har"), ("har", "gangleri")):
+            with self.subTest(station=station):
+                files = self.sent_files(station)
+                for name in (station, peer):
+                    rel = f"deploy/stations/{name}.map"
+                    want = fs.sf.resolve(rel, fs.REPO).read_bytes()
+                    self.assertEqual(base64.b64decode(files[rel]), want)
+
+    def test_a_changed_peer_map_is_shipped_by_the_next_fresh(self):
+        FakeSaga(self)
+        root = os.path.join(self.tmp, "station-files-copy")
+        shutil.copytree(example_tree(), root)
+        peer = os.path.join(root, "deploy", "stations", "har.map")
+        before = base64.b64decode(self.sent_files("gangleri", root)["deploy/stations/har.map"])
+        with open(peer, "a") as fh:
+            fh.write("run greybeard-ale:tools/frames_tap.py\n")
+        after = base64.b64decode(self.sent_files("gangleri", root)["deploy/stations/har.map"])
+        self.assertNotEqual(before, after)
+        self.assertEqual(after, text(peer).encode())
+
+    def test_the_peer_map_leaves_the_stations_own_entries_alone(self):
+        FakeSaga(self)
+        files = self.sent_files("gangleri")
+        own = "deploy/stations/gangleri.map"
+        m = ds.parse_map(ds.load_map(os.path.join(EXAMPLE, own), CONFIG), "/nonexistent-home", own)
+        self.assertNotIn("deploy/stations/har.map", {e["src"] for e in m["entries"]})
+        self.assertIn("deploy/stations/har.map", files)
+        alone, both = ds.Checkout(EXAMPLE), ds.Checkout(EXAMPLE)
+        alone.station_files = {rel: base64.b64decode(v) for rel, v in files.items() if rel != "deploy/stations/har.map"}
+        both.station_files = {rel: base64.b64decode(v) for rel, v in files.items()}
+        for e in m["entries"]:
+            if e["repo"] == fs.DEPLOY_REPO and e["kind"] in ("copy", "run") and e["src"] in fs.sf.FILES:
+                self.assertEqual(both.blob(e["src"]), alone.blob(e["src"]))
+
     def test_gangleri_sends_ale_core_and_extras(self):
         saga = FakeSaga(self)
         sent = {}

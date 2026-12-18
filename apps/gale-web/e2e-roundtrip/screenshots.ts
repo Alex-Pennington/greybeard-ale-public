@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { RelayUI, type Cdp } from './relay';
 import { screenId, text, until, type StationUI } from './station';
 import { words } from './sheet';
+import { FrameRecorder } from './frames.mjs';
 
 export interface Shot {
   file: string;
@@ -162,4 +163,19 @@ export async function takeShots(cdp: Cdp, dir: string, stub?: Page): Promise<str
   const cap = join(dir, 'captions.txt');
   writeFileSync(cap, captions.join('\n') + '\n');
   return [...written, cap];
+}
+
+/**
+ * Frames, not shots: the kiosk's picture every intervalMs for seconds, as JPEGs named by capture time (epoch ms) in
+ * dir/STATION/, with one line per frame in dir/frames.jsonl (frames.mjs). It presses no key and changes nothing, so it
+ * runs beside an operator or an idle station. A walk that holds the relay cannot run this beside it: during T3 and the
+ * ALE leg the same recorder rides inside the walk (frames-tap.mjs). Returns the frames taken.
+ */
+export async function recordFrames(cdp: Cdp, dir: string, station: string, seconds: number, intervalMs = 1000): Promise<number> {
+  const rec = new FrameRecorder({ send: (method, params) => cdp.send(method, params), dir, station, intervalMs });
+  rec.start();
+  await pause(seconds * 1000);
+  await rec.stop();
+  if (!rec.count) throw new Error(`no frame was taken from ${station} (${rec.errors} error(s), see frames.jsonl)`);
+  return rec.count;
 }

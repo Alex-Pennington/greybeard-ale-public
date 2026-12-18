@@ -456,6 +456,8 @@ class KioskCDP(DevTools):
         self.url = None
         self.target_id = None
         self.heard = False
+        self.path = path
+        self.frames = None
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(timeout)
         try:
@@ -467,7 +469,10 @@ class KioskCDP(DevTools):
         threading.Thread(target=self._read, daemon=True).start()
 
     def _send(self, data):
-        self.sock.sendall(data)
+        # One send at a time: the walk's calls and the run recorder's frames tap (tools/frames_tap.py) both send here, and
+        # sendall may write in pieces. call() holds self.lock only to take an id, never across a send.
+        with self.lock:
+            self.sock.sendall(data)
 
     def _recv(self):
         return self.sock.recv(65536)
@@ -499,11 +504,20 @@ class KioskCDP(DevTools):
                                  session=False)['sessionId']
         for m in ('Page.enable', 'Runtime.enable', 'Network.enable'):
             self.call(m)
+        # The run recorder's frames (tools/frames_tap.py, docs/t6-video.md): with GALE_FRAMES_DIR unset nothing is imported or run.
+        if os.environ.get('GALE_FRAMES_DIR'):
+            try:
+                import frames_tap
+                self.frames = frames_tap.attach(self, self.path)
+            except Exception:
+                self.frames = None
 
     def close(self, let_go_s=None):
         """Detach, send the relay this walk's end (EOF), and wait at most let_go_s (RELAY_LET_GO_S) for the relay to
         close its own end, which it does only once it has let the walk go and can take the next one. True when it did."""
         let_go_s = RELAY_LET_GO_S if let_go_s is None else let_go_s
+        if getattr(self, "frames", None):
+            self.frames.stop()
         if self.session and not self.closed:
             try:
                 self.call('Target.detachFromTarget', {'sessionId': self.session}, session=False, timeout=3)

@@ -578,7 +578,8 @@ class FakeArq(FakeTraffic):
         for n in names:
             if n == result:
                 steps.append({"name": n, "ok": False, "ms": 60012, "error": f"{CALL[sender]}: MSG-VIEW's EVENTS on "
-                              f"{CALL[sender]}-9 shows \"5066 ARQ confirmed the link transfer\": not within 60000 ms"})
+                              f"{CALL[sender]}-9 shows \"5066 ARQ confirmed the link transfer\": observation timeout after 60000 ms "
+                              "(runner policy, not protocol); last request state: sent"})
                 break
             steps.append({"name": n, "ok": True, "ms": 2000})
         self.res = {"ok": result == "ok", "a": CALL[sender], "b": CALL[receiver], "adapters": {"a": "relay", "b": "relay"},
@@ -1345,22 +1346,24 @@ class ArqAckTimeoutIsLinkQuality(unittest.TestCase):
     GANGLERI = {"tx": [{"result": "sent", "at": "2026-12-11T10:26:00Z"}, {"result": "sent", "at": "2026-12-11T10:26:30Z"},
                        {"result": "sent", "at": "2026-12-11T10:20:00Z"}, {"result": "refused", "at": "2026-12-11T10:26:40Z"}]}
 
-    def test_confirm_budget_covers_late_receipt_and_is_bounded(self):
-        node = dict(ack_wait_ms=9000, link_timeout_ms=120000, max_segment=200)
-        receipt = ale_leg.arq_confirm_ms(node, 200, "600S")
-        self.assertGreater(receipt, 66392)
-        self.assertGreater(ale_leg.arq_confirm_ms(node, 800, "600S"), receipt)
-        self.assertLess(ale_leg.arq_confirm_ms(dict(node, link_timeout_ms=60000), 200, "600S"), receipt)
-        self.assertEqual(ale_leg.arq_confirm_ms(dict(node, link_timeout_ms=999999), 800, "600S"), 480000)
+    def test_observation_timeout_comes_from_the_nodes_own_timers(self):
+        node = dict(ack_wait_ms=9000, link_timeout_ms=120000, confirm_wait_ms=60000, max_segment=200)
+        self.assertEqual(ale_leg.arq_observe_ms(node), 120000 + 60000 + ale_leg.OBSERVE_MARGIN_MS)
+        self.assertEqual(ale_leg.arq_observe_ms(dict(node, confirm_wait_ms=1000, link_timeout_ms=2000)),
+                         3000 + ale_leg.OBSERVE_MARGIN_MS)
+        self.assertEqual(ale_leg.arq_observe_ms({}), 180000 + ale_leg.OBSERVE_MARGIN_MS)  # node defaults
+        # no size, segment or attempt arithmetic and no cap: the payload does not enter it
+        self.assertFalse(hasattr(ale_leg, "arq_confirm_ms"))
 
-    def test_late_confirmations_pass_inside_each_runner_budget(self):
+    def test_late_node_confirmations_after_the_old_60_s_pass(self):
         g, h = pair(on=True)
         runner = FakeArq([g, h])
 
         def result():
             res = FakeArq.result(runner)
-            for step, budget in zip((s for s in runner.res["steps"] if "ARQ confirmed" in s["name"]), runner.confirm_ms):
-                step.update(ms=66392, ok=66392 < budget)
+            for step in (s for s in runner.res["steps"] if "ARQ confirmed" in s["name"]):
+                step.update(ms=66392, ok=True)  # the node confirmed after the old 60 s: the walk waited for it
+            self.assertTrue(all(ms > 66392 for ms in runner.confirm_ms))
             ale_leg.now.t += 133
             return res
 
@@ -1372,7 +1375,7 @@ class ArqAckTimeoutIsLinkQuality(unittest.TestCase):
         self.assertEqual(rc, 0, lines)
         self.assertEqual(sum(line.startswith("PASS ") and "ARQ confirmed" in line for line in lines), 2)
 
-    def confirm_case(self, delivered=False, rejected=True, receipt=True):
+    def confirm_case(self, delivered=False, rejected=True, receipt=True, state="not delivered"):
         g, h = pair(on=True)
         step = ("B's MSG-VIEW: ARQ confirmed the receipt's link transfer" if receipt else
                 "A's MSG-VIEW: ARQ confirmed the link transfer")
@@ -1384,7 +1387,7 @@ class ArqAckTimeoutIsLinkQuality(unittest.TestCase):
             res = FakeArq.result(runner)
             h.arq["tx"].append({"at": ale_leg.utc(base + 59), "result": "sent", "frames": data(0)})
             if not delivered:
-                (h if receipt else g).arq["requests"][-1]["state"] = "pending"
+                (h if receipt else g).arq["requests"][-1]["state"] = state
             return res
 
         runner.result = result
@@ -1412,6 +1415,32 @@ class ArqAckTimeoutIsLinkQuality(unittest.TestCase):
             self.assertFalse(any(line.startswith("FAIL ") for line in lines))
             self.assertEqual(probes["har" if receipt else "gangleri"].window.call_args.kwargs["kind"], "arq-data")
         self.assertEqual(self.confirm_case(rejected=False)[0], 1)
+
+    def test_node_reject_is_judged_as_a_reject_not_an_observation(self):
+        rc, lines, _ = self.confirm_case(state="not delivered", rejected=False)
+        self.assertEqual(rc, 1, lines)
+        self.assertTrue(any(line.startswith("FAIL ") for line in lines))
+        self.assertFalse(any(line.startswith("observation timeout") for line in lines))
+
+    def test_observation_timeout_reports_the_request_state_never_fail(self):
+        for receipt in (False, True):
+            rc, lines, probes = self.confirm_case(state="with the node", receipt=receipt)
+            self.assertEqual(rc, 1, "an observation timeout never ends green")
+            seen = [line for line in lines if line.startswith("observation timeout ")]
+            self.assertEqual(len(seen), 1, lines)
+            self.assertIn("last request state: with the node", seen[0])
+            self.assertFalse(any(line.startswith("FAIL ") for line in lines), lines)
+            self.assertFalse(any(ale_leg.lq.is_line(line) or "link" in line and "lost" in line for line in lines))
+            self.assertFalse(any(p.window.called for p in probes.values()))  # not link loss: no quality watch asked
+
+    def test_the_mode_table_never_records_an_observation_timeout_as_a_pass(self):
+        seen = []
+        verdict = ale_leg.mode_table.Verdict(seen.append)
+        verdict("observation timeout gangleri: the message by ARQ: last request state: awaiting ACK")
+        self.assertTrue(verdict.failure.startswith("observation timeout "))
+        with patch.object(ale_leg.mode_table, "record") as record:
+            verdict.save("ARQ 600S", "gangleri", 1)
+        self.assertFalse(record.call_args.args[2])
 
     def test_delivered_but_silent_events_fails_even_with_quality_loss(self):
         for receipt in (False, True):
@@ -1820,7 +1849,8 @@ class Walk(unittest.TestCase):
         rc, lines, a, b, arq = self.arq_run(result="A's MSG-VIEW: ARQ confirmed the link transfer", code=1)
         self.assertEqual(rc, 1)
         self.assertIn('FAIL gangleri: the message by ARQ: A\'s MSG-VIEW: ARQ confirmed the link transfer: TESTGC: MSG-VIEW\'s EVENTS on '
-                      'TESTGC-9 shows "5066 ARQ confirmed the link transfer": not within 60000 ms', lines)
+                      'TESTGC-9 shows "5066 ARQ confirmed the link transfer": observation timeout after 60000 ms (runner '
+                      'policy, not protocol); last request state: sent', lines)  # the node confirmed it: a silent screen fails
         self.assertTrue(any(x.startswith("PASS gangleri: the message by ARQ: ended with r: ") for x in lines), lines)
         self.assertIn("PASS gangleri: the message by ARQ: its node resent the dropped frame (sequence 2, 16.2 s after the "
                       "first)", lines)

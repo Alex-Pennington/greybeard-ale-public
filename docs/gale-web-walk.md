@@ -213,6 +213,21 @@ once when that row, or the receipt the other station sent back, is refused, fail
 (`failFast`, `waitOut` in `e2e-roundtrip/roundtrip.ts`). The failure names the row, its state and
 the core's last error.
 
+### ARQ confirms follow the node
+
+The ARQ message and receipt waits (`arqTrip`) are not held to the 60 s cap and carry no computed budget. The
+walk follows each request until the 5066 node confirms it (EVENTS shows the confirmation) or rejects it
+(`failFast`, judged as a reject: the link-quality watch first, #190). The node's own timers decide the
+outcome: `ack_wait_ms` and `ack_wait_tx_pct` (STANAG 5066 Annex C, C.7.5.6), `link_timeout_ms` (C.7.5.2.1) and
+`confirm_wait_ms`, which starts once every D_PDU is acknowledged (Annex A, A.2.1.7). `arq_ctl`'s status reports
+`confirm_wait_ms`, `ack_wait_tx_pct` and, per request, its phase (awaiting ACK, awaiting delivery confirmation,
+confirmed, rejected) with the node's reject reason. A confirmed request whose screen shows nothing still fails.
+
+Runner policy, not protocol: the walk keeps one observation timeout per confirm wait, `link_timeout_ms +
+confirm_wait_ms + 30 s` of the node's effective values (`OBSERVE_MARGIN_MS` in `tools/ale_leg.py`, set in
+`GALE_RT_ARQ_MESSAGE_OBSERVE_MS` and `GALE_RT_ARQ_RECEIPT_OBSERVE_MS`). When it expires the walk reports
+`observation timeout` with the last request state. It is never a FAIL and never link loss.
+
 Playwright runs in a process group of its own. On an interrupt the whole group is stopped before
 RESTORE connects, so nothing still holds a kiosk relay. A relay serves one walk at a time.
 

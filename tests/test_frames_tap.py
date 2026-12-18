@@ -39,8 +39,16 @@ console.log(JSON.stringify(got.filter((m) => m.id < 1e8).map((m) => m.id)));   /
 @unittest.skipUnless(shutil.which('node'), 'node is not installed')
 class FramesTap(unittest.TestCase):
     def test_frames_ride_the_walks_connection(self):
+        self.ride('har-kiosk.sock', {}, 'har')   # A is Har here: the name decides, not GALE_FRAMES_NAMES
+
+    def test_a_leg_on_a_station_names_its_frames_by_the_host(self):
+        # the bare walk.sock is this station's own kiosk, whichever of A and B it is: a swapped pair is named right
+        here = socket.gethostname().split('.')[0]
+        self.ride('walk.sock', {'GALE_FRAMES_NAMES': f'other,{here}'}, here)
+
+    def ride(self, sockname, extra_env, want_station):
         with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as d:
-            sock = os.path.join(d, 'har-kiosk.sock')   # A is Har here: the name decides, not GALE_FRAMES_NAMES
+            sock = os.path.join(d, sockname)
             srv = socket.socket(socket.AF_UNIX)
             srv.bind(sock)
             srv.listen(1)
@@ -69,7 +77,7 @@ class FramesTap(unittest.TestCase):
                 f.write(CLIENT)
             out = os.path.join(d, 'frames')
             env = dict(os.environ, GALE_FRAMES_DIR=out, GALE_A_RELAY=sock, GALE_FRAMES_MS='300',
-                       NODE_OPTIONS=f'--import {TAP}')
+                       NODE_OPTIONS=f'--import {TAP}', **extra_env)
             t0 = time.time()
             r = subprocess.run(['node', client], env=env, capture_output=True, text=True, timeout=30)
             self.assertEqual(r.returncode, 0, r.stderr)
@@ -81,8 +89,9 @@ class FramesTap(unittest.TestCase):
             self.assertTrue(all(s[1] == 'S1' for s in shots))
             with open(os.path.join(out, 'frames.jsonl')) as f:
                 rows = [json.loads(x) for x in f]
-            self.assertTrue(rows and all(r['station'] == 'har' and 'file' in r for r in rows), rows)
+            self.assertTrue(rows and all(r['station'] == want_station and 'file' in r for r in rows), rows)
             self.assertTrue(os.path.exists(os.path.join(out, rows[0]['file'])))
+            self.assertIn(f'frames-tap: {want_station} attached on {sock}', r.stderr)
             # no frame after the walk's detach
             n = len(shots)
             time.sleep(0.8)

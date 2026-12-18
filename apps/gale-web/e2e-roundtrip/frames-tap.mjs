@@ -10,9 +10,12 @@
 // relay's own range. The relay allows Page.captureScreenshot. Nothing else is sent.
 //
 //   GALE_FRAMES_DIR   where frames.jsonl and <station>/<ms>.jpg go (unset: this file does nothing)
-//   GALE_FRAMES_NAMES station names for A and B when the socket's name has none, "gangleri,har" by default
+//   GALE_FRAMES_NAMES station names for A and B when the socket's name has none, "gangleri,har" by default. A leg run ON a
+//                     station reaches its own kiosk by the bare walk.sock: that is the station this host is (as StationIO.local
+//                     decides), whichever of A and B it is, so a swapped pair is named right. It prints one stderr line per attach.
 //   GALE_FRAMES_MS    the pace, 1000 ms by default
 import net from 'node:net';
+import os from 'node:os';
 import { FrameRecorder } from './frames.mjs';
 
 const dir = process.env.GALE_FRAMES_DIR;
@@ -28,12 +31,14 @@ if (dir) {
     const p = typeof args[0] === 'string' ? args[0] : args[0]?.path;
     // the walk names its sockets <station>-kiosk.sock (agent_walk.py), and A and B are not one station all run
     // (the sender is first), so the file name decides; GALE_FRAMES_NAMES only names a socket that has no station in it
-    const station = p && (/(gangleri|har)-kiosk\.sock$/.exec(p)?.[1] ?? byPath.get(p));
-    if (station) tap(s, station);
+    const here = os.hostname().split('.')[0];
+    const station = p && (/(gangleri|har)-kiosk\.sock$/.exec(p)?.[1]
+      ?? (/\/walk\.sock$/.test(p) && names.includes(here) ? here : undefined) ?? byPath.get(p));
+    if (station) tap(s, station, p);
     return s;
   };
 
-  function tap(sock, station) {
+  function tap(sock, station, sockPath) {
     const write = sock.write.bind(sock);
     const attach = new Set();
     const pending = new Map();
@@ -77,6 +82,7 @@ if (dir) {
           session = m.result.sessionId;
           rec = new FrameRecorder({ send, dir, station, intervalMs: Number(process.env.GALE_FRAMES_MS) || 1000 });
           rec.start();
+          process.stderr.write(`frames-tap: ${station} attached on ${sockPath}, frames to ${dir}\n`);
         }
       }
     });

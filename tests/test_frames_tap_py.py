@@ -130,6 +130,8 @@ class PythonFramesTap(unittest.TestCase):
 
     def test_station_of(self):
         self.assertEqual(frames_tap.station_of('/x/gangleri-kiosk.sock'), 'gangleri')
+        here = socket.gethostname().split('.')[0]   # a leg on a station: its own bare walk.sock, named by the host, never by position
+        self.assertEqual(frames_tap.station_of('/run/gale-kiosk-walk/walk.sock', {'GALE_FRAMES_NAMES': f'other,{here}'}), here)
         self.assertIsNone(frames_tap.station_of('/run/gale-kiosk-walk/walk.sock', {'GALE_FRAMES_NAMES': 'nobody'}))
 
 

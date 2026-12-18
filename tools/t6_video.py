@@ -1,18 +1,24 @@
 #!/usr/bin/env python3 -I
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""T6 video: from one recorded run (tools/t6_record.sh) to subtitles and one side-by-side MP4.
+"""T6 video: from one recorded run (tools/t6_record.sh) to one side-by-side MP4 with a transcript.
 
     t6_video.py stamp                 stdin to stdout, each line stamped with this host's clock (the record script's)
     t6_video.py audio RUN OUTDIR      OUTDIR/audio-<station>.wav from the taps' RTP records, on the run's clock
-    t6_video.py align RUN OUTDIR      the stations' clock error from the audio itself (offsets.json); run after audio
-    t6_video.py subs RUN OUTDIR       OUTDIR/<station>.vtt and video.ass from leg.log, the state taps and the key log
-    t6_video.py build RUN OUTDIR [LEG.log]   audio, subs, then the video: both kiosks side by side, audio of Gangleri on the left
-                                      and Har on the right, subtitles burned in under each half, a t + mm:ss clock
+    t6_video.py align RUN OUTDIR      the stations' clock error from the run's own data (reported, not applied)
+    t6_video.py subs RUN OUTDIR       OUTDIR/t6-transcript.vtt and video.ass
+    t6_video.py build RUN OUTDIR [LEG.log]   audio, pictures, transcript, then the MP4
 
-Every time is on the host that ran the recorder: a station's own clock minus the offset t6_record.sh measured over ssh
-(the mean of the offsets before and after the run). The stage line under a station is the menu's own step or section
-name from leg.log; the lines below it are states from the core's ale_calls and list, the key service's key log, with
-MIL-STD-188-141B's names for the ALE stages. No text here is made up about a station: a state it never reported is not shown.
+The picture. Gangleri is always on the left and Har on the right, both at one panel height. Each station's pictures are
+the frames the recorder took (frames-tap.mjs) with these changes: a picture is shown only when its screen is new or its
+content really changed (CHANGE_PX, the title bar's clock left out), and held until the next such change; and where the
+walk bounces a kiosk between two screens while it polls for a change (the title bar's screen name alternates X Y X Y, at least four runs),
+only the watched screen's frames count: the screen whose content changes, else the one the walk settles on.
+
+The transcript. Under both panels, the stage as a heading in plain words (STAGE_PLAIN, from the menu's own section header in
+leg.log) and the last lines either station reported: ALE call states with MIL-STD-188-141B's stage names, message states,
+and a line when the test walk is not attached to a kiosk. Every time is on the host that ran the recorder: a station's own
+clock minus the offset t6_record.sh measured over ssh (the mean of the offsets before and after the run). A state a station
+never reported is not shown.
 """
 import bisect
 import json
@@ -25,13 +31,17 @@ import time
 
 STATIONS = ('gangleri', 'har')
 RATE = 48000
-FPS = 2
-PANEL_W, PANEL_H, HEAD_H, BAND_H = 960, 720, 60, 240
-CANVAS_W, CANVAS_H = 2 * PANEL_W, HEAD_H + PANEL_H + BAND_H
+FPS = 5            # output frame rate; a picture changes on the nearest 0.2 s, held until the next real change
+# One canvas: both kiosks at one panel height (their own widths: 1280x1024 and 1920x1080), side by side with a gap,
+# a header line over them, and the transcript strip under both.
+PANEL_H, HEAD_H, BAND_H, PANEL_GAP = 790, 60, 300, 0
+PANEL_G_W, PANEL_H_W = 988, 1404
+CANVAS_W, CANVAS_H = PANEL_G_W + PANEL_GAP + PANEL_H_W, HEAD_H + PANEL_H + BAND_H
 DISPLAY = {(1280, 1024): 'gangleri', (1920, 1080): 'har'}
 GAP_S = 10.0       # a kiosk with no new picture for this long is marked on its panel
 HOLD_S = 8.0       # how long a reported state stays on screen
 FONT = 'DejaVu Sans'
+MONO = 'DejaVu Sans Mono'   # the transcript strip: station tags line up
 
 
 def stamp():
@@ -242,42 +252,76 @@ def parse_states(run, st, meta):
     return res
 
 
-def cues_for(st, run, meta, total, log=None):
-    """The station's cues: [(start, end, [lines])]. Line 1 the stage; then up to two live states, newest last."""
-    leg = [e for e in parse_leg(run, meta, log)]
-    raw = sorted(((t, txt) for t, _, who, txt in leg if who in (None, st)), key=lambda e: e[0])
-    # headers the menu printed at one instant (one flush of its output) are one stage with its parts
-    stages = []
+# ---- the transcript ---------------------------------------------------------------------------------------------
+
+# Plain words for what a leg of choice 6 does, keyed on the menu's own section header (leg.log). A header with no entry
+# here is shown as the menu printed it.
+STAGE_PLAIN = [
+    (r'^a test service left', 'Setup: leftover test service cleared, then Gangleri is updated'),
+    (r'^--fresh gangleri', 'Setup: Gangleri is updated and checks itself'),
+    (r'^--fresh har', 'Setup: Har is updated and checks itself'),
+    (r'^T2 on both stations', 'Setup: both stations check themselves together (T2)'),
+    (r'^the radio front end', 'Setup: radio front ends read and set'),
+    (r'^T3: gale-roundtrip', 'Round trip: Har calls Gangleri, then messages and receipts both ways, from both kiosks'),
+    (r'^the ALE leg: har calls gangleri', 'ALE call: Har calls Gangleri, which is scanning'),
+    (r'^Stage 5', 'Stage 5: each station answers and receipts by itself (Gangleri sends to Har, then Har to Gangleri)'),
+    (r'^EMCON revokes', 'EMCON: radio silence, every grant revoked, Gangleri then Har'),
+    (r'^Stage 6', 'Stage 6: fixed-channel call and 5066 ARQ (Gangleri calls Har, then Har calls Gangleri)'),
+    (r'^Stage 7', 'Stage 7: voice, Gangleri to Har and back'),
+    (r'^services leave and rejoin', 'Services leave and rejoin the scan, Gangleri then Har'),
+    (r'^received ALE word rows', 'Check: received ALE words carry their channel label'),
+    (r'^payload modes on the air', 'Payload modes: each mode keyed over the air, Gangleri to Har and back'),
+    (r'^opcodes ', 'Check: key-order opcodes read on receive'),
+    (r'^gale-key refuses', 'Check: the key service refuses an order not from the station controller'),
+    (r'^the bench key', 'Check: bench key, PTT line and first on-air step, into the dummy load'),
+    (r'^LQA by service', 'End of run: link quality kept and reported per service'),
+    (r'^EMCON off', 'End of run: EMCON off'),
+    (r'^ALE answers off', 'End of run: ALE answers off'),
+    (r'^standing grants off', 'End of run: standing grants off'),
+    (r'^WWV blocks back', 'End of run: WWV blocks back on'),
+    (r'^both stations checked before', 'Start: both stations checked before any setup'),
+    (r'^the stations, read before', 'Start: both stations read before the run'),
+    (r'^T0 and T1 not run', 'Start: the menu checks the stations'),
+]
+
+
+def plain_stage(text):
+    for pat, plain in STAGE_PLAIN:
+        if re.search(pat, text):
+            return plain
+    return text
+
+
+def stage_timeline(run, meta, log=None):
+    """[(rel_s, plain heading)] from the run-wide headers (a station's own "gangleri: ..." line is a detail, not a stage).
+    Headers the menu printed at one instant are one stage, named by the first of them that has plain words."""
+    raw = sorted(((t, txt) for t, _, who, txt in parse_leg(run, meta, log) if who is None), key=lambda e: e[0])
+    groups = []
     for t, txt in raw:
-        if stages and t - stages[-1][2] < 0.05:
-            stages[-1] = (stages[-1][0], stages[-1][1] + ' | ' + txt, t)
+        if groups and abs(t - groups[-1][0]) < 0.05:
+            groups[-1][1].append(txt)
         else:
-            stages.append((t, txt, t))
-    stages = [(t, txt) for t, txt, _ in stages]
-    # a header that names the other station shows here as what this station waits through
-    other = [t for t, _, who, txt in leg if who not in (None, st)]
-    states = parse_states(run, st, meta)
-    bounds = {0.0, total}
-    bounds.update(t for t, _ in stages)
-    for t, _, hold in states:
-        bounds.update((t, t + hold))
-    b = sorted(x for x in bounds if 0 <= x <= total)
-    cues = []
-    st_times = [t for t, _ in stages]
-    for lo, hi in zip(b, b[1:]):
-        if hi - lo < 0.05:
-            continue
-        i = bisect.bisect_right(st_times, lo + 1e-6) - 1
-        lines = [f'Stage: {stages[i][1]}' if i >= 0 else 'Stage: starting (the menu checks the stations)']
-        live = [txt for t, txt, hold in states if t <= lo + 1e-6 < t + hold]
-        # the newest two states are enough to read
-        lines += live[-2:]
-        if cues and cues[-1][2] == lines and abs(cues[-1][1] - lo) < 1e-6:
-            cues[-1] = (cues[-1][0], hi, lines)
-        else:
-            cues.append((lo, hi, lines))
-    del other
-    return cues
+            groups.append((t, [txt]))
+    out = []
+    for t, texts in groups:
+        known = next((x for x in texts if any(re.search(pat, x) for pat, _ in STAGE_PLAIN)), texts[0])
+        out.append((t, plain_stage(known)))
+    return out
+
+
+def transcript_lines(run, meta, total, gaps=None):
+    """[(rel_s, station, text)]: every state either station reported, then the capture notices, in time order."""
+    lines = []
+    for st in STATIONS:
+        for t, text, _ in parse_states(run, st, meta):
+            lines.append((t, st, text))
+        for a, b in (gaps or {}).get(st, []):
+            lines.append((a, st, 'kiosk: the test walk is not attached, the picture stays as it was' if a > 0
+                          else 'kiosk: the test walk is not attached yet'))
+            if b < total - 5:
+                lines.append((b, st, 'kiosk: the test walk is attached again'))
+    lines.sort(key=lambda e: e[0])
+    return lines
 
 
 def vtt_time(t):
@@ -290,93 +334,265 @@ def ass_time(t):
     return f'{cs // 360000}:{cs // 6000 % 60:02d}:{cs // 100 % 60:02d}.{cs % 100:02d}'
 
 
-def write_vtt(path, cues, label):
-    with open(path, 'w') as f:
-        f.write('WEBVTT\n\n')
-        for i, (a, b, lines) in enumerate(cues, 1):
-            f.write(f'{i}\n{vtt_time(a)} --> {vtt_time(b)}\n{label}: ' + '\n'.join(lines).replace('-->', '->') + '\n\n')
-
-
 def clock(t):
     s = int(t)
     return f't + {s // 60:02d}:{s % 60:02d}'
 
 
-def write_ass(path, cues_by_station, total, gaps=None):
-    head = (f'[Script Info]\nScriptType: v4.00+\nPlayResX: {CANVAS_W}\nPlayResY: {CANVAS_H}\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n'
+def write_vtt(path, stages, lines, total):
+    """One WebVTT of the whole transcript: a cue per line, and a cue at each change of stage."""
+    st_end = {t: (stages[i + 1][0] if i + 1 < len(stages) else total) for i, (t, _) in enumerate(stages)}
+    cues = [(t, st_end[t], 'STAGE  ' + h) for t, h in stages] + [(t, min(t + 6.0, total), f'{st.capitalize()}: {txt}') for t, st, txt in lines]
+    cues.sort(key=lambda c: (c[0], c[2]))
+    with open(path, 'w') as f:
+        f.write('WEBVTT\n\n')
+        for i, (t, end, txt) in enumerate(cues, 1):
+            f.write(f'{i}\n{vtt_time(t)} --> {vtt_time(max(end, t + 1.0))}\n{clock(t)}  ' + txt.replace('-->', '->') + '\n\n')
+
+
+STRIP_LINES = 8
+G_COL, H_COL = '&HFFD27F&', '&H7FDFFF&'   # ASS is BGR: light blue for Gangleri, light orange for Har
+
+
+def write_ass(path, stages, lines, total):
+    """The burned-in view: station labels over the panels, the clock, and under both panels one strip, the stage as a
+    heading and the last STRIP_LINES transcript lines, each tagged with its station."""
+    gw = PANEL_G_W
+    head = (f'[Script Info]\nScriptType: v4.00+\nPlayResX: {CANVAS_W}\nPlayResY: {CANVAS_H}\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n'
             '[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, '
             'Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n'
-            f'Style: L,{FONT},28,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,24,{PANEL_W + 24},{HEAD_H + PANEL_H + 14},1\n'
-            f'Style: R,{FONT},28,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,{PANEL_W + 24},24,{HEAD_H + PANEL_H + 14},1\n'
-            f'Style: H,{FONT},34,&H0000FFFF,&H000000FF,&H00000000,&H00000000,1,0,0,0,100,100,0,0,1,0,0,9,0,24,12,1\n'
-            f'Style: N,{FONT},34,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,1,0,0,0,100,100,0,0,1,0,0,7,24,{PANEL_W + 24},12,1\n'
-            f'Style: N2,{FONT},34,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,1,0,0,0,100,100,0,0,1,0,0,7,{PANEL_W + 24},24,12,1\n\n'
+            f'Style: T,{MONO},26,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,24,24,{HEAD_H + PANEL_H + 10},1\n'
+            f'Style: C,{FONT},36,&H0000FFFF,&H000000FF,&H00000000,&H00000000,1,0,0,0,100,100,0,0,1,0,0,9,0,24,10,1\n'
+            f'Style: N,{FONT},36,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,1,0,0,0,100,100,0,0,1,0,0,7,24,0,10,1\n\n'
             '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n')
-    ev = [f'Dialogue: 0,{ass_time(0)},{ass_time(total)},N,,0,0,0,,Gangleri', f'Dialogue: 0,{ass_time(0)},{ass_time(total)},N2,,0,0,0,,Har']
+    ev = [f'Dialogue: 0,{ass_time(0)},{ass_time(total)},N,,0,0,0,,Gangleri',
+          f'Dialogue: 0,{ass_time(0)},{ass_time(total)},N,,{gw + PANEL_GAP + 24},0,0,,Har']
     for k in range(int(total) + 1):
-        ev.append(f'Dialogue: 2,{ass_time(k)},{ass_time(min(k + 1, total))},H,,0,0,0,,{clock(k)}')
-    for st, style in zip(STATIONS, ('L', 'R')):
-        for a, b, lines in cues_by_station[st]:
-            txt = '\\N'.join(l.replace('{', '(').replace('}', ')') for l in lines)
-            ev.append(f'Dialogue: 1,{ass_time(a)},{ass_time(b)},{style},,0,0,0,,{txt}')
-    for st, cx in zip(STATIONS, (PANEL_W // 2, PANEL_W + PANEL_W // 2)):
-        for a, b in (gaps or {}).get(st, []):
-            ev.append(f'Dialogue: 3,{ass_time(a)},{ass_time(b)},H,,0,0,0,,{{\\an5\\pos({cx},{HEAD_H + PANEL_H // 2})\\c&H00FFFFFF&\\fs30}}'
-                      + ('The test walk is not attached to this kiosk yet' if a <= GAP_S + 0.01 else
-                         'The test walk is not attached to this kiosk now:\\Nthe picture is the last one taken'))
+        ev.append(f'Dialogue: 2,{ass_time(k)},{ass_time(min(k + 1, total))},C,,0,0,0,,{clock(k)}')
+    marks = sorted({0.0, total} | {t for t, _ in stages} | {t for t, _, _ in lines})
+    st_t = [t for t, _ in stages]
+    ln_t = [t for t, _, _ in lines]
+    esc = lambda s: s.replace('{', '(').replace('}', ')')
+    for a, b in zip(marks, marks[1:]):
+        if b - a < 0.05:
+            continue
+        i = bisect.bisect_right(st_t, a + 1e-6) - 1
+        heading = stages[i][1] if i >= 0 else 'Start'
+        j = bisect.bisect_right(ln_t, a + 1e-6)
+        shown = lines[max(0, j - STRIP_LINES):j]
+        body = [f'{{\\b1\\c&H00FFFF&}}{esc(heading)}{{\\b0}}']
+        for t, st, txt in shown:
+            col = G_COL if st == 'gangleri' else H_COL
+            body.append(f'{{\\c{col}}}{int(t) // 60:02d}:{int(t) % 60:02d}  {st.capitalize():<8} {{\\c&HFFFFFF&}}{esc(txt)}')
+        ev.append(f'Dialogue: 1,{ass_time(a)},{ass_time(b)},T,,0,0,0,,' + '\\N'.join(body))
     open(path, 'w').write(head + '\n'.join(ev) + '\n')
 
 
-def subs(run, meta=None, total=None, out=None, log=None, gaps=None):
-    out = out or run
+def subs(run, outdir, meta=None, total=None, log=None, gaps=None):
+    """Writes outdir/t6-transcript.vtt and outdir/video.ass."""
     meta = meta or load_meta(run)
     total = total or (meta['end'] - meta['start'] + 3.0)
-    by = {}
-    for st in STATIONS:
-        by[st] = cues_for(st, run, meta, total, log)
-        write_vtt(os.path.join(out, f'{st}.vtt'), by[st], st.capitalize())
-    write_ass(os.path.join(out, 'video.ass'), by, total, gaps)
-    return by
+    stages = stage_timeline(run, meta, log)
+    lines = transcript_lines(run, meta, total, gaps)
+    write_vtt(os.path.join(outdir, 't6-transcript.vtt'), stages, lines, total)
+    write_ass(os.path.join(outdir, 'video.ass'), stages, lines, total)
+    return stages, lines
 
 
-# ---- video ------------------------------------------------------------------------------------------------
+# ---- the pictures: which one is on screen when ---------------------------------------------------------------
 
-def frame_list(run, st, meta, total, out=None):
-    out_dir = out or run
-    """ffconcat text holding each frame until the next; black before the first."""
+HDR_BOX = (0.0, 4, 0.22, 28)     # the title bar's left: the screen's name (y in pixels, x as a share of the width)
+SAME_SCREEN = 0.02               # mean grey difference of two headers, as a share of 255: below it the same screen
+CHANGE_PX = 0.002                # share of the 256x160 picture whose pixels changed (not counting the clock): a real change
+MIN_FLIP_RUNS = 4                # screens in alternation: A B A B or more
+
+
+def signatures(run, outdir):
+    """Per captured frame: (station, rel_s, path, header bits, small grey picture). Cached in outdir."""
+    import pickle
+    import numpy as np
     from PIL import Image
-    start = meta['start']
-    rows = []
+    meta = load_meta(run)
+    cache = os.path.join(outdir, 'frame-signatures.pkl')
+    if os.path.exists(cache):
+        return pickle.load(open(cache, 'rb'))
+    out = []
     for line in open(os.path.join(run, 'frames', 'frames.jsonl')):
         r = json.loads(line)
         if 'file' not in r:
             continue
         path = os.path.join(run, 'frames', r['file'])
-        # The walk's A and B are not one station for the whole run (the sender is first), and the recorder named a frame
-        # after the relay it came from, so a frame's tag can be the other station's. Each kiosk has its own display:
-        # Gangleri's picture is 1280x1024, Har's 1920x1080 (tools/kiosk_screenshots.sh pictures). The size decides.
         try:
-            who = DISPLAY.get(Image.open(path).size, r.get('station'))
+            im = Image.open(path)
+            im.load()
         except OSError:
             continue
-        if who == st:
-            rows.append((r['at'] / 1000.0 - start, path))
-    rows.sort()
-    black = os.path.join(out_dir, f'black-{st}.jpg')
-    # the size of this kiosk's pictures: a change of size in the middle of a stream makes ffmpeg drop the black lead-in
-    Image.new('RGB', next(sz for sz, who in DISPLAY.items() if who == st)).save(black)
-    seq = [(0.0, black)] + [(t if t > 0 else 0.0, p) for t, p in rows if t < total]
-    out = ['ffconcat version 1.0']
-    for (t, p), nxt in zip(seq, seq[1:] + [(total, None)]):
-        d = max(nxt[0] - t, 0.001)
-        out += [f"file '{p}'", f'duration {d:.3f}']
-    out.append(f"file '{seq[-1][1]}'")
-    path = os.path.join(out_dir, f'frames-{st}.ffconcat')
-    open(path, 'w').write('\n'.join(out) + '\n')
-    # where the walk did not hold this kiosk, the picture is the last one taken (or black): say so on the panel
-    gaps = [(t + GAP_S, nxt[0]) for (t, _), nxt in zip(seq, seq[1:] + [(total, None)]) if nxt[0] - t > GAP_S + 2]
-    return path, len(rows), gaps
+        # A and B of the walk are not one station all run, so the frame's tag can be the other's: the display size decides
+        st = DISPLAY.get(im.size, r.get('station'))
+        w, _ = im.size
+        g = im.convert('L')
+        hdr = np.asarray(g.crop((0, HDR_BOX[1], int(w * HDR_BOX[2]), HDR_BOX[3])).resize((176, 24), Image.BILINEAR)).astype(np.float32)
+        small = np.asarray(g.resize((256, 160), Image.BILINEAR)).astype(np.int16)
+        small[:7, 150:] = 0     # the title bar's clock ticks every second: not a change
+        out.append((st, r['at'] / 1000.0 - meta['start'], path, hdr, small))
+    pickle.dump(out, open(cache, 'wb'))
+    return out
 
+
+def screen_keys(frames):
+    """A screen number per frame: a header within SAME_SCREEN of a screen already seen is that screen."""
+    import numpy as np
+    reps, keys = [], []
+    for _, _, _, hdr, _ in frames:
+        k = next((i for i, rp in enumerate(reps) if np.abs(rp - hdr).mean() / 255 < SAME_SCREEN), None)
+        if k is None:
+            reps.append(hdr)
+            k = len(reps) - 1
+        keys.append(k)
+    return keys
+
+
+def changed(a, b):
+    import numpy as np
+    return (np.abs(a - b) > 30).mean() > CHANGE_PX
+
+
+def flip_stretches(frames, keys):
+    """Stretches where the walk bounces between two screens: >= MIN_FLIP_RUNS runs alternating X Y X Y ...
+    [(first frame index, last frame index (inclusive), key X, key Y)]."""
+    runs = []   # [key, first index, last index]
+    for i, k in enumerate(keys):
+        if runs and runs[-1][0] == k:
+            runs[-1][2] = i
+        else:
+            runs.append([k, i, i])
+    out, i = [], 0
+    while i < len(runs) - 1:
+        x, y = runs[i][0], runs[i + 1][0]
+        j = i + 1
+        while j + 1 < len(runs) and runs[j + 1][0] == (x if (j - i) % 2 else y) and x != y:
+            j += 1
+        if j - i + 1 >= MIN_FLIP_RUNS and x != y:
+            out.append((runs[i][1], runs[j][2], x, y))
+            i = j + 1
+        else:
+            i += 1
+    return out
+
+
+def watched(frames, keys, a, b, x, y):
+    """Which of the two screens the walk is watching in a..b: the one whose content changes (most changes between
+    its consecutive frames); a tie goes to the one the walk settles on, the last run's."""
+    n = {x: 0, y: 0}
+    prev = {}
+    for i in range(a, b + 1):
+        k = keys[i]
+        if k in prev and changed(frames[i][4], frames[prev[k]][4]):
+            n[k] += 1
+        prev[k] = i
+    if n[x] != n[y]:
+        return (x if n[x] > n[y] else y), n
+    return keys[b], n
+
+
+def shown_pictures(frames, keys):
+    """[(rel_s, path)] for one station: a picture is shown when its screen is new or its content really changed, and
+    in a flip stretch only the watched screen's frames count. Also the stretches, for the report."""
+    skip, stretches = set(), []
+    for a, b, x, y in flip_stretches(frames, keys):
+        w, n = watched(frames, keys, a, b, x, y)
+        other = y if w == x else x
+        for i in range(a, b + 1):
+            if keys[i] == other:
+                skip.add(i)
+        stretches.append({'from_s': round(frames[a][1], 1), 'to_s': round(frames[b][1], 1), 'screens': [x, y], 'watched': w,
+                          'changes': {str(k): v for k, v in n.items()}, 'frames': b - a + 1,
+                          'frames_dropped': sum(1 for i in range(a, b + 1) if i in skip)})
+    shown, last = [], None
+    for i, (st, t, path, hdr, small) in enumerate(frames):
+        if i in skip:
+            continue
+        if last is None or keys[i] != keys[last] or changed(small, frames[last][4]):
+            shown.append((t, path))
+            last = i
+    return shown, stretches
+
+
+def frame_plan(run, outdir, total):
+    """Per station: shown pictures, capture gaps, and flip stretches; the ffconcat file for each picture's own duration."""
+    from PIL import Image
+    sigs = signatures(run, outdir)
+    plan = {}
+    for st in STATIONS:
+        fr = sorted((s for s in sigs if s[0] == st), key=lambda s: s[1])
+        keys = screen_keys(fr)
+        shown, stretches = shown_pictures(fr, keys)
+        black = os.path.join(outdir, f'black-{st}.jpg')
+        # the size of this kiosk's pictures: a change of size in a stream makes ffmpeg drop the black lead-in
+        Image.new('RGB', next(sz for sz, who in DISPLAY.items() if who == st)).save(black)
+        seq = [(0.0, black)] + [(max(t, 0.001), p) for t, p in shown if t < total]
+        out = ['ffconcat version 1.0']
+        for (t, p), nxt in zip(seq, seq[1:] + [(total, None)]):
+            out += [f"file '{p}'", f'duration {max(nxt[0] - t, 0.001):.3f}']
+        out.append(f"file '{seq[-1][1]}'")
+        path = os.path.join(outdir, f'frames-{st}.ffconcat')
+        text = '\n'.join(out) + '\n'
+        if not os.path.exists(path) or open(path).read() != text:    # unchanged: the panel made from it stays
+            open(path, 'w').write(text)
+        # where the walk held no kiosk for GAP_S or more (no capture at all)
+        ts = [0.0] + [s[1] for s in fr] + [total]
+        gaps = [((a + GAP_S) if a > 0 else 0.0, b) for a, b in zip(ts, ts[1:]) if b - a > GAP_S + 2]
+        plan[st] = {'concat': path, 'captured': len(fr), 'shown': len(shown), 'stretches': stretches, 'gaps': gaps,
+                    'frames': fr, 'keys': keys, 'shown_list': shown}
+    return plan
+
+
+def evidence(plan, outdir, st='har', window_s=30.0, cols=10):
+    """flip-evidence.png: the first window_s of one flip stretch, as the old fixed-rate build showed it (every captured
+    frame, the walk's two screens bouncing, screen number in brackets) and as the filter shows it (only the
+    watched screen, a picture only when it changes)."""
+    from PIL import Image, ImageDraw
+    p = plan[st]
+    if not p['stretches']:
+        return None
+    # the window with the most bounces: its start is a run boundary inside a stretch, and it ends at the stretch's end
+    ts, ks = [f[1] for f in p['frames']], p['keys']
+    best = None
+    for st_ in p['stretches']:
+        for i, t0 in enumerate(ts):
+            if not st_['from_s'] <= t0 <= st_['to_s'] or (i and ks[i] == ks[i - 1]):
+                continue
+            hi = min(t0 + window_s, st_['to_s'])
+            n = sum(1 for j in range(i + 1, len(ts)) if ts[j] <= hi and ks[j] != ks[j - 1])
+            if best is None or n > best[0]:
+                best = (n, t0, hi)
+    _, a, b = best
+    before = [(t, path, f' [{k}]') for (_, t, path, _, _), k in zip(p['frames'], p['keys']) if a <= t <= b]
+    after = [(t, path, '') for t, path in p['shown_list'] if a <= t <= b]
+    tw, th, lab = 240, 135, 14
+
+    def block(items):
+        rows = max(1, -(-len(items) // cols))
+        im = Image.new('RGB', (cols * tw, rows * (th + lab)), (20, 20, 20))
+        d = ImageDraw.Draw(im)
+        for c, (t, path, tag) in enumerate(items):
+            x, y = (c % cols) * tw, (c // cols) * (th + lab)
+            im.paste(Image.open(path).convert('RGB').resize((tw, th)), (x, y))
+            d.text((x + 3, y + th), f't+{int(t) // 60:02d}:{int(t) % 60:02d}{tag}', fill=(255, 255, 255))
+        return im
+    b1, b2 = block(before), block(after)
+    out = Image.new('RGB', (cols * tw, b1.height + b2.height + 40), (0, 0, 0))
+    d = ImageDraw.Draw(out)
+    d.text((4, 4), f'{st} from {a:.0f} s to {b:.0f} s.  BEFORE: every captured frame (one a second; screen number in brackets), the walk bouncing between two screens ({len(before)} pictures)', fill=(255, 255, 0))
+    out.paste(b1, (0, 20))
+    d.text((4, b1.height + 24), f'AFTER: only the watched screen, a picture only when it really changes ({len(after)} pictures)', fill=(0, 255, 0))
+    out.paste(b2, (0, b1.height + 40))
+    path = os.path.join(outdir, 'flip-evidence.png')
+    out.save(path)
+    return path
+
+
+# ---- video ------------------------------------------------------------------------------------------------
 
 def build(run, outdir, log=None):
     """Everything goes to outdir; RUN is only read. offsets.json in outdir (from `align`) refines the ssh-measured offsets."""
@@ -391,20 +607,33 @@ def build(run, outdir, log=None):
         if not os.path.exists(os.path.join(outdir, f'audio-{st}.wav')) or os.path.exists(ofile) and \
                 os.path.getmtime(ofile) > os.path.getmtime(os.path.join(outdir, f'audio-{st}.wav')):
             print('audio', st, build_wav(run, st, meta, total, outdir), flush=True)
-    lists, gaps = {}, {}
+    plan = frame_plan(run, outdir, total)
+    report = {st: {k: plan[st][k] for k in ('captured', 'shown', 'stretches')} for st in STATIONS}
+    json.dump(report, open(os.path.join(outdir, 'flip-report.json'), 'w'), indent=1)
     for st in STATIONS:
-        lists[st], n, gaps[st] = frame_list(run, st, meta, total, outdir)
-        print('frames', st, n, 'gaps over', GAP_S, 's:', len(gaps[st]), flush=True)
-    subs(run, meta, total, outdir, log, gaps)
-    fit = (f'scale={PANEL_W}:{PANEL_H}:force_original_aspect_ratio=decrease,'
-           f'pad={PANEL_W}:{PANEL_H}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps={FPS}')
+        print('frames', st, 'captured', plan[st]['captured'], 'shown', plan[st]['shown'], 'flip stretches', len(plan[st]['stretches']),
+              'gaps', len(plan[st]['gaps']), flush=True)
+    print('evidence', evidence(plan, outdir), flush=True)
+    subs(run, outdir, meta, total, log, {st: plan[st]['gaps'] for st in STATIONS})
+    # Each panel is made on its own first: a picture can hold for many minutes, and the fps filter would hand
+    # hstack thousands of copies of one picture while it waits for the other panel's next one.
+    panels = {}
+    for st, w in (('gangleri', PANEL_G_W), ('har', PANEL_H_W)):
+        panels[st] = os.path.join(outdir, f'panel-{st}.mp4')
+        if os.path.exists(panels[st]) and os.path.getmtime(panels[st]) > os.path.getmtime(plan[st]['concat']):
+            continue    # the same pictures as the panel already made
+        vf = (f'scale={w}:{PANEL_H}:force_original_aspect_ratio=decrease,'
+              f'pad={w}:{PANEL_H}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps={FPS},format=yuv420p')
+        subprocess.run(['nice', '-n', '19', 'ffmpeg', '-y', '-hide_banner', '-loglevel', 'error', '-threads', '2',
+                        '-f', 'concat', '-safe', '0', '-i', plan[st]['concat'], '-vf', vf, '-t', f'{total:.2f}',
+                        '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '14', panels[st]], check=True)
     ass = os.path.join(outdir, 'video.ass')
-    fc = (f'[0:v]{fit}[a];[1:v]{fit}[b];[a][b]hstack=inputs=2,pad={CANVAS_W}:{CANVAS_H}:0:{HEAD_H}:black,'
+    fc = (f'[0:v][1:v]hstack=inputs=2,pad={CANVAS_W}:{CANVAS_H}:0:{HEAD_H}:black,'
           f"subtitles=filename='{ass}',format=yuv420p[v];"
           '[2:a]aformat=channel_layouts=mono[l];[3:a]aformat=channel_layouts=mono[r];'
           '[l][r]join=inputs=2:channel_layout=stereo:map=0.0-FL|1.0-FR[a]')
     cmd = ['nice', '-n', '19', 'ffmpeg', '-y', '-hide_banner', '-loglevel', 'warning', '-threads', '3',
-           '-f', 'concat', '-safe', '0', '-i', lists['gangleri'], '-f', 'concat', '-safe', '0', '-i', lists['har'],
+           '-i', panels['gangleri'], '-i', panels['har'],
            '-i', os.path.join(outdir, 'audio-gangleri.wav'), '-i', os.path.join(outdir, 'audio-har.wav'),
            '-filter_complex', fc, '-map', '[v]', '-map', '[a]', '-t', f'{total:.2f}',
            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out]
@@ -476,9 +705,12 @@ if __name__ == '__main__':
             print(build_wav(a[1], s_, m, m['end'] - m['start'] + 3.0, a[2]))
     elif a[:1] == ['align'] and len(a) == 3:
         align(a[1], a[2])
+    elif a[:1] == ['evidence'] and len(a) == 3:
+        m_ = load_meta(a[1])
+        print(evidence(frame_plan(a[1], a[2], m_['end'] - m_['start'] + 3.0), a[2]))
     elif a[:1] == ['subs'] and len(a) == 3:
-        for s_, c in subs(a[1], out=a[2]).items():
-            print(s_, len(c), 'cues')
+        st_, ln_ = subs(a[1], a[2])
+        print(len(st_), 'stages', len(ln_), 'lines')
     elif a[:1] == ['build'] and len(a) >= 3:
         print(build(a[1], a[2], a[3] if len(a) > 3 else None))
     else:

@@ -84,7 +84,7 @@ class QuietStation(unittest.TestCase):
         g.api_fn = refuse
         g.tap.tick(0)
         g.api_fn = lambda req: {'ok': True, 'calls': [{'claim': 'C-1', 'placed': 'p', 'state': 'calling'}],
-                                'messages': [{'id': 'KY4OLB-1', 'state': 'sent', 'sends': 1, 'direction': 'out'}]}
+                                'messages': [{'id': 'QQ0TST-1', 'state': 'sent', 'sends': 1, 'direction': 'out'}]}
         g.tap.tick(4)
         self.assertEqual(len(g.of('ale_call')), 1)
         self.assertEqual(len(g.of('msg')), 1)

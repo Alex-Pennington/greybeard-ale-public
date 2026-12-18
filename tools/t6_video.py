@@ -37,7 +37,10 @@ FPS = 5            # output frame rate; a picture changes on the nearest 0.2 s, 
 PANEL_H, HEAD_H, BAND_H, PANEL_GAP = 790, 60, 300, 0
 PANEL_G_W, PANEL_H_W = 988, 1404
 CANVAS_W, CANVAS_H = PANEL_G_W + PANEL_GAP + PANEL_H_W, HEAD_H + PANEL_H + BAND_H
+# What each kiosk's display size is. A frame's station is the tag the recorder gave it at capture (the walk's own socket
+# name); the size is only a check on it, reported and never used to move a frame to the other panel.
 DISPLAY = {(1280, 1024): 'gangleri', (1920, 1080): 'har'}
+BURST_S = 0.05     # leg.log lines stamped this close are one burst of the menu's output
 GAP_S = 10.0       # a kiosk with no new picture for this long is marked on its panel
 HOLD_S = 8.0       # how long a reported state stays on screen
 FONT = 'DejaVu Sans'
@@ -171,13 +174,24 @@ IN_WORDS = {'received': 'message received', 'overheard': 'traffic for another st
 
 
 def parse_leg(run, meta, log=None):
-    """[(rel_s, 'stage', station-or-None, text)] and the run's notes from leg.log's stamped lines."""
+    """[(rel_s, 'stage', station-or-None, text)] from leg.log's stamped lines.
+
+    A stamp is the time the menu PRINTED a line, and most legs print their whole report, header included, only when
+    they end (the payload-modes leg, Stage 5, EMCON, Stage 6 and Stage 7 are each one instant). Legs run one after
+    another with nothing between them, so a leg began when the output before its header stopped: a header's time here
+    is the stamp of the last line printed before the header's burst (lines within BURST_S of each other are one
+    burst). A header the menu echoed at the leg's start (T3, --fresh) lands within a second of its own stamp."""
     ev = []
+    last = before = None
     for line in open(log or os.path.join(run, 'leg.log'), errors='replace'):
         m = re.match(r'(\d+\.\d+) (.*)', line.rstrip('\n'))
         if not m:
             continue
-        t, text = float(m.group(1)) - meta['start'], m.group(2)
+        stamp, text = float(m.group(1)), m.group(2)
+        if last is None or stamp - last > BURST_S:
+            before = last      # the last line printed before this burst: where the previous leg stopped
+        last = stamp
+        t = (before if before is not None else stamp) - meta['start']
         s = re.match(r'== step (\S+)', text)
         if s:
             name = s.group(1)
@@ -309,6 +323,12 @@ def stage_timeline(run, meta, log=None):
     return out
 
 
+def stage_spans(run, meta, total, log=None):
+    """[(start_s, end_s, heading)]: each leg's span, from its true start to the next leg's start (the last one to total)."""
+    st = stage_timeline(run, meta, log)
+    return [(t, st[i + 1][0] if i + 1 < len(st) else total, h) for i, (t, h) in enumerate(st)]
+
+
 def transcript_lines(run, meta, total, gaps=None):
     """[(rel_s, station, text)]: every state either station reported, then the capture notices, in time order."""
     lines = []
@@ -413,7 +433,7 @@ def signatures(run, outdir):
     import numpy as np
     from PIL import Image
     meta = load_meta(run)
-    cache = os.path.join(outdir, 'frame-signatures.pkl')
+    cache = os.path.join(outdir, 'frame-signatures-v2.pkl')   # v2: stations by tag, not by size
     if os.path.exists(cache):
         return pickle.load(open(cache, 'rb'))
     out = []
@@ -427,8 +447,11 @@ def signatures(run, outdir):
             im.load()
         except OSError:
             continue
-        # A and B of the walk are not one station all run, so the frame's tag can be the other's: the display size decides
-        st = DISPLAY.get(im.size, r.get('station'))
+        # The station is the recorder's tag, from the walk's socket name at capture (A and B of the walk are not one
+        # station all run, so the tag is never taken from the display size)
+        st = r.get('station')
+        if st not in STATIONS:
+            continue
         w, _ = im.size
         g = im.convert('L')
         hdr = np.asarray(g.crop((0, HDR_BOX[1], int(w * HDR_BOX[2]), HDR_BOX[3])).resize((176, 24), Image.BILINEAR)).astype(np.float32)
@@ -518,6 +541,26 @@ def shown_pictures(frames, keys):
     return shown, stretches
 
 
+def size_check(frames):
+    """How many of one station's frames are not at that station's display size (a check on the tag, not a classifier)."""
+    from PIL import Image
+    want = next(sz for sz, who in DISPLAY.items() if who == frames[0][0]) if frames else None
+    bad = 0
+    for f in frames:
+        with Image.open(f[2]) as im:
+            bad += im.size != want
+    return bad
+
+
+def panel_size(shown, st):
+    """The size of the pictures a panel's stream starts with: the black lead-in must match it, or ffmpeg drops the lead-in."""
+    from PIL import Image
+    if shown:
+        with Image.open(shown[0][1]) as im:
+            return im.size
+    return next(sz for sz, who in DISPLAY.items() if who == st)
+
+
 def frame_plan(run, outdir, total):
     """Per station: shown pictures, capture gaps, and flip stretches; the ffconcat file for each picture's own duration."""
     from PIL import Image
@@ -527,9 +570,10 @@ def frame_plan(run, outdir, total):
         fr = sorted((s for s in sigs if s[0] == st), key=lambda s: s[1])
         keys = screen_keys(fr)
         shown, stretches = shown_pictures(fr, keys)
-        black = os.path.join(outdir, f'black-{st}.jpg')
-        # the size of this kiosk's pictures: a change of size in a stream makes ffmpeg drop the black lead-in
-        Image.new('RGB', next(sz for sz, who in DISPLAY.items() if who == st)).save(black)
+        # the size of this panel's first picture: a change of size in a stream makes ffmpeg drop the black lead-in
+        size = panel_size(shown, st)
+        black = os.path.join(outdir, f'black-{st}-{size[0]}x{size[1]}.jpg')
+        Image.new('RGB', size).save(black)
         seq = [(0.0, black)] + [(max(t, 0.001), p) for t, p in shown if t < total]
         out = ['ffconcat version 1.0']
         for (t, p), nxt in zip(seq, seq[1:] + [(total, None)]):
@@ -542,7 +586,7 @@ def frame_plan(run, outdir, total):
         # where the walk held no kiosk for GAP_S or more (no capture at all)
         ts = [0.0] + [s[1] for s in fr] + [total]
         gaps = [((a + GAP_S) if a > 0 else 0.0, b) for a, b in zip(ts, ts[1:]) if b - a > GAP_S + 2]
-        plan[st] = {'concat': path, 'captured': len(fr), 'shown': len(shown), 'stretches': stretches, 'gaps': gaps,
+        plan[st] = {'concat': path, 'captured': len(fr), 'size_mismatch': size_check(fr), 'panel_size': size, 'shown': len(shown), 'stretches': stretches, 'gaps': gaps,
                     'frames': fr, 'keys': keys, 'shown_list': shown}
     return plan
 
@@ -608,11 +652,11 @@ def build(run, outdir, log=None):
                 os.path.getmtime(ofile) > os.path.getmtime(os.path.join(outdir, f'audio-{st}.wav')):
             print('audio', st, build_wav(run, st, meta, total, outdir), flush=True)
     plan = frame_plan(run, outdir, total)
-    report = {st: {k: plan[st][k] for k in ('captured', 'shown', 'stretches')} for st in STATIONS}
+    report = {st: {k: plan[st][k] for k in ('captured', 'shown', 'stretches', 'size_mismatch', 'panel_size')} for st in STATIONS}
     json.dump(report, open(os.path.join(outdir, 'flip-report.json'), 'w'), indent=1)
     for st in STATIONS:
         print('frames', st, 'captured', plan[st]['captured'], 'shown', plan[st]['shown'], 'flip stretches', len(plan[st]['stretches']),
-              'gaps', len(plan[st]['gaps']), flush=True)
+              'gaps', len(plan[st]['gaps']), 'frames not at the display size', plan[st]['size_mismatch'], flush=True)
     print('evidence', evidence(plan, outdir), flush=True)
     subs(run, outdir, meta, total, log, {st: plan[st]['gaps'] for st in STATIONS})
     # Each panel is made on its own first: a picture can hold for many minutes, and the fps filter would hand

@@ -43,14 +43,14 @@ offsets() {   # station clock minus this host's, by the smallest round trip of f
   done
 }
 off0=$(offsets)
-start=$(date +%s.%N)
 pids=()
 tap() { "${SSH[@]}" "$1" "python3 -I - $2" < "$here/tools/$3" > "$4" 2> "$4.err" & pids+=($!); }
 tap gangleri "239.192.85.9 5008 lo" rtp_tap.py "$run/audio-gangleri.rtp"
 tap har "239.192.85.7 5004 eno1" rtp_tap.py "$run/audio-har.rtp"
 tap gangleri "" state_tap.py "$run/state-gangleri.jsonl"
 tap har "" state_tap.py "$run/state-har.jsonl"
-sleep 2
+sleep 4   # the taps read what is there first; that baseline is before the start
+start=$(date +%s.%N)
 
 cd "$menu" || exit 2
 env T6_NO_T0_T1=1 NODE_OPTIONS="--import $here/apps/gale-web/e2e-roundtrip/frames-tap.mjs" GALE_FRAMES_DIR="$run/frames" \

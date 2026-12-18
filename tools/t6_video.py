@@ -203,6 +203,7 @@ def parse_states(run, st, meta):
     if not os.path.exists(p):
         return out
     from datetime import datetime, timezone
+    down = {}   # radio -> when the controller's status first read it keyed (tools/state_tap.py, src key)
     for line in open(p, errors='replace'):
         try:
             r = json.loads(line)
@@ -230,6 +231,13 @@ def parse_states(run, st, meta):
             words = OUT_WORDS if r.get('dir') == 'out' else IN_WORDS
             if r.get('state') in words:
                 out.append((t, ('Outgoing: ' if r.get('dir') == 'out' else 'Incoming: ') + words[r['state']], HOLD_S))
+        elif src == 'key':
+            radio = r.get('radio')
+            if r.get('state') == 'keyed':
+                down.setdefault(radio, t)
+            elif radio in down:
+                secs = max(0.0, t - down[radio])
+                out.append((down.pop(radio), f'transmitting: key down {secs:.1f} s', secs + 1.0))
         elif src == 'keylog' and r.get('event') == 'key-up' and r.get('utc'):
             try:
                 u = datetime.strptime(r['utc'][:19], '%Y-%m-%dT%H:%M:%S').replace(tzinfo=timezone.utc).timestamp()
@@ -239,6 +247,8 @@ def parse_states(run, st, meta):
             secs = float(r.get('seconds') or 0)
             tk = u - off - start
             out.append((max(0.0, tk - secs), f'transmitting: key down {secs:.1f} s', secs + 1.0))
+    for t0 in down.values():    # keyed when the tap ended: shown, with no length
+        out.append((t0, 'transmitting', 2.0))
     out.sort(key=lambda e: e[0])
     # an ALE state stays until the next ALE state (an hour at most): a link is "linked" for as long as it is
     ale_t = [e[0] for e in out if e[2] == 'ale']

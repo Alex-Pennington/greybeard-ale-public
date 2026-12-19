@@ -1,5 +1,14 @@
 # greybeard-ale
 
+> **Archived. This repository is read-only.** Work continues in **[mARScom](https://github.com/Alex-Pennington/mARScom)**, the project index.
+> Its code now lives in these repos:
+> - [mARScom-modem](https://github.com/Alex-Pennington/mARScom-modem): DSP, the 110A modem and the Appendix A, C and D waveforms
+> - [mARScom-link](https://github.com/Alex-Pennington/mARScom-link): ALE, LQA, the STANAG 5066 node, CAS, DTS, ARQ and SIS
+> - [mARScom-station](https://github.com/Alex-Pennington/mARScom-station): radio drivers, scanner, capture, scheduling, controller, transmit interlocks and deployment
+> - [mARScom-web](https://github.com/Alex-Pennington/mARScom-web): the operator terminal (formerly gale-web)
+>
+> Report problems in the [mARScom issues](https://github.com/Alex-Pennington/mARScom/issues).
+
 The station software of **MARSCOM APP**, the Military Amateur Radio Station Communications Appliance.
 
 **Start here: [marscom.app](https://marscom.app)** · Project index: [mars-suite](https://github.com/Alex-Pennington/mars-suite) · Questions and problems: [mars-suite issues](https://github.com/Alex-Pennington/mars-suite/issues)
